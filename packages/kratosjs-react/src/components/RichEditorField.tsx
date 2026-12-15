@@ -19,6 +19,7 @@ import { useToast } from './ui/Toast';
 import { authenticatedFetch } from '../api/authenticatedFetch';
 import { useValidation } from '../hooks/useValidation';
 import { translate } from '../i18n/activeLocale';
+import { SafeHtml } from './utils/SafeHtml';
 
 // Custom Video extension
 const Video = Node.create({
@@ -289,10 +290,7 @@ export function RichEditorField({
 		return (
 			<ViewFieldWrapper label={label}>
 				{htmlContent ? (
-					<div
-						className="prose prose-sm dark:prose-invert max-w-none text-fg"
-						dangerouslySetInnerHTML={{ __html: htmlContent }}
-					/>
+					<SafeHtml className="prose prose-sm dark:prose-invert max-w-none text-fg" html={htmlContent} />
 				) : (
 					<span className="text-fg-secondary">-</span>
 				)}

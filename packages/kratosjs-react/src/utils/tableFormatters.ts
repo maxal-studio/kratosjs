@@ -86,10 +86,10 @@ export function stripHtml(html: string): string {
 		return html;
 	}
 
-	// Create a temporary DOM element to parse HTML
-	const tmp = document.createElement('div');
-	tmp.innerHTML = html;
-	return tmp.textContent || tmp.innerText || '';
+	// Parse in an inert document: assigning innerHTML to an element of the live document
+	// would fetch `<img src>` and fire its onerror handler even while detached.
+	if (typeof DOMParser === 'undefined') return html.replace(/<[^>]*>/g, '');
+	return new DOMParser().parseFromString(html, 'text/html').body.textContent || '';
 }
 
 /**

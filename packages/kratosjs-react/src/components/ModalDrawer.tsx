@@ -60,15 +60,8 @@ export function ModalDrawer({
 
 	const zIndex = 50 + depth;
 
-	const renderTitle = () => {
-		if (typeof title === 'string') {
-			if (/<[^>]+>/.test(title)) {
-				return <span dangerouslySetInnerHTML={{ __html: title }} />;
-			}
-			return title;
-		}
-		return title;
-	};
+	// Titles carry record data (e.g. "Editing {title}"), so they are always text, never HTML.
+	const renderTitle = () => title;
 
 	return (
 		<div className="fixed inset-0" style={{ zIndex }}>

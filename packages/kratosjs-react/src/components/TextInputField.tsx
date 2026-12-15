@@ -7,6 +7,7 @@ import { cn } from '../utils/classNames';
 import { HintDisplay } from './utils/HintDisplay';
 import { ViewFieldWrapper } from './utils/ViewFieldWrapper';
 import { formatNumber } from '../utils/formatValue';
+import { SafeHtml } from './utils/SafeHtml';
 
 /**
  * TextInput field component
@@ -24,7 +25,7 @@ export function TextInputField(props: FieldProps) {
 		} else if (value === null || value === undefined) {
 			displayValue = '-';
 		} else if (props.renderHtml && (typeof value === 'string' || typeof value === 'number')) {
-			displayValue = <div className="kratosjshtml-content" dangerouslySetInnerHTML={{ __html: String(value) }} />;
+			displayValue = <SafeHtml className="kratosjshtml-content" html={String(value)} />;
 		} else {
 			// If is object, convert it into a ul list
 			if (typeof value === 'object') {

@@ -7,6 +7,7 @@ import { cn } from '../utils/classNames';
 import { HintDisplay } from './utils/HintDisplay';
 import { ViewFieldWrapper } from './utils/ViewFieldWrapper';
 import { formatTextarea } from '../utils/formatValue';
+import { SafeHtml } from './utils/SafeHtml';
 
 /**
  * Textarea field component
@@ -18,7 +19,7 @@ export function TextareaField(props: FieldProps) {
 		const value = props.value;
 		const displayValue =
 			props.renderHtml && value != null && (typeof value === 'string' || typeof value === 'number') ? (
-				<div className="kratosjshtml-content" dangerouslySetInnerHTML={{ __html: String(value) }} />
+				<SafeHtml className="kratosjshtml-content" html={String(value)} />
 			) : (
 				formatTextarea(value)
 			);

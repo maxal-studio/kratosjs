@@ -7,6 +7,7 @@ import { ViewFieldWrapper } from './utils/ViewFieldWrapper';
 import { cn } from '../utils/classNames';
 import { X, GripVertical, List } from 'lucide-react';
 import { translate } from '../i18n/activeLocale';
+import { SafeHtml } from './utils/SafeHtml';
 
 /** View mode: trigger + popup when showInPopup is true */
 function TagsViewPopup({ tags, renderHtml }: { tags: any[]; renderHtml: boolean }) {
@@ -56,10 +57,7 @@ function TagsViewPopup({ tags, renderHtml }: { tags: any[]; renderHtml: boolean 
 									key={index}
 									className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-accent-soft text-fg">
 									{renderHtml ? (
-										<span
-											className="kratosjshtml-content"
-											dangerouslySetInnerHTML={{ __html: String(tag) }}
-										/>
+										<SafeHtml as="span" className="kratosjshtml-content" html={String(tag)} />
 									) : (
 										String(tag)
 									)}
@@ -145,10 +143,7 @@ export function TagsInputField(props: FieldProps) {
 							key={index}
 							className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-accent-soft text-accent">
 							{renderHtml ? (
-								<span
-									className="kratosjshtml-content"
-									dangerouslySetInnerHTML={{ __html: String(tag) }}
-								/>
+								<SafeHtml as="span" className="kratosjshtml-content" html={String(tag)} />
 							) : (
 								String(tag)
 							)}

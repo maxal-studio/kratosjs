@@ -175,7 +175,7 @@ function SelectFieldViewMode({
 
 	return (
 		<ViewFieldWrapper label={label}>
-			<span dangerouslySetInnerHTML={{ __html: displayValue || '-' }} />
+			<span>{displayValue || '-'}</span>
 		</ViewFieldWrapper>
 	);
 }
@@ -671,17 +671,12 @@ export function SelectField(props: FieldProps) {
 						{/* Display selected values as chips */}
 						{selectedValues.map((value: string) => {
 							const displayLabel = getDisplayLabel(value);
-							const hasHTML = /<[^>]+>/.test(displayLabel);
 
 							return (
 								<span
 									key={value}
 									className="inline-flex items-center gap-1 px-2 py-1 rounded text-sm font-medium bg-accent-soft dark:bg-accent-soft text-accent">
-									{hasHTML ? (
-										<span dangerouslySetInnerHTML={{ __html: displayLabel }} />
-									) : (
-										<span>{displayLabel}</span>
-									)}
+									<span>{displayLabel}</span>
 									{!props.disabled && (
 										<button
 											type="button"
@@ -756,7 +751,6 @@ export function SelectField(props: FieldProps) {
 							filteredOptions.map(([value, label]) => {
 								const record = relationshipRecords[value];
 								const displayLabel = formatOptionLabel(value, label, record);
-								const hasHTML = /<[^>]+>/.test(displayLabel);
 
 								return (
 									<div
@@ -771,11 +765,7 @@ export function SelectField(props: FieldProps) {
 											selectedValues.includes(value) && 'bg-accent-soft text-accent',
 										)}>
 										<div className="flex items-center justify-between">
-											{hasHTML ? (
-												<span dangerouslySetInnerHTML={{ __html: displayLabel }} />
-											) : (
-												<span>{displayLabel}</span>
-											)}
+											<span>{displayLabel}</span>
 											{selectedValues.includes(value) && <Icon name="Check" size={16} />}
 										</div>
 									</div>
