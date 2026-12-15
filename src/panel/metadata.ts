@@ -1,5 +1,5 @@
 import type { Panel } from '../Panel';
-import { PanelMetadata } from './types';
+import { NavigationBadge, PanelMetadata, ResourceMetadata } from './types';
 import { AuthUser } from '../auth/types';
 import { checkOperationAccess } from './access';
 
@@ -40,20 +40,23 @@ export function buildPanelMetadata(panel: Panel, user?: AuthUser): PanelMetadata
 			globalSearchAvailable = true;
 		}
 
-		resources.push({
+		const entry = {
 			slug,
 			label: registered.resourceClass.getLabel(),
 			pluralLabel: registered.resourceClass.getPluralLabel(),
 			icon: registered.resourceClass.getIcon(),
 			navigationGroup: registered.resourceClass.getNavigationGroup(),
 			navigationSort: registered.resourceClass.getNavigationSort(),
-			// The request's builds (shared with the rest of the request)
-			hasForm: (panel.resourceForm(registered).toJSON().components?.length ?? 0) > 0,
-			hasTable: (panel.resourceTable(registered).toJSON().columns?.length ?? 0) > 0,
-			hasActions: registered.resourceClass.hasActions(),
-			hasRelations: registered.resourceClass.hasRelations(),
 			hidden: registered.resourceClass.hidden,
-		});
+		} as ResourceMetadata;
+		// The has* flags build the resource's form and table (the request's builds, shared
+		// with the rest of the request): computed when first read, so callers that only
+		// need the navigation (badges) build nothing
+		lazyFlag(entry, 'hasForm', () => (panel.resourceForm(registered).toJSON().components?.length ?? 0) > 0);
+		lazyFlag(entry, 'hasTable', () => (panel.resourceTable(registered).toJSON().columns?.length ?? 0) > 0);
+		lazyFlag(entry, 'hasActions', () => registered.resourceClass.hasActions());
+		lazyFlag(entry, 'hasRelations', () => registered.resourceClass.hasRelations());
+		resources.push(entry);
 	}
 
 	resources.sort(byNavigationSortThenLabel);
@@ -109,50 +112,84 @@ export function buildPanelMetadata(panel: Panel, user?: AuthUser): PanelMetadata
 	return metadata;
 }
 
+/** A boolean metadata flag computed on first read (an enumerable property, so JSON has it). */
+function lazyFlag(entry: ResourceMetadata, key: keyof ResourceMetadata, compute: () => boolean): void {
+	let value: boolean | undefined;
+	Object.defineProperty(entry, key, {
+		enumerable: true,
+		configurable: true,
+		get: () => (value ??= compute()),
+		set: (next: boolean) => {
+			value = next;
+		},
+	});
+}
+
+/** Which badges a `/meta/badges` request asks for (all when a list is not given). */
+export interface BadgeSelection {
+	resources?: string[];
+	pages?: string[];
+}
+
+type BadgeEntry = { value: string | number | null; color?: string } | null;
+
 /**
- * Get navigation badge values for all resources and pages (same visibility as metadata).
- * Used by GET /meta/badges for initial load and refresh.
+ * Get navigation badge values for the resources and pages the user sees (same visibility
+ * as metadata). Used by GET /meta/badges for initial load and refresh. Building the
+ * navigation builds no form or table; badges run in parallel; a class with
+ * `navigationBadgeTtl` answers from the panel's badge cache while it is fresh.
  */
 export async function buildPanelBadges(
 	panel: Panel,
 	user?: AuthUser,
+	selection: BadgeSelection = {},
 ): Promise<{
-	resources: Record<string, { value: string | number | null; color?: string } | null>;
-	pages: Record<string, { value: string | number | null; color?: string } | null>;
+	resources: Record<string, BadgeEntry>;
+	pages: Record<string, BadgeEntry>;
 }> {
 	const metadata = await Promise.resolve(buildPanelMetadata(panel, user));
-	const resources: Record<string, { value: string | number | null; color?: string } | null> = {};
-	const pages: Record<string, { value: string | number | null; color?: string } | null> = {};
+	const resources: Record<string, BadgeEntry> = {};
+	const pages: Record<string, BadgeEntry> = {};
+	const wanted = (list: string[] | undefined, slug: string) => !list || list.includes(slug);
 
-	const resourcePromises = metadata.resources.map(async r => {
-		const registered = panel.getResources().get(r.slug);
-		if (!registered || typeof registered.resourceClass.getNavigationBadge !== 'function') {
-			return [r.slug, null] as const;
-		}
-		// A badge (often a count) only for resources the user may view
-		if (!(await checkOperationAccess(panel, registered, 'read', user)).allowed) {
-			return [r.slug, null] as const;
-		}
-		const result = await registered.resourceClass.getNavigationBadge!();
-		if (result == null) return [r.slug, null] as const;
-		return [r.slug, { value: result.value, color: result.color }] as const;
-	});
+	const resourcePromises = metadata.resources
+		.filter(r => wanted(selection.resources, r.slug))
+		.map(async r => {
+			const registered = panel.getResources().get(r.slug);
+			if (!registered || typeof registered.resourceClass.getNavigationBadge !== 'function') {
+				return [r.slug, null] as const;
+			}
+			// A badge (often a count) only for resources the user may view
+			if (!(await checkOperationAccess(panel, registered, 'read', user)).allowed) {
+				return [r.slug, null] as const;
+			}
+			const ResourceClass = registered.resourceClass;
+			const result = await panel.badgeCache.get('resource', r.slug, user, ResourceClass.navigationBadgeTtl, () =>
+				ResourceClass.getNavigationBadge!(),
+			);
+			return [r.slug, toEntry(result)] as const;
+		});
 
-	const pagePromises = metadata.pages.map(async p => {
-		const PageClass = panel.getPages().get(p.slug);
-		if (!PageClass || typeof (PageClass as any).getNavigationBadge !== 'function') {
-			return [p.slug, null] as const;
-		}
-		if (panel.hooks.pageAccessCheck && !(await panel.hooks.pageAccessCheck(p.slug, user))) {
-			return [p.slug, null] as const;
-		}
-		const result = await (PageClass as any).getNavigationBadge();
-		if (result == null) return [p.slug, null] as const;
-		return [p.slug, { value: result.value, color: result.color }] as const;
-	});
+	const pagePromises = metadata.pages
+		.filter(p => wanted(selection.pages, p.slug))
+		.map(async p => {
+			const PageClass = panel.getPages().get(p.slug);
+			if (!PageClass || typeof (PageClass as any).getNavigationBadge !== 'function') {
+				return [p.slug, null] as const;
+			}
+			if (panel.hooks.pageAccessCheck && !(await panel.hooks.pageAccessCheck(p.slug, user))) {
+				return [p.slug, null] as const;
+			}
+			const result = await panel.badgeCache.get('page', p.slug, user, PageClass.navigationBadgeTtl, () =>
+				(PageClass as any).getNavigationBadge(),
+			);
+			return [p.slug, toEntry(result)] as const;
+		});
 
-	const resourceResults = await Promise.all(resourcePromises);
-	const pageResults = await Promise.all(pagePromises);
+	const [resourceResults, pageResults] = await Promise.all([
+		Promise.all(resourcePromises),
+		Promise.all(pagePromises),
+	]);
 
 	resourceResults.forEach(([slug, entry]) => {
 		resources[slug] = entry;
@@ -162,6 +199,10 @@ export async function buildPanelBadges(
 	});
 
 	return { resources, pages };
+}
+
+function toEntry(result: NavigationBadge | null | undefined): BadgeEntry {
+	return result == null ? null : { value: result.value, color: result.color };
 }
 
 function byNavigationSortThenLabel(

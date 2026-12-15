@@ -71,6 +71,7 @@ export class CrudController {
 
 			// One envelope for single-record answers: { data: record, message, metadata }
 			const recordTitle = record ? registered.resourceClass.computeRecordTitle?.(record) : undefined;
+			this.panel.invalidateNavigationBadges(registered.resourceClass.getSlug());
 			reply.header('X-KratosJs-Refresh-Badges', 'true');
 			reply.status(201).json({
 				data: record,
@@ -523,6 +524,7 @@ export class CrudController {
 
 			// One envelope for single-record answers: { data: record, message, metadata }
 			const recordTitle = record ? registered.resourceClass.computeRecordTitle?.(record) : undefined;
+			this.panel.invalidateNavigationBadges(registered.resourceClass.getSlug());
 			reply.header('X-KratosJs-Refresh-Badges', 'true');
 			reply.json({
 				data: record,
@@ -595,6 +597,7 @@ export class CrudController {
 				user: req.authUser,
 				resourceSlug: registered.resourceClass.getSlug(),
 			});
+			this.panel.invalidateNavigationBadges(registered.resourceClass.getSlug());
 			reply.header('X-KratosJs-Refresh-Badges', 'true');
 			reply.json({
 				...result,
@@ -720,7 +723,11 @@ export class CrudController {
 			const result = await resourceInstance.runAction(action, handler, handlerData);
 
 			if (result.success) {
+				// The action may have changed this resource's records (or, when it asks for a
+				// badge refresh, any): drop the cached badges that may be stale
+				this.panel.invalidateNavigationBadges(result.refreshBadges ? undefined : slug);
 				if (result.refreshBadges) {
+					this.panel.invalidateNavigationBadges(registered.resourceClass.getSlug());
 					reply.header('X-KratosJs-Refresh-Badges', 'true');
 				}
 				reply.status(200).json({

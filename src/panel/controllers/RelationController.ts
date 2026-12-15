@@ -246,6 +246,8 @@ export class RelationController {
 			const recordTitle = relatedResource.resourceClass.computeRecordTitle?.(record);
 
 			// One envelope for single-record answers: { data: record, message, metadata }
+			this.panel.invalidateNavigationBadges(relatedResource.resourceClass.getSlug());
+			this.panel.invalidateNavigationBadges(registered.resourceClass.getSlug());
 			reply.header('X-KratosJs-Refresh-Badges', 'true');
 			reply.status(201).json({
 				data: record,

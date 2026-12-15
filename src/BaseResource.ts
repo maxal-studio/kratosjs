@@ -293,6 +293,14 @@ export abstract class BaseResource {
 	static getNavigationBadge?(): Promise<NavigationBadge | null | undefined>;
 
 	/**
+	 * Optional: keep this resource's navigation badge for this many seconds (per user and
+	 * locale) instead of computing it on every `/meta/badges` request. A create, update or
+	 * delete of this resource through the panel drops it at once; a badge that counts
+	 * other resources' records follows their changes within the TTL.
+	 */
+	static navigationBadgeTtl?: number;
+
+	/**
 	 * Get whether records can be created
 	 * Defaults to true if not specified
 	 */

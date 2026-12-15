@@ -83,6 +83,12 @@ export abstract class Page {
 	static getNavigationBadge?(): Promise<NavigationBadge | null | undefined>;
 
 	/**
+	 * Optional: keep this page's navigation badge for this many seconds (per user and
+	 * locale) instead of computing it on every `/meta/badges` request.
+	 */
+	static navigationBadgeTtl?: number;
+
+	/**
 	 * Get the current request context (user, query, body, headers, etc.).
 	 * Use this inside blocks() to access request data.
 	 */

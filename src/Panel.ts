@@ -104,7 +104,8 @@ import {
 	MediaHooks,
 	MediaHookContext,
 } from './panel/PanelHooks';
-import { buildPanelMetadata, buildPanelBadges } from './panel/metadata';
+import { buildPanelMetadata, buildPanelBadges, type BadgeSelection } from './panel/metadata';
+import { BadgeCache } from './panel/BadgeCache';
 import { applyFormConfiguration, applyTableConfiguration } from './panel/applyGlobalConfiguration';
 import type { FormBuilder } from './formbuilder';
 import type { TableBuilder } from './tablebuilder';
@@ -195,6 +196,8 @@ export class Panel {
 	private _adapterClass?: AdapterClass;
 	private _defaultSearchableFields: string[] = [];
 	private _resources: Map<string, RegisteredResource> = new Map();
+	/** Navigation badges of classes with `navigationBadgeTtl` @internal */
+	readonly badgeCache = new BadgeCache();
 	/** Per request: each resource's form, table and widgets, built once (see resourceForm) */
 	private _requestBuilds = new WeakMap<object, Map<RegisteredResource, ResourceBuilds>>();
 	private _pages: Map<string, typeof Page> = new Map();
@@ -2320,11 +2323,23 @@ export class Panel {
 	 * Get navigation badge values for all resources and pages (same visibility as getMetadata).
 	 * Used by GET /meta/badges for initial load and refresh.
 	 */
-	async getBadges(user?: AuthUser): Promise<{
+	async getBadges(
+		user?: AuthUser,
+		selection?: BadgeSelection,
+	): Promise<{
 		resources: Record<string, { value: string | number | null; color?: string } | null>;
 		pages: Record<string, { value: string | number | null; color?: string } | null>;
 	}> {
-		return buildPanelBadges(this, user);
+		return buildPanelBadges(this, user, selection);
+	}
+
+	/**
+	 * Drop cached navigation badges (classes with `navigationBadgeTtl`): one resource's, or
+	 * all without a slug. The panel calls it after its own writes; call it after writes
+	 * your own code makes when a badge must update before its TTL ends.
+	 */
+	invalidateNavigationBadges(slug?: string): void {
+		this.badgeCache.invalidate(slug);
 	}
 
 	/**

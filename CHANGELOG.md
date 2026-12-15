@@ -259,6 +259,10 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
 
 ### Added
 
+- **`navigationBadgeTtl`** on resources and pages keeps a navigation badge for that many seconds
+  (per user and locale; a write to the resource through the panel drops it), and
+  `panel.invalidateNavigationBadges(slug?)` drops cached badges after your own writes.
+  `GET /meta/badges?resources=a,b&pages=c` answers only those badges.
 - **`POST /:resource/widgets`** computes a table's widgets for a list query (see Action needed);
   `{ names: [...] }` narrows it to some widgets, and the React `TableApiClient.fetchWidgets()` calls it.
 - **CLI scaffold for 4.0** (`npx @maxal_studio/kratosjs-cli new`): the panel in `src/panel.ts`
@@ -328,6 +332,10 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
 
 ### Fixed
 
+- **`/meta/badges` built every resource's form and table (F15).** It needed only the navigation;
+  the `hasForm`/`hasTable`/`hasActions`/`hasRelations` flags are now computed when read, so
+  badges build none (2 resources: 2 forms + 2 tables per badge refresh → 0). Resource and page
+  badges run in parallel, and can be cached (`navigationBadgeTtl`, see Added).
 - **A resource's `form()` and `table()` ran several times per request (F25).** Create, open
   and update built the form twice and the table once; a list built the table twice and the
   form once. Each is now built at most once per request and only when the request needs it
