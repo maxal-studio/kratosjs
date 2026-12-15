@@ -14,12 +14,11 @@ import Highlight from '@tiptap/extension-highlight';
 import { Node, mergeAttributes } from '@tiptap/core';
 import { FieldProps } from '../types';
 import { HintDisplay } from './utils/HintDisplay';
-import { ViewFieldWrapper } from './utils/ViewFieldWrapper';
 import { useToast } from './ui/Toast';
 import { authenticatedFetch } from '../api/authenticatedFetch';
 import { useValidation } from '../hooks/useValidation';
 import { translate } from '../i18n/activeLocale';
-import { SafeHtml } from './utils/SafeHtml';
+import { RichEditorView } from './RichEditorView';
 
 // Custom Video extension
 const Video = Node.create({
@@ -286,16 +285,7 @@ export function RichEditorField({
 }: FieldProps) {
 	// View mode: render formatted display
 	if (mode === 'view') {
-		const htmlContent = value || '';
-		return (
-			<ViewFieldWrapper label={label}>
-				{htmlContent ? (
-					<SafeHtml className="prose prose-sm dark:prose-invert max-w-none text-fg" html={htmlContent} />
-				) : (
-					<span className="text-fg-secondary">-</span>
-				)}
-			</ViewFieldWrapper>
-		);
+		return <RichEditorView label={label} value={value} />;
 	}
 
 	const {

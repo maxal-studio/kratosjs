@@ -1,7 +1,7 @@
 import React from 'react';
 import { createRegistryContext } from './createRegistryContext';
 import { StatsWidget } from '../components/widgets/StatsWidget';
-import { ChartWidget } from '../components/widgets/ChartWidget';
+import { LazyChartWidget } from '../components/widgets/LazyChartWidget';
 
 export interface WidgetComponentProps {
 	widget: any;
@@ -16,7 +16,7 @@ export interface WidgetRegistry {
 
 const builtInWidgets: WidgetRegistry = {
 	stats: StatsWidget,
-	chart: ChartWidget,
+	chart: LazyChartWidget,
 };
 
 const registry = createRegistryContext<WidgetComponent>('WidgetRegistry', builtInWidgets);

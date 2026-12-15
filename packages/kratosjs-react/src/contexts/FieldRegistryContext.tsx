@@ -13,7 +13,7 @@ import { RepeaterField } from '../components/RepeaterField';
 import { TagsInputField } from '../components/TagsInputField';
 import { HiddenField } from '../components/HiddenField';
 import { FileUploadField } from '../components/FileUploadField';
-import { RichEditorField } from '../components/RichEditorField';
+import { LazyRichEditorField } from '../components/LazyRichEditorField';
 import { SectionField } from '../components/SectionField';
 import { GroupField } from '../components/GroupField';
 import { TabsField } from '../components/TabsField';
@@ -31,7 +31,7 @@ const defaultFields: FieldRegistry = {
 	'tags-input': TagsInputField,
 	hidden: HiddenField,
 	fileUpload: FileUploadField,
-	richEditor: RichEditorField,
+	richEditor: LazyRichEditorField,
 	section: SectionField,
 	group: GroupField,
 	tabs: TabsField,
