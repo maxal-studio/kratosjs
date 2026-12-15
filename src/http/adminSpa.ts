@@ -225,19 +225,32 @@ export class AdminSpaService {
 }
 
 /**
- * Inject panel title, favicon, and client settings into the admin index.html.
- * The `window.__VALAJS_API_BASE_PATH__` / `window.__VALAJS_I18N__` globals injected
- * here are what the React admin client reads at boot — every adapter must serve
- * HTML that went through this transform.
+ * Replace an admin index.html placeholder: `<!-- KRATOS_<name> -->`, or the pre-4.0
+ * `<!-- VALAJS_<name> -->` spelling still found in older apps' index.html.
+ */
+function replacePlaceholder(html: string, name: string, value: string): string {
+	for (const prefix of ['KRATOS', 'VALAJS']) {
+		const placeholder = `<!-- ${prefix}_${name} -->`;
+		if (html.includes(placeholder)) {
+			return html.replace(placeholder, value);
+		}
+	}
+	return html;
+}
+
+/**
+ * Inject panel title, favicon, and client settings into the admin index.html
+ * (placeholders `<!-- KRATOS_PANEL_TITLE -->`, `<!-- KRATOS_PANEL_FAVICON -->` and
+ * `<!-- KRATOS_PANEL_SETTINGS -->`; the old `VALAJS_*` names are still accepted).
+ * The `window.__KRATOS_API_BASE_PATH__` / `__KRATOS_PANEL_PATH__` / `__KRATOS_I18N__`
+ * globals injected here are what the React admin client reads at boot — every adapter
+ * must serve HTML that went through this transform. The same values are also set under
+ * the old `__VALAJS_*` names, which @maxal_studio/kratosjs-react reads.
  */
 export function transformAdminIndexHtml(panel: Panel, html: string): string {
 	// Replace the title placeholder with the panel title
 	const panelTitle = panel.getTitle();
-	if (panelTitle) {
-		html = html.replace('<!-- VALAJS_PANEL_TITLE -->', `<title>${panelTitle}</title>`);
-	} else {
-		html = html.replace('<!-- VALAJS_PANEL_TITLE -->', '<title>KratosJs Admin Panel</title>');
-	}
+	html = replacePlaceholder(html, 'PANEL_TITLE', `<title>${panelTitle || 'KratosJs Admin Panel'}</title>`);
 
 	// Replace the favicon placeholder with the panel favicon
 	const panelFavicon = panel.getFavicon();
@@ -251,12 +264,13 @@ export function transformAdminIndexHtml(panel: Panel, html: string): string {
 		} else if (faviconExt === 'jpg' || faviconExt === 'jpeg') {
 			faviconType = 'image/jpeg';
 		}
-		html = html.replace(
-			'<!-- VALAJS_PANEL_FAVICON -->',
+		html = replacePlaceholder(
+			html,
+			'PANEL_FAVICON',
 			`<link rel="icon" type="${faviconType}" href="${panelFavicon}" />`,
 		);
 	} else {
-		html = html.replace('<!-- VALAJS_PANEL_FAVICON -->', ``);
+		html = replacePlaceholder(html, 'PANEL_FAVICON', '');
 	}
 
 	// Inject panel settings
@@ -268,11 +282,14 @@ export function transformAdminIndexHtml(panel: Panel, html: string): string {
 	const settingsScript = `
 			<script>
 				// Panel settings injected by server
+				window.__KRATOS_API_BASE_PATH__ = '${basePath}';
+				window.__KRATOS_PANEL_PATH__ = '${panelPath}';
+				window.__KRATOS_I18N__ = window.__VALAJS_I18N__ = ${i18nJson};
+				// Pre-4.0 names, read by @maxal_studio/kratosjs-react
 				window.__VALAJS_API_BASE_PATH__ = '${basePath}';
 				window.__VALAJS_PANEL_PATH__ = '${panelPath}';
-				window.__VALAJS_I18N__ = ${i18nJson};
 			</script>`;
-	html = html.replace('<!-- VALAJS_PANEL_SETTINGS -->', settingsScript);
+	html = replacePlaceholder(html, 'PANEL_SETTINGS', settingsScript);
 
 	return html;
 }
