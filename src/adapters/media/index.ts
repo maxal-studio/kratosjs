@@ -5,6 +5,7 @@ export type {
 	MediaUploadOptions,
 	MediaDeleteOptions,
 	MediaUrlOptions,
+	ResolveMediaOptions,
 	MediaFormatContext,
 	ResolvedMediaValue,
 } from './MediaAdapter';

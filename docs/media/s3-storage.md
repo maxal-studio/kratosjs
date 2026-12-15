@@ -34,7 +34,22 @@ const adminPanel = Panel.make('admin').mediaAdapters([
 - **`accessKeyId`**: AWS access key ID
 - **`secretAccessKey`**: AWS secret access key
 - **`publicUrl`**: Base URL for accessing uploaded files (e.g., CloudFront URL)
+- **`signedUrlExpiration`**: Lifetime in seconds of the signed URLs of private files (default `3600`)
+- **`signedUrlCacheSize`**: How many signed URLs to keep for reuse (default `1000`, `0` signs
+  every time)
 - **`isDefault`**: Set as the default adapter
+
+## Signed URLs
+
+Private files are served through signed URLs. The adapter reuses a signed URL for half of its
+lifetime (and at most half of the remaining life of temporary credentials, such as an IAM
+role's), so a URL handed out is always valid for at least half of `signedUrlExpiration`. A list
+that refreshes keeps the same image URLs, and the browser can cache the images. The cache holds
+`signedUrlCacheSize` URLs (oldest dropped first); deleting a file drops its URL.
+
+List rows get a URL for a media value and its `thumbnail` variant only (what a table cell
+shows); the other variants come with their `key` and `bucket`. A record's form and view get a
+URL for every variant.
 
 ## Environment Variables
 

@@ -116,6 +116,7 @@ export type {
 	MediaUploadOptions,
 	MediaDeleteOptions,
 	MediaUrlOptions,
+	ResolveMediaOptions,
 	MediaFormatContext,
 	ResolvedMediaValue,
 	S3MediaAdapterConfig,

@@ -44,6 +44,8 @@ new S3MediaAdapter({
 });
 ```
 
+Signed URLs (private files) are reused for half their lifetime (`signedUrlCacheSize`, default 1000; `0` = sign every time). **List rows** carry a URL for the value and its `thumbnail` variant only — other variants come as `{ key, bucket }`; forms/record views sign every variant.
+
 Register multiple adapters and target one from a `FileUpload` field with `.disk('s3')`. Exactly one adapter should be `isDefault: true`. The name must match a registered adapter: `start()` fails on a `disk()` no adapter answers to, and saving such a field answers 400.
 
 ## Resolving URLs

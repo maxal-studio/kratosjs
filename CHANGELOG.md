@@ -8,6 +8,10 @@ A security and consistency release driven by running KratosJs in production. All
 
 ### Action needed
 
+- **List rows sign only the `thumbnail` media variant (F5).** In a list answer, a media value's
+  other variants come as `{ key, bucket }` without `url`. A custom cell that shows another
+  variant in a table should resolve it on the server (`panel.resolveMediaUrl(row.image.variants.medium)`
+  in `formatStateUsing`), or open the record, whose answer has every variant's URL.
 - **Table widgets have their own request (F1).** `POST /:resource/list` no longer computes or
   returns `widgets`; `POST /:resource/widgets` (same body) answers `{ widgets: { [name]: data } }`.
   The admin client asks for widgets only when the search, filters, query builders or tab change
@@ -259,6 +263,9 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
 
 ### Added
 
+- **`S3MediaAdapter({ signedUrlCacheSize })`**: how many signed URLs to reuse (default 1000,
+  `0` to sign every time). **`resolveFieldUrls(value, field, lookup, { variants })`** resolves
+  only the named variants.
 - **`Column.formatStatesUsing(rows => values)`** formats a column for the whole page in one
   call (F11): return an array in row order or a `Map` keyed by row `id`. A count of related
   records per row is now one grouped query per page instead of one query per row (a page of
@@ -340,6 +347,11 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
 
 ### Fixed
 
+- **S3 signed a new URL for every media value of every answer (F5).** `S3MediaAdapter` reuses a
+  signed URL for half of its lifetime (bounded by `signedUrlCacheSize`, default 1000; never
+  longer than half the remaining life of temporary credentials), so refreshing a list keeps
+  the same URLs and the browser caches the images. List rows sign only the original and its
+  `thumbnail` variant (a row with three variants: 4 signatures → 2, then 0 while reused).
 - **List queries loaded every column (F8).** A list, an export and a relation table now select
   only what the answer keeps: the columns, `extraFields`, the key and the populated relations
   (their key and `select` fields when `select` is given). A list of articles with a 50 kB

@@ -82,6 +82,12 @@ export interface MediaUrlOptions {
 	[key: string]: any;
 }
 
+/** Options of `resolveFieldUrls` */
+export interface ResolveMediaOptions {
+	/** The variants that get a URL (the others keep key and bucket); all when omitted */
+	variants?: string[];
+}
+
 /**
  * Context provided to formatData for customization
  */
@@ -194,22 +200,25 @@ export abstract class MediaAdapter<TConfig = Record<string, any>> {
 	 * @param fieldValue - The raw field value from the database
 	 * @param fieldName - The name of the field (for context)
 	 * @param getAdapterByName - Function to look up adapter by bucket name
+	 * @param options - `variants`: the variants that get a URL (others keep key and bucket);
+	 * every variant when omitted
 	 * @returns ResolvedMediaValue with url, key, bucket, and variants, or array/null
 	 */
 	async resolveFieldUrls(
 		fieldValue: any,
 		_fieldName?: string,
 		getAdapterByName?: (name: string) => MediaAdapter<any> | undefined,
+		options?: ResolveMediaOptions,
 	): Promise<any> {
 		if (!fieldValue) return null;
 
 		// Handle array of values
 		if (Array.isArray(fieldValue)) {
-			return Promise.all(fieldValue.map(item => this.resolveSingleValue(item, getAdapterByName)));
+			return Promise.all(fieldValue.map(item => this.resolveSingleValue(item, getAdapterByName, options)));
 		}
 
 		// Handle single value
-		return this.resolveSingleValue(fieldValue, getAdapterByName);
+		return this.resolveSingleValue(fieldValue, getAdapterByName, options);
 	}
 
 	/**
@@ -222,6 +231,7 @@ export abstract class MediaAdapter<TConfig = Record<string, any>> {
 	protected async resolveSingleValue(
 		value: any,
 		getAdapterByName?: (name: string) => MediaAdapter<any> | undefined,
+		options?: ResolveMediaOptions,
 	): Promise<any> {
 		// Handle new format: { key, bucket, variants? }
 		if (value && typeof value === 'object' && value.key && value.bucket) {
@@ -247,6 +257,11 @@ export abstract class MediaAdapter<TConfig = Record<string, any>> {
 				for (const [variantName, variantData] of Object.entries(value.variants)) {
 					if (variantData && typeof variantData === 'object' && 'key' in variantData) {
 						const variantStorage = (variantData as any).bucket || bucketName;
+						if (options?.variants && !options.variants.includes(variantName)) {
+							// Not shown here: no URL to sign
+							result.variants[variantName] = { key: (variantData as any).key, bucket: variantStorage };
+							continue;
+						}
 						const variantAdapter = getAdapterByName ? getAdapterByName(variantStorage) : adapter;
 						if (variantAdapter) {
 							const variantUrl = await variantAdapter.getUrl((variantData as any).key);
