@@ -96,6 +96,10 @@ On text fields `.min(12)` is 12 **characters**; with `.numeric()` or `.integer()
 
 `POST /:slug` (201) and `POST /:slug/update/:id` answer `{ data: record, message, metadata }`, like `GET /:slug/:id` (`{ data: record, metadata }`). Read `body.data.id` — v3 nested it as `body.data.data`.
 
-## 13. User primary keys can be UUIDs
+## 13. `req.ip` behind a proxy needs `trustProxy`
+
+Behind a load balancer `req.ip` is the proxy's address until you set `panel.http({ trustProxy: 1 })` (hop count, `true`, or addresses/CIDRs/`loopback`). It applies to every adapter; `X-Forwarded-For` is read right to left, so clients cannot spoof it. Don't parse `X-Forwarded-For` yourself.
+
+## 14. User primary keys can be UUIDs
 
 The default `getUserById` (with `auth({ userEntity })`) uses the entity's primary key and only turns the token's id into a number for numeric keys — no custom `getUserById`/`serializeUser` is needed for UUID or BINARY(16) keys.

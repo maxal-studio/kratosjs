@@ -52,6 +52,7 @@ export function toKratosRequest(ctx: Context, panel: Panel): KratosRequest {
 		protocol,
 		host: ctx.host,
 		ip: ctx.ip,
+		remoteAddress: ctx.req.socket?.remoteAddress,
 		params: (ctx.params ?? {}) as Record<string, string>,
 		query: { ...(ctx.query as Record<string, any>) },
 		// @koa/bodyparser leaves an unparsed body as `undefined`; a parsed empty

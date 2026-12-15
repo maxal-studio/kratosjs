@@ -1,3 +1,4 @@
+import type { TrustProxy } from './clientIp';
 import type { Panel } from '../Panel';
 import type { AuthUser } from '../auth/types';
 import type { RegisteredResource } from '../panel/types';
@@ -263,6 +264,26 @@ export interface AdapterInitContext {
 
 	/** CORS policy. `false` (the default since 4.0) = no CORS headers at all. */
 	cors: CorsOptions;
+
+	/**
+	 * `panel.http({ trustProxy })`, unset by default. Core resolves `KratosRequest.ip`
+	 * from {@link KratosRequestInit.remoteAddress} and `X-Forwarded-For` with it; an
+	 * adapter may also apply it to its framework (Express sets `trust proxy`) so raw
+	 * framework handlers agree.
+	 */
+	trustProxy?: TrustProxy;
+
+	/**
+	 * Answers a request that no route, static mount or SPA fallback handled: the app's
+	 * `panel.notFound()` handler for paths outside the API base path, else a JSON
+	 * `404 { message }`. An adapter that owns its server calls it last; on an app it
+	 * shares (NestJS, `new ExpressAdapter({ app })`), only when {@link customNotFound}.
+	 * Optional for adapters written before 4.0 (they keep their own 404).
+	 */
+	notFound?: KratosHandler;
+
+	/** True when the app configured `panel.notFound()`. */
+	customNotFound?: boolean;
 }
 
 /**
@@ -275,7 +296,10 @@ export interface KratosRequestInit {
 	url: string;
 	protocol: string;
 	host?: string;
+	/** The framework's client address (used when `trustProxy` is unset). */
 	ip?: string;
+	/** The connecting socket's address; with `trustProxy` set, core resolves `ip` from it. */
+	remoteAddress?: string;
 	params?: Record<string, string>;
 	query?: Record<string, any>;
 	body?: any;

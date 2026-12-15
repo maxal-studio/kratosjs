@@ -2,7 +2,14 @@ import http, { IncomingMessage, Server, ServerResponse } from 'node:http';
 import fs from 'fs';
 import path from 'path';
 import { KratosHttpAdapter } from '../KratosHttpAdapter';
-import type { AdapterInitContext, KratosRequest, ReplyDriver, RouteDefinition, StaticMount } from '../types';
+import type {
+	AdapterInitContext,
+	HttpMethod,
+	KratosRequest,
+	ReplyDriver,
+	RouteDefinition,
+	StaticMount,
+} from '../types';
 import type { AdminSpaService } from '../adminSpa';
 import { buildKratosRequest, parseByteSize } from '../request';
 import { createReply } from '../reply';
@@ -168,6 +175,17 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 			return;
 		}
 
+		// Last resort: the panel's not-found handler (panel.notFound() or a JSON 404)
+		if (this.ctx.notFound) {
+			const route = {
+				method: method as HttpMethod,
+				path: '/*',
+				handler: this.ctx.notFound,
+				source: 'app' as const,
+			};
+			await this.dispatch({ route, params: {} }, req, res, url);
+			return;
+		}
 		res.statusCode = 404;
 		res.setHeader('Content-Type', 'application/json; charset=utf-8');
 		res.end(JSON.stringify({ message: `Cannot ${method} ${pathname}` }));
@@ -260,6 +278,7 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 			url,
 			protocol: this.requestProtocol(req),
 			ip: req.socket.remoteAddress,
+			remoteAddress: req.socket.remoteAddress,
 			params: matched.params,
 			query: this.parseQuery(url),
 			body,

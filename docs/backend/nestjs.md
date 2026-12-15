@@ -86,6 +86,14 @@ Without `.panelPath()`, the admin UI is served from `/` as usual.
 
 Nest binds the port when you later call `app.listen()`.
 
+## Proxies and unknown paths
+
+- `panel.http({ trustProxy })` sets `req.ip` for the panel's routes; configure Nest's own
+  app for its controllers (`app.set('trust proxy', 1)` on the Express platform,
+  `new FastifyAdapter({ trustProxy: 1 })` on Fastify).
+- `panel.notFound()` is ignored on NestJS (with a warning): Nest answers unknown paths. Use an
+  exception filter for `NotFoundException`.
+
 ## Fastify caveat
 
 On Fastify the panel **API** works out of the box. The admin **SPA fallback** registers a

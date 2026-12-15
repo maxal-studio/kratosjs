@@ -122,7 +122,14 @@ See [Lifecycle Order](/resources/hooks#lifecycle-order).
 - `TextColumn.money(currency, divideBy, { decimals, minimumFractionDigits, maximumFractionDigits })`:
   `divideBy` now divides (it was ignored).
 
-## 9. Dependencies
+## 9. HTTP: proxies and unknown paths
+
+- New `panel.http({ trustProxy })`: set it when the app runs behind a proxy, and remove code
+  that parses `X-Forwarded-For` yourself — `req.ip` is now right on every adapter.
+- New `panel.notFound(handler)` for a 404 page; replace framework-specific not-found hooks.
+- Unknown paths answer a JSON 404 on every adapter (Express used to send an HTML page).
+
+## 10. Dependencies
 
 - `@maxal_studio/kratosjs-fastify` uses `@fastify/static` 11 and `fastify` ≥ 5.12.9.
 - The framework's release checks run `npm audit --omit=dev`. Run it in your app after

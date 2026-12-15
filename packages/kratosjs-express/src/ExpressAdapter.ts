@@ -6,6 +6,7 @@ import {
 	createReply,
 	type AdapterInitContext,
 	type AdminSpaService,
+	type KratosHandler,
 	type Panel,
 	type RouteDefinition,
 	type StaticMount,
@@ -60,6 +61,14 @@ export class ExpressAdapter extends KratosHttpAdapter {
 
 	init(ctx: AdapterInitContext): void {
 		this.panel = ctx.panel;
+		// The last-resort handler is installed in listen(), after every route, static
+		// mount and the SPA fallback. On an app we don't own only when the app asked.
+		this.notFound = ctx.notFound && (this.ownsApp || ctx.customNotFound) ? ctx.notFound : undefined;
+
+		// Raw Express handlers see the same client address as KratosRequest.ip
+		if (ctx.trustProxy !== undefined && this.ownsApp) {
+			this.app.set('trust proxy', ctx.trustProxy);
+		}
 
 		if (ctx.cors !== false && this.ownsApp) {
 			this.app.use(cors({ origin: ctx.cors.origin as any, credentials: ctx.cors.credentials }));
@@ -90,6 +99,8 @@ export class ExpressAdapter extends KratosHttpAdapter {
 			next(error);
 		});
 	}
+
+	private notFound?: KratosHandler;
 
 	registerRoute(route: RouteDefinition): void {
 		this.bodyLimits.add(route);
@@ -161,6 +172,13 @@ export class ExpressAdapter extends KratosHttpAdapter {
 	}
 
 	async listen(port: number, callback?: () => void): Promise<void> {
+		if (this.notFound) {
+			const notFound = this.notFound;
+			this.notFound = undefined; // once, even if listen() is called again
+			this.app.use(async (req: Request, res: Response) => {
+				await notFound(toKratosRequest(req, this.panel), createReply(new ExpressReplyDriver(res)));
+			});
+		}
 		await new Promise<void>(resolve => {
 			this.server = this.app.listen(port, () => {
 				callback?.();

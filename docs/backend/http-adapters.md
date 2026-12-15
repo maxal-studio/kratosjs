@@ -140,6 +140,7 @@ panel.http({
 	bodyLimit: '1mb', // default JSON body limit of every route (default '1mb')
 	uploadBodyLimit: '50mb', // the panel's media upload routes (default '50mb', base64 JSON)
 	cors: false, // default: no CORS headers (admin, Views and the dev server are same-origin)
+	trustProxy: 1, // behind one load balancer: req.ip is the client (default: unset)
 });
 
 panel.adminClient(false); // headless / API-only: skip serving the admin SPA
@@ -177,6 +178,45 @@ panel.http({ cors: { origin: ['https://app.example.com'], credentials: true } })
 `origin: true` reflects any origin; combined with `credentials: true` it lets **any**
 website make requests with your users' cookies, so the panel warns about it when
 `NODE_ENV=production`.
+
+### Deploying behind a proxy
+
+Behind a load balancer or reverse proxy, the connecting address is the proxy's. Tell the
+panel which proxies may set `X-Forwarded-For` and `req.ip` becomes the client's address on
+every adapter:
+
+```typescript
+panel.http({ trustProxy: 1 }); // exactly one proxy in front (most PaaS / one load balancer)
+panel.http({ trustProxy: ['10.0.0.0/8', 'loopback'] }); // proxies by address / CIDR
+panel.http({ trustProxy: true }); // every hop (only if no client can reach the app directly)
+```
+
+| Value                                                      | `req.ip` is                                                   |
+| ---------------------------------------------------------- | ------------------------------------------------------------- |
+| unset (default)                                            | the connecting address; `X-Forwarded-For` is ignored          |
+| `n` (a number)                                             | the address `n` hops before the socket                        |
+| addresses, CIDRs, `loopback` / `linklocal` / `uniquelocal` | the first address (right to left) that is not a trusted proxy |
+| `true`                                                     | the left-most `X-Forwarded-For` address                       |
+
+The header is read right to left, so a client cannot choose its address by sending its own
+`X-Forwarded-For`. Use `req.ip` for rate limits and audit logs. The Express adapter also
+sets Express's `trust proxy` (on an app it created), so raw Express handlers agree; on the
+other frameworks the native request's own `ip` follows that framework's settings.
+
+### Unknown paths: `panel.notFound()`
+
+A request that no route, static file or admin SPA path answers gets a JSON
+`404 { "message": "Cannot GET /x" }` on every adapter. Render your own page instead:
+
+```typescript
+panel.notFound((req, reply) => reply.view('errors/NotFound', { path: req.path }));
+```
+
+The handler runs like a `panel.route()` handler (request context, `req.publicMetadata`, a
+view-capable reply) with the status preset to `404` (`reply.view()` defaults to it too).
+Paths under the API base path keep the JSON 404. On an app you passed to the adapter
+(`new ExpressAdapter({ app })`) it is installed after the panel's routes; on NestJS it is
+ignored (Nest answers unknown paths).
 
 When `panelPath` is non-root, the SPA fallback and its assets are scoped to that path — any
 adapter serves the panel only under it, and every other path falls through (404 / your own

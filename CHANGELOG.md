@@ -82,6 +82,13 @@ A security and consistency release driven by running KratosJs in production. All
 
 ### Added
 
+- **`panel.http({ trustProxy })` (KJS-03).** `req.ip` is the client's address behind proxies
+  on every adapter (hop count, `true`, addresses/CIDRs, `loopback`/`linklocal`/`uniquelocal`),
+  reading `X-Forwarded-For` right to left. Exported helpers: `compileTrustProxy`,
+  `resolveClientIp`.
+- **`panel.notFound(handler)` (KJS-20).** Answers every unmatched path (after routes, static
+  files and the admin SPA) with your handler — e.g. a 404 view — with the status preset to 404. The API base path keeps the JSON 404. Adapter authors: see `ctx.notFound` and
+  `remoteAddress` in "Writing an Adapter".
 - **`panel.route()` auth option (KJS-13).** `panel.route(method, path, { auth: 'required' | 'optional' }, handler)`
   runs the panel's auth on a custom route without the base-path prefix. Custom routes stay
   public by default; the docs now say so in the route reference.
@@ -128,6 +135,9 @@ A security and consistency release driven by running KratosJs in production. All
 
 ### Changed
 
+- **Unmatched paths answer the same JSON 404 on every adapter**
+  (`{ "message": "Cannot GET /x" }`); Express sent HTML, Koa plain text and Hapi a Boom
+  object.
 - The HTTP contract suite checks body limits (default and per route, JSON `413`), CORS off,
   and untrusted static headers on every adapter.
 

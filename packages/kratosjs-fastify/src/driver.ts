@@ -61,6 +61,7 @@ export function toKratosRequest(request: FastifyRequest, panel: Panel): KratosRe
 		protocol,
 		host: request.headers.host,
 		ip: request.ip,
+		remoteAddress: request.raw.socket?.remoteAddress,
 		params: (request.params ?? {}) as Record<string, string>,
 		query: { ...((request.query ?? {}) as Record<string, any>) },
 		body: request.body,

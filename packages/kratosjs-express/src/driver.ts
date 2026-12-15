@@ -46,6 +46,7 @@ export function toKratosRequest(req: Request, panel: Panel): KratosRequest {
 		protocol,
 		host: req.get('host'),
 		ip: req.ip,
+		remoteAddress: req.socket?.remoteAddress,
 		params: req.params as Record<string, string>,
 		query: { ...(req.query as Record<string, any>) },
 		body: req.body,

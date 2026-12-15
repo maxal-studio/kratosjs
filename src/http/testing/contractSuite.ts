@@ -9,6 +9,7 @@ import { composeHandler } from '../pipeline';
 import { AdminSpaService } from '../adminSpa';
 import { ValidationError } from '../../resource/types';
 import { ConflictError, ForbiddenError, NotFoundError } from '../HttpError';
+import { compileTrustProxy, type TrustProxy } from '../clientIp';
 
 /**
  * The test-runner primitives the suite needs, injected by the calling test file.
@@ -45,8 +46,14 @@ export interface HttpContractSuiteConfig {
  * Minimal Panel stand-in for adapter-level contract tests.
  * Only the surface the HTTP layer itself touches is implemented.
  */
-export function createStubPanel(basePath = '/kratosjs/api', panelPath = '/'): Panel {
+export function createStubPanel(
+	basePath = '/kratosjs/api',
+	panelPath = '/',
+	options: { trustProxy?: TrustProxy } = {},
+): Panel {
+	const trustProxyFn = options.trustProxy === undefined ? undefined : compileTrustProxy(options.trustProxy);
 	return {
+		getTrustProxyFn: () => trustProxyFn,
 		getBasePath: () => basePath,
 		getPanelPath: () => panelPath,
 		getTitle: () => 'Contract Suite',
@@ -79,12 +86,19 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 
 		beforeAll(async () => {
 			adapter = config.createAdapter();
-			const panel = createStubPanel();
+			// Trust proxies on loopback: the suite's own requests come from 127.0.0.1
+			const panel = createStubPanel('/kratosjs/api', '/', { trustProxy: 'loopback' });
 
 			await adapter.init({
 				panel,
 				basePath: '/kratosjs/api',
 				panelPath: '/',
+				trustProxy: 'loopback',
+				// The panel's last-resort handler (panel.notFound() or its JSON 404)
+				notFound: composeHandler([], async (req, reply) => {
+					reply.status(404).json({ notFound: true, method: req.method, path: req.path });
+				}),
+				customNotFound: true,
 				// Small default so an over-limit body still fits in socket buffers: Fastify
 				// closes the connection after a 413, and a client still writing megabytes
 				// would see a reset instead of the response.
@@ -127,6 +141,13 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 				source: 'app',
 				bodyLimit: '1kb',
 				handler: bodySize,
+			});
+
+			adapter.registerRoute({
+				method: 'GET',
+				path: '/client-ip',
+				source: 'app',
+				handler: async (req, reply) => reply.json({ ip: req.ip }),
 			});
 
 			adapter.registerRoute({
@@ -337,6 +358,25 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			fs.rmSync(staticDir, { recursive: true, force: true });
 		});
 
+		it('resolves req.ip through trusted proxies (trustProxy)', async () => {
+			const ip = async (forwardedFor?: string) =>
+				(
+					await (
+						await fetch(`${baseUrl}/client-ip`, {
+							headers: forwardedFor ? { 'X-Forwarded-For': forwardedFor } : {},
+						})
+					).json()
+				).ip;
+
+			// No header: the connecting (loopback) address
+			expect(['127.0.0.1', '::1']).toContain(await ip());
+			// One trusted hop (the loopback socket): the forwarded client
+			expect(await ip('203.0.113.7')).toBe('203.0.113.7');
+			// Walks right to left and stops at the first untrusted hop: a client cannot
+			// pick its own address by prepending one
+			expect(await ip('198.51.100.9, 203.0.113.7')).toBe('203.0.113.7');
+		});
+
 		it('maps request fields: params, query, body, headers, cookies, ip, protocol, host', async () => {
 			const res = await fetch(`${baseUrl}/echo/users/42?filter=active&tag=a&tag=b`, {
 				method: 'POST',
@@ -507,6 +547,25 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			expect(await res.text()).toBe('static hello');
 		});
 
+		it('answers unmatched requests with the panel not-found handler, after static files', async () => {
+			const get = await fetch(`${baseUrl}/no/such/page?x=1`);
+			expect(get.status).toBe(404);
+			expect(await get.json()).toEqual({ notFound: true, method: 'GET', path: '/no/such/page' });
+
+			const post = await fetch(`${baseUrl}/no/such/thing`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ a: 1 }),
+			});
+			expect(post.status).toBe(404);
+			expect(await post.json()).toMatchObject({ notFound: true, method: 'POST' });
+
+			// A missing file under a static mount also ends here
+			const missing = await fetch(`${baseUrl}/uploads/missing.png`);
+			expect(missing.status).toBe(404);
+			expect(await missing.json()).toMatchObject({ notFound: true });
+		});
+
 		it('serves untrusted mounts (uploads) with nosniff and a sandbox CSP', async () => {
 			const png = await fetch(`${baseUrl}/uploads/hello.txt`);
 			expect(png.status).toBe(200);
@@ -599,6 +658,12 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 				source: 'panel',
 				handler: async (_req, reply) => reply.json({ api: true }),
 			});
+			adapter.registerRoute({
+				method: 'GET',
+				path: '/kratosjs/api/client-ip',
+				source: 'panel',
+				handler: async (req, reply) => reply.json({ ip: req.ip }),
+			});
 
 			const spa = new AdminSpaService(panel, { appRoot, mode: 'production' });
 			await adapter.serveAdminSpa(spa);
@@ -609,6 +674,15 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 		afterAll(async () => {
 			await adapter.close();
 			fs.rmSync(appRoot, { recursive: true, force: true });
+		});
+
+		it('ignores X-Forwarded-For when trustProxy is unset (the default)', async () => {
+			const res = await fetch(`${baseUrl}/kratosjs/api/client-ip`, {
+				headers: { 'X-Forwarded-For': '203.0.113.7' },
+			});
+			const { ip } = await res.json();
+			expect(ip).not.toBe('203.0.113.7');
+			expect(ip).toMatch(/127\.0\.0\.1|::1/);
 		});
 
 		it('sends no CORS headers when cors is false (the panel default)', async () => {

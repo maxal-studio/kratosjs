@@ -29,6 +29,8 @@ export {
 	DEFAULT_UPLOAD_BODY_LIMIT,
 } from './http';
 export { serializeCookie, serializeClearCookie, parseCookieHeader } from './http/cookies';
+export { compileTrustProxy, resolveClientIp } from './http/clientIp';
+export type { TrustProxy, TrustProxyFn } from './http/clientIp';
 export { AdminSpaService, transformAdminIndexHtml } from './http/adminSpa';
 export type { AdminSpaDevServer, ConnectMiddleware } from './http/adminSpa';
 export type {

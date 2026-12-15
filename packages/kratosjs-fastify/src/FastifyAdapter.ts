@@ -9,6 +9,7 @@ import {
 	parseByteSize,
 	type AdapterInitContext,
 	type AdminSpaService,
+	type KratosHandler,
 	type Panel,
 	type RouteDefinition,
 	type StaticMount,
@@ -65,6 +66,8 @@ export class FastifyAdapter extends KratosHttpAdapter {
 	private panel!: Panel;
 	private spa?: AdminSpaService;
 	private staticMountCount = 0;
+	private notFound?: KratosHandler;
+	private notFoundInstalled = false;
 
 	constructor(options: FastifyAdapterOptions = {}) {
 		super();
@@ -78,6 +81,8 @@ export class FastifyAdapter extends KratosHttpAdapter {
 
 	async init(ctx: AdapterInitContext): Promise<void> {
 		this.panel = ctx.panel;
+		// The panel's last-resort handler; on an app we don't own only when the app asked.
+		this.notFound = ctx.notFound && (this.ownsApp || ctx.customNotFound) ? ctx.notFound : undefined;
 
 		if (this.bodyLimitOption) {
 			console.warn(
@@ -177,23 +182,41 @@ export class FastifyAdapter extends KratosHttpAdapter {
 			this.app.use(dev.middlewares);
 		}
 
-		// SPA fallback: unrouted GET/HEAD requests UNDER the panel path get the shell;
-		// paths outside it stay 404 (freeing them for the app's own routes).
-		this.app.setNotFoundHandler(async (request: FastifyRequest, reply: FastifyReply) => {
+		this.installNotFoundHandler();
+	}
+
+	/**
+	 * Fastify has one not-found handler: the SPA fallback (unrouted GET/HEAD under the
+	 * panel path get the shell), then the panel's not-found handler, else a JSON 404.
+	 */
+	private installNotFoundHandler(): void {
+		if (this.notFoundInstalled) return;
+		if (!this.spa && !this.notFound) return; // leave the app's own handler alone
+		this.notFoundInstalled = true;
+		const spa = this.spa;
+		const notFound = this.notFound;
+		this.app.setNotFoundHandler(async (request: FastifyRequest, fastifyReply: FastifyReply) => {
 			const pathname = request.url.split('?')[0];
-			if (!spa.shouldFallback(request.method, pathname)) {
-				reply.code(404).send({ message: `Cannot ${request.method} ${request.url}` });
+			if (spa?.shouldFallback(request.method, pathname)) {
+				const html =
+					spa.mode === 'production'
+						? spa.getIndexHtml()
+						: await (await spa.createDevServer()).renderIndexHtml(request.url);
+				fastifyReply.code(200).header('Content-Type', 'text/html; charset=utf-8').send(html);
 				return;
 			}
-			const html =
-				spa.mode === 'production'
-					? spa.getIndexHtml()
-					: await (await spa.createDevServer()).renderIndexHtml(request.url);
-			reply.code(200).header('Content-Type', 'text/html; charset=utf-8').send(html);
+			if (notFound) {
+				const reply = createReply(new FastifyReplyDriver(fastifyReply));
+				await notFound(toKratosRequest(request, this.panel), reply);
+				if (!reply.sent && !fastifyReply.sent) fastifyReply.code(404).send('');
+				return;
+			}
+			fastifyReply.code(404).send({ message: `Cannot ${request.method} ${request.url}` });
 		});
 	}
 
 	async listen(port: number, callback?: () => void): Promise<void> {
+		this.installNotFoundHandler();
 		await this.app.listen({ port, host: '0.0.0.0' });
 		callback?.();
 	}

@@ -75,6 +75,16 @@ import { viewAuth } from '@maxal_studio/kratosjs';
 panel.route('get', '/account', viewAuth(panel), (req, reply) => reply.view('Account', { user: req.authUser }));
 ```
 
+## A 404 page for unknown paths
+
+```typescript
+panel.notFound((req, reply) => reply.view('errors/NotFound', { path: req.path }));
+```
+
+Requests that match no route, static file or admin path render the view with status `404`
+(the API base path keeps its JSON 404). See
+[HTTP Adapters → Unknown paths](/backend/http-adapters#unknown-paths-panel-notfound).
+
 ## Page components
 
 Pages live in `src/views/pages/**/*.tsx`, keyed by path (`blog/Show`). They use the

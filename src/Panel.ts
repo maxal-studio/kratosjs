@@ -1,9 +1,11 @@
+import { compileTrustProxy, type TrustProxy, type TrustProxyFn } from './http/clientIp';
 import type { ChallengeAttemptLimits } from './auth/ChallengeAttemptLimiter';
 import path from 'path';
 import { MikroORM, EntityManager } from '@mikro-orm/core';
 import type {
 	CorsOptions,
 	HttpMethod,
+	KratosHandler,
 	KratosMiddleware,
 	KratosRequest,
 	KratosRouteHandler,
@@ -150,6 +152,12 @@ export interface PanelHttpOptions {
 	uploadBodyLimit?: string;
 	/** CORS policy (default `false`: no CORS headers). */
 	cors?: CorsOptions;
+	/**
+	 * Proxies allowed to set `X-Forwarded-For`, so `req.ip` is the client's address
+	 * behind a load balancer: `1` (one hop), `true`, `'loopback'`, `['10.0.0.0/8']`, …
+	 * Default: unset (`req.ip` is the connecting address).
+	 */
+	trustProxy?: TrustProxy;
 }
 
 /**
@@ -199,12 +207,14 @@ export class Panel {
 	private _httpAdapter?: KratosHttpAdapter;
 	/** Routes registered via route() / registerRoute(), buffered until start() */
 	private _routes: BufferedRoute[] = [];
+	private _notFoundRoute?: BufferedRoute;
 	/** Static mounts registered via useStatic(), buffered until start() */
 	private _staticMounts: StaticMount[] = [];
 	/** The final route table, built during start() */
 	private _routeTable?: RouteDefinition[];
 	/** HTTP behavior options passed to the adapter's init() */
 	private _httpOptions: PanelHttpOptions = {};
+	private _trustProxyFn?: TrustProxyFn;
 	/** Whether to serve the admin SPA client (disable for headless / API-only usage) */
 	private _serveAdminClient = true;
 	private _adminSpa?: AdminSpaService;
@@ -660,7 +670,18 @@ export class Panel {
 			if (options[key] !== undefined) parseByteSize(options[key]!); // fail fast on a typo
 		}
 		this._httpOptions = { ...this._httpOptions, ...options };
+		if ('trustProxy' in options) {
+			this._trustProxyFn = options.trustProxy === undefined ? undefined : compileTrustProxy(options.trustProxy); // fails fast
+		}
 		return this;
+	}
+
+	/**
+	 * The compiled `panel.http({ trustProxy })` setting, or undefined when unset (then
+	 * `req.ip` is whatever the adapter reports for the connection). @internal
+	 */
+	getTrustProxyFn(): TrustProxyFn | undefined {
+		return this._trustProxyFn;
 	}
 
 	/** The upload routes' body limit (`panel.http({ uploadBodyLimit })`). @internal */
@@ -718,6 +739,39 @@ export class Panel {
 	 */
 	getApp(): any {
 		return this.getServer();
+	}
+
+	/**
+	 * Answer requests that match nothing — no route, static file or admin SPA path — with
+	 * your own handler, e.g. a 404 page rendered as a view. It runs like a `panel.route()`
+	 * handler (request context, view-capable reply) with the status preset to `404`
+	 * (`reply.view()` defaults to 404 too). Paths under the API base path keep the JSON
+	 * 404 API clients expect.
+	 *
+	 * @example
+	 * ```typescript
+	 * panel.notFound((req, reply) => reply.view('errors/NotFound', { path: req.path }));
+	 * ```
+	 */
+	notFound(...handlers: [...KratosMiddleware[], KratosRouteFn]): this {
+		const fns = handlers.filter(h => typeof h === 'function') as KratosRouteFn[];
+		if (fns.length === 0) throw new Error('[kratosjs] notFound() needs a handler function');
+		this._notFoundRoute = { method: 'GET', path: '/*', handlers: fns, source: 'app' };
+		return this;
+	}
+
+	/** The adapter's last-resort handler (see {@link notFound}). @internal */
+	private buildNotFoundHandler(): KratosHandler {
+		const apiNotFound: KratosHandler = async (req, reply) => {
+			reply.status(404).json({ message: `Cannot ${req.method} ${req.path}` });
+		};
+		if (!this._notFoundRoute) return apiNotFound;
+		const appNotFound = composeRoute(this, this._notFoundRoute, { defaultStatus: 404 });
+		const basePath = this._basePath;
+		return async (req, reply) => {
+			const underApi = req.path === basePath || req.path.startsWith(`${basePath}/`);
+			await (underApi ? apiNotFound : appNotFound)(req, reply);
+		};
 	}
 
 	/**
@@ -810,7 +864,7 @@ export class Panel {
 		}
 		if (options?.auth) {
 			if (admin) {
-				admin = { ...admin, auth: options.auth };
+				admin = { ...admin, auth: options.auth, failClosed: options.auth === 'required' };
 			} else {
 				realHandlers.unshift((options.auth === 'required' ? requireAuth(this) : optionalAuth(this)) as any);
 			}
@@ -1206,6 +1260,9 @@ export class Panel {
 			panelPath: this._panelPath,
 			bodyLimit: this._httpOptions.bodyLimit ?? DEFAULT_BODY_LIMIT,
 			cors: this._httpOptions.cors ?? false,
+			trustProxy: this._httpOptions.trustProxy,
+			notFound: this.buildNotFoundHandler(),
+			customNotFound: this._notFoundRoute !== undefined,
 		});
 
 		for (const mount of this._staticMounts) {

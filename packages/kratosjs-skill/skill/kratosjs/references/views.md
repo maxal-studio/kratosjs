@@ -39,6 +39,8 @@ middleware. Opt into cross-cutting concerns with exported middleware:
 
 `registerRoute(...)` is **deprecated** = `route(m, p, adminRoute(panel), ...h)`.
 
+**404 page:** `panel.notFound((req, reply) => reply.view('errors/NotFound', { path: req.path }))` answers every unmatched path (after routes, static files and the admin SPA) with status 404; the API base path keeps the JSON 404 (`{ message: 'Cannot GET /x' }`, the default on every adapter). Ignored on NestJS.
+
 ## Client (kratosjs-react `/views` + `/server`)
 
 App owns `views.html` (shell with `<!--kratos-head-->`, `<!--kratos-app-->`,

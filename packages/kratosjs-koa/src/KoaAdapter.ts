@@ -9,6 +9,7 @@ import {
 	createReply,
 	type AdapterInitContext,
 	type AdminSpaService,
+	type KratosHandler,
 	type ConnectMiddleware,
 	type CorsOptions,
 	type Panel,
@@ -102,15 +103,20 @@ export class KoaAdapter extends KratosHttpAdapter {
 	private spa?: AdminSpaService;
 	private devMiddlewares?: ConnectMiddleware;
 	private server?: Server;
+	private readonly ownsApp: boolean;
+	private notFound?: KratosHandler;
 
 	constructor(options: KoaAdapterOptions = {}) {
 		super();
+		this.ownsApp = !options.app;
 		this.app = options.app ?? new Koa();
 		this.router = new Router();
 	}
 
 	init(ctx: AdapterInitContext): void {
 		this.panel = ctx.panel;
+		// The panel's last-resort handler; on an app we don't own only when the app asked.
+		this.notFound = ctx.notFound && (this.ownsApp || ctx.customNotFound) ? ctx.notFound : undefined;
 		this.bodyLimits = new BodyLimitTable(ctx.bodyLimit);
 		this.cors = ctx.cors;
 	}
@@ -163,7 +169,15 @@ export class KoaAdapter extends KratosHttpAdapter {
 			} else if (this.spa.mode === 'production') {
 				this.app.use((ctx, next) => this.prodAssetMiddleware(ctx, next));
 			}
-			this.app.use(ctx => this.spaFallback(ctx));
+			this.app.use((ctx, next) => this.spaFallback(ctx, next));
+		}
+
+		// Last: nothing answered → the panel's not-found handler
+		if (this.notFound) {
+			const notFound = this.notFound;
+			this.app.use(async ctx => {
+				await notFound(toKratosRequest(ctx, this.panel), createReply(new KoaReplyDriver(ctx)));
+			});
 		}
 	}
 
@@ -272,13 +286,13 @@ export class KoaAdapter extends KratosHttpAdapter {
 		return next();
 	}
 
-	private async spaFallback(ctx: Context): Promise<void> {
+	private async spaFallback(ctx: Context, next: Next): Promise<void> {
 		const spa = this.spa!;
 		// Vite's base middleware strips the panel path from ctx.req.url (and thus ctx.path)
 		// in dev; ctx.originalUrl is immutable, so scope the fallback against it.
 		const originalPath = ctx.originalUrl.split('?')[0];
 		if (!spa.shouldFallback(ctx.method, originalPath)) {
-			return; // leave the 404
+			return next(); // not-found handler (or Koa's 404)
 		}
 		ctx.type = 'html';
 		ctx.body =

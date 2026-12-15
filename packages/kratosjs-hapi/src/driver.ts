@@ -88,6 +88,7 @@ export function toKratosRequest(request: Request, panel: Panel): KratosRequest {
 		protocol,
 		host: Array.isArray(host) ? host[0] : host,
 		ip: request.info.remoteAddress,
+		remoteAddress: request.info.remoteAddress,
 		params: request.params as Record<string, string>,
 		query: { ...(request.query as Record<string, any>) },
 		// Hapi uses `null` for an absent payload; the neutral request expects undefined.

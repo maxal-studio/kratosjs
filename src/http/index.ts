@@ -1,6 +1,8 @@
 export { KratosHttpAdapter } from './KratosHttpAdapter';
 export { createReply } from './reply';
 export { buildKratosRequest, parseByteSize } from './request';
+export { compileTrustProxy, resolveClientIp } from './clientIp';
+export type { TrustProxy, TrustProxyFn } from './clientIp';
 export { serializeCookie, serializeClearCookie, parseCookieHeader } from './cookies';
 export { composeHandler } from './pipeline';
 export { handleError } from './errors';

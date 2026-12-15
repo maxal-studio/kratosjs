@@ -24,11 +24,18 @@ function errorBag(error: ValidationError): Record<string, string> {
  * `view()` and `back()`. The base reply's methods keep working (they close over
  * the original reply), so `reply.status().json()` and chaining are unaffected.
  */
-function createViewReply(panel: Panel, req: KratosRequest, reply: KratosReply): KratosViewReply {
+function createViewReply(
+	panel: Panel,
+	req: KratosRequest,
+	reply: KratosReply,
+	defaultStatus?: number,
+): KratosViewReply {
 	const viewReply = Object.create(reply) as KratosViewReply;
 
 	viewReply.view = (component: string, props: Record<string, unknown> = {}, options?: ViewReplyOptions) =>
-		panel.getViewService().handleView(req, reply, component, props, options);
+		panel
+			.getViewService()
+			.handleView(req, reply, component, props, defaultStatus ? { status: defaultStatus, ...options } : options);
 
 	viewReply.back = data => {
 		const referer = req.header('referer') || '/';
@@ -72,7 +79,11 @@ async function handleRouteError(req: KratosRequest, reply: KratosReply, error: u
  * error handling. Admin-marked routes ({@link adminRoute}) additionally insert the
  * auth step before the request context (base-path prefixing is done by the caller).
  */
-export function composeRoute(panel: Panel, route: BufferedRoute): KratosHandler {
+export function composeRoute(
+	panel: Panel,
+	route: BufferedRoute,
+	options: { defaultStatus?: number } = {},
+): KratosHandler {
 	const steps: KratosMiddleware[] = [];
 
 	steps.push(panel.ormContextStep());
@@ -92,9 +103,14 @@ export function composeRoute(panel: Panel, route: BufferedRoute): KratosHandler 
 		if (route.admin.auth === 'optional') {
 			steps.push(optionalAuthMiddleware(authManager));
 		} else if (authManager) {
-			// Required auth, but only when auth is configured (v1 registerRoute parity).
 			steps.push(authMiddleware(authManager));
+		} else if (route.admin.failClosed) {
+			// `{ auth: 'required' }` asked for explicitly: no auth configured → 401
+			steps.push(async (_req, reply) => {
+				reply.status(401).json({ error: 'Authentication is not configured', code: 'auth_not_configured' });
+			});
 		}
+		// Otherwise required auth applies only when auth is configured (v1 registerRoute parity).
 	}
 
 	steps.push(contextRunnerStep(panel));
@@ -105,7 +121,8 @@ export function composeRoute(panel: Panel, route: BufferedRoute): KratosHandler 
 	steps.push(...userMiddlewares);
 
 	const finalHandler: KratosHandler = async (req, reply) => {
-		const viewReply = createViewReply(panel, req, reply);
+		if (options.defaultStatus) reply.status(options.defaultStatus);
+		const viewReply = createViewReply(panel, req, reply, options.defaultStatus);
 		try {
 			await userHandler(req, viewReply, async () => {});
 		} catch (error) {

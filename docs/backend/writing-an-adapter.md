@@ -49,6 +49,16 @@ the panel default is `false`). Static mounts flagged `untrusted` (upload folders
 `Cookie` header itself. `ctx.panelPath` is the admin UI mount path (default `'/'`) — used
 in `serveAdminSpa` to scope the SPA.
 
+Since 4.0 the context also carries:
+
+- `ctx.trustProxy` — `panel.http({ trustProxy })`. Core resolves `req.ip` from it; pass the
+  socket address as `remoteAddress` to `buildKratosRequest` (and keep `ip` as your
+  framework's value). You may also apply it to the framework itself.
+- `ctx.notFound` — the panel's last-resort handler (the app's `panel.notFound()` or a JSON
+  404). Call it, like a route handler, for requests that nothing else answered: after
+  routes, static mounts (including a missing file) and the SPA fallback. On an app the
+  user passed in, install it only when `ctx.customNotFound` is true.
+
 ### `registerRoute(route)`
 
 Map one `RouteDefinition` onto the native router:
@@ -110,7 +120,7 @@ adapter.
 ### `useStatic(mount)`
 
 Serve `mount.directory` at `mount.urlPath` (e.g. `express.static`). Guard against path
-traversal if your framework doesn't.
+traversal if your framework doesn't. A missing file falls through to `ctx.notFound`.
 
 ### `serveAdminSpa(spa)`
 

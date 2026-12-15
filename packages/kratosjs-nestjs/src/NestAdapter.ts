@@ -44,7 +44,15 @@ export class NestAdapter extends KratosHttpAdapter {
 	}
 
 	init(ctx: AdapterInitContext): void | Promise<void> {
-		return this.inner.init(ctx);
+		// Nest owns unmatched requests (its exception filters answer 404s), so the panel's
+		// last-resort handler is not installed on Nest's server.
+		if (ctx.customNotFound) {
+			console.warn(
+				'[kratosjs] panel.notFound() is ignored on NestJS: Nest answers unknown paths. ' +
+					'Use a Nest exception filter for NotFoundException instead.',
+			);
+		}
+		return this.inner.init({ ...ctx, notFound: undefined, customNotFound: false });
 	}
 
 	registerRoute(route: RouteDefinition): void {

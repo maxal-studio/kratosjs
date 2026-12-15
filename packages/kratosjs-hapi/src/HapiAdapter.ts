@@ -9,6 +9,7 @@ import {
 	parseByteSize,
 	type AdapterInitContext,
 	type AdminSpaService,
+	type KratosHandler,
 	type ConnectMiddleware,
 	type CorsOptions,
 	type Panel,
@@ -85,6 +86,7 @@ export class HapiAdapter extends KratosHttpAdapter {
 
 	private readonly server: Server;
 	private readonly ownsServer: boolean;
+	private notFound?: KratosHandler;
 	private readonly bodyLimitOption?: string;
 	private defaultBodyLimit = 1024 * 1024;
 	private panel!: Panel;
@@ -109,6 +111,8 @@ export class HapiAdapter extends KratosHttpAdapter {
 	async init(ctx: AdapterInitContext): Promise<void> {
 		this.panel = ctx.panel;
 		this.cors = ctx.cors;
+		// The panel's last-resort handler; on a server we don't own only when the app asked.
+		this.notFound = ctx.notFound && (this.ownsServer || ctx.customNotFound) ? ctx.notFound : undefined;
 
 		if (this.bodyLimitOption) {
 			console.warn(
@@ -225,6 +229,17 @@ export class HapiAdapter extends KratosHttpAdapter {
 				this.applyCors(request, fallback);
 				return fallback.takeover();
 			}
+		}
+
+		// Nothing matched (Hapi's own 404, or a missing file under a static mount):
+		// the panel's not-found handler. Panel and app routes answer through the reply
+		// driver, never with a Boom, so their own 404s are left alone.
+		if (this.notFound && isBoom && statusCode === 404) {
+			const driver = new HapiReplyDriver(h);
+			await this.notFound(toKratosRequest(request, this.panel), createReply(driver));
+			const response = driver.toResponse();
+			this.applyCors(request, response as any);
+			return response.takeover();
 		}
 
 		this.applyCors(request, response as any);

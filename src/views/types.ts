@@ -41,6 +41,8 @@ export type KratosRouteFn = (
 /** Config carried by the {@link adminRoute} marker middleware. */
 export interface AdminRouteConfig {
 	auth: 'required' | 'optional';
+	/** Set by the `{ auth: 'required' }` route option: answer 401 when the panel has no auth. */
+	failClosed?: boolean;
 }
 
 /** Global configuration for the Views system, set via `panel.views(...)`. */

@@ -1,5 +1,6 @@
 import type { KratosRequest, KratosRequestInit } from './types';
 import { parseCookieHeader } from './cookies';
+import { resolveClientIp, type TrustProxyFn } from './clientIp';
 
 /**
  * Build the framework-neutral {@link KratosRequest} from an adapter-supplied init object.
@@ -26,7 +27,7 @@ export function buildKratosRequest(init: KratosRequestInit): KratosRequest {
 		url: init.url,
 		protocol: init.protocol,
 		host: init.host ?? (typeof headers['host'] === 'string' ? (headers['host'] as string) : undefined),
-		ip: init.ip,
+		ip: clientIp(init, headers),
 		params: init.params ?? {},
 		query: init.query ?? {},
 		body: init.body,
@@ -56,6 +57,13 @@ export function buildKratosRequest(init: KratosRequestInit): KratosRequest {
 			}),
 	};
 	return request;
+}
+
+/** `req.ip`: resolved through trusted proxies when `panel.http({ trustProxy })` is set. */
+function clientIp(init: KratosRequestInit, headers: Record<string, string | string[] | undefined>): string | undefined {
+	const trust = (init.panel as { getTrustProxyFn?: () => TrustProxyFn | undefined }).getTrustProxyFn?.();
+	if (!trust) return init.ip ?? init.remoteAddress;
+	return resolveClientIp(init.remoteAddress ?? init.ip, headers['x-forwarded-for'], trust);
 }
 
 /**
