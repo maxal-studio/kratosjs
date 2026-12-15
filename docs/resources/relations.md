@@ -149,8 +149,13 @@ The relation routes make the same checks as the resource routes:
   resource, and the parent record must pass your `dataFilter` hook (else `403`); the rows go
   through `dataFilter` like the related resource's own list;
 - creating a related row needs view access to the parent (and the parent record) and
-  **create** access to the related resource. The foreign key takes the parent's `localKey`
-  value, with its type (a numeric key stays a number).
+  **create** access to the related resource. The server sets the foreign key itself, after
+  validating the related form: it takes the parent's `localKey` value, with its type (a
+  numeric key stays a number). The related form needs no field for it (a client value for it
+  is replaced), and the form's other fields follow the usual rules (fields the user cannot
+  edit are not saved);
+- related lists accept only the related table's own filters, sortable columns and tabs, like a
+  resource list (see [Filters](/tables/filters#what-a-client-may-send)).
 
 ## Complete Example
 

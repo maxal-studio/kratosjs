@@ -228,6 +228,13 @@ TableBuilder.make().populate([
 
 Populate paths must match MikroORM relation property names defined on your entities.
 
+`select` lists the related fields sent to the browser (`'name email'` or
+`['name', 'email']`), besides the related record's key. Without `select`, every
+scalar field is sent except fields the entity marks `hidden` or `lazy` and fields
+named like a secret (password, secret, token, api key, hash, salt, otp, recovery):
+a populated user never carries its password hash to the browser. Name the fields
+you show with `select`.
+
 ### Filters
 
 ```typescript

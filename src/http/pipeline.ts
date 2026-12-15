@@ -80,7 +80,9 @@ export function composeHandler(steps: KratosMiddleware[], handler: KratosHandler
  * (Moved unchanged from the v1 routes.ts — the context shape is unchanged.)
  */
 function buildRequestContext(panel: Panel, req: KratosRequest): RequestContext {
-	return {
+	return withEm(panel, {
+		request: req,
+		ip: req.ip,
 		user: req.authUser,
 		query: req.query,
 		body: req.body as Record<string, any> | undefined,
@@ -90,7 +92,23 @@ function buildRequestContext(panel: Panel, req: KratosRequest): RequestContext {
 			query: req.query as Record<string, unknown>,
 			headers: req.headers,
 		}),
-	};
+	});
+}
+
+/** Expose the request's entity manager as `context.em`, resolved on first use (none without an ORM). */
+function withEm(panel: Panel, context: RequestContext): RequestContext {
+	Object.defineProperty(context, 'em', {
+		enumerable: false,
+		configurable: true,
+		get: () => {
+			try {
+				return panel.getEm();
+			} catch {
+				return undefined; // no ORM configured or not started
+			}
+		},
+	});
+	return context;
 }
 
 /**
@@ -100,14 +118,16 @@ function buildRequestContext(panel: Panel, req: KratosRequest): RequestContext {
  */
 export function localeContextStep(panel: Panel): KratosMiddleware {
 	return async (req, _reply, next) => {
-		const localeContext: RequestContext = {
+		const localeContext: RequestContext = withEm(panel, {
+			request: req,
+			ip: req.ip,
 			activeLocale: panel.resolveLocale({
 				query: req.query as Record<string, unknown>,
 				headers: req.headers,
 			}),
 			query: req.query,
 			headers: req.headers,
-		};
+		});
 		await requestContextStorage.run(localeContext, () => next());
 	};
 }

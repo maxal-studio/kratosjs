@@ -35,15 +35,11 @@ A column's `formatStateUsing` result is written back to `row[columnName]`. If th
 
 Fix: name the virtual column `brandCard` (not `brand`) and read `row.brand` inside the formatter/deeplink.
 
-## 3. Relation-create drops the FK unless it's in the child form
+## 3. Locked fields are not saved; the server sets a relation's FK
 
-Creating a related record from a parent's relation panel only persists the parent link if the **child's `form()` declares the foreign-key field**. Add it as a hidden select:
+The server saves only what the form lets the user edit: a `disabled()`, `readOnly()` or `hidden()` field (conditions evaluated per operation, also inside a hidden section/tab) and any field the permissions plugin hides or makes read-only are dropped from create/update. To save a hidden or locked value anyway, add `.dehydrated()`; to show a field but never save it, `.dehydrated(false)`; values set in `before*` hooks are always saved.
 
-```ts
-SelectInput.make('order').relationship('order', 'orderNumber', 'orders').hidden(),
-```
-
-Otherwise the child is created orphaned.
+Relation create needs no FK field in the child form (v4): the server sets `foreignKey` to the parent's `localKey` value after validation. Text fields must be strings, hidden inputs plain values (never an object), select/radio values one of their fixed options.
 
 ## 4. Deeplink id must be a non-empty string
 
@@ -70,13 +66,13 @@ for (const table of ['order_item', '`order`', 'product', 'brand']) {
 await conn.execute('SET FOREIGN_KEY_CHECKS = 1');
 ```
 
-## 8. Use forked EntityManagers
+## 8. Use the request's EntityManager
 
-In hooks, actions, widgets, and seeders, always work on a fork: `panel.getEm().fork()` or `(ctx.adapter as any).getEm().fork()`. Don't reuse the global EM across requests.
+In hooks use `ctx.em` (the request's fork), in action handlers the `em` argument, in routes `getRequestContext()?.em`. Outside a request (seeders, jobs) fork yourself: `panel.getEm().fork()`. Don't reuse the global EM across requests.
 
-## 9. Packages are public — treat breaking changes with care
+## 9. Actions must be declared; lists accept only what the table declares
 
-The KratosJs packages are published on npm with real external consumers. When changing framework code, prefer deprecation paths and semver-appropriate versioning over silently deleting old behavior; don't make breaking changes casually.
+A handler in `actions()` runs only for an action the table declares (`actions`, `bulkActions`, `headerActions`) and the user still sees after `tableSchemaFilter`; its `formData` is validated against the action's form (only its fields arrive) and its records go through the find hooks and `dataFilter('update')`. List, export and related-list requests accept only declared filters with plain values (no `$` operators, no undeclared `a->b` paths: `400`), query-builder rules on their filter's constraints, the table's own tabs, `sortable()` columns, `perPage` ≤ 100 (or the largest `recordsPerPageOptions`). Your own hooks may add any filter. Populated relations send only `select` fields, else every field except hidden/lazy/secret-looking ones.
 
 ## 10. Throw typed errors — a plain `Error` is a generic 500
 

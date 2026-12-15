@@ -281,8 +281,12 @@ export type FiltersLayout = 'inline' | 'dropdown' | 'sidebar';
  */
 export interface PopulateOption {
 	path: string;
-	/** Optional list of fields to expose for the related entity (informational) */
-	select?: string;
+	/**
+	 * The related entity's fields sent to the browser ('name email' or ['name', 'email']),
+	 * besides its key. Without it, every scalar field except hidden, lazy and
+	 * secret-looking ones (password, token, hash, ...) is sent.
+	 */
+	select?: string | string[];
 	/** Nested populate: populate relations inside this relation (e.g. { path: 'receiver' }) */
 	populate?: PopulateOption | PopulateOption[];
 }

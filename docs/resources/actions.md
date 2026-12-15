@@ -145,37 +145,31 @@ BulkAction.make('export').deselectRecordsAfterCompletion(false); // Keep selecti
 Actions are handled in the resource's `actions()` method:
 
 ```typescript
+import type { ActionHandler } from '@maxal_studio/kratosjs';
+
 static actions(): Record<string, ActionHandler> {
 	return {
-		verify: async (data: { records?: any[]; formData?: any }) => {
-			const { records = [], formData = {} } = data;
-			const userIds = records.map(user => user._id || user.id).filter(Boolean);
-
-			await User.updateMany(
-				{ _id: { $in: userIds } },
-				{
-					isVerified: formData.isVerified ?? false,
-					verifyReason: formData.verifyReason || null,
-				},
-			);
+		verify: async ({ records = [], formData = {}, em, user }) => {
+			for (const record of records) {
+				const entity = await em!.findOneOrFail(User, { id: record.id });
+				entity.isVerified = formData.isVerified ?? false;
+				entity.verifyReason = formData.verifyReason || null;
+				entity.verifiedBy = user?.id;
+			}
+			await em!.flush();
 
 			return {
 				success: true,
-				message: `${userIds.length} user(s) verified successfully`,
+				message: `${records.length} user(s) verified successfully`,
 			};
 		},
-		archive: async (data: { records?: any[]; formData?: any }) => {
-			const { records = [] } = data;
-			const userIds = records.map(user => user._id || user.id).filter(Boolean);
-
-			await User.updateMany(
-				{ _id: { $in: userIds } },
-				{ archived: true, archivedAt: new Date() },
-			);
+		archive: async ({ records = [], em }) => {
+			const ids = records.map(record => record.id);
+			await em!.nativeUpdate(User, { id: { $in: ids } }, { archived: true, archivedAt: new Date() });
 
 			return {
 				success: true,
-				message: `${userIds.length} user(s) archived successfully`,
+				message: `${ids.length} user(s) archived successfully`,
 			};
 		},
 	};
@@ -202,10 +196,27 @@ static actions(): Record<string, ActionHandler> {
 
 ### Action Handler Parameters
 
-The action handler receives an object with:
+The action handler receives an object (`ActionHandlerData`) with:
 
-- **`records`**: Array of selected records (for bulk actions) or single record (for row actions)
-- **`formData`**: Data collected from the action form (if a form was provided)
+- **`records`**: the target records, loaded whole: the selected records (bulk actions), one record (row actions), or none (header actions)
+- **`formData`**: the action form's values, validated against the action's form
+- **`user`**: the signed-in user running the action
+- **`request`**: the framework-neutral request (`request.ip`, headers, the native request at `request.raw`)
+- **`em`**: the request's entity manager (undefined without an ORM)
+
+### What the server checks before a handler runs
+
+- The action is one the table offers the user: a row, bulk or header action declared
+  in `table()`, still present after the panel's `tableSchemaFilter` (the permissions
+  plugin's action permissions). A handler in `actions()` that no table action names
+  cannot be run; declare it, for example as a header action.
+- The user may read the resource, and the panel's `actionAccessCheck` hook allows the action.
+- Each target record is one the user can open (the resource's find hooks) and may
+  update (the panel's `dataFilter` hook with `'update'`). An id the user cannot open is
+  skipped; a record `dataFilter` refuses refuses the action (403).
+- `formData` passes the action form's validation (required fields, rules, types). Only
+  the form's own fields reach the handler, and fields hidden for the submitted values
+  are left out.
 
 ### Action Handler Return Value
 

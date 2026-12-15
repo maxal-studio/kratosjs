@@ -377,3 +377,24 @@ TableBuilder.make()
 			]),
 	]);
 ```
+
+## What a client may send
+
+The list routes (a resource's list, export and related lists) accept only what the
+table offers the user, after the panel's `tableSchemaFilter`:
+
+- **Filters**: the table's declared filters by name (and the primary key, `id`, to load
+  records by id), with plain values: a string, number or boolean, a list of them, or a
+  `{ from, to }` range. A value with query operators (`{ $like: ... }`), an undeclared
+  column or a `relation->field` path the table does not declare answers `400`. A
+  `CustomFilter` may send a structured value for your hooks, still without operators.
+- **Query builders**: each rule must use one of its `QueryBuilderFilter`'s constraints
+  (and nested groups too). A tab's rules are accepted only when they are one of the
+  table's own tabs; the table's copy is used.
+- **Sort**: a `sortable()` column (or the default sort); any other sort is ignored.
+- **Paging**: `page` from 1; `perPage` from 1 up to 100, or up to the largest page size
+  the table offers (`recordsPerPageOptions`).
+- **Search**: up to 200 characters.
+
+Your own code (hooks, `adapter.list()`) is not limited: a `beforeList` hook may add any
+filter to `ctx.input.params`.

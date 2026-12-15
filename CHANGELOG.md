@@ -8,6 +8,13 @@ A security and consistency release driven by running KratosJs in production. All
 
 ### Action needed
 
+- **Locked fields are not saved.** A `disabled()`, `readOnly()` or `hidden()` field (also
+  inside a hidden section) is not saved from the form any more; add `.dehydrated()` to keep
+  saving it, or set the value in a `before*` hook. Actions must be declared in `table()`,
+  their `formData` holds only the action form's fields, and lists accept only declared
+  filters and sortable columns (see the migration guide's checklist). `ctx.http` in hooks
+  is replaced by `ctx.request`, `ctx.ip` and `ctx.em`.
+
 - **The admin client builds into `dist/admin-client/` (KJS-05).** `kratosAdminVite()` used
   `dist/admin`, the folder `tsc` writes `src/admin/*.ts` to, and Vite empties its output
   folder, so server code in `src/admin/` vanished from production builds. The server serves
@@ -89,6 +96,30 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
 
 ### Security
 
+- **Fields the form locks could be written.** Create, update and relation create saved every
+  field of the form, so a client could set `disabled()`, `readOnly()` and `hidden()` fields
+  and fields a plugin hides or makes read-only (the permissions plugin's field permissions
+  were display-only). They are now dropped on the server; text fields only accept strings
+  (the type checks used old component names and never ran), hidden inputs only plain values
+  (an object created a related row through the ORM), and fixed select/radio options only
+  their values.
+- **Update, delete and actions skipped row scoping.** Update checked the find hooks but not
+  `dataFilter`; bulk delete removed (and deleted the files of) every id sent, even ones the
+  user could not open; actions loaded records without the find hooks and ran any handler of
+  `actions()`, with unchecked form data. All three now load each record through the find
+  hooks and `dataFilter` (`'update'`/`'delete'`); actions must be declared in the table the
+  user sees and their form data is validated. Create and update answers go through
+  `dataFilter`, and fields a plugin hides are left out of the answer.
+- **List queries could read any column.** Filters, query-builder rules and sort went to the
+  ORM as sent: `{ password: { $like: '$2b$10$a%' } }` or `owner->apiSecret` revealed a value
+  character by character through the row count. Lists now accept only the table's declared
+  filters (plain values), its query-builder constraints and tabs, and sortable columns;
+  `perPage` is capped at 100 (or the table's largest page size).
+- **Populated relations were sent whole** (a populated user carried its password hash, also
+  into CSV exports). `populate({ select })` is now honoured, and without it hidden, lazy and
+  secret-looking fields are left out.
+- **Global search skipped the resources' list hooks**, so a row an app scoped away in
+  `beforeList` could be found. It now searches through each resource's list.
 - **Login challenges have an attempt limit.** `POST /auth/challenge` answered every guess, so
   a stolen password plus a brute-forced 6-digit code could sign in. A challenge token is now
   refused after 5 wrong answers and a user after 10 in 15 minutes (`429`), configurable with
@@ -161,6 +192,11 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
   `NODE_ENV=development`).
 
 ### Added
+
+- `dehydrated(true | false)` on form fields; `ActionHandlerData` (`user`, `request`, `em` for
+  action handlers); `ctx.request`, `ctx.ip`, `ctx.em` and `ctx.output.changes` in resource
+  hooks (and `request`, `ip`, `em` on the request context); `Resource.create(data, { assign })`
+  for server-set values; `QueryParams.searchFields` and `skipCount`.
 
 - **`kratosjs new --merge` / `--force` and `new .` (KJS-15).** Scaffold into a non-empty
   folder, keeping (`--merge`) or overwriting (`--force`) the files already there; `.` uses the

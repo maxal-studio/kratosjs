@@ -19,6 +19,25 @@ import type { RequestContext } from './RequestContext';
 import { getRequestContext } from './RequestContextStorage';
 import { t } from './i18n/serverT';
 
+/** The fields of `after` whose value differs from `before` (compared as JSON). */
+function diffFormFields(before: Record<string, any>, after: Record<string, any>) {
+	const changes: Record<string, { from: unknown; to: unknown }> = {};
+	const norm = (v: unknown) => {
+		if (v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date)) {
+			const id = (v as any).id ?? (v as any)._id;
+			if (id !== undefined) return id; // a related record: compare by its key
+		}
+		return v;
+	};
+	for (const key of Object.keys(after ?? {})) {
+		if (key === 'id' || key === '_id') continue;
+		const from = norm(before?.[key]);
+		const to = norm(after[key]);
+		if (JSON.stringify(from ?? null) !== JSON.stringify(to ?? null)) changes[key] = { from, to };
+	}
+	return changes;
+}
+
 /**
  * Unified Resource class for managing data operations
  * Handles validation, filtering, and CRUD operations for both forms and tables
@@ -92,16 +111,26 @@ export class Resource {
 		input: HookContext['input'],
 		extra: Partial<HookContext> = {},
 	): HookContext {
-		return {
+		const requestContext = this.getContext();
+		const context: HookContext = {
 			resourceClass: this.resourceClass!,
 			adapter: this.adapter,
 			operation,
 			input,
 			output: { records: [] },
-			user: this.getContext()?.user,
-			context: this.getContext(),
+			user: requestContext?.user,
+			context: requestContext,
+			request: requestContext?.request,
+			ip: requestContext?.ip,
 			...extra,
 		};
+		// The request's entity manager, else the adapter's (a hook outside a request)
+		Object.defineProperty(context, 'em', {
+			enumerable: false,
+			configurable: true,
+			get: () => requestContext?.em ?? (this.adapter as any).getEm?.(),
+		});
+		return context;
 	}
 
 	/**
@@ -128,9 +157,12 @@ export class Resource {
 	 * Order: beforeValidate → validate (form schema) → afterValidate → beforeCreate →
 	 * save → afterCreate. `beforeCreate` sees validated data and may add server-side
 	 * fields that are not in the form (they are saved as given).
-	 * @param data - The data to create
+	 * @param data - The data to create (from the client: validated against the form)
+	 * @param options.assign - Values the server sets itself (e.g. a relation's foreign
+	 *   key). They are merged after validation, so they need no field in the form and
+	 *   a locked field does not drop them.
 	 */
-	async create(data: any): Promise<CreateResult> {
+	async create(data: any, options: { assign?: Record<string, any> } = {}): Promise<CreateResult> {
 		const context = this.buildContext('create', { data: [data] });
 
 		return this.runOperation(context, async ctx => {
@@ -138,8 +170,10 @@ export class Resource {
 			if (this.formSchema) {
 				await this.executeHooks('beforeValidate', ctx);
 				const validated = SchemaValidator.validateCreate(this.formSchema, ctx.input.data?.[0] ?? data);
-				ctx.input.data = [validated];
+				ctx.input.data = [{ ...validated, ...(options.assign ?? {}) }];
 				await this.executeHooks('afterValidate', ctx);
+			} else if (options.assign) {
+				ctx.input.data = [{ ...(ctx.input.data?.[0] ?? data), ...options.assign }];
 			}
 
 			// beforeCreate - sees validated data, can modify input.data
@@ -187,7 +221,7 @@ export class Resource {
 				const toValidate = ctx.input.data?.[0] ?? data;
 				let validated: any;
 				if (this.formSchema) {
-					validated = SchemaValidator.validateUpdate(this.formSchema, toValidate);
+					validated = SchemaValidator.validateUpdate(this.formSchema, toValidate, previousRecord);
 				} else {
 					// For table updates, ensure only editable columns are updated
 					validated = TableValidator.validateEditableColumns(this.tableSchema!, toValidate);
@@ -208,8 +242,14 @@ export class Resource {
 				result = SchemaValidator.filterFields(this.formSchema, result, ['id', '_id']);
 			}
 
-			// afterUpdate - populate output.records
+			// afterUpdate - populate output.records and the changed form fields
 			ctx.output.records = [result];
+			if (this.formSchema && previousRecord) {
+				ctx.output.changes = diffFormFields(
+					SchemaValidator.filterFields(this.formSchema, previousRecord),
+					result,
+				);
+			}
 			await this.executeHooks('afterUpdate', ctx);
 
 			return {
@@ -370,8 +410,8 @@ export class Resource {
 	 */
 	async runAction<T = any>(
 		name: string,
-		handler: (data: { records: any[]; formData?: any }) => Promise<T> | T,
-		handlerData: { records: any[]; formData?: any },
+		handler: (data: { records: any[]; formData?: any; [key: string]: any }) => Promise<T> | T,
+		handlerData: { records: any[]; formData?: any; [key: string]: any },
 	): Promise<T> {
 		const records = handlerData.records ?? [];
 		const context = this.buildContext(

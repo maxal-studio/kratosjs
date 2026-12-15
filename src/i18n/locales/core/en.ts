@@ -24,6 +24,8 @@ const en = {
 	// Records / access.
 	'record.not_found': 'Record not found',
 	'record.access_denied_view': 'Access denied to view this record',
+	'record.access_denied_update': 'Access denied to update this record',
+	'record.access_denied_delete': 'Access denied to delete one of these records',
 	'record.created': 'Record created successfully',
 	'record.updated': 'Record updated successfully',
 	'record.deleted': 'Record deleted successfully',

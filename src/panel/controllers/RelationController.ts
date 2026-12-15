@@ -6,6 +6,8 @@ import { applyColumnFormatters, applyFieldFormatters } from '../../utils/dataFor
 import { checkOperationAccess, getFilteredCapabilitiesBySlug } from '../access';
 import type { RegisteredResource } from '../types';
 import { getPanelResource } from './utils';
+import { applyUserFormSchema, filterRecordFor } from '../recordAccess';
+import { sanitizeListQuery } from '../listQuery';
 import { t } from '../../i18n/serverT';
 
 /**
@@ -106,7 +108,6 @@ export class RelationController {
 	async handleRelationData(req: KratosRequest, reply: KratosReply): Promise<void> {
 		const registered = getPanelResource(req);
 		const { id, relationName } = req.params;
-		const { page = 1, perPage = 10, search, sort, sortDirection, filters = {}, queryBuilders = {} } = req.body;
 
 		try {
 			// Find relation config
@@ -129,16 +130,26 @@ export class RelationController {
 			const relatedResourceInstance = this.panel.createResourceInstance(relatedResource);
 			const tableSchema = relatedResourceInstance.getTableSchema();
 
+			// Only the filters, sorts and tabs the related table offers this user
+			const visibleSchema = this.panel.hooks.tableSchemaFilter
+				? await this.panel.hooks.tableSchemaFilter(
+						{ ...tableSchema },
+						relatedResource.resourceClass.getSlug(),
+						req.authUser,
+					)
+				: tableSchema;
+			const query = sanitizeListQuery(visibleSchema, req.body);
+
 			const result = await relatedResourceInstance.listRelated({
 				parentId: id,
 				relation,
-				page,
-				perPage,
-				search,
-				sort,
-				sortDirection,
-				filters,
-				queryBuilders,
+				page: query.page ?? 1,
+				perPage: query.perPage ?? 10,
+				search: query.search,
+				sort: query.sort,
+				sortDirection: query.sortDirection,
+				filters: query.filters ?? {},
+				queryBuilders: query.queryBuilders ?? {},
 				populate: tableSchema.populate,
 				grouping: tableSchema.grouping,
 			});
@@ -203,33 +214,29 @@ export class RelationController {
 			const parentRecord = await this.authorize(req, reply, registered, id, relatedResource, 'create');
 			if (!parentRecord) return;
 
-			// Apply field formatters if any fields have formatters
 			const formBuilder = relatedResource.resourceClass.form();
-			const formattedRelationData = relationData;
-			// const formattedRelationData = await applyFieldFormatters(relationData, formBuilder);
+			const resourceInstance = this.panel.createResourceInstance(relatedResource);
+
+			// Validate against the related form this user sees (hidden or locked fields cannot be set)
+			await applyUserFormSchema(this.panel, relatedResource, resourceInstance, req.authUser);
 
 			// Transform media fields to DB format
-			await this.panel.transformMediaFieldsForStorage(
-				formattedRelationData,
-				relatedResource.resourceClass.form().toJSON(),
-				{ user: req.authUser },
-			);
+			const relationValues = { ...relationData };
+			await this.panel.transformMediaFieldsForStorage(relationValues, resourceInstance.getFormSchema(), {
+				user: req.authUser,
+			});
 
-			// The foreign key takes the parent's local key value, with its own type (a
-			// numeric key stays a number; the URL id is always a string)
+			// The foreign key is set by the server after validation (it needs no field in the
+			// form, and a client value for it is replaced): the parent's local key value, with
+			// its own type (a numeric key stays a number; the URL id is always a string)
 			const localKeyValue = parentRecord[relation.localKey || 'id'];
-			const dataWithForeignKey = {
-				...formattedRelationData,
-				[relation.foreignKey]: localKeyValue ?? id,
-			};
-
-			// Create resource instance
-			const resourceInstance = this.panel.createResourceInstance(relatedResource);
-			// Create record
-			const { data: created, message } = await resourceInstance.create(dataWithForeignKey);
+			const { data: created, message } = await resourceInstance.create(relationValues, {
+				assign: { [relation.foreignKey]: localKeyValue ?? id },
+			});
 
 			// Field formatters and media URLs apply to the record (not to the result wrapper)
-			const formattedCreated = await applyFieldFormatters(created, formBuilder);
+			const visible = await filterRecordFor(this.panel, relatedResource, created, 'findById', req.authUser);
+			const formattedCreated = visible ? await applyFieldFormatters(visible, formBuilder) : {};
 			const record = await this.panel.media.transformFieldsToUrls(
 				formattedCreated,
 				resourceInstance.getFormSchema(),

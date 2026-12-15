@@ -50,16 +50,11 @@ KratosJs models m:n with an **explicit join entity/resource**, not a `m:n` prope
 - Add a has-many relation from each side to the join resource.
 - The join resource's `recordTitleAttribute` can be a function: `(record) => record?.product?.name ?? 'Item'`.
 
-## Relation-create needs the FK in the child form (Gotcha #3)
+## Relation create sets the FK (v4)
 
-When you create a related record from a parent's relation panel, the parent's key is injected — but it only persists if the **child's `form()` declares that foreign-key field**. Declare it as a hidden `SelectInput`:
+When you create a related record from a parent's relation panel, the server validates the child's form and then sets `foreignKey` to the parent's `localKey` value (keeping its type). The child's `form()` needs no field for the FK, and a client value for it is replaced. Before v4 the FK had to be a (hidden) field of the child form; that field can go.
 
-```ts
-// In OrderItemResource.form()
-SelectInput.make('order').relationship('order', 'orderNumber', 'orders').hidden(),
-```
-
-Without this hidden field the FK is dropped and the child is created orphaned (no parent link).
+Related lists accept only the related table's declared filters, sortable columns and tabs (like a resource list).
 
 ## Showing related data as identity cells
 

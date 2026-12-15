@@ -39,7 +39,7 @@ The CLI scaffolds all of this: `npx @maxal_studio/kratosjs-cli new my-app --driv
 | Custom row / bulk / header actions with forms or confirmation                        | `references/actions.md`         |
 | Dashboard stats & chart widgets + custom widgets                                     | `references/widgets.md`         |
 | Pages and widget/table/form blocks                                                   | `references/pages.md`           |
-| Relations: hasMany panels, m:n via join resource, relation-create FK                 | `references/relations.md`       |
+| Relations: hasMany panels, m:n via join resource, relation create                    | `references/relations.md`       |
 | Media adapters (local / S3), resolving URLs, media hooks                             | `references/media.md`           |
 | Auth: email/OAuth providers, JWT, `extendUser`, refresh                              | `references/auth.md`            |
 | Internationalization (backend source of truth)                                       | `references/i18n.md`            |
@@ -51,4 +51,4 @@ The CLI scaffolds all of this: `npx @maxal_studio/kratosjs-cli new my-app --driv
 
 1. **`extraFields` before `populate`.** On `TableBuilder`, `.extraFields([...])` _replaces_ the projected-field list while `.populate([...])` _appends_ to it. Call `.extraFields()` first, then `.populate()`, or your populated relations get wiped from the row.
 2. **Name formatted relation columns differently from the field.** A column whose `formatStateUsing` returns HTML overwrites `row[columnName]`. If you name it `brand`, you clobber the raw `row.brand` object your deeplink `id: (_, row) => row.brand?.id` needs. Name it `brandCard` and read `row.brand`.
-3. **Relation-create needs the FK in the child form.** To create a related record from a parent panel, the child's `form()` must declare the foreign-key field (usually a hidden `SelectInput`), or the FK is dropped and the record is orphaned.
+3. **Locked fields are not saved.** `disabled()`, `readOnly()` and `hidden()` fields (and fields a plugin hides or locks) are dropped from create/update on the server; add `.dehydrated()` to save one anyway. Relation create sets the FK itself: the child form needs no FK field.

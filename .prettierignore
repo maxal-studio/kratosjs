@@ -7,3 +7,6 @@ dist
 
 # Editor/assistant caches (gitignored)
 **/.impeccable/
+
+# Local assistant notes and agent worktrees
+.claude

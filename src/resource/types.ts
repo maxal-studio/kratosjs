@@ -4,6 +4,8 @@ import type { QueryBuilderRule } from '../tablebuilder/table/filters/QueryBuilde
 import { DataAdapter } from '../adapters/database/DataAdapter';
 import type { BaseResource } from '../BaseResource';
 import { RequestContext } from '../RequestContext';
+import type { KratosRequest } from '../http/types';
+import type { EntityManager } from '@mikro-orm/core';
 
 /**
  * Configuration for creating a Resource
@@ -60,11 +62,15 @@ export interface QueryParams {
 	page?: number;
 	perPage?: number;
 	search?: string;
+	/** The fields `search` looks in (default: the resource's searchable columns) */
+	searchFields?: string[];
 	sort?: string;
 	sortDirection?: 'asc' | 'desc';
 	filters?: Record<string, any>;
 	queryBuilders?: Record<string, QueryBuilderRule[]>;
 	populate?: PopulateOption[];
+	/** Skip the total count (global search, option lookups): `pagination.total` is then the page size */
+	skipCount?: boolean;
 	/** Grouping configuration for aggregated queries */
 	grouping?: GroupingConfig;
 }
@@ -215,8 +221,13 @@ export interface HookContext {
 	output: {
 		/** Resulting records (created, updated, found, or listed) */
 		records: any[];
-		/** Previous state of records (for update operations) */
+		/** Previous state of records (for update operations): the stored rows, every property */
 		previous?: any[];
+		/**
+		 * For update: the form fields whose value changed, `{ field: { from, to } }`
+		 * (set before `afterUpdate`). Fields outside the form are not compared.
+		 */
+		changes?: Record<string, { from: unknown; to: unknown }>;
 		/** Result returned by a custom action handler (for the 'action' operation) */
 		action?: any;
 	};
@@ -227,15 +238,14 @@ export interface HookContext {
 	 */
 	user?: any;
 
-	/**
-	 * HTTP context (optional, when called from route handlers)
-	 */
-	http?: {
-		/** Framework-neutral request (KratosRequest; native request at request.raw) */
-		request: any;
-		/** Framework-neutral reply (KratosReply; native response at reply.raw) */
-		response: any;
-	};
+	/** The framework-neutral request, when the operation runs inside one (native request at `request.raw`). */
+	request?: KratosRequest;
+
+	/** The client address (`req.ip`, honouring `panel.http({ trustProxy })`), when inside a request. */
+	ip?: string;
+
+	/** The request's entity manager (a fork per request); use it for extra queries and writes in hooks. */
+	em?: EntityManager;
 
 	/**
 	 * Custom action metadata (optional, set when running a custom/bulk/header action)

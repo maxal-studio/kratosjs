@@ -1,6 +1,8 @@
 import { DataAdapter } from './adapters/database/DataAdapter';
 import { AuthUser } from './auth/types';
 import { QueryParams } from './resource/types';
+import type { KratosRequest } from './http/types';
+import type { EntityManager } from '@mikro-orm/core';
 
 /**
  * Context available to both Page.blocks() and Resource operations
@@ -15,6 +17,15 @@ export interface RequestContext {
 	 * const count = await em.count(entity, { ...where, active: true });
 	 */
 	databaseAdapter?: DataAdapter;
+
+	/** The framework-neutral request (native request at `request.raw`). */
+	request?: KratosRequest;
+
+	/** The client address (`req.ip`; honours `panel.http({ trustProxy })`). */
+	ip?: string;
+
+	/** The request's entity manager (a fork per request); undefined without an ORM. */
+	em?: EntityManager;
 
 	/**
 	 * The authenticated user (if available)

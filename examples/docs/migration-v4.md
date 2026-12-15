@@ -20,32 +20,40 @@ npm install @maxal_studio/kratosjs@^4 @maxal_studio/kratosjs-express@^4 @maxal_s
 
 ## 2. Checklist
 
-| You…                                                                         | Do this                                                                           |
-| ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| call the API from **another origin** (separate SPA, mobile web view)         | add `panel.http({ cors: { origin: [...], credentials: true } })`                  |
-| accept JSON bodies **over 1mb** on your own routes                           | add `{ bodyLimit: '10mb' }` to those routes, or raise `panel.http({ bodyLimit })` |
-| set `new FastifyAdapter({ bodyLimit })` / `new HapiAdapter({ bodyLimit })`   | move it to `panel.http({ bodyLimit })` (the adapter option is deprecated)         |
-| call `POST …/media/delete` **yourself**                                      | send the `receipt` from the upload answer, or register a delete hook              |
-| serve uploads and rely on HTML/SVG rendering inline                          | nothing to do for images; HTML/XML now download (by design)                       |
-| depend on the raw message of unexpected 500 errors                           | read the server log; set `NODE_ENV=development` to see messages locally           |
-| `throw new Error('… not found')` (or any message for users) in hooks/routes  | throw `NotFoundError` / `ForbiddenError` / `ConflictError` / `BadRequestError`    |
-| use `.numeric().min(n)` / `.integer().max(n)` on text inputs                 | check `n`: it is now the number's bound, not a character count                    |
-| wrote a custom `getUserById` only because of UUID user ids                   | remove it: the default handles any primary key type                               |
-| read `body.data.data` from create/update answers (clients, tests)            | read `body.data`: `{ data: record, message, metadata }`                           |
-| fill a **required** form field in `beforeCreate` / `beforeUpdate`            | move that hook to `beforeValidate` (validation now runs first)                    |
-| stored money in minor units and formatted it yourself                        | use `.money('USD', 100)` (the divisor now works) and fraction-digit options       |
-| copy `dist/admin` in a deploy script or Dockerfile                           | copy `dist/admin-client` (the admin bundle's new folder)                          |
-| run behind a proxy or load balancer and read `req.ip`                        | set `panel.http({ trustProxy: 1 })` (or the proxies' addresses)                   |
-| parse `X-Forwarded-For` or answer unknown paths with framework hooks         | use `req.ip` with `trustProxy`, and `panel.notFound(handler)`                     |
-| use the official plugins                                                     | install their `4.x` (see [Official plugins](#_13-official-plugins))               |
-| post **file field keys** from your own client (not the admin client)         | send `{ key, receipt }` from the upload answer for new files                      |
-| call `req.transformMediaFieldsForStorage()` on a form that edits stored data | pass the stored values as the third argument                                      |
-| use `FileUpload.disk('name')`                                                | make sure `name` is a registered media adapter (it is now used)                   |
-| save forms whose JSON exceeds 1mb (pasted base64 images in rich text)        | raise `panel.http({ bodyLimit })`                                                 |
-| show users messages from errors thrown in **auth hooks or providers**        | throw `HttpError` subclasses (`ForbiddenError('Account disabled')`)               |
-| add raw routes to the Express app **after** `panel.start()`                  | add them before `start()`, or use `panel.route()`                                 |
-| name a custom action in `POST /:resource/export`                             | use a header/bulk action of the table with `exportsTo(format)`                    |
-| have a plugin whose `register()` may throw                                   | fix it: `start()` now fails instead of running without the plugin                 |
+| You…                                                                               | Do this                                                                           |
+| ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| call the API from **another origin** (separate SPA, mobile web view)               | add `panel.http({ cors: { origin: [...], credentials: true } })`                  |
+| accept JSON bodies **over 1mb** on your own routes                                 | add `{ bodyLimit: '10mb' }` to those routes, or raise `panel.http({ bodyLimit })` |
+| set `new FastifyAdapter({ bodyLimit })` / `new HapiAdapter({ bodyLimit })`         | move it to `panel.http({ bodyLimit })` (the adapter option is deprecated)         |
+| call `POST …/media/delete` **yourself**                                            | send the `receipt` from the upload answer, or register a delete hook              |
+| serve uploads and rely on HTML/SVG rendering inline                                | nothing to do for images; HTML/XML now download (by design)                       |
+| depend on the raw message of unexpected 500 errors                                 | read the server log; set `NODE_ENV=development` to see messages locally           |
+| `throw new Error('… not found')` (or any message for users) in hooks/routes        | throw `NotFoundError` / `ForbiddenError` / `ConflictError` / `BadRequestError`    |
+| use `.numeric().min(n)` / `.integer().max(n)` on text inputs                       | check `n`: it is now the number's bound, not a character count                    |
+| wrote a custom `getUserById` only because of UUID user ids                         | remove it: the default handles any primary key type                               |
+| read `body.data.data` from create/update answers (clients, tests)                  | read `body.data`: `{ data: record, message, metadata }`                           |
+| fill a **required** form field in `beforeCreate` / `beforeUpdate`                  | move that hook to `beforeValidate` (validation now runs first)                    |
+| stored money in minor units and formatted it yourself                              | use `.money('USD', 100)` (the divisor now works) and fraction-digit options       |
+| copy `dist/admin` in a deploy script or Dockerfile                                 | copy `dist/admin-client` (the admin bundle's new folder)                          |
+| run behind a proxy or load balancer and read `req.ip`                              | set `panel.http({ trustProxy: 1 })` (or the proxies' addresses)                   |
+| parse `X-Forwarded-For` or answer unknown paths with framework hooks               | use `req.ip` with `trustProxy`, and `panel.notFound(handler)`                     |
+| use the official plugins                                                           | install their `4.x` (see [Official plugins](#_13-official-plugins))               |
+| post **file field keys** from your own client (not the admin client)               | send `{ key, receipt }` from the upload answer for new files                      |
+| call `req.transformMediaFieldsForStorage()` on a form that edits stored data       | pass the stored values as the third argument                                      |
+| use `FileUpload.disk('name')`                                                      | make sure `name` is a registered media adapter (it is now used)                   |
+| save forms whose JSON exceeds 1mb (pasted base64 images in rich text)              | raise `panel.http({ bodyLimit })`                                                 |
+| show users messages from errors thrown in **auth hooks or providers**              | throw `HttpError` subclasses (`ForbiddenError('Account disabled')`)               |
+| add raw routes to the Express app **after** `panel.start()`                        | add them before `start()`, or use `panel.route()`                                 |
+| name a custom action in `POST /:resource/export`                                   | use a header/bulk action of the table with `exportsTo(format)`                    |
+| have a plugin whose `register()` may throw                                         | fix it: `start()` now fails instead of running without the plugin                 |
+| save a `disabled()`, `readOnly()` or `hidden()` field from the form                | add `.dehydrated()` to it, or set the value in `beforeCreate`/`beforeUpdate`      |
+| run actions that no table action declares (a handler in `actions()` only)          | declare them in `table()` (for example as a header action)                        |
+| read unknown keys of an action's `formData` in a handler                           | add the fields to the action's form (only its fields are passed now)              |
+| filter or sort lists from your own client by columns the table does not declare    | declare the filter (`filters()`) or make the column `sortable()`                  |
+| show fields of a populated relation that look like secrets, or rely on every field | list them with `populate([{ path, select: 'name email' }])`                       |
+| ask for more than 100 rows per list page                                           | offer the size in `recordsPerPageOptions([...])`                                  |
+| put the relation's foreign key in the related form only for relation create        | remove it: the server sets the foreign key itself                                 |
+| read `ctx.http` in hooks                                                           | read `ctx.request`, `ctx.ip` and `ctx.em`                                         |
 
 ## 3. CORS is off by default
 
@@ -162,6 +170,29 @@ See [Lifecycle Order](/resources/hooks#lifecycle-order).
 - `.regex()` accepts a `RegExp` and keeps its `i`/`m`/`s`/`u` flags.
 - `TextColumn.money(currency, divideBy, { decimals, minimumFractionDigits, maximumFractionDigits })`:
   `divideBy` now divides (it was ignored).
+
+### What the server accepts from forms, actions and lists
+
+- **Fields the user cannot edit are not saved.** `disabled()`, `readOnly()` and `hidden()`
+  fields (conditions evaluated on the server, per operation), fields inside a hidden or
+  disabled section, group or tab, and fields a plugin hides or makes read-only for the
+  user. `.dehydrated()` saves a locked field anyway; `.dehydrated(false)` never saves one.
+  Text fields must be strings, hidden inputs plain values, and select/radio values one of
+  their fixed options. See [Forms](/forms/overview#what-the-server-saves).
+- **Update, delete and actions follow your row scoping.** The record must be one the user
+  can open (your find hooks) and that your `dataFilter` hook keeps for `'update'` or
+  `'delete'` (`403` otherwise; an id the user cannot open is skipped). Media files of
+  deleted records are removed after the records.
+- **Actions** must be declared in the table the user sees; their form data is validated
+  against the action's form, and handlers also get `user`, `request` and `em`.
+- **Lists** accept only declared filters (plain values), sortable columns, the table's own
+  tabs and query-builder constraints, `perPage` up to 100 (or the table's largest page
+  size). See [Filters](/tables/filters#what-a-client-may-send).
+- **Populated relations** send the fields in `select`, else every field except hidden, lazy
+  and secret-looking ones.
+- **Global search** goes through each resource's list (its hooks run) and needs 2 characters.
+- **Hooks** get `ctx.request`, `ctx.ip`, `ctx.em` and, on update, `ctx.output.changes`.
+  `ctx.http` (never set) is gone.
 
 ## 9. HTTP: proxies and unknown paths
 

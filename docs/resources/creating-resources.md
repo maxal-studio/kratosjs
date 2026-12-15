@@ -75,7 +75,7 @@ export class UserResource extends BaseResource {
 }
 ```
 
-> Use `globallySearchableAttributes` to include fields in the global search. Global search skips resources the user may not view, runs your `dataFilter` hook on the results, and answers only the table's columns (the title and featured image are computed from the full row). Enable per-column search with `.searchable()` on the column. (There is no `searchableColumns` member and no `BooleanColumn` — use `ToggleColumn` or `CheckboxColumn` for booleans.)
+> Use `globallySearchableAttributes` to include fields in the global search. Global search (queries of 2 characters or more) skips resources the user may not view, searches each resource through its own list (your `beforeList`/`afterList` hooks run, so an app's row scoping applies), runs your `dataFilter` hook on the results, and answers only the table's columns (the title and featured image are computed from the full row). Enable per-column search with `.searchable()` on the column. (There is no `searchableColumns` member and no `BooleanColumn` — use `ToggleColumn` or `CheckboxColumn` for booleans.)
 
 ## 3. Configure the Panel
 

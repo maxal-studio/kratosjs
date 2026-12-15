@@ -155,6 +155,7 @@ export type {
 // Panel Types
 export type {
 	ActionHandler,
+	ActionHandlerData,
 	AdapterClass,
 	PanelConfig,
 	RegisteredResource,

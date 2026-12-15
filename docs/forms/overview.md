@@ -128,6 +128,31 @@ TextInput.make('name')
 	.disabled(context => context.operation === 'view');
 ```
 
+### What the server saves
+
+The server saves only the fields the form lets the user edit. A field that is
+`disabled()`, `readOnly()` or `hidden()` for the operation is not saved, also when a
+client sends a value for it, and so is a field inside a hidden or disabled section,
+group or tab. Conditions are evaluated on the server the way the admin client
+evaluates them: against the submitted values over the stored record, with
+`context.operation` set to `create` or `edit`.
+
+```typescript
+TextInput.make('code').disabled(context => context.operation === 'edit'); // set on create, locked after
+TextInput.make('status').disabled(); // never saved from the form
+TextInput.make('tenant').hidden().default('main').dehydrated(); // hidden, but its value is saved
+TextInput.make('preview').dehydrated(false); // shown, never saved
+```
+
+`dehydrated(true)` saves a locked field's value anyway; `dehydrated(false)` never
+saves a field. Fields a plugin hides or makes read-only for a user (the permissions
+plugin's field permissions) are not saved either, and fields it hides are left out of
+the answer. Values your hooks set (`beforeCreate`, `beforeUpdate`) are always saved.
+
+The server also checks value types (a text field takes a string, a hidden input a
+plain value, never an object) and, for a select or radio with fixed options, that the
+value is one of them.
+
 ### Hints
 
 ```typescript

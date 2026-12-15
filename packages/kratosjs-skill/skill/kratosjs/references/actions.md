@@ -9,17 +9,9 @@ Keep both in `src/actions/` and import them into the resource.
 
 ```ts
 // src/actions/productActions.ts
-import { Action, BulkAction, FormBuilder, TextInput, type Panel } from '@maxal_studio/kratosjs';
+import { Action, BulkAction, FormBuilder, TextInput, type ActionHandler } from '@maxal_studio/kratosjs';
 
-type ActionHandler = (data: { records?: any[]; formData?: any }) => Promise<{
-	success: boolean;
-	message?: string;
-	data?: any;
-	redirect?: string;
-	refreshBadges?: boolean;
-}>;
 interface ActionResource {
-	getPanel(): Panel;
 	entity: any;
 }
 
@@ -75,43 +67,39 @@ export function productHeaderActions(): Action[] {
 
 export function productActionHandlers(resource: ActionResource): Record<string, ActionHandler> {
 	return {
-		restock: async ({ records = [], formData = {} }) => {
-			const em = resource.getPanel().getEm().fork();
+		restock: async ({ records = [], formData = {}, em }) => {
 			const id = records[0]?.id;
-			const current = await em.findOne(resource.entity, { id });
+			const current = await em!.findOne(resource.entity, { id });
 			const next = (current?.quantity ?? 0) + Number(formData.amount ?? 0);
-			await em.nativeUpdate(resource.entity, { id }, { quantity: next });
+			await em!.nativeUpdate(resource.entity, { id }, { quantity: next });
 			return { success: true, message: `Restocked to ${next}.`, refreshBadges: true };
 		},
-		duplicate: async ({ records = [] }) => {
-			const em = resource.getPanel().getEm().fork();
-			const src = await em.findOne(resource.entity, { id: records[0]?.id });
-			const copy = em.create(resource.entity, {
+		duplicate: async ({ records = [], em }) => {
+			const src = await em!.findOne(resource.entity, { id: records[0]?.id });
+			const copy = em!.create(resource.entity, {
 				...src,
 				id: undefined,
 				name: `${src.name} (copy)`,
 				quantity: 0,
 			} as any);
-			await em.persistAndFlush(copy);
+			em!.persist(copy);
+			await em!.flush();
 			return { success: true, message: 'Duplicated.', refreshBadges: true };
 		},
-		bulkDiscount: async ({ records = [], formData = {} }) => {
-			const em = resource.getPanel().getEm().fork();
+		bulkDiscount: async ({ records = [], formData = {}, em }) => {
 			const ids = records.map(r => r.id);
 			const pct = Number(formData.percent ?? 0);
-			const rows = await em.find(resource.entity, { id: { $in: ids } });
+			const rows = await em!.find(resource.entity, { id: { $in: ids } });
 			for (const r of rows) r.price = Math.round(r.price * (1 - pct / 100) * 100) / 100;
-			await em.flush();
+			await em!.flush();
 			return { success: true, message: `${rows.length} discounted ${pct}%.` };
 		},
-		bulkOutOfStock: async ({ records = [] }) => {
-			const em = resource.getPanel().getEm().fork();
-			await em.nativeUpdate(resource.entity, { id: { $in: records.map(r => r.id) } }, { quantity: 0 });
+		bulkOutOfStock: async ({ records = [], em }) => {
+			await em!.nativeUpdate(resource.entity, { id: { $in: records.map(r => r.id) } }, { quantity: 0 });
 			return { success: true, message: `${records.length} marked out of stock.`, refreshBadges: true };
 		},
-		restockLowStock: async ({ formData = {} }) => {
-			const em = resource.getPanel().getEm().fork();
-			const affected = await em.nativeUpdate(
+		restockLowStock: async ({ formData = {}, em }) => {
+			const affected = await em!.nativeUpdate(
 				resource.entity,
 				{ quantity: { $lte: Number(formData.threshold) } },
 				{ quantity: Number(formData.amount) },
@@ -135,7 +123,7 @@ static table() {
 static actions(): Record<string, ActionHandler> { return productActionHandlers(this); }
 ```
 
-`this` satisfies the structural `ActionResource` (`{ getPanel(), entity }`), so the handlers can reach the panel/EM and the resource's entity.
+`this` satisfies the structural `ActionResource` (`{ entity }`). Handlers get `{ records, formData, user, request, em }`: `em` is the request's EntityManager.
 
 ## Builder methods
 
@@ -153,4 +141,4 @@ Signature: `async ({ records, formData }) => result`.
 - `formData` — values from the action's form, if any.
 - Return `{ success, message?, data?, redirect?, refreshBadges? }`. Set `refreshBadges: true` when the mutation changes navigation badge counts (e.g. stock/status), and `redirect: '/path'` to navigate after the action.
 
-Use forked EMs (`resource.getPanel().getEm().fork()`) and `nativeUpdate` / `find` / `create` + `flush`. Validate `formData` in the handler and return `{ success: false, message }` on bad input.
+Use the `em` argument and `nativeUpdate` / `find` / `create` + `flush`. The server already validated `formData` against the action's form (required, rules, types; only the form's fields arrive), loaded `records` through the find hooks and `dataFilter('update')`, and refused actions the table does not declare for this user — still return `{ success: false, message }` for business-rule failures.

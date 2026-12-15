@@ -70,3 +70,25 @@ export function resolveValidationCondition(condition: unknown, ctx: ConditionCon
 	// Unknown shape — apply.
 	return true;
 }
+
+/**
+ * Evaluate a field-state condition (`hidden`, `disabled`) on the server the way the
+ * admin client does: a boolean as is, a serialized predicate string against
+ * `{ get, operation }`. A predicate that cannot be compiled or throws counts as
+ * `false`, as it does in the client, so the server never drops a value the form
+ * showed as editable.
+ */
+export function evaluateFieldState(condition: unknown, ctx: ConditionContext): boolean {
+	if (condition === undefined || condition === null || condition === false) return false;
+	if (condition === true) return true;
+	if (typeof condition === 'string') {
+		const fn = compilePredicate(condition);
+		if (!fn) return false;
+		try {
+			return !!fn({ operation: ctx.operation, get: (field: string) => ctx.data?.[field] });
+		} catch {
+			return false;
+		}
+	}
+	return false;
+}

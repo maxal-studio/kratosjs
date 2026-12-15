@@ -1,8 +1,15 @@
 import { handleError } from '../../http/errors';
 import type { KratosRequest, KratosReply } from '../../http/types';
 import type { Panel } from '../../Panel';
-import { TableValidator } from '../../validators/TableValidator';
 import { checkOperationAccess } from '../access';
+import type { RegisteredResource } from '../types';
+
+/** Shortest query searched. */
+const MIN_QUERY_LENGTH = 2;
+/** Resources searched at the same time. */
+const SEARCH_CONCURRENCY = 4;
+/** Results per resource. */
+const RESULTS_PER_RESOURCE = 5;
 
 /**
  * Global search endpoint: searches every resource that defines
@@ -23,104 +30,113 @@ export class SearchController {
 				return;
 			}
 
-			const searchQuery = query.trim();
+			const searchQuery = query.trim().slice(0, 200);
+			if (searchQuery.length < MIN_QUERY_LENGTH) {
+				reply.json({});
+				return;
+			}
+
+			// Searchable resources first (cheap), then each one's access and query, a few at a time
+			const candidates = [...this.panel.getResources()].filter(([, registered]) => {
+				const fields = registered.resourceClass.getGloballySearchableAttributes();
+				return Array.isArray(fields) && fields.length > 0;
+			});
+
 			const results: Record<string, any> = {};
-
-			// Iterate through all registered resources
-			for (const [slug, registered] of this.panel.getResources()) {
-				const ResourceClass = registered.resourceClass;
-
-				// Only resources this user may list, as on the resource's own list route
-				const access = await checkOperationAccess(this.panel, registered, 'read', req.authUser);
-				if (!access.allowed) continue;
-
-				const resourceInstance = this.panel.createResourceInstance(registered);
-
-				// Filter resources that have globallySearchableAttributes defined
-				const globallySearchableFields = ResourceClass.getGloballySearchableAttributes();
-				if (!globallySearchableFields || globallySearchableFields.length === 0) {
-					continue;
-				}
-
-				// Get table schema to filter fields
-				const tableSchema = resourceInstance.getTableSchema();
-				const tableColumnNames = tableSchema.columns ? tableSchema.columns.map((col: any) => col.name) : [];
-
-				// Filter searchable fields to only include those in table schema
-				const searchableFields = globallySearchableFields.filter(field => tableColumnNames.includes(field));
-
-				// Skip if no valid searchable fields after filtering
-				if (searchableFields.length === 0) {
-					continue;
-				}
-
-				try {
-					// Call adapter's globalSearch with query, searchable fields, and limit (5)
-					const rows = await registered.adapter.globalSearch(searchQuery, searchableFields, 5);
-					if (rows.length === 0) {
-						continue;
-					}
-
-					// Answer with the table's columns only (never the whole row: password hashes,
-					// tokens), filtered like the list route. The title and featured image are
-					// computed from the full row, as the resource defines them.
-					const columns = TableValidator.filterColumns(tableSchema, rows);
-					let visible = columns;
-					if (this.panel.hooks.dataFilter) {
-						visible = await this.panel.hooks.dataFilter(columns, slug, 'list', req.authUser);
-					}
-					if (visible.length === 0) {
-						continue;
-					}
-					const idOf = (r: any) => String(r?.id ?? r?._id ?? '');
-					const fullRow = (record: any) => {
-						const i = columns.indexOf(record);
-						return i >= 0 ? rows[i] : (rows.find(r => idOf(r) === idOf(record)) ?? record);
-					};
-
-					// Get form schema for media transformation
-					const formSchema = resourceInstance.getFormSchema();
-
-					const transformedResults = await Promise.all(
-						visible.map(async (record: any) => {
-							const full = await this.panel.media.transformFieldsToUrls(
-								fullRow(record),
-								formSchema,
-								'form',
-							);
-							const title = ResourceClass.computeRecordTitle?.(full);
-							const featuredImage = ResourceClass.getRecordFeaturedImage?.(full);
-							const transformedRecord = await this.panel.media.transformFieldsToUrls(
-								record,
-								formSchema,
-								'form',
-							);
-
-							return {
-								_id: record._id ?? record.id,
-								title: title || record._id || record.id,
-								featuredImage: featuredImage,
-								record: transformedRecord,
-							};
-						}),
-					);
-
-					// Group results by resource slug
-					results[slug] = {
-						label: ResourceClass.getLabel(),
-						pluralLabel: ResourceClass.getPluralLabel(),
-						icon: ResourceClass.getIcon(),
-						results: transformedResults,
-					};
-				} catch (error: any) {
-					// Log error but continue with other resources
-					console.error(`Error searching resource ${slug}:`, error);
-				}
+			for (let i = 0; i < candidates.length; i += SEARCH_CONCURRENCY) {
+				const batch = candidates.slice(i, i + SEARCH_CONCURRENCY);
+				const answers = await Promise.all(
+					batch.map(([slug, registered]) => this.searchResource(slug, registered, searchQuery, req)),
+				);
+				batch.forEach(([slug], index) => {
+					if (answers[index]) results[slug] = answers[index];
+				});
 			}
 
 			reply.json(results);
 		} catch (error: any) {
 			handleError(reply, error);
+		}
+	}
+
+	/**
+	 * Search one resource the way its own list does: through `resource.list()`, so its
+	 * `beforeList`/`afterList` hooks (where an app scopes rows) run, then the panel's
+	 * `dataFilter`. Answers the table's columns only; the title and featured image are
+	 * computed from the full rows, as the resource defines them.
+	 */
+	private async searchResource(
+		slug: string,
+		registered: RegisteredResource,
+		searchQuery: string,
+		req: KratosRequest,
+	): Promise<any | null> {
+		const ResourceClass = registered.resourceClass;
+		try {
+			const access = await checkOperationAccess(this.panel, registered, 'read', req.authUser);
+			if (!access.allowed) return null;
+
+			const resourceInstance = this.panel.createResourceInstance(registered);
+			const tableSchema = resourceInstance.getTableSchema();
+			const tableColumnNames = (tableSchema.columns ?? []).map((col: any) => col.name);
+			// Only fields the table shows may be searched
+			const searchFields = ResourceClass.getGloballySearchableAttributes().filter(field =>
+				tableColumnNames.includes(field),
+			);
+			if (searchFields.length === 0) return null;
+
+			const listed = await resourceInstance.list({
+				search: searchQuery,
+				searchFields,
+				page: 1,
+				perPage: RESULTS_PER_RESOURCE,
+				skipCount: true,
+			});
+			let visible = listed.data ?? [];
+			if (this.panel.hooks.dataFilter && visible.length > 0) {
+				visible = await this.panel.hooks.dataFilter(visible, slug, 'list', req.authUser);
+			}
+			if (visible.length === 0) return null;
+
+			// Full rows for the title and featured image (one query)
+			const idOf = (r: any) => String(r?.id ?? r?._id ?? '');
+			const fullRows = await registered.adapter.findByIds(visible.map(idOf).filter(Boolean));
+			const fullById = new Map(fullRows.map((r: any) => [idOf(r), r]));
+			const formSchema = resourceInstance.getFormSchema();
+
+			const transformedResults = await Promise.all(
+				visible.map(async (record: any) => {
+					const full = await this.panel.media.transformFieldsToUrls(
+						fullById.get(idOf(record)) ?? record,
+						formSchema,
+						'form',
+					);
+					const title = ResourceClass.computeRecordTitle?.(full);
+					const featuredImage = ResourceClass.getRecordFeaturedImage?.(full);
+					const transformedRecord = await this.panel.media.transformFieldsToUrls(
+						record,
+						tableSchema,
+						'table',
+					);
+					return {
+						_id: record._id ?? record.id,
+						title: title || record._id || record.id,
+						featuredImage,
+						record: transformedRecord,
+					};
+				}),
+			);
+
+			return {
+				label: ResourceClass.getLabel(),
+				pluralLabel: ResourceClass.getPluralLabel(),
+				icon: ResourceClass.getIcon(),
+				results: transformedResults,
+			};
+		} catch (error: any) {
+			// Log and continue with the other resources
+			console.error(`Error searching resource ${slug}:`, error);
+			return null;
 		}
 	}
 }

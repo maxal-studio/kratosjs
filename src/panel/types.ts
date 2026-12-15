@@ -3,6 +3,8 @@ import { ResourceClass } from '../BaseResource.js';
 import { DataAdapter } from '../adapters/database/DataAdapter';
 import { ResourceHooks } from '../resource/types';
 import { Widget } from '../widgets/Widget';
+import type { AuthUser } from '../auth/types';
+import type { EntityManager } from '@mikro-orm/core';
 
 /**
  * Action execution response
@@ -26,7 +28,21 @@ export interface ActionResponse {
  * Use getRequestContext() from the package to get request context inside the handler
  * Return refreshBadges: true to trigger navigation badge refresh when the action finishes.
  */
-export type ActionHandler = (data: { records?: any[]; formData?: any }) => Promise<ActionResponse>;
+export type ActionHandler = (data: ActionHandlerData) => Promise<ActionResponse>;
+
+/** What an action handler receives. */
+export interface ActionHandlerData {
+	/** The target records, loaded whole (one for a row action, none for a header action) */
+	records?: any[];
+	/** The action form's values, validated against the action's form */
+	formData?: any;
+	/** The signed-in user running the action */
+	user?: AuthUser;
+	/** The framework-neutral request (native request at `request.raw`) */
+	request?: KratosRequest;
+	/** The request's entity manager; undefined without an ORM */
+	em?: EntityManager;
+}
 
 /**
  * Adapter class constructor type

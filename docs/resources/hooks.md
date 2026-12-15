@@ -75,12 +75,17 @@ Each hook receives a `HookContext` object with:
     - `params`: Query parameters for list operations
 - **`output`**: The output data (populated after the operation)
     - `records`: Array of created/updated/deleted/listed records
-    - `previous`: Previous state of records (for updates)
+    - `previous`: Previous state of records (for updates): the stored rows, every property
+    - `changes`: For updates, the form fields whose value changed, `{ field: { from, to } }`
+      (set before `afterUpdate`; a related record compares by its key). Use it for audit logs.
     - `action`: Result returned by a custom action handler (for the `action` operation)
 - **`action`**: For the `action` operation — `{ name, formData }` describing the action being run
 - **`adapter`**: The data adapter instance
 - **`resourceClass`**: The resource class being operated on
 - **`user`**: The authenticated user (if available)
+- **`request`**: The framework-neutral request, inside a request (native request at `request.raw`)
+- **`ip`**: The client address, inside a request (`req.ip`; honours `panel.http({ trustProxy })`)
+- **`em`**: The request's entity manager, for extra queries and writes (the adapter's outside a request)
 - **`context`**: The request context (query, body, headers, `resolveMediaUrl`, etc.)
 - **`error`**: The thrown error (set only for `onError` hooks)
 

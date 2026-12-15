@@ -42,6 +42,10 @@ const NUMERIC_TYPES = new Set([
  * branching on the platform only where backends genuinely differ
  * (case-insensitive search and grouped/aggregated queries).
  */
+
+/** Related-row properties never sent without an explicit `select` (they look like secrets). */
+const SECRET_PROPERTY = /pass(word)?|secret|token|api_?key|hash|salt|otp|recovery/i;
+
 export class MikroOrmAdapter extends DataAdapter {
 	private orm: MikroORM;
 	private entity: EntityName<any>;
@@ -758,8 +762,9 @@ export class MikroOrmAdapter extends DataAdapter {
 			parts.push(this.buildInternalQueryBuilderQuery(params.queryBuilders));
 		}
 
-		if (params.search && this.searchableFields.length > 0) {
-			parts.push(this.buildInternalSearchQuery(params.search, this.searchableFields));
+		const searchFields = params.searchFields ?? this.searchableFields;
+		if (params.search && searchFields.length > 0) {
+			parts.push(this.buildInternalSearchQuery(params.search, searchFields));
 		}
 
 		const merged = this.mergeWhere(parts);
@@ -775,6 +780,58 @@ export class MikroOrmAdapter extends DataAdapter {
 			field = this.pk;
 		}
 		return { [field]: direction };
+	}
+
+	/**
+	 * Reduce each populated relation of a serialized row to what a table may show.
+	 * With `select` ('name email' or ['name', 'email']) only those fields (and the
+	 * key) are kept. Without it, the related row keeps its scalar and embedded
+	 * properties except those the entity marks `hidden` or `lazy` and those named like
+	 * a secret (password, secret, token, api key, hash): a populated user does not
+	 * carry its password hash to the browser.
+	 */
+	private reducePopulated(
+		row: any,
+		populate: PopulateOption[] | undefined,
+		meta: EntityMetadata = this.meta,
+		depth = 0,
+	): any {
+		if (!row || typeof row !== 'object' || !populate?.length || depth > 4) return row;
+		for (const option of populate) {
+			const prop = meta?.properties[option.path];
+			const target = prop?.targetMeta;
+			if (!target || row[option.path] == null) continue;
+			const nested = option.populate
+				? Array.isArray(option.populate)
+					? option.populate
+					: [option.populate]
+				: [];
+			const keep = new Set<string>([...target.primaryKeys, 'id', '_id', ...nested.map(n => n.path)]);
+			const selected =
+				typeof option.select === 'string'
+					? option.select.split(/[\s,]+/).filter(Boolean)
+					: Array.isArray(option.select)
+						? (option.select as string[])
+						: undefined;
+			if (selected) {
+				for (const field of selected) keep.add(field);
+			} else {
+				for (const p of Object.values(target.properties) as any[]) {
+					const shown = p.kind === 'scalar' || p.kind === 'embedded' || p.kind === 'm:1';
+					if (shown && !p.hidden && !p.lazy && !SECRET_PROPERTY.test(p.name)) keep.add(p.name);
+				}
+			}
+			const reduce = (value: any) => {
+				if (!value || typeof value !== 'object' || value instanceof Date) return value;
+				const out: any = {};
+				for (const key of Object.keys(value)) if (keep.has(key)) out[key] = value[key];
+				return nested.length ? this.reducePopulated(out, nested, target, depth + 1) : out;
+			};
+			row[option.path] = Array.isArray(row[option.path])
+				? row[option.path].map(reduce)
+				: reduce(row[option.path]);
+		}
+		return row;
 	}
 
 	/**
@@ -829,17 +886,23 @@ export class MikroOrmAdapter extends DataAdapter {
 		const page = params.page || 1;
 		const offset = (page - 1) * limit;
 
-		const [entities, total] = await this.em.findAndCount(this.entity, where, {
-			orderBy: orderBy as any,
-			limit,
-			offset,
-			populate: populate as any,
-		});
+		const options = { orderBy: orderBy as any, limit, offset, populate: populate as any };
+		let entities: any[];
+		let total: number;
+		if (params.skipCount) {
+			entities = await this.em.find(this.entity, where, options);
+			total = offset + entities.length;
+		} else {
+			// The count needs no populated relations (a join per populate otherwise); one
+			// query at a time on the request's entity manager
+			entities = await this.em.find(this.entity, where, options);
+			total = await this.em.count(this.entity, where);
+		}
 
 		const pages = Math.ceil(total / limit);
 
 		return {
-			data: entities.map(entity => this.serialize(entity)),
+			data: entities.map(entity => this.reducePopulated(this.serialize(entity), params.populate)),
 			pagination: {
 				page,
 				limit,

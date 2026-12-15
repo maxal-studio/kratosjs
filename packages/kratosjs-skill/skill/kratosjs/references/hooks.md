@@ -34,7 +34,7 @@ Each is an **array of handlers** `(ctx: HookContext) => void | Promise<void>`:
 ```ts
 {
 	resourceClass,           // the resource being operated on
-	adapter,                 // DataAdapter — get an EM with (ctx.adapter as any).getEm().fork()
+	adapter,                 // DataAdapter
 	operation,               // 'create' | 'update' | 'delete' | 'list' | 'listRelated' | 'findById' | 'action'
 	input: {
 		data?: any[],          // create/update payload (ALWAYS an array)
@@ -43,11 +43,14 @@ Each is an **array of handlers** `(ctx: HookContext) => void | Promise<void>`:
 	},
 	output: {
 		records: any[],        // results (after* hooks); for delete this holds ids only
-		previous?: any[],      // prior state (updates)
+		previous?: any[],      // prior state (updates): the stored rows, every property
+		changes?: Record<string, { from, to }>, // updates: form fields whose value changed
 		action?: any,          // result returned by a custom action handler
 	},
 	user?,                    // authenticated user, when available
-	http?,                    // { request } when called from a route
+	request?,                 // KratosRequest, inside a request
+	ip?,                      // client address (honours trustProxy), inside a request
+	em?,                      // the request's EntityManager (use it for extra queries/writes)
 }
 ```
 
@@ -62,7 +65,7 @@ Each is an **array of handlers** `(ctx: HookContext) => void | Promise<void>`:
 
 - **`before*`** hooks mutate `ctx.input` (e.g. set defaults, normalize data).
 - **`after*`** hooks read/modify `ctx.output.records`.
-- **Get an EM inside a hook**: `const em = (ctx.adapter as any).getEm().fork();`
+- **Get an EM inside a hook**: `ctx.em` (the request's fork).
 
 ## Delete recompute pattern
 
@@ -72,14 +75,14 @@ On delete, `ctx.output.records` contains only ids — the deleted rows are gone.
 export const orderItemHooks: ResourceHooks = {
 	beforeDelete: [
 		async ctx => {
-			const em = (ctx.adapter as any).getEm().fork();
+			const em = ctx.em!;
 			const items = await em.find(OrderItem, { id: { $in: ctx.input.ids ?? [] } }, { populate: ['order'] });
 			(ctx as any).__orderIds = [...new Set(items.map(i => i.order?.id).filter(Boolean))];
 		},
 	],
 	afterDelete: [
 		async ctx => {
-			const em = (ctx.adapter as any).getEm().fork();
+			const em = ctx.em!;
 			for (const orderId of (ctx as any).__orderIds ?? []) {
 				await recomputeOrderTotal(em, orderId);
 			}

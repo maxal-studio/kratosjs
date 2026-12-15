@@ -2,7 +2,7 @@ import { SerializedForm, SerializedComponent } from '../formbuilder/types';
 import { getChildComponents, collectFieldNames, isArrayScope } from '../utils/formSchemaTraversal';
 import { ValidationError } from '../resource/types';
 import { ValidationEngine } from '../validation/ValidationEngine';
-import { resolveValidationCondition } from '../validation/conditions';
+import { resolveValidationCondition, evaluateFieldState } from '../validation/conditions';
 import { formatValidationMessage } from '../validation/messages';
 
 type FormOperation = 'create' | 'edit' | 'view';
@@ -37,6 +37,9 @@ export class SchemaValidator {
 	static validateCreate(schema: SerializedForm, data: any): any {
 		const validated = { ...data };
 
+		// A client may not set a field the form does not let it edit
+		this.dropLockedFields(schema, validated, 'create');
+
 		// Validate types first (also normalizes select values in place)
 		this.validateTypes(schema, validated);
 
@@ -50,8 +53,11 @@ export class SchemaValidator {
 	/**
 	 * Validate data for update operation
 	 */
-	static validateUpdate(schema: SerializedForm, data: any): any {
+	static validateUpdate(schema: SerializedForm, data: any, existing?: Record<string, any> | null): any {
 		const validated = { ...data };
+
+		// A client may not change a field the form does not let it edit
+		this.dropLockedFields(schema, validated, 'edit', existing ?? undefined);
 
 		// Validate types for provided fields (also normalizes select values)
 		this.validateTypes(schema, validated);
@@ -62,6 +68,42 @@ export class SchemaValidator {
 
 		// Filter fields
 		return this.filterFields(schema, validated);
+	}
+
+	/**
+	 * Remove the values of fields the form does not let the client set: a field (or a
+	 * section, group or tab around it) that is `disabled`, `readOnly` or `hidden` for
+	 * this operation, and any field marked `dehydrated(false)`. `dehydrated(true)`
+	 * keeps a locked field's value. Conditions are evaluated as the admin client does,
+	 * against the submitted values over the stored record.
+	 */
+	static dropLockedFields(
+		schema: SerializedForm,
+		data: Record<string, any>,
+		operation: 'create' | 'edit',
+		existing?: Record<string, any>,
+	): void {
+		const state = { ...(existing ?? {}), ...data };
+		const ctx = { data: state, operation };
+		const isLocked = (component: SerializedComponent): boolean => {
+			const c = component as any;
+			return (
+				evaluateFieldState(c.hiddenFn ?? c.hidden, ctx) ||
+				evaluateFieldState(c.disabledFn ?? c.disabled, ctx) ||
+				evaluateFieldState(c.readOnlyFn ?? c.readOnly, ctx)
+			);
+		};
+		const visit = (component: SerializedComponent, parentLocked: boolean): void => {
+			const c = component as any;
+			const locked = parentLocked || isLocked(component);
+			if (component.name && !isLayout(component)) {
+				const keep = c.dehydrated === true || (c.dehydrated !== false && !locked);
+				if (!keep) delete data[component.name];
+				if (isArrayScope(component)) return; // item fields belong to the array's own scope
+			}
+			for (const child of getChildComponents(component)) visit(child, locked);
+		};
+		for (const component of (schema.components || []) as SerializedComponent[]) visit(component, false);
 	}
 
 	/**
@@ -127,12 +169,32 @@ export class SchemaValidator {
 
 		// Validate based on component type
 		switch (component.type) {
+			// Components serialize as kebab-case names; the older names stay accepted
+			// for hand-built schemas.
+			case 'text-input':
 			case 'textinput':
 			case 'textarea':
-			case 'radio':
+			case 'richEditor':
+			case 'color-picker':
 			case 'colorpicker':
+			case 'date-time-picker':
 			case 'datetimepicker':
 				if (typeof value !== 'string') {
+					throw typeError(component, 'validation.type.string');
+				}
+				break;
+
+			case 'radio':
+				if (typeof value !== 'string' && typeof value !== 'number') {
+					throw typeError(component, 'validation.type.string');
+				}
+				this.checkStaticOptions(component, [value]);
+				break;
+
+			// A hidden input carries one plain value, never an object the ORM would
+			// turn into a related row.
+			case 'hidden':
+				if (typeof value === 'object') {
 					throw typeError(component, 'validation.type.string');
 				}
 				break;
@@ -155,9 +217,11 @@ export class SchemaValidator {
 				} else if (typeof normalized !== 'string' && typeof normalized !== 'number') {
 					throw typeError(component, 'validation.type.string');
 				}
+				this.checkStaticOptions(component, Array.isArray(normalized) ? normalized : [normalized]);
 				break;
 			}
 
+			case 'tags-input':
 			case 'tags':
 				// Tags input should always be an array
 				if (!Array.isArray(value)) {
@@ -177,6 +241,32 @@ export class SchemaValidator {
 					throw typeError(component, 'validation.type.array');
 				}
 				break;
+		}
+	}
+
+	/**
+	 * A select or radio with a fixed list of options accepts only those values
+	 * (not when it creates options or lists related records).
+	 */
+	private static checkStaticOptions(component: SerializedComponent, values: unknown[]): void {
+		const c = component as any;
+		if (c.creatable || c.relationship) return;
+		const options = c.options;
+		if (!options || typeof options !== 'object' || Array.isArray(options)) return;
+		const allowed = new Set(Object.keys(options));
+		if (allowed.size === 0) return;
+		for (const v of values) {
+			if (v === null || v === '' || v === undefined) continue;
+			if (!allowed.has(String(v))) {
+				const label = ((component.label as string) || component.name) ?? '';
+				throw new ValidationError({
+					message: formatValidationMessage('validation.invalid_option', { label }),
+					field: component.name,
+					rule: 'in',
+					messageKey: 'validation.invalid_option',
+					params: { label },
+				});
+			}
 		}
 	}
 

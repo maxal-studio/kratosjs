@@ -11,7 +11,11 @@ import {
 import { checkOperationAccess } from '../access';
 import { TableValidator } from '../../validators/TableValidator';
 import { getPanelResource } from './utils';
+import { applyUserFormSchema, authorizeRecordIds, filterRecordFor } from '../recordAccess';
+import { SchemaValidator } from '../../validators/SchemaValidator';
+import { sanitizeListQuery } from '../listQuery';
 import { t } from '../../i18n/serverT';
+import { getRequestContext } from '../../RequestContextStorage';
 
 /**
  * CRUD + custom action endpoints for resources:
@@ -39,30 +43,34 @@ export class CrudController {
 			}
 
 			const data = { ...req.body };
-
-			// Apply field formatters if any fields have formatters
 			const formBuilder = registered.resourceClass.form();
-			const formattedData = data;
-			// const formattedData = await applyFieldFormatters(data, formBuilder);
+
+			// Validate against the form this user sees (fields a plugin hides or locks cannot be set)
+			await applyUserFormSchema(this.panel, registered, resourceInstance, req.authUser);
 
 			// Transform media fields to DB format
-			await this.panel.transformMediaFieldsForStorage(formattedData, resourceInstance.getFormSchema(), {
+			await this.panel.transformMediaFieldsForStorage(data, resourceInstance.getFormSchema(), {
 				user: req.authUser,
 			});
 
 			// Save record
-			const { data: created, message } = await resourceInstance.create(formattedData);
+			const { data: created, message } = await resourceInstance.create(data);
+
+			// The answer shows only what this user may read
+			const visible = await filterRecordFor(this.panel, registered, created, 'findById', req.authUser);
 
 			// Field formatters and media URLs apply to the record (not to the result wrapper)
-			const formattedRecord = await applyFieldFormatters(created, formBuilder);
-			const record = await this.panel.media.transformFieldsToUrls(
-				formattedRecord,
-				resourceInstance.getFormSchema(),
-				'form',
-			);
+			const formattedRecord = visible ? await applyFieldFormatters(visible, formBuilder) : null;
+			const record = formattedRecord
+				? await this.panel.media.transformFieldsToUrls(
+						formattedRecord,
+						resourceInstance.getFormSchema(),
+						'form',
+					)
+				: null;
 
 			// One envelope for single-record answers: { data: record, message, metadata }
-			const recordTitle = registered.resourceClass.computeRecordTitle?.(record);
+			const recordTitle = record ? registered.resourceClass.computeRecordTitle?.(record) : undefined;
 			reply.header('X-KratosJs-Refresh-Badges', 'true');
 			reply.status(201).json({
 				data: record,
@@ -97,6 +105,7 @@ export class CrudController {
 
 			// Get authenticated user
 			const authUser = req.authUser;
+			await applyUserFormSchema(this.panel, registered, resourceInstance, authUser);
 			let result = await resourceInstance.findById(req.params.id);
 
 			if (!result) {
@@ -187,7 +196,7 @@ export class CrudController {
 				);
 			}
 
-			const params = this.buildListParams(req, tableSchema);
+			const params = this.buildListParams(req, tableSchema, filteredTableSchema);
 
 			// Get authenticated user
 			const authUser = req.authUser;
@@ -276,9 +285,14 @@ export class CrudController {
 	 * always-applied queryBuilder rules at the end (highest priority).
 	 * Shared by list and export.
 	 */
-	private buildListParams(req: KratosRequest, tableSchema: any): Record<string, any> {
-		const userQueryBuilders = req.body.queryBuilders || {};
-		const finalQueryBuilders = { ...userQueryBuilders };
+	private buildListParams(
+		req: KratosRequest,
+		tableSchema: any,
+		visibleSchema: any = tableSchema,
+	): Record<string, any> {
+		// Only the filters, sorts and tabs the table offers this user (see sanitizeListQuery)
+		const query = sanitizeListQuery(visibleSchema, req.body);
+		const finalQueryBuilders: Record<string, any> = { ...(query.queryBuilders ?? {}) };
 
 		if (
 			tableSchema.queryBuilder &&
@@ -289,12 +303,12 @@ export class CrudController {
 		}
 
 		return {
-			page: req.body.page ? parseInt(req.body.page) : undefined,
-			perPage: req.body.perPage ? parseInt(req.body.perPage) : undefined,
-			search: req.body.search,
-			sort: req.body.sort,
-			sortDirection: req.body.sortDirection,
-			filters: req.body.filters,
+			page: query.page,
+			perPage: query.perPage,
+			search: query.search,
+			sort: query.sort,
+			sortDirection: query.sortDirection,
+			filters: query.filters,
 			queryBuilders: Object.keys(finalQueryBuilders).length > 0 ? finalQueryBuilders : undefined,
 			populate: tableSchema.populate,
 			grouping: tableSchema.grouping,
@@ -374,8 +388,15 @@ export class CrudController {
 				rows = allowedIds.length > 0 ? await registered.adapter.findByIds(allowedIds) : [];
 				rows = TableValidator.filterColumns(tableSchema, rows);
 			} else {
+				const visibleSchema = this.panel.hooks.tableSchemaFilter
+					? await this.panel.hooks.tableSchemaFilter(
+							{ ...tableSchema },
+							registered.resourceClass.getSlug(),
+							authUser,
+						)
+					: tableSchema;
 				const params = {
-					...this.buildListParams(req, tableSchema),
+					...this.buildListParams(req, tableSchema, visibleSchema),
 					page: 1,
 					perPage: MAX_EXPORT_ROWS,
 				};
@@ -426,20 +447,23 @@ export class CrudController {
 				return;
 			}
 
-			const data = { ...req.body };
-
-			// Apply field formatters if any fields have formatters
+			const formattedData = { ...req.body };
 			const formBuilder = registered.resourceClass.form();
-			const formattedData = data;
-			// const formattedData = await applyFieldFormatters(data, formBuilder);
 
+			// Validate against the form this user sees (fields a plugin hides or locks cannot be set)
+			await applyUserFormSchema(this.panel, registered, resourceInstance, req.authUser);
 			const formSchema = resourceInstance.getFormSchema();
 			const fileUploadFields = getFileUploadFields(formSchema.components || []);
 
+			// The record must be one the user can open (find hooks) and may update (dataFilter)
 			const existingRecord = await resourceInstance.findById(req.params.id);
 
 			if (!existingRecord) {
 				reply.status(404).json({ message: t('core:record.not_found') });
+				return;
+			}
+			if (!(await filterRecordFor(this.panel, registered, existingRecord, 'update', req.authUser))) {
+				reply.status(403).json({ message: t('core:record.access_denied_update') });
 				return;
 			}
 
@@ -463,12 +487,17 @@ export class CrudController {
 				resourceSlug: registered.resourceClass.getSlug(),
 			});
 
+			// The answer shows only what this user may read
+			const visible = await filterRecordFor(this.panel, registered, updated, 'findById', req.authUser);
+
 			// Field formatters and media URLs apply to the record (not to the result wrapper)
-			const formattedRecord = await applyFieldFormatters(updated, formBuilder);
-			const record = await this.panel.media.transformFieldsToUrls(formattedRecord, formSchema, 'form');
+			const formattedRecord = visible ? await applyFieldFormatters(visible, formBuilder) : null;
+			const record = formattedRecord
+				? await this.panel.media.transformFieldsToUrls(formattedRecord, formSchema, 'form')
+				: null;
 
 			// One envelope for single-record answers: { data: record, message, metadata }
-			const recordTitle = registered.resourceClass.computeRecordTitle?.(record);
+			const recordTitle = record ? registered.resourceClass.computeRecordTitle?.(record) : undefined;
 			reply.header('X-KratosJs-Refresh-Badges', 'true');
 			reply.json({
 				data: record,
@@ -509,26 +538,38 @@ export class CrudController {
 			const resourceInstance = this.panel.createResourceInstance(registered);
 			const fileUploadFields = getFileUploadFields(resourceInstance.getFormSchema().components || []);
 
-			// Fetch all records before deleting to get their media files
-			const recordsToDelete = await Promise.all(
-				ids.map(async (id: string) => {
-					try {
-						return await resourceInstance.findById(id);
-					} catch (err) {
-						return null;
-					}
-				}),
+			// Only records the user can open (find hooks) and may delete (dataFilter) are
+			// deleted; an id the user cannot open is skipped, one it may not delete refuses all
+			const authorized = await authorizeRecordIds(
+				this.panel,
+				registered,
+				resourceInstance,
+				ids,
+				'delete',
+				req.authUser,
 			);
+			if (authorized.denied) {
+				reply.status(403).json({ message: t('core:record.access_denied_delete') });
+				return;
+			}
+			if (authorized.ids.length === 0) {
+				reply.status(404).json({ message: t('core:record.not_found') });
+				return;
+			}
 
-			// Collect and delete all media files from records (fires media delete lifecycle hooks)
+			// Fetch the records before deleting to get their media files (full rows)
+			const recordsToDelete = await registered.adapter.findByIds(authorized.ids);
+
 			const filesToDelete = collectMediaFilesFromRecords(recordsToDelete, fileUploadFields);
+
+			// Delete the records (a beforeDelete hook may still refuse)
+			const result = await resourceInstance.delete(authorized.ids);
+
+			// Only then remove their media files (fires media delete lifecycle hooks)
 			await this.panel.deleteMediaFiles(filesToDelete, {
 				user: req.authUser,
 				resourceSlug: registered.resourceClass.getSlug(),
 			});
-
-			// Delete the records
-			const result = await resourceInstance.delete(ids);
 			reply.header('X-KratosJs-Refresh-Badges', 'true');
 			reply.json({
 				...result,
@@ -572,56 +613,85 @@ export class CrudController {
 				return;
 			}
 
+			const slug = registered.resourceClass.getSlug();
+			const resourceInstance = this.panel.createResourceInstance(registered);
+
+			// A user who cannot read the resource cannot run its actions
+			const readAccess = await checkOperationAccess(this.panel, registered, 'read', req.authUser);
+			if (!readAccess.allowed) {
+				reply.status(403).json({ message: readAccess.message });
+				return;
+			}
+
+			// The action must be one the table offers this user (row, bulk or header
+			// action, after the panel's tableSchemaFilter): a handler alone is not enough
+			let offered: any = resourceInstance.getTableSchema();
+			if (this.panel.hooks.tableSchemaFilter) {
+				offered = await this.panel.hooks.tableSchemaFilter({ ...offered }, slug, req.authUser);
+			}
+			const definition = [
+				...(offered?.actions ?? []),
+				...(offered?.bulkActions ?? []),
+				...(offered?.headerActions ?? []),
+			].find((a: any) => a?.name === action);
+			if (!definition) {
+				reply.status(403).json({ message: t('core:action.no_permission') });
+				return;
+			}
+
 			// Authorize action execution (plugins gate this; UI hiding is not enough)
 			if (this.panel.hooks.actionAccessCheck) {
-				const allowed = await this.panel.hooks.actionAccessCheck(
-					action,
-					registered.resourceClass.getSlug(),
-					req.authUser,
-				);
+				const allowed = await this.panel.hooks.actionAccessCheck(action, slug, req.authUser);
 				if (!allowed) {
 					reply.status(403).json({ message: t('core:action.no_permission') });
 					return;
 				}
 			}
 
-			// Populate full records from IDs for security.
-			// Header actions operate on no specific records, so an empty list is allowed.
+			// The action's form data is validated against its form like any record form:
+			// required fields, rules, types, and only the form's own fields reach the handler
+			const formData =
+				definition.form && Array.isArray(definition.form.components)
+					? SchemaValidator.validateCreate(definition.form, data.formData ?? {})
+					: (data.formData ?? {});
+
+			// The target records: ids the user can open (find hooks) and may update
+			// (dataFilter), loaded whole for the handler. Header actions have none.
 			const recordIds = Array.isArray(data.recordIds) ? data.recordIds : [];
-			let records = recordIds.length > 0 ? await registered.adapter.findByIds(recordIds) : [];
-
-			if (recordIds.length > 0 && records.length === 0) {
-				reply.status(404).json({
-					message: t('core:action.no_valid_records'),
-				});
-				return;
-			}
-
-			// Row-level authorization: filter the target records through the data hook.
-			// If specific records were requested but none survive, the user cannot act on them.
-			if (this.panel.hooks.dataFilter && records.length > 0) {
-				records = await this.panel.hooks.dataFilter(
-					records,
-					registered.resourceClass.getSlug(),
+			let records: any[] = [];
+			if (recordIds.length > 0) {
+				const authorized = await authorizeRecordIds(
+					this.panel,
+					registered,
+					resourceInstance,
+					recordIds,
 					'update',
 					req.authUser,
 				);
-				if (records.length === 0) {
+				if (authorized.denied) {
 					reply.status(403).json({ message: t('core:action.no_permission_bulk') });
+					return;
+				}
+				records = authorized.ids.length > 0 ? await registered.adapter.findByIds(authorized.ids) : [];
+				if (records.length === 0) {
+					reply.status(404).json({ message: t('core:action.no_valid_records') });
 					return;
 				}
 			}
 
-			// Prepare data for handler
 			// Always pass { records, formData } - records will be an array with one item for single actions
 			const handlerData = {
 				records,
-				formData: data.formData || {},
+				formData,
+				user: req.authUser,
+				request: req,
+				get em() {
+					return getRequestContext()?.em;
+				},
 			};
 
 			// Execute the action handler through the hook pipeline (beforeAction/afterAction/onError).
 			// Handler can still use getRequestContext() if needed.
-			const resourceInstance = this.panel.createResourceInstance(registered);
 			const result = await resourceInstance.runAction(action, handler, handlerData);
 
 			if (result.success) {

@@ -405,7 +405,7 @@ export class ActivityTrackerPlugin extends Plugin {
 
 	private async logActivity(ctx: HookContext, operation: string, resourceSlug: string): Promise<void> {
 		try {
-			const userId = ctx.http?.request?.authUser?.id;
+			const userId = ctx.user?.id;
 			const recordId = ctx.output.records?.[0]?._id?.toString();
 
 			await Activity.create({

@@ -11,6 +11,22 @@ import { HasExtraAttributes } from './concerns/HasExtraAttributes';
  */
 class BaseComponent {
 	protected componentType: string = 'component';
+	protected _dehydrated?: boolean;
+
+	/**
+	 * Whether the server saves this field's submitted value. By default a field the
+	 * client cannot edit (`disabled`, `readOnly`, `hidden` for the operation) is not
+	 * saved. `dehydrated(true)` saves it anyway; `dehydrated(false)` never saves it
+	 * (a display-only field). Values set by hooks are not affected.
+	 */
+	dehydrated(value: boolean = true): this {
+		this._dehydrated = value;
+		return this;
+	}
+
+	isDehydrated(): boolean | undefined {
+		return this._dehydrated;
+	}
 
 	protected evaluate<T>(value: Resolvable<T>): T {
 		return typeof value === 'function' ? (value as () => T)() : value;
@@ -102,6 +118,10 @@ class BaseComponent {
 			} else {
 				json.disabled = self._isDisabled;
 			}
+		}
+
+		if (self._dehydrated !== undefined) {
+			json.dehydrated = self._dehydrated;
 		}
 
 		// Add extra attributes
