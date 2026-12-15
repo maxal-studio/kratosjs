@@ -2,6 +2,7 @@ import fastify, { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import fastifyCors from '@fastify/cors';
 import fastifyStatic from '@fastify/static';
 import middie from '@fastify/middie';
+import fs from 'node:fs';
 import path from 'node:path';
 import {
 	KratosHttpAdapter,
@@ -14,6 +15,9 @@ import {
 	type RouteDefinition,
 	type StaticMount,
 	untrustedFileHeaders,
+	adminFileCacheControl,
+	mountCacheControl,
+	NO_CACHE_CONTROL,
 	hasAuthCredentials,
 	NotFoundError,
 	applyServerTimeouts,
@@ -22,6 +26,17 @@ import {
 } from '@maxal_studio/kratosjs';
 import type { ServerOptions } from '@maxal_studio/kratosjs';
 import { FastifyReplyDriver, toKratosRequest } from './driver.js';
+
+/**
+ * The served file's path relative to `root`, without the `.br`/`.gz` of a precompressed
+ * sibling (@fastify/static passes the sibling's path to `setHeaders`).
+ */
+function servedRelativePath(root: string, filePath: string): string {
+	// `.br` and `.gz` are both three characters
+	const served =
+		/\.(br|gz)$/.test(filePath) && fs.existsSync(filePath.slice(0, -3)) ? filePath.slice(0, -3) : filePath;
+	return path.relative(root, served).split(path.sep).join('/');
+}
 
 export interface FastifyAdapterOptions {
 	/**
@@ -177,23 +192,26 @@ export class FastifyAdapter extends KratosHttpAdapter {
 	}
 
 	useStatic(mount: StaticMount): void {
+		const root = path.resolve(mount.directory);
 		this.app.register(fastifyStatic, {
-			root: path.resolve(mount.directory),
+			root,
 			prefix: mount.urlPath,
 			// Only the first registration may decorate the reply object
 			decorateReply: this.staticMountCount === 0,
 			index: false,
-			// Upload folders: nosniff + a sandbox CSP so a stored file can't run script here
-			...(mount.untrusted
-				? {
-						// @fastify/static >= 10 passes the FastifyReply
-						setHeaders: (reply: FastifyReply, filePath: string) => {
-							for (const [name, value] of Object.entries(untrustedFileHeaders(filePath))) {
-								reply.header(name, value);
-							}
-						},
+			// A `.br`/`.gz` sibling the request accepts; upload folders send files as stored
+			preCompressed: !mount.untrusted,
+			// @fastify/static >= 10 passes the FastifyReply
+			setHeaders: (reply: FastifyReply, filePath: string) => {
+				// Upload folders: nosniff + a sandbox CSP so a stored file can't run script here
+				if (mount.untrusted) {
+					for (const [name, value] of Object.entries(untrustedFileHeaders(filePath))) {
+						reply.header(name, value);
 					}
-				: {}),
+				}
+				const cacheControl = mountCacheControl(mount, servedRelativePath(root, filePath));
+				if (cacheControl) reply.header('cache-control', cacheControl);
+			},
 		});
 		this.staticMountCount++;
 	}
@@ -207,13 +225,20 @@ export class FastifyAdapter extends KratosHttpAdapter {
 			// of useStatic() mounts (fastify routes don't fall through like express
 			// middleware, so a `/assets` mount would otherwise shadow `/assets/*.js`
 			// from the bundle). Unknown paths reach the not-found handler → SPA shell.
+			const root = path.resolve(spa.adminDistDir!);
 			this.app.register(fastifyStatic, {
-				root: spa.adminDistDir!,
+				root,
 				// Serve the built bundle under the panel path (e.g. /admin/assets/app.js).
 				prefix: spa.panelPath,
 				wildcard: false,
 				decorateReply: this.staticMountCount === 0,
 				index: false,
+				// Hashed assets are cached for good, precompressed siblings served when accepted
+				preCompressed: true,
+				setHeaders: (reply: FastifyReply, filePath: string) => {
+					const cacheControl = adminFileCacheControl(servedRelativePath(root, filePath));
+					if (cacheControl) reply.header('cache-control', cacheControl);
+				},
 			});
 			this.staticMountCount++;
 		} else {
@@ -243,7 +268,12 @@ export class FastifyAdapter extends KratosHttpAdapter {
 					spa.mode === 'production'
 						? spa.getIndexHtml()
 						: await (await spa.createDevServer()).renderIndexHtml(request.url);
-				fastifyReply.code(200).header('Content-Type', 'text/html; charset=utf-8').send(html);
+				fastifyReply
+					.code(200)
+					.header('Content-Type', 'text/html; charset=utf-8')
+					// The shell names the current hashed assets: always revalidate it
+					.header('Cache-Control', NO_CACHE_CONTROL)
+					.send(html);
 				return;
 			}
 			if (notFound) {

@@ -71,6 +71,11 @@ The panel serves the upload directory statically for you: registering a
 adminPanel.useStatic('/files', path.join(process.cwd(), 'files'));
 ```
 
+Uploaded files are served with `Cache-Control: public, max-age=31536000, immutable`: each upload
+gets a new random name, so the content under a name never changes. Files you put in the folder
+yourself (without that `-<32 hex>` suffix) keep the server's default caching. A folder of
+content-hashed build files can be marked `useStatic(path, dir, { immutable: true })`.
+
 ## Complete Example
 
 ```typescript

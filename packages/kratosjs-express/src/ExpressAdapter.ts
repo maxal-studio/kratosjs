@@ -1,6 +1,7 @@
 import express, { Express, Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import type { Server } from 'node:http';
+import path from 'node:path';
 import {
 	KratosHttpAdapter,
 	createReply,
@@ -11,6 +12,10 @@ import {
 	type RouteDefinition,
 	type StaticMount,
 	untrustedFileHeaders,
+	adminFileCacheControl,
+	mountCacheControl,
+	resolveStaticFile,
+	NO_CACHE_CONTROL,
 	BodyLimitTable,
 	hasAuthCredentials,
 	adapterErrors,
@@ -20,6 +25,64 @@ import {
 } from '@maxal_studio/kratosjs';
 import type { ErrorResponse, ServerOptions } from '@maxal_studio/kratosjs';
 import { ExpressReplyDriver, toKratosRequest } from './driver.js';
+
+/**
+ * `express.static` with the panel's caching and precompressed files: a `.br`/`.gz` sibling
+ * the request accepts is served in place of the file (`untrusted` folders never), and
+ * `cacheControl(relativePath)` sets `Cache-Control` (undefined keeps express's default).
+ */
+function staticFiles(
+	directory: string,
+	options: {
+		untrusted?: boolean;
+		redirect?: boolean;
+		cacheControl: (relativePath: string) => string | undefined;
+	},
+): express.RequestHandler[] {
+	const base = path.resolve(directory);
+	const serve = express.static(directory, {
+		index: false,
+		...(options.redirect === false ? { redirect: false } : {}),
+		setHeaders: (res: Response, filePath: string) => {
+			// Upload folders: nosniff + a sandbox CSP so a stored file can't run script here
+			if (options.untrusted) {
+				for (const [name, value] of Object.entries(untrustedFileHeaders(filePath))) res.setHeader(name, value);
+			}
+			let relative = path.relative(base, filePath).split(path.sep).join('/');
+			if (res.getHeader('Content-Encoding')) relative = relative.replace(/\.(br|gz)$/, '');
+			const cacheControl = options.cacheControl(relative);
+			if (cacheControl) res.setHeader('Cache-Control', cacheControl);
+		},
+	});
+	if (options.untrusted) return [serve];
+
+	const precompressed: express.RequestHandler = (req, res, next) => {
+		if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+		let relative: string;
+		try {
+			relative = decodeURIComponent(req.path);
+		} catch {
+			return next();
+		}
+		const file = resolveStaticFile(base, relative, {
+			acceptEncoding: req.headers['accept-encoding'],
+			precompressed: true,
+		});
+		if (!file) return next();
+		res.vary('Accept-Encoding');
+		const encoding = file.headers['Content-Encoding'];
+		if (encoding) {
+			// express.static sends the sibling; the type stays the original file's
+			res.setHeader('Content-Type', file.headers['Content-Type']);
+			res.setHeader('Content-Encoding', encoding);
+			const suffix = encoding === 'br' ? '.br' : '.gz';
+			const query = req.url.indexOf('?');
+			req.url = query === -1 ? req.url + suffix : req.url.slice(0, query) + suffix + req.url.slice(query);
+		}
+		next();
+	};
+	return [precompressed, serve];
+}
 
 export interface ExpressAdapterOptions {
 	/**
@@ -154,18 +217,9 @@ export class ExpressAdapter extends KratosHttpAdapter {
 	useStatic(mount: StaticMount): void {
 		this.app.use(
 			mount.urlPath,
-			express.static(mount.directory, {
-				index: false,
-				// Upload folders: nosniff + a sandbox CSP so a stored file can't run script here
-				...(mount.untrusted
-					? {
-							setHeaders: (res: Response, filePath: string) => {
-								for (const [name, value] of Object.entries(untrustedFileHeaders(filePath))) {
-									res.setHeader(name, value);
-								}
-							},
-						}
-					: {}),
+			staticFiles(mount.directory, {
+				untrusted: mount.untrusted,
+				cacheControl: relative => mountCacheControl(mount, relative),
 			}),
 		);
 	}
@@ -178,7 +232,11 @@ export class ExpressAdapter extends KratosHttpAdapter {
 			// the mount prefix, so /admin/assets/app.js → adminDist/assets/app.js).
 			// redirect:false so a bare `/admin` isn't 302'd to `/admin/` — it falls
 			// through to the SPA shell below, matching dev.
-			this.app.use(spa.panelPath, express.static(spa.adminDistDir!, { index: false, redirect: false }));
+			// Hashed assets are cached for good, precompressed siblings served when accepted.
+			this.app.use(
+				spa.panelPath,
+				staticFiles(spa.adminDistDir!, { redirect: false, cacheControl: adminFileCacheControl }),
+			);
 
 			// SPA fallback: remaining GET/HEAD requests UNDER the panel path (API routes
 			// are registered earlier; paths outside the panel path fall through to 404).
@@ -186,7 +244,8 @@ export class ExpressAdapter extends KratosHttpAdapter {
 				if (!spa.shouldFallback(req.method, req.path)) {
 					return next();
 				}
-				res.type('html').send(spa.getIndexHtml());
+				// The shell names the current hashed assets: always revalidate it
+				res.set('Cache-Control', NO_CACHE_CONTROL).type('html').send(spa.getIndexHtml());
 			});
 			return;
 		}

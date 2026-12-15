@@ -68,7 +68,7 @@ await conn.execute('SET FOREIGN_KEY_CHECKS = 1');
 
 ## 8. Use the request's EntityManager
 
-In hooks use `ctx.em` (the request's fork), in action handlers the `em` argument, in routes `getRequestContext()?.em`. Outside a request (seeders, jobs) fork yourself: `panel.getEm().fork()`. Don't reuse the global EM across requests.
+In hooks use `ctx.em` (the request's fork), in action handlers the `em` argument, in routes `getRequestContext()?.em`. Outside a request (seeders, jobs) fork yourself: `panel.getEm().fork()`. Don't reuse the global EM across requests. The request's fork is made on first use (requests that never query don't fork), and all of these share it.
 
 ## 9. Actions must be declared; lists accept only what the table declares
 
@@ -117,6 +117,10 @@ Every response gets nosniff, `X-Frame-Options: SAMEORIGIN`, `frame-ancestors 'se
 ## 14. User primary keys can be UUIDs
 
 The default `getUserById` (with `auth({ userEntity })`) uses the entity's primary key and only turns the token's id into a number for numeric keys — no custom `getUserById`/`serializeUser` is needed for UUID or BINARY(16) keys. In your own code (plugins, routes) look rows up with `primaryKeyWhere(em, entity, id)`, never `{ id: Number(id) }`.
+
+## 14b. `form()`, `table()` and `widgets()` run once per request
+
+The panel builds each at most once per request (and only when the request needs it: a list builds no form) and reuses the build, with `configureUsing` applied, for validation, formatters and metadata. They may depend on the user and locale (nothing is kept across requests), but don't rely on side effects or call counts inside them. In controllers/plugins get them with `panel.resourceForm(registered)` / `panel.resourceTable(registered)` / `panel.buildResourceWidgets(registered)` instead of calling `Resource.form()` again.
 
 ## 15. `ERESOLVE` on a MikroORM driver when installing or upgrading
 

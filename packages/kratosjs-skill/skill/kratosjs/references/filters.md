@@ -34,3 +34,4 @@ static table() {
 - Filters are declarative and serialize to the client; the server applies them to the MikroORM query.
 - Combine with `.searchable()` (free-text search across searchable columns) and column `.sortable()` for a full list experience.
 - For grouped metrics above the table, use `.metrics([...])` and `.groupBy(field)` / `.grouping(...)` on the `TableBuilder`.
+- Relation fields use `->` (`textConstraint('author->name', 'Author')`, a filter named `author->name`); the table must declare them. On SQL the condition is joined into the list query (no extra query); on MongoDB the related ids are looked up first. Two filters on one relation both apply.

@@ -666,9 +666,11 @@ export class MikroOrmAdapter extends DataAdapter {
 	}
 
 	/**
-	 * Resolve relation filter keys (`relation->field`) by querying the related entity
-	 * and replacing the condition with an `$in` on the relation's foreign key.
-	 * This works uniformly for SQL and MongoDB.
+	 * Resolve relation filter keys (`relation->field`, `relation->nested->field`).
+	 * SQL: a condition on the relation (`{ author: { name: value } }`), which MikroORM
+	 * joins into the same query (to-many relations are paginated through a subquery).
+	 * MongoDB (no joins): the related ids are loaded first and the condition becomes an
+	 * `$in` on the relation.
 	 */
 	private async resolveRelationFilters(query: any): Promise<any> {
 		if (!query || typeof query !== 'object' || Object.keys(query).length === 0) {
@@ -676,6 +678,11 @@ export class MikroOrmAdapter extends DataAdapter {
 		}
 
 		const resolved: any = {};
+		const add = (key: string, condition: any) => {
+			// Two filters on one relation both apply
+			if (key in resolved) resolved.$and = [...(resolved.$and ?? []), { [key]: condition }];
+			else resolved[key] = condition;
+		};
 
 		for (const [key, value] of Object.entries(query)) {
 			if (key.includes('->')) {
@@ -697,20 +704,32 @@ export class MikroOrmAdapter extends DataAdapter {
 						console.warn(`Relation "${relationPath}" has no target metadata; cannot resolve "${key}".`);
 						continue;
 					}
-					const targetPk = targetMeta.primaryKeys[0];
 					const targetField = this.mapField(nestedField, targetMeta);
 
+					if (!this.isMongo()) {
+						// { author: { name: value } } / { author: { company: { name: value } } }
+						const condition = targetField
+							.split('.')
+							.reduceRight<any>((inner, part) => ({ [part]: inner }), value);
+						add(relationPath, condition);
+						continue;
+					}
+
+					const targetPk = targetMeta.primaryKeys[0];
 					const matching = await this.em.find(targetMeta.class, { [targetField]: value } as any, {
 						fields: [targetPk] as any,
 					});
 					const ids = matching.map((doc: any) => doc[targetPk]);
-					resolved[relationPath] = { $in: ids };
+					add(relationPath, { $in: ids });
 				} catch (error) {
 					console.warn(`Failed to resolve relation filter for ${key}:`, error);
 				}
 			} else if (key === '$and' || key === '$or') {
 				if (Array.isArray(value)) {
-					resolved[key] = await Promise.all(value.map(condition => this.resolveRelationFilters(condition)));
+					const conditions = await Promise.all(
+						value.map(condition => this.resolveRelationFilters(condition)),
+					);
+					resolved[key] = key === '$and' && resolved.$and ? [...resolved.$and, ...conditions] : conditions;
 				}
 			} else {
 				resolved[key] = value;
@@ -870,6 +889,67 @@ export class MikroOrmAdapter extends DataAdapter {
 	}
 
 	/**
+	 * The `fields` option for a list that uses only `select` (and the populated relations):
+	 * the key, the stored properties named, and each populated relation whole (`author.*`).
+	 * Undefined (load every column) without `select` or when a name is a computed property
+	 * (`persist: false`, formula, embeddable), whose value may need columns not named.
+	 * Names that are no property are skipped (nothing is stored under them); `lazy`
+	 * properties stay unloaded, as without a projection.
+	 */
+	private projection(select: string[] | undefined, populate: PopulateOption[] | undefined): string[] | undefined {
+		if (!select || select.length === 0) return undefined;
+		const meta = this.meta;
+		const fields = new Set<string>(meta.primaryKeys);
+		const populated = new Set((populate ?? []).map(option => option.path));
+
+		for (const name of select) {
+			const prop: any = meta.properties[this.mapField(name)];
+			if (!prop) continue;
+			if (prop.persist === false || prop.formula || prop.kind === 'embedded') return undefined;
+			if (populated.has(prop.name)) continue; // added below with its fields
+			if (prop.lazy || prop.kind === '1:m' || prop.kind === 'm:n') continue;
+			fields.add(prop.name);
+		}
+
+		const walk = (options: PopulateOption[], prefix: string, target: EntityMetadata | undefined) => {
+			for (const option of options) {
+				const prop: any = target?.properties[option.path];
+				if (!prop || prop.kind === 'scalar' || prop.kind === 'embedded') continue;
+				const path = `${prefix}${option.path}`;
+				const nested = option.populate
+					? Array.isArray(option.populate)
+						? option.populate
+						: [option.populate]
+					: [];
+				const selected =
+					typeof option.select === 'string'
+						? option.select.split(/[\s,]+/).filter(Boolean)
+						: Array.isArray(option.select)
+							? option.select
+							: undefined;
+				const related: EntityMetadata | undefined = prop.targetMeta;
+				const plain = (name: string) => {
+					const p: any = related?.properties[name];
+					return p && p.persist !== false && !p.formula && p.kind !== 'embedded';
+				};
+				if (related && selected && selected.every(name => !related.properties[name] || plain(name))) {
+					// The related fields the answer keeps (reducePopulated): its key, `select`
+					// and the nested relations
+					for (const pk of related.primaryKeys) fields.add(`${path}.${pk}`);
+					for (const name of selected) if (related.properties[name]) fields.add(`${path}.${name}`);
+					for (const inner of nested) if (related.properties[inner.path]) fields.add(`${path}.${inner.path}`);
+				} else {
+					fields.add(`${path}.*`);
+				}
+				if (nested.length > 0) walk(nested, `${path}.`, related);
+			}
+		};
+		walk(populate ?? [], '', meta);
+
+		return [...fields];
+	}
+
+	/**
 	 * List records with filtering, sorting, and pagination
 	 * Supports both regular queries and grouped/aggregated queries
 	 */
@@ -886,19 +966,37 @@ export class MikroOrmAdapter extends DataAdapter {
 		const page = params.page || 1;
 		const offset = (page - 1) * limit;
 
-		const options = { orderBy: orderBy as any, limit, offset, populate: populate as any };
-		let entities: any[];
-		let total: number;
+		const fields = this.projection(params.select, params.populate);
+		const options = {
+			orderBy: orderBy as any,
+			limit,
+			offset,
+			populate: populate as any,
+			...(fields ? { fields: fields as any } : {}),
+		};
 		if (params.skipCount) {
-			entities = await this.em.find(this.entity, where, options);
-			total = offset + entities.length;
-		} else {
-			// The count needs no populated relations (a join per populate otherwise); one
-			// query at a time on the request's entity manager
-			entities = await this.em.find(this.entity, where, options);
-			total = await this.em.count(this.entity, where);
+			// No count: one row more than the page tells whether a next page exists
+			const found = await this.em.find(this.entity, where, { ...options, limit: limit + 1 });
+			const hasNext = found.length > limit;
+			const entities = hasNext ? found.slice(0, limit) : found;
+			return {
+				data: entities.map(entity => this.reducePopulated(this.serialize(entity), params.populate)),
+				pagination: {
+					page,
+					limit,
+					total: offset + entities.length,
+					pages: hasNext ? page + 1 : page,
+					hasNext,
+					hasPrev: page > 1,
+					counted: false,
+				},
+			};
 		}
 
+		// The count needs no populated relations (a join per populate otherwise); one
+		// query at a time on the request's entity manager
+		const entities = await this.em.find(this.entity, where, options);
+		const total = await this.em.count(this.entity, where);
 		const pages = Math.ceil(total / limit);
 
 		return {

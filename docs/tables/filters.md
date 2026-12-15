@@ -256,25 +256,32 @@ TableBuilder.make()
 When you use a constraint with the `->` separator (e.g., `userId->name`):
 
 1. **Backend Processing**: The adapter detects the `->` separator in the field name
-2. **Related Entity Query**: It queries the related entity (e.g., `User`) first to find matching IDs
-3. **Main Collection Filter**: It replaces the relation filter with an `$in` query on the foreign key
+2. **SQL databases**: the condition becomes a condition on the relation
+   (`{ userId: { name: { $like: '%John%' } } }`), which MikroORM joins into the list query
+   itself; a one-to-many or many-to-many relation is paged through a subquery and counted
+   once per record. No extra query, however many related records match.
+3. **MongoDB** (no joins): the related collection is queried first for the matching ids, and
+   the filter becomes an `$in` on the relation.
 4. **Result**: Only records matching the related field criteria are returned
 
 #### Example Query Flow
 
 ```typescript
 // User filters: userId->name contains "John"
-// 1. Query User entity: { name: /John/i } → finds [id1, id2]
-// 2. Query posts: { userId: { $in: [id1, id2] } }
+// SQL:     select … from post left join user on … where user.name like '%John%'  (one query)
+// MongoDB: 1. users { name: /John/i } → [id1, id2]   2. posts { userId: { $in: [id1, id2] } }
 // Result: Only posts by users named "John"
 ```
+
+Two filters on the same relation (`userId->name` and `userId->surname`) both apply.
 
 #### Important Notes
 
 - **Always use `->` separator**: Never use `.` for relation fields as it conflicts with MongoDB's native dot notation for embedded JSON values
 - **Model is required**: The relation must have the `model` parameter in `.populate()` for the filtering to work
 - **Works with all constraint types**: You can use `textConstraint`, `numberConstraint`, `selectConstraint`, etc. with related fields
-- **Efficient filtering**: This approach queries related collections first, making it much more efficient than join-then-filter approaches
+- **Null checks on SQL**: `isNull` on a relation field (`userId->name` is empty) also matches
+  records without a related record (the join is a left join)
 
 ## Using Filters in Tables
 

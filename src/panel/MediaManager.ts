@@ -27,6 +27,9 @@ export interface MediaFieldCheck {
 	user?: { id?: string | number | null } | null;
 }
 
+/** The media variants a table cell displays (the rest get no URL in list answers) */
+const TABLE_MEDIA_VARIANTS = ['thumbnail'];
+
 export class MediaManager {
 	private _adapters: Map<string, MediaAdapter> = new Map();
 	private _defaultAdapterName?: string;
@@ -397,9 +400,15 @@ export class MediaManager {
 
 			if (!fieldValue) continue;
 
-			// Use the adapter's resolveFieldUrls method with adapter lookup
+			// Use the adapter's resolveFieldUrls method with adapter lookup. A table cell shows
+			// the original and its `thumbnail` variant: only those get (signed) URLs
 			if (defaultAdapter) {
-				result[fieldName] = await defaultAdapter.resolveFieldUrls(fieldValue, fieldName, getAdapterByName);
+				result[fieldName] = await defaultAdapter.resolveFieldUrls(
+					fieldValue,
+					fieldName,
+					getAdapterByName,
+					schemaType === 'table' ? { variants: TABLE_MEDIA_VARIANTS } : undefined,
+				);
 			}
 		}
 

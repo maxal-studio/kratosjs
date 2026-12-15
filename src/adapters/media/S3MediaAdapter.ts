@@ -42,6 +42,13 @@ export interface S3MediaAdapterConfig {
 	defaultVisibility?: 'public' | 'private';
 	/** Default expiration time for signed URLs (in seconds) */
 	signedUrlExpiration?: number;
+	/**
+	 * How many signed URLs to keep for reuse (default 1000; `0` signs every time). A URL is
+	 * reused for at most half of its lifetime (and half of the signing credentials' remaining
+	 * life), so one handed out is always valid for at least half of `signedUrlExpiration`.
+	 * Reusing a URL also lets the browser cache the file: a new signature is a new URL.
+	 */
+	signedUrlCacheSize?: number;
 	/** Whether this adapter is the default */
 	isDefault?: boolean;
 }
@@ -92,6 +99,8 @@ export interface S3MediaAdapterConfig {
 export class S3MediaAdapter extends MediaAdapter<S3MediaAdapterConfig> {
 	private client: S3Client;
 	private _name: string;
+	/** Signed URLs by `key|expiresIn`, in insertion order (oldest first) for eviction */
+	private signedUrls = new Map<string, { url: string; reuseUntil: number }>();
 
 	constructor(config: S3MediaAdapterConfig) {
 		// Pass isDefault to base class
@@ -208,6 +217,9 @@ export class S3MediaAdapter extends MediaAdapter<S3MediaAdapterConfig> {
 	 */
 	async delete(key: string, _options?: MediaDeleteOptions): Promise<void> {
 		this.assertOwnKey(key);
+		for (const cached of [...this.signedUrls.keys()]) {
+			if (cached.startsWith(`${key}|`)) this.signedUrls.delete(cached);
+		}
 		await this.client.send(
 			new DeleteObjectCommand({
 				Bucket: this.config.bucket,
@@ -243,12 +255,47 @@ export class S3MediaAdapter extends MediaAdapter<S3MediaAdapterConfig> {
 		// For private files, generate signed URL (only for this adapter's own files)
 		this.assertOwnKey(key);
 		const expiresIn = options?.expiresIn || this.config.signedUrlExpiration || 3600;
+		const cacheSize = this.config.signedUrlCacheSize ?? 1000;
+		const cacheKey = `${key}|${expiresIn}`;
+		const now = Date.now();
+		if (cacheSize > 0) {
+			const cached = this.signedUrls.get(cacheKey);
+			if (cached && cached.reuseUntil > now) return cached.url;
+			this.signedUrls.delete(cacheKey);
+		}
+
 		const command = new GetObjectCommand({
 			Bucket: this.config.bucket,
 			Key: key,
 		});
+		const url = await getSignedUrl(this.client, command, { expiresIn });
 
-		return getSignedUrl(this.client, command, { expiresIn });
+		if (cacheSize > 0) {
+			// The URL stops working at the end of expiresIn or when the (temporary) credentials
+			// that signed it expire, whichever is first: reuse it for half of that
+			let lifetime = expiresIn * 1000;
+			const credentials: any = await this.credentials();
+			if (credentials?.expiration instanceof Date) {
+				lifetime = Math.min(lifetime, credentials.expiration.getTime() - now);
+			}
+			if (lifetime > 0) {
+				while (this.signedUrls.size >= cacheSize) {
+					this.signedUrls.delete(this.signedUrls.keys().next().value as string);
+				}
+				this.signedUrls.set(cacheKey, { url, reuseUntil: now + lifetime / 2 });
+			}
+		}
+		return url;
+	}
+
+	/** The client's current credentials (cached by the SDK), or undefined */
+	private async credentials(): Promise<unknown> {
+		try {
+			const provider: any = (this.client.config as any).credentials;
+			return typeof provider === 'function' ? await provider() : provider;
+		} catch {
+			return undefined;
+		}
 	}
 
 	/**

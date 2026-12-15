@@ -19,6 +19,9 @@ import type { RequestContext } from './RequestContext';
 import { getRequestContext } from './RequestContextStorage';
 import { t } from './i18n/serverT';
 
+/** How many records `findManyById` loads at once through the find hooks. */
+const FIND_CONCURRENCY = 20;
+
 /** The fields of `after` whose value differs from `before` (compared as JSON). */
 function diffFormFields(before: Record<string, any>, after: Record<string, any>) {
 	const changes: Record<string, { from: unknown; to: unknown }> = {};
@@ -44,8 +47,10 @@ function diffFormFields(before: Record<string, any>, after: Record<string, any>)
  */
 export class Resource {
 	private adapter: DataAdapter;
-	private formSchema: SerializedForm;
-	private tableSchema: SerializedTable;
+	private _formSchema?: SerializedForm;
+	private _tableSchema?: SerializedTable;
+	private formSchemaSource?: () => SerializedForm;
+	private tableSchemaSource?: () => SerializedTable;
 	private hooks?: ResourceHooks;
 	private resourceClass: typeof BaseResource;
 	private _context?: RequestContext;
@@ -56,10 +61,30 @@ export class Resource {
 	 */
 	constructor(config: ResourceConfig) {
 		this.adapter = config.adapter;
-		this.formSchema = config.formSchema;
-		this.tableSchema = config.tableSchema;
+		if (typeof config.formSchema === 'function') this.formSchemaSource = config.formSchema;
+		else this._formSchema = config.formSchema;
+		if (typeof config.tableSchema === 'function') this.tableSchemaSource = config.tableSchema;
+		else this._tableSchema = config.tableSchema;
 		this.hooks = config.hooks;
 		this.resourceClass = config.resourceClass;
+	}
+
+	/** The form schema, built on first use when the config gave a function. */
+	private get formSchema(): SerializedForm {
+		if (this.formSchemaSource) {
+			this._formSchema = this.formSchemaSource();
+			this.formSchemaSource = undefined;
+		}
+		return this._formSchema as SerializedForm;
+	}
+
+	/** The table schema, built on first use when the config gave a function. */
+	private get tableSchema(): SerializedTable {
+		if (this.tableSchemaSource) {
+			this._tableSchema = this.tableSchemaSource();
+			this.tableSchemaSource = undefined;
+		}
+		return this._tableSchema as SerializedTable;
 	}
 
 	/**
@@ -295,6 +320,58 @@ export class Resource {
 	}
 
 	/**
+	 * Whether `findById` runs hooks (`beforeFindById`/`afterFindById`), which see one
+	 * record at a time: loading many records must then go through them one by one.
+	 */
+	hasFindHooks(): boolean {
+		return Boolean(this.hooks?.beforeFindById?.length || this.hooks?.afterFindById?.length);
+	}
+
+	/**
+	 * Load records the way `findById` loads one, for many ids at once. Without find hooks
+	 * it is one query (`adapter.findByIds`); with them each id goes through `findById`
+	 * (a few at a time), since those hooks are written for one record.
+	 * @returns `records` in the order of `ids` (missing ids left out), the form's fields as
+	 *   `findById` answers them, and `fullRecords`: the stored rows by id when they came
+	 *   from the one query (callers that need whole rows then skip a second load)
+	 */
+	async findManyById(ids: string[]): Promise<{ records: Map<string, any>; fullRecords?: Map<string, any> }> {
+		const records = new Map<string, any>();
+		if (ids.length === 0) return { records };
+
+		if (!this.hasFindHooks()) {
+			const rows = await this.adapter.findByIds(ids);
+			const fullRecords = new Map<string, any>();
+			for (const row of rows) {
+				const id = String(row?.id ?? row?._id);
+				fullRecords.set(id, row);
+				records.set(
+					id,
+					this.formSchema ? SchemaValidator.filterFields(this.formSchema, row, ['id', '_id']) : row,
+				);
+			}
+			return { records, fullRecords };
+		}
+
+		for (let i = 0; i < ids.length; i += FIND_CONCURRENCY) {
+			const chunk = ids.slice(i, i + FIND_CONCURRENCY);
+			const found = await Promise.all(
+				chunk.map(async id => {
+					try {
+						return await this.findById(id);
+					} catch {
+						return null;
+					}
+				}),
+			);
+			found.forEach((record, index) => {
+				if (record) records.set(chunk[index], record);
+			});
+		}
+		return { records };
+	}
+
+	/**
 	 * List records with filtering, sorting, and pagination (table operation)
 	 * Filters columns based on table schema
 	 * @param params - Query parameters
@@ -333,6 +410,28 @@ export class Resource {
 				data: ctx.output.records,
 				pagination: result.pagination,
 			};
+		});
+	}
+
+	/**
+	 * Settle a list query without listing: the resource's `beforeList` hooks run (they may
+	 * change or refuse the query, as for `list()`), and the result is exposed as the request
+	 * context's `listParams` (with its `databaseAdapter`) for widgets. Used by the widgets
+	 * request, which filters like the list but loads no rows.
+	 * @returns The query as the hooks left it
+	 */
+	async prepareList(params: QueryParams): Promise<QueryParams> {
+		const context = this.buildContext('list', { params });
+
+		return this.runOperation(context, async ctx => {
+			await this.executeHooks('beforeList', ctx);
+			const queryParams = ctx.input.params || params;
+			const requestContext = getRequestContext();
+			if (requestContext) {
+				requestContext.databaseAdapter = this.adapter;
+				requestContext.listParams = queryParams;
+			}
+			return queryParams;
 		});
 	}
 
@@ -442,7 +541,8 @@ export class Resource {
 	 * Set or update the form schema
 	 */
 	setFormSchema(schema: SerializedForm): this {
-		this.formSchema = schema;
+		this._formSchema = schema;
+		this.formSchemaSource = undefined;
 		return this;
 	}
 
@@ -450,7 +550,8 @@ export class Resource {
 	 * Set or update the table schema
 	 */
 	setTableSchema(schema: SerializedTable): this {
-		this.tableSchema = schema;
+		this._tableSchema = schema;
+		this.tableSchemaSource = undefined;
 		return this;
 	}
 

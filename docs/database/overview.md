@@ -168,6 +168,10 @@ const em = panel.getEm(); // request-scoped EntityManager inside HTTP handlers
 const fork = panel.getOrm().em.fork(); // standalone fork for seeding/scripts
 ```
 
+Each request gets its own fork, made the first time the request uses the database (a request
+that never queries forks nothing). Every use in that request (`ctx.em` in hooks, the `em` of an
+action handler, `getRequestContext()?.em`, `panel.getEm()`, the resource adapters) shares it.
+
 ## Example Apps
 
 The monorepo includes two reference implementations:

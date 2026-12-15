@@ -1,7 +1,6 @@
 import Hapi, { Server, Request, ResponseToolkit } from '@hapi/hapi';
 import Inert from '@hapi/inert';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import fs from 'node:fs';
 import path from 'node:path';
 import {
 	KratosHttpAdapter,
@@ -15,7 +14,11 @@ import {
 	type Panel,
 	type RouteDefinition,
 	type StaticMount,
-	untrustedFileHeaders,
+	adminFileCacheControl,
+	mountCacheControl,
+	resolveStaticFile,
+	NO_CACHE_CONTROL,
+	type ResolvedStaticFile,
 	hasAuthCredentials,
 	applyServerTimeouts,
 	bodyParserError,
@@ -23,6 +26,21 @@ import {
 } from '@maxal_studio/kratosjs';
 import type { ServerOptions } from '@maxal_studio/kratosjs';
 import { HapiReplyDriver, toKratosRequest } from './driver.js';
+
+/**
+ * Send a file chosen by `resolveStaticFile` (a path already confined to its folder) with
+ * its headers: content type, `Content-Encoding` of a precompressed sibling, caching.
+ */
+function sendStaticFile(h: ResponseToolkit, file: ResolvedStaticFile) {
+	// confine:false — inert's default confinement rejects absolute paths
+	const response = h.file(file.filePath, { confine: false }) as any;
+	for (const [name, value] of Object.entries(file.headers)) {
+		if (name === 'Content-Type') response.type(value);
+		else if (name === 'Vary') response.vary('accept-encoding');
+		else response.header(name, value);
+	}
+	return response;
+}
 
 export interface HapiAdapterOptions {
 	/**
@@ -191,33 +209,24 @@ export class HapiAdapter extends KratosHttpAdapter {
 	}
 
 	useStatic(mount: StaticMount): void {
+		const root = path.resolve(mount.directory);
 		this.server.route({
 			method: 'GET',
 			path: `${mount.urlPath}/{param*}`,
-			options: {
-				cors: false,
-				// Upload folders: nosniff + a sandbox CSP so a stored file can't run script here
-				...(mount.untrusted
-					? {
-							ext: {
-								onPreResponse: {
-									method: (request: Request, h: ResponseToolkit) => {
-										const response = request.response as any;
-										if (!response.isBoom && typeof response.header === 'function') {
-											const file = String(request.params.param ?? '');
-											for (const [name, value] of Object.entries(untrustedFileHeaders(file))) {
-												response.header(name, value);
-											}
-										}
-										return h.continue;
-									},
-								},
-							},
-						}
-					: {}),
-			},
-			handler: {
-				directory: { path: path.resolve(mount.directory), index: false, redirectToSlash: false },
+			options: { cors: false },
+			handler: (request: Request, h: ResponseToolkit) => {
+				const relative = String(request.params.param ?? '');
+				// Upload folders: nosniff + a sandbox CSP so a stored file can't run script here,
+				// and files sent as stored; other folders: a `.br`/`.gz` sibling when accepted
+				const file = resolveStaticFile(root, relative, {
+					acceptEncoding: request.headers['accept-encoding'],
+					cacheControl: mountCacheControl(mount, relative),
+					untrusted: mount.untrusted,
+					precompressed: true,
+				});
+				// No such file (or outside the folder): inert answers the 404/403
+				if (!file) return h.file(relative, { confine: root });
+				return sendStaticFile(h, file);
 			},
 		});
 	}
@@ -305,18 +314,18 @@ export class HapiAdapter extends KratosHttpAdapter {
 		if (spa.mode === 'production') {
 			// Try the built bundle first (hashed assets), then the SPA shell. The
 			// request path is stripped of the panel-path prefix before mapping to a file.
-			const distDir = path.resolve(spa.adminDistDir!);
-			const candidate = path.resolve(distDir, spa.assetRelativePath(request.url.pathname));
-			if (
-				(candidate === distDir || candidate.startsWith(distDir + path.sep)) &&
-				fs.existsSync(candidate) &&
-				fs.statSync(candidate).isFile()
-			) {
-				// confine:false — the path is an absolute path we already validated is
-				// inside distDir; inert's default confinement rejects absolute paths.
-				return h.file(candidate, { confine: false });
-			}
-			return h.response(spa.getIndexHtml()).type('text/html; charset=utf-8').code(200);
+			const relative = spa.assetRelativePath(request.url.pathname);
+			const file = resolveStaticFile(spa.adminDistDir!, relative, {
+				acceptEncoding: request.headers['accept-encoding'],
+				cacheControl: adminFileCacheControl(relative),
+				precompressed: true,
+			});
+			if (file) return sendStaticFile(h, file);
+			return h
+				.response(spa.getIndexHtml())
+				.type('text/html; charset=utf-8')
+				.header('cache-control', NO_CACHE_CONTROL)
+				.code(200);
 		}
 
 		const dev = await spa.createDevServer();

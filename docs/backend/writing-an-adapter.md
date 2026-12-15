@@ -130,6 +130,15 @@ adapter.
 Serve `mount.directory` at `mount.urlPath` (e.g. `express.static`). Guard against path
 traversal if your framework doesn't. A missing file falls through to `ctx.notFound`.
 
+Apply the shared static rules from core: `mountCacheControl(mount, relativePath)` for
+`Cache-Control` (immutable mounts and media-named uploads), `untrustedFileHeaders()` for
+`untrusted` mounts, and a precompressed `.br`/`.gz` sibling the request accepts (never for
+`untrusted` mounts). An adapter that sends files itself can call
+`resolveStaticFile(dir, decodedPath, { acceptEncoding, cacheControl, untrusted, precompressed: true })`,
+which returns the file to send and all its headers. For the admin bundle use
+`adminFileCacheControl(relativePath)`, and send the SPA shell with `Cache-Control: no-cache`
+(`NO_CACHE_CONTROL`). The HTTP contract suite checks all of it.
+
 ### `serveAdminSpa(spa)`
 
 Wire the admin SPA **after** all routes, so API routes win. The SPA is scoped to the panel

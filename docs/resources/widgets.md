@@ -89,6 +89,13 @@ StatsWidget.make('activeUsers')
 	});
 ```
 
+Table widgets load with their own request, `POST /:resource/widgets`, apart from the rows: the
+admin client asks for them when the search, filters, query builders or tab change (and after a
+save, delete or action), not when the user pages or sorts. The request takes the list's body;
+`listParams` is the query after the resource's `beforeList` hooks, as for the list. Only the
+widgets the user sees after the panel's `tableSchemaFilter` run, and `names: ['...']` in the body
+narrows them. The answer is `{ widgets: { [name]: data } }` (`null` for a widget that threw).
+
 **Available context properties:**
 
 - **databaseAdapter**: The adapter instance with methods to build database-specific queries

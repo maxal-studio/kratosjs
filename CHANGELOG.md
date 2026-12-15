@@ -22,6 +22,19 @@ A security and consistency release driven by running KratosJs in production. All
 - **Route paths are literal segments and `:name` parameters only.** `panel.route()` refuses
   `*`, `?`, `(…)`, `{…}` and `+` (they matched differently per adapter, and wildcard routes
   lost their body limits). Use `panel.notFound(handler)` for catch-all answers.
+- **Custom HTTP adapters: apply the static caching rules (F4).** The HTTP contract suite now
+  checks `Cache-Control` and precompressed `.br`/`.gz` serving of static mounts and the admin
+  bundle. Use `resolveStaticFile()` (or `mountCacheControl()` / `adminFileCacheControl()`), and
+  send the SPA shell with `Cache-Control: no-cache`; see "Writing an adapter".
+- **List rows sign only the `thumbnail` media variant (F5).** In a list answer, a media value's
+  other variants come as `{ key, bucket }` without `url`. A custom cell that shows another
+  variant in a table should resolve it on the server (`panel.resolveMediaUrl(row.image.variants.medium)`
+  in `formatStateUsing`), or open the record, whose answer has every variant's URL.
+- **Table widgets have their own request (F1).** `POST /:resource/list` no longer computes or
+  returns `widgets`; `POST /:resource/widgets` (same body) answers `{ widgets: { [name]: data } }`.
+  The admin client asks for widgets only when the search, filters, query builders or tab change
+  (or after a save, delete or action), so paging and sorting no longer rerun every widget. A
+  custom client that read `widgets` from the list answer must call the new route.
 - **The admin page's injected settings are `window.__KRATOS_*`.** The server sets
   `__KRATOS_API_BASE_PATH__`, `__KRATOS_PANEL_PATH__` and `__KRATOS_I18N__` (not `__VALAJS_*`).
   A custom client reading the old globals must read the new ones. The `<!-- VALAJS_* -->`
@@ -315,6 +328,26 @@ requestIdHeader })`), sent back as `X-Request-Id` and added to error bodies.
 - `panel.http({ formatError })` shapes every error answer; `panel.errorResponse(error, req)`
   and `sendError(reply, error)` answer errors in that shape from your own code. A new docs
   page, [Errors](/backend/errors), lists the codes.
+- **`panel.useStatic(path, dir, { immutable: true })`** for folders of content-hashed files;
+  `StaticMount.immutable`; static helpers for adapter authors (`resolveStaticFile`,
+  `mountCacheControl`, `adminFileCacheControl`, `precompressedSibling`, `staticContentType`).
+- **`S3MediaAdapter({ signedUrlCacheSize })`**: how many signed URLs to reuse (default 1000,
+  `0` to sign every time). **`resolveFieldUrls(value, field, lookup, { variants })`** resolves
+  only the named variants.
+- **`Column.formatStatesUsing(rows => values)`** formats a column for the whole page in one
+  call (F11): return an array in row order or a `Map` keyed by row `id`. A count of related
+  records per row is now one grouped query per page instead of one query per row (a page of
+  10 authors with a post count: 12 queries → 3). Columns format in order, each seeing the
+  values of the columns before it.
+- **`TableBuilder.simplePagination()`** pages without a count query (F9): the list reads one
+  row more than the page for `hasNext`, answers `pagination.counted: false`, and the admin
+  table shows previous/next instead of page numbers and a total. For large tables.
+- **`navigationBadgeTtl`** on resources and pages keeps a navigation badge for that many seconds
+  (per user and locale; a write to the resource through the panel drops it), and
+  `panel.invalidateNavigationBadges(slug?)` drops cached badges after your own writes.
+  `GET /meta/badges?resources=a,b&pages=c` answers only those badges.
+- **`POST /:resource/widgets`** computes a table's widgets for a list query (see Action needed);
+  `{ names: [...] }` narrows it to some widgets, and the React `TableApiClient.fetchWidgets()` calls it.
 - **CLI scaffold for 4.0** (`npx @maxal_studio/kratosjs-cli new`): the panel in `src/panel.ts`
   (`createPanel()`), a generated `.env` with a random `JWT_SECRET` (no fallback secret),
   development-only seeding (production seeds only with `ADMIN_SEED_EMAIL` and
@@ -402,8 +435,51 @@ requestIdHeader })`), sent back as `X-Request-Id` and added to error bodies.
 - `panel.route(..., { auth })`, `requireAuth` and `optionalAuth` attached the user after the
   request context was built, so `getRequestContext().user` (forms, tables, hooks) was empty
   on those routes.
-- The docs said `adminRoute(panel)` always requires auth; like the panel's own API it does
-  when `panel.auth()` is configured. `start()` now warns in production without `auth()`.
+- `start()` warns in production when the panel has no `auth()` (its API is then open).
+- **Static files had no caching and no precompressed variants (F4).** Every adapter (Express,
+  Fastify, Hapi, Koa, in-memory) now sends the admin client's hashed assets and the views
+  client's assets with `Cache-Control: public, max-age=31536000, immutable`, the SPA shell with
+  `no-cache`, and uploads named by a media adapter as immutable. A `.br`/`.gz` sibling of a
+  static file is served when the request accepts it (`Content-Encoding`, `Vary`), except from
+  upload folders. Repeat admin loads no longer revalidate every script.
+- **S3 signed a new URL for every media value of every answer (F5).** `S3MediaAdapter` reuses a
+  signed URL for half of its lifetime (bounded by `signedUrlCacheSize`, default 1000; never
+  longer than half the remaining life of temporary credentials), so refreshing a list keeps
+  the same URLs and the browser caches the images. List rows sign only the original and its
+  `thumbnail` variant (a row with three variants: 4 signatures → 2, then 0 while reused).
+- **List queries loaded every column (F8).** A list, an export and a relation table now select
+  only what the answer keeps: the columns, `extraFields`, the key and the populated relations
+  (their key and `select` fields when `select` is given). A list of articles with a 50 kB
+  `content` column the table does not show no longer reads it. A computed column
+  (`persist: false`, formula, embeddable) still loads the whole row. Adapters receive the
+  fields as `QueryParams.select` (custom adapters may ignore it).
+- **Relation filters (`relation->field`) loaded every matching related id first (F10).** On
+  SQL the condition is now part of the list query (a join; one-to-many and many-to-many
+  relations are paged through a subquery and counted once per record): a filtered list is
+  two queries (rows, count) instead of three, with no id list as long as the related table.
+  Two filters on the same relation both apply (the second replaced the first). MongoDB keeps
+  the id lookup. On SQL, `isNull` on a relation field also matches records with no related
+  record.
+- **Bulk delete, actions and "export selected" loaded records one at a time (F17).** Each
+  selected id was a `findById` query, then all were loaded again (10 records: 11 queries).
+  A resource without `beforeFindById`/`afterFindById` hooks now loads them in one query and
+  reuses the rows; with find hooks each id still goes through them.
+- **`/meta/badges` built every resource's form and table (F15).** It needed only the navigation;
+  the `hasForm`/`hasTable`/`hasActions`/`hasRelations` flags are now computed when read, so
+  badges build none (2 resources: 2 forms + 2 tables per badge refresh → 0). Resource and page
+  badges run in parallel, and can be cached (`navigationBadgeTtl`, see Added).
+- **A resource's `form()` and `table()` ran several times per request (F25).** Create, open
+  and update built the form twice and the table once; a list built the table twice and the
+  form once. Each is now built at most once per request and only when the request needs it
+  (`panel.resourceForm(registered)` / `panel.resourceTable(registered)`), so the formatters
+  also see the plugins' `configureUsing` changes. Nothing is kept across requests: a form may
+  still depend on the user and the locale.
+- **A dashboard page called every resource's `widgets()` once per widget block (F18).** Each
+  resource's `widgets()` now runs at most once per request (four widget blocks: 4 calls → 1).
+- **Each request forked the ORM's EntityManager up front (F22).** The fork is now made the
+  first time a request uses the database (`ctx.em`, `panel.getEm()`, an adapter query), once
+  per request; requests that answer without the database (`/meta`, refused or cached
+  answers, most custom routes) fork nothing.
 - Admin client performance: about 60% less JavaScript at start (lazy icons, rich editor and
   chart; no forced vendor chunk), table search debounced and earlier requests aborted, form
   fields re-render only when the values they depend on change, memoized table rows,

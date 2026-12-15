@@ -21,11 +21,21 @@ import { makeConfigurable } from '../utils/configurable';
 export type FormatterFn = (value: any, row: Record<string, any>) => any | Promise<any>;
 
 /**
+ * Formatter for the whole page of rows at once: returns one value per row, in the same
+ * order (an array), or a `Map` from a row's key (`id`/`_id`) to its value (rows missing
+ * from the map get `undefined`).
+ */
+export type BatchFormatterFn = (
+	rows: Record<string, any>[],
+) => any[] | Map<unknown, any> | Promise<any[] | Map<unknown, any>>;
+
+/**
  * Base Column class with mixins applied
  */
 class BaseColumn {
 	protected columnType: string = 'column';
 	protected _formatter?: FormatterFn;
+	protected _batchFormatter?: BatchFormatterFn;
 	protected _gridSpanFull: boolean = false;
 
 	protected evaluate<T>(value: Resolvable<T>): T {
@@ -59,6 +69,27 @@ class BaseColumn {
 	 */
 	formatStateUsing(fn: FormatterFn): this {
 		this._formatter = fn;
+		this._batchFormatter = undefined;
+		return this;
+	}
+
+	/**
+	 * Format this column for every row of the page in one call, instead of once per row:
+	 * the place for a value that needs a query (a count of related records, a lookup), so
+	 * a page runs one query rather than one per row. Return one value per row, in order,
+	 * or a `Map` keyed by the row's `id`. Replaces `formatStateUsing` on this column.
+	 * @example
+	 * // Posts per author: one grouped query for the page
+	 * TextColumn.make('postCount').formatStatesUsing(async rows => {
+	 * 	const ids = rows.map(r => r.id);
+	 * 	const counts = await em.getConnection().execute(
+	 * 		'select author_id as id, count(*) as n from post where author_id in (?) group by author_id', [ids]);
+	 * 	return new Map(counts.map((c: any) => [c.id, c.n]));
+	 * })
+	 */
+	formatStatesUsing(fn: BatchFormatterFn): this {
+		this._batchFormatter = fn;
+		this._formatter = undefined;
 		return this;
 	}
 
@@ -69,11 +100,16 @@ class BaseColumn {
 		return this._formatter;
 	}
 
+	/** Get the page formatter (`formatStatesUsing`) */
+	getBatchFormatter(): BatchFormatterFn | undefined {
+		return this._batchFormatter;
+	}
+
 	/**
-	 * Check if column has a formatter
+	 * Check if column has a formatter (per row or for the page)
 	 */
 	hasFormatter(): boolean {
-		return this._formatter !== undefined;
+		return this._formatter !== undefined || this._batchFormatter !== undefined;
 	}
 
 	/**

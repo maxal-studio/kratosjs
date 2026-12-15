@@ -2,6 +2,8 @@ import { handleError } from '../../http/errors';
 import type { KratosRequest, KratosReply } from '../../http/types';
 import type { Panel } from '../../Panel';
 import { t } from '../../i18n/serverT';
+import type { Widget } from '../../widgets/Widget';
+import type { RegisteredResource } from '../types';
 
 /**
  * Page endpoint: returns the serialized page definition with executed widget data.
@@ -49,34 +51,36 @@ export class PageController {
 			// Collect widget execution promises
 			const widgetPromises: Array<Promise<{ name: string; data: any }>> = [];
 
+			// The resource defining each widget name: every resource's widgets() runs at most
+			// once for the whole page (not once per widget block), the first resource wins
+			let widgetIndex: Map<string, { widget: Widget; registered: RegisteredResource }> | undefined;
+			const findWidget = (name: string) => {
+				if (!widgetIndex) {
+					widgetIndex = new Map();
+					for (const [, registered] of this.panel.getResources()) {
+						for (const [widgetName, widget] of this.panel.buildResourceWidgets(registered)) {
+							if (!widgetIndex.has(widgetName)) widgetIndex.set(widgetName, { widget, registered });
+						}
+					}
+				}
+				return widgetIndex.get(name);
+			};
+
 			const collectWidgets = (blocks: any[]): void => {
 				for (const block of blocks) {
 					if (block.type === 'widget' && block.widget) {
-						// Find the widget in registered resources (built per request).
-						let widgetFound = false;
-						for (const [, registered] of this.panel.getResources()) {
-							{
-								const widget = this.panel.buildResourceWidgets(registered).get(block.widget.name);
-								if (widget) {
-									widgetFound = true;
-									// Add widget execution promise
-									widgetPromises.push(
-										widget
-											.execute(this.panel.getEm(), registered.resourceClass.entity)
-											.then(data => ({ name: block.widget.name, data }))
-											.catch((error: any) => {
-												console.error(
-													`Error rendering widget data for ${block.widget.name}:`,
-													error,
-												);
-												return { name: block.widget.name, data: null };
-											}),
-									);
-									break;
-								}
-							}
-						}
-						if (!widgetFound) {
+						const found = findWidget(block.widget.name);
+						if (found) {
+							widgetPromises.push(
+								found.widget
+									.execute(this.panel.getEm(), found.registered.resourceClass.entity)
+									.then(data => ({ name: block.widget.name, data }))
+									.catch((error: any) => {
+										console.error(`Error rendering widget data for ${block.widget.name}:`, error);
+										return { name: block.widget.name, data: null };
+									}),
+							);
+						} else {
 							console.warn(`Widget "${block.widget.name}" not found in any resource`);
 							widgetPromises.push(Promise.resolve({ name: block.widget.name, data: null }));
 						}

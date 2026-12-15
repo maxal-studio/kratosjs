@@ -23,6 +23,13 @@ export {
 	composeHandler,
 	contentTypeFor,
 	untrustedFileHeaders,
+	staticContentType,
+	adminFileCacheControl,
+	mountCacheControl,
+	precompressedSibling,
+	resolveStaticFile,
+	IMMUTABLE_CACHE_CONTROL,
+	NO_CACHE_CONTROL,
 	BodyLimitTable,
 	compileRoutePath,
 	DEFAULT_BODY_LIMIT,
@@ -64,6 +71,7 @@ export type {
 	SchemaRequest,
 	StandardSchemaV1,
 } from './http';
+export type { ResolvedStaticFile } from './http';
 export { serializeCookie, serializeClearCookie, parseCookieHeader } from './http/cookies';
 export { compileTrustProxy, resolveClientIp } from './http/clientIp';
 export { resolveSecurityHeaders } from './http/securityHeaders';
@@ -155,6 +163,7 @@ export type {
 	MediaUploadOptions,
 	MediaDeleteOptions,
 	MediaUrlOptions,
+	ResolveMediaOptions,
 	MediaFormatContext,
 	ResolvedMediaValue,
 	S3MediaAdapterConfig,
@@ -365,6 +374,8 @@ export type {
 	FiltersLayout,
 	IconName,
 	IconColor,
+	FormatterFn,
+	BatchFormatterFn,
 } from './tablebuilder';
 
 // Widgets

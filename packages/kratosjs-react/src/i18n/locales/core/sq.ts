@@ -195,6 +195,7 @@ const sq = {
 	'search.subtitle': 'Kërkoni në të gjitha regjistrimet e këtij paneli',
 	'state.no_table_schema': 'Nuk ka skemë tabele për këtë burim',
 	'pagination.range_compact': '{start}–{end} nga {total}',
+	'pagination.range_simple': 'Duke shfaqur {start} deri {end}',
 	'pagination.showing': 'Duke shfaqur {start} deri {end} nga {total} rezultate',
 	'auth.preparing': 'Duke përgatitur hyrjen…',
 	'repeater.empty': 'Ende nuk ka artikuj. Klikoni butonin më poshtë për të shtuar një.',

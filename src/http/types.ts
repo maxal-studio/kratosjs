@@ -267,6 +267,12 @@ export interface StaticMount {
 	 * other active types), so an uploaded file cannot run script on the app's origin.
 	 */
 	untrusted?: boolean;
+	/**
+	 * Every file is named by its content hash (a build's `assets/`, such as the views client's):
+	 * adapters serve them with `Cache-Control: public, max-age=31536000, immutable`
+	 * ({@link import('./staticFiles').mountCacheControl}).
+	 */
+	immutable?: boolean;
 }
 
 /**

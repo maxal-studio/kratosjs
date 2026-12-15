@@ -4,7 +4,6 @@ import { adapterErrors, buildErrorResponse, missingCredentialsResponse, type Err
 import { NotFoundError } from '../HttpError';
 import http, { IncomingMessage, Server, ServerResponse } from 'node:http';
 import fs from 'fs';
-import path from 'path';
 import { KratosHttpAdapter } from '../KratosHttpAdapter';
 import type {
 	AdapterInitContext,
@@ -17,29 +16,18 @@ import type {
 import type { AdminSpaService } from '../adminSpa';
 import { buildKratosRequest, parseByteSize } from '../request';
 import { createReply } from '../reply';
-import { untrustedFileHeaders } from '../staticFiles';
+import {
+	adminFileCacheControl,
+	mountCacheControl,
+	NO_CACHE_CONTROL,
+	resolveStaticFile,
+	type ResolvedStaticFile,
+} from '../staticFiles';
 
 interface MatchedRoute {
 	route: RouteDefinition;
 	params: Record<string, string>;
 }
-
-const MIME_TYPES: Record<string, string> = {
-	'.html': 'text/html; charset=utf-8',
-	'.js': 'text/javascript',
-	'.mjs': 'text/javascript',
-	'.css': 'text/css',
-	'.json': 'application/json',
-	'.svg': 'image/svg+xml',
-	'.png': 'image/png',
-	'.jpg': 'image/jpeg',
-	'.jpeg': 'image/jpeg',
-	'.gif': 'image/gif',
-	'.ico': 'image/x-icon',
-	'.woff': 'font/woff',
-	'.woff2': 'font/woff2',
-	'.txt': 'text/plain; charset=utf-8',
-};
 
 /**
  * Reference HTTP adapter built on bare node:http — no framework at all.
@@ -151,19 +139,26 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 		}
 
 		// 2. Static mounts
-		if ((method === 'GET' || method === 'HEAD') && this.tryServeStatic(pathname, res)) {
+		if ((method === 'GET' || method === 'HEAD') && this.tryServeStatic(pathname, req, res)) {
 			return;
 		}
 
 		// 3. Admin SPA (scoped to the panel path)
 		if (this.spa && this.spa.shouldFallback(method, pathname)) {
 			if (this.spa.mode === 'production') {
-				const dist = this.spa.adminDistDir!;
-				if (this.tryServeFile(path.join(dist, this.spa.assetRelativePath(pathname)), res)) {
+				const relative = this.spa.assetRelativePath(pathname);
+				const file = resolveStaticFile(this.spa.adminDistDir!, relative, {
+					acceptEncoding: req.headers['accept-encoding'],
+					cacheControl: adminFileCacheControl(relative),
+					precompressed: true,
+				});
+				if (file) {
+					this.sendFile(file, res);
 					return;
 				}
 				res.statusCode = 200;
 				res.setHeader('Content-Type', 'text/html; charset=utf-8');
+				res.setHeader('Cache-Control', NO_CACHE_CONTROL);
 				res.end(this.spa.getIndexHtml());
 				return;
 			}
@@ -388,17 +383,18 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 		}
 	}
 
-	private tryServeStatic(pathname: string, res: ServerResponse): boolean {
+	private tryServeStatic(pathname: string, req: IncomingMessage, res: ServerResponse): boolean {
 		for (const mount of this.staticMounts) {
 			if (pathname === mount.urlPath || pathname.startsWith(`${mount.urlPath}/`)) {
 				const relative = pathname.slice(mount.urlPath.length).replace(/^\//, '');
-				const base = path.resolve(mount.directory);
-				const filePath = path.resolve(base, relative);
-				// Prevent path traversal outside the mount directory
-				if (filePath !== base && !filePath.startsWith(base + path.sep)) {
-					continue;
-				}
-				if (this.tryServeFile(filePath, res, mount.untrusted)) {
+				const file = resolveStaticFile(mount.directory, relative, {
+					acceptEncoding: req.headers['accept-encoding'],
+					cacheControl: mountCacheControl(mount, relative),
+					untrusted: mount.untrusted,
+					precompressed: true,
+				});
+				if (file) {
+					this.sendFile(file, res);
 					return true;
 				}
 			}
@@ -406,19 +402,10 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 		return false;
 	}
 
-	private tryServeFile(filePath: string, res: ServerResponse, untrusted = false): boolean {
-		if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
-			return false;
-		}
+	private sendFile(file: ResolvedStaticFile, res: ServerResponse): void {
 		res.statusCode = 200;
-		res.setHeader('Content-Type', MIME_TYPES[path.extname(filePath).toLowerCase()] || 'application/octet-stream');
-		if (untrusted) {
-			for (const [name, value] of Object.entries(untrustedFileHeaders(filePath))) {
-				res.setHeader(name, value);
-			}
-		}
-		res.end(fs.readFileSync(filePath));
-		return true;
+		for (const [name, value] of Object.entries(file.headers)) res.setHeader(name, value);
+		res.end(fs.readFileSync(file.filePath));
 	}
 }
 

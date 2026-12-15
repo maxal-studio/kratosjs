@@ -13,7 +13,7 @@ import { TableValidator } from '../../validators/TableValidator';
 import { getPanelResource } from './utils';
 import { applyUserFormSchema, authorizeRecordIds, filterRecordFor } from '../recordAccess';
 import { SchemaValidator } from '../../validators/SchemaValidator';
-import { sanitizeListQuery } from '../listQuery';
+import { listedFields, sanitizeListQuery } from '../listQuery';
 import { t } from '../../i18n/serverT';
 import { getRequestContext } from '../../RequestContextStorage';
 
@@ -43,7 +43,7 @@ export class CrudController {
 			}
 
 			const data = { ...req.body };
-			const formBuilder = registered.resourceClass.form();
+			const formBuilder = this.panel.resourceForm(registered);
 
 			// Validate against the form this user sees (fields a plugin hides or locks cannot be set)
 			await applyUserFormSchema(this.panel, registered, resourceInstance, req.authUser);
@@ -71,6 +71,7 @@ export class CrudController {
 
 			// One envelope for single-record answers: { data: record, message, metadata }
 			const recordTitle = record ? registered.resourceClass.computeRecordTitle?.(record) : undefined;
+			this.panel.invalidateNavigationBadges(registered.resourceClass.getSlug());
 			reply.header('X-KratosJs-Refresh-Badges', 'true');
 			reply.status(201).json({
 				data: record,
@@ -133,7 +134,7 @@ export class CrudController {
 			}
 
 			// Apply field formatters if any fields have formatters
-			const formBuilder = registered.resourceClass.form();
+			const formBuilder = this.panel.resourceForm(registered);
 			result = await applyFieldFormatters(result, formBuilder);
 
 			// Transform media fields to URLs for the frontend
@@ -177,20 +178,11 @@ export class CrudController {
 
 			const tableSchema = resourceInstance.getTableSchema();
 
-			// Build widgets per request so their t() labels resolve to the active locale.
-			const resourceWidgets = this.panel.buildResourceWidgets(registered);
-
-			// Create table schema with widgets for filtering (same as in handleTableSchema)
-			const tableSchemaWithWidgets = { ...resourceInstance.getTableSchema() };
-			if (resourceWidgets.size > 0) {
-				tableSchemaWithWidgets.widgets = Array.from(resourceWidgets.values()).map(widget => widget.toJSON());
-			}
-
-			// Get filtered table schema (with widgets filtered by permissions)
-			let filteredTableSchema = { ...tableSchemaWithWidgets };
+			// The table this user sees (filters and sorts are checked against it)
+			let filteredTableSchema = tableSchema;
 			if (this.panel.hooks.tableSchemaFilter) {
 				filteredTableSchema = await this.panel.hooks.tableSchemaFilter(
-					filteredTableSchema,
+					{ ...tableSchema },
 					registered.resourceClass.getSlug(),
 					req.authUser,
 				);
@@ -223,7 +215,7 @@ export class CrudController {
 
 			// Apply column formatters if any columns have formatters
 			if (result.data && result.data.length > 0) {
-				const tableBuilder = registered.resourceClass.table();
+				const tableBuilder = this.panel.resourceTable(registered);
 				result.data = await applyColumnFormatters(result.data, tableBuilder);
 			}
 
@@ -234,47 +226,81 @@ export class CrudController {
 				);
 			}
 
-			// Execute widgets if they exist and are allowed by permissions
-			let widgetData: Record<string, any> | undefined = undefined;
-			if (
-				filteredTableSchema.widgets &&
-				Array.isArray(filteredTableSchema.widgets) &&
-				filteredTableSchema.widgets.length > 0
-			) {
-				const widgetPromises: Array<Promise<{ name: string; data: any }>> = [];
+			// Widgets have their own request (POST /:resource/widgets): paging, sorting and
+			// refreshing the table do not recompute them
+			reply.json(result);
+		} catch (error: any) {
+			handleError(reply, error);
+		}
+	}
 
-				for (const widgetSchema of filteredTableSchema.widgets) {
-					if (widgetSchema.name) {
-						const widget = resourceWidgets.get(widgetSchema.name);
-						if (widget) {
-							widgetPromises.push(
-								widget
-									.execute(this.panel.getEm(), registered.resourceClass.entity)
-									.then(data => ({ name: widgetSchema.name, data }))
-									.catch((error: any) => {
-										console.error(`Error executing widget "${widgetSchema.name}":`, error);
-										return { name: widgetSchema.name, data: null };
-									}),
-							);
-						}
-					}
-				}
+	/**
+	 * Compute the table's widgets for the list query in the body (filters, search, query
+	 * builders, tab): `POST /:resource/widgets` answers `{ widgets: { [name]: data } }`.
+	 * Widgets read the query through `getRequestContext().listParams` (after the
+	 * resource's `beforeList` hooks, as on the list). Only the widgets the user sees after
+	 * `tableSchemaFilter` run; `body.names` narrows them further. A widget that throws
+	 * answers `null`.
+	 */
+	async handleWidgets(req: KratosRequest, reply: KratosReply): Promise<void> {
+		const registered = getPanelResource(req);
 
-				// Execute all widgets in parallel
-				const widgetResults = await Promise.all(widgetPromises);
-
-				// Build widget data object
-				widgetData = {};
-				for (const widgetResult of widgetResults) {
-					widgetData[widgetResult.name] = widgetResult.data;
-				}
+		try {
+			const accessCheck = await checkOperationAccess(this.panel, registered, 'read', req.authUser);
+			if (!accessCheck.allowed) {
+				reply.status(403).json({ message: accessCheck.message });
+				return;
 			}
 
-			// Return result with widget data
-			reply.json({
-				...result,
-				widgets: widgetData && Object.keys(widgetData).length > 0 ? widgetData : undefined,
-			});
+			const resourceWidgets = this.panel.buildResourceWidgets(registered);
+			if (resourceWidgets.size === 0) {
+				reply.json({ widgets: {} });
+				return;
+			}
+
+			const resourceInstance = this.panel.createResourceInstance(registered);
+			const tableSchema = resourceInstance.getTableSchema();
+			let visibleSchema: any = {
+				...tableSchema,
+				widgets: Array.from(resourceWidgets.values()).map(widget => widget.toJSON()),
+			};
+			if (this.panel.hooks.tableSchemaFilter) {
+				visibleSchema = await this.panel.hooks.tableSchemaFilter(
+					visibleSchema,
+					registered.resourceClass.getSlug(),
+					req.authUser,
+				);
+			}
+
+			const requested = Array.isArray(req.body?.names)
+				? new Set((req.body.names as unknown[]).filter((n): n is string => typeof n === 'string'))
+				: undefined;
+			const names = ((visibleSchema.widgets ?? []) as any[])
+				.map(w => w?.name)
+				.filter((name): name is string => typeof name === 'string' && resourceWidgets.has(name))
+				.filter(name => !requested || requested.has(name));
+
+			const widgets: Record<string, any> = {};
+			if (names.length > 0) {
+				// The list query the widgets filter by, as the list would run it
+				await resourceInstance.prepareList(this.buildListParams(req, tableSchema, visibleSchema));
+				const results = await Promise.all(
+					names.map(name =>
+						resourceWidgets
+							.get(name)!
+							.execute(this.panel.getEm(), registered.resourceClass.entity)
+							.catch((error: any) => {
+								console.error(`Error executing widget "${name}":`, error);
+								return null;
+							}),
+					),
+				);
+				names.forEach((name, index) => {
+					widgets[name] = results[index];
+				});
+			}
+
+			reply.json({ widgets });
 		} catch (error: any) {
 			handleError(reply, error);
 		}
@@ -311,6 +337,10 @@ export class CrudController {
 			filters: query.filters,
 			queryBuilders: Object.keys(finalQueryBuilders).length > 0 ? finalQueryBuilders : undefined,
 			populate: tableSchema.populate,
+			// Only what the answer keeps (TableValidator.filterColumns): columns, extraFields, key
+			select: listedFields(tableSchema),
+			// No count query for tables that page without totals
+			...(tableSchema.simplePagination ? { skipCount: true } : {}),
 			grouping: tableSchema.grouping,
 		};
 	}
@@ -380,12 +410,15 @@ export class CrudController {
 			if (Array.isArray(recordIds) && recordIds.length > 0) {
 				// Each id must be one the resource would show (its find hooks run, as for the
 				// record view: an app may scope records there); only the table's columns leave
-				const ids = recordIds.slice(0, MAX_EXPORT_ROWS).map(id => String(id));
-				const visible = await Promise.all(
-					ids.map(async id => ((await resourceInstance.findById(id)) ? id : null)),
-				);
-				const allowedIds = visible.filter((id): id is string => id !== null);
-				rows = allowedIds.length > 0 ? await registered.adapter.findByIds(allowedIds) : [];
+				// (one query without find hooks)
+				const ids = [...new Set(recordIds.slice(0, MAX_EXPORT_ROWS).map(id => String(id)))];
+				const { records: visible, fullRecords } = await resourceInstance.findManyById(ids);
+				const allowedIds = ids.filter(id => visible.has(id));
+				rows = fullRecords
+					? allowedIds.map(id => fullRecords.get(id))
+					: allowedIds.length > 0
+						? await registered.adapter.findByIds(allowedIds)
+						: [];
 				rows = TableValidator.filterColumns(tableSchema, rows);
 			} else {
 				const visibleSchema = this.panel.hooks.tableSchemaFilter
@@ -409,7 +442,7 @@ export class CrudController {
 				rows = await this.panel.hooks.dataFilter(rows, registered.resourceClass.getSlug(), 'list', authUser);
 			}
 			if (rows.length > 0) {
-				const tableBuilder = registered.resourceClass.table();
+				const tableBuilder = this.panel.resourceTable(registered);
 				rows = await applyColumnFormatters(rows, tableBuilder);
 				rows = await Promise.all(
 					rows.map((row: any) => this.panel.media.transformFieldsToUrls(row, tableSchema, 'table')),
@@ -448,7 +481,7 @@ export class CrudController {
 			}
 
 			const formattedData = { ...req.body };
-			const formBuilder = registered.resourceClass.form();
+			const formBuilder = this.panel.resourceForm(registered);
 
 			// Validate against the form this user sees (fields a plugin hides or locks cannot be set)
 			await applyUserFormSchema(this.panel, registered, resourceInstance, req.authUser);
@@ -498,6 +531,7 @@ export class CrudController {
 
 			// One envelope for single-record answers: { data: record, message, metadata }
 			const recordTitle = record ? registered.resourceClass.computeRecordTitle?.(record) : undefined;
+			this.panel.invalidateNavigationBadges(registered.resourceClass.getSlug());
 			reply.header('X-KratosJs-Refresh-Badges', 'true');
 			reply.json({
 				data: record,
@@ -557,8 +591,8 @@ export class CrudController {
 				return;
 			}
 
-			// Fetch the records before deleting to get their media files (full rows)
-			const recordsToDelete = await registered.adapter.findByIds(authorized.ids);
+			// The whole rows (for their media files): already loaded unless find hooks ran
+			const recordsToDelete = authorized.rows ?? (await registered.adapter.findByIds(authorized.ids));
 
 			const filesToDelete = collectMediaFilesFromRecords(recordsToDelete, fileUploadFields);
 
@@ -570,6 +604,7 @@ export class CrudController {
 				user: req.authUser,
 				resourceSlug: registered.resourceClass.getSlug(),
 			});
+			this.panel.invalidateNavigationBadges(registered.resourceClass.getSlug());
 			reply.header('X-KratosJs-Refresh-Badges', 'true');
 			reply.json({
 				...result,
@@ -672,7 +707,9 @@ export class CrudController {
 					reply.status(403).json({ message: t('core:action.no_permission_bulk') });
 					return;
 				}
-				records = authorized.ids.length > 0 ? await registered.adapter.findByIds(authorized.ids) : [];
+				records =
+					authorized.rows ??
+					(authorized.ids.length > 0 ? await registered.adapter.findByIds(authorized.ids) : []);
 				if (records.length === 0) {
 					reply.status(404).json({ message: t('core:action.no_valid_records') });
 					return;
@@ -695,7 +732,11 @@ export class CrudController {
 			const result = await resourceInstance.runAction(action, handler, handlerData);
 
 			if (result.success) {
+				// The action may have changed this resource's records (or, when it asks for a
+				// badge refresh, any): drop the cached badges that may be stale
+				this.panel.invalidateNavigationBadges(result.refreshBadges ? undefined : slug);
 				if (result.refreshBadges) {
+					this.panel.invalidateNavigationBadges(registered.resourceClass.getSlug());
 					reply.header('X-KratosJs-Refresh-Badges', 'true');
 				}
 				reply.status(200).json({

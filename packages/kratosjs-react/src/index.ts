@@ -23,7 +23,7 @@ export { getFieldError } from './utils/fieldErrors';
 // HTTP / API layer
 export { ApiError, apiFetch, apiGet, apiPost } from './api/http';
 export { TableApiClient } from './api/tableApi';
-export type { QueryParams, QueryResult, PaginationMeta } from './api/tableApi';
+export type { QueryParams, QueryResult, PaginationMeta, WidgetsResult } from './api/tableApi';
 export { executeAction, executeBulkAction } from './api/actionsApi';
 export type { ActionResult } from './api/actionsApi';
 export * as resourceApi from './api/resourceApi';

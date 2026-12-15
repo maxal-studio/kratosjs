@@ -251,7 +251,12 @@ export function buildPanelRouteTable(panel: Panel): RouteDefinition[] {
 		'GET',
 		'/meta/badges',
 		async (req, reply) => {
-			const badges = await panel.getBadges(req.authUser);
+			// `?resources=a,b&pages=c` asks for some badges only (all by default)
+			const list = (value: unknown) => (typeof value === 'string' ? value.split(',').filter(Boolean) : undefined);
+			const badges = await panel.getBadges(req.authUser, {
+				resources: list(req.query.resources),
+				pages: list(req.query.pages),
+			});
 			reply.json(badges);
 		},
 		{ auth: 'optional' },
@@ -335,6 +340,7 @@ export function buildPanelRouteTable(panel: Panel): RouteDefinition[] {
 
 	add('GET', '/:resource/:id', crudController.handleFindById.bind(crudController), resource);
 	add('POST', '/:resource/list', crudController.handleList.bind(crudController), resource);
+	add('POST', '/:resource/widgets', crudController.handleWidgets.bind(crudController), resource);
 	add('POST', '/:resource/export', crudController.handleExport.bind(crudController), resource);
 	add('POST', '/:resource/update/:id', crudController.handleUpdate.bind(crudController), resource);
 	add('POST', '/:resource/bulk-delete', crudController.handleDelete.bind(crudController), resource);

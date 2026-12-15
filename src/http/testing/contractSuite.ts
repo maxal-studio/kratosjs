@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import zlib from 'zlib';
 import type { Panel } from '../../Panel';
 import type { KratosHttpAdapter } from '../KratosHttpAdapter';
 import type { KratosHandler, KratosMiddleware, KratosRequest } from '../types';
@@ -25,6 +26,13 @@ export interface ContractSuiteTestTools {
 	beforeAll: (fn: () => void | Promise<void>) => void;
 	afterAll: (fn: () => void | Promise<void>) => void;
 	expect: (actual: any) => any;
+}
+
+/** `name` (plain) with `name.br` and `name.gz` siblings holding different scripts */
+function writeCompressedFixture(directory: string, name: string): void {
+	fs.writeFileSync(path.join(directory, name), 'console.log("plain")');
+	fs.writeFileSync(path.join(directory, `${name}.br`), zlib.brotliCompressSync('console.log("br")'));
+	fs.writeFileSync(path.join(directory, `${name}.gz`), zlib.gzipSync('console.log("gzip")'));
 }
 
 const INDEX_HTML_TEMPLATE = [
@@ -132,6 +140,11 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			);
 			fs.writeFileSync(path.join(staticDir, 'page.html'), '<script>1</script>');
 			adapter.useStatic({ urlPath: '/uploads', directory: staticDir, untrusted: true });
+			// Precompressed siblings (served when accepted, never from upload folders), a
+			// MediaAdapter-named upload and an immutable (content-hashed) mount
+			writeCompressedFixture(staticDir, 'bundle.js');
+			fs.writeFileSync(path.join(staticDir, `photo-${'0a'.repeat(16)}.png`), 'png');
+			adapter.useStatic({ urlPath: '/built', directory: staticDir, immutable: true });
 
 			// --- Routes. Registration order matters: /echo/greet must beat /echo/:resource ---
 
@@ -643,6 +656,43 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			expect(trusted.headers.get('content-security-policy')).toBeNull();
 		});
 
+		it('serves the precompressed sibling the request accepts (F4)', async () => {
+			const fetchAs = (url: string, encoding: string) =>
+				fetch(`${baseUrl}${url}`, { headers: { 'Accept-Encoding': encoding } });
+
+			const br = await fetchAs('/assets/bundle.js', 'gzip, deflate, br');
+			expect(br.headers.get('content-encoding')).toBe('br');
+			expect(br.headers.get('content-type')).toContain('javascript');
+			expect(br.headers.get('vary')).toMatch(/accept-encoding/i);
+			expect(await br.text()).toBe('console.log("br")');
+
+			const gzip = await fetchAs('/assets/bundle.js', 'gzip');
+			expect(gzip.headers.get('content-encoding')).toBe('gzip');
+			expect(await gzip.text()).toBe('console.log("gzip")');
+
+			const plain = await fetchAs('/assets/bundle.js', 'identity');
+			expect(plain.headers.get('content-encoding')).toBeNull();
+			expect(await plain.text()).toBe('console.log("plain")');
+
+			// Upload folders send the file as stored
+			const upload = await fetchAs('/uploads/bundle.js', 'gzip, br');
+			expect(upload.headers.get('content-encoding')).toBeNull();
+			expect(await upload.text()).toBe('console.log("plain")');
+		});
+
+		it('caches immutable mounts and MediaAdapter-named uploads for a year (F4)', async () => {
+			const cacheOf = async (url: string) => {
+				const res = await fetch(`${baseUrl}${url}`);
+				await res.arrayBuffer();
+				expect(res.status).toBe(200);
+				return res.headers.get('cache-control') ?? '';
+			};
+			expect(await cacheOf('/built/hello.txt')).toBe('public, max-age=31536000, immutable');
+			expect(await cacheOf(`/uploads/photo-${'0a'.repeat(16)}.png`)).toBe('public, max-age=31536000, immutable');
+			expect(await cacheOf('/uploads/hello.txt')).not.toContain('immutable');
+			expect(await cacheOf('/assets/hello.txt')).not.toContain('immutable');
+		});
+
 		it('serves static mounts', async () => {
 			const res = await fetch(`${baseUrl}/assets/hello.txt`);
 			expect(res.status).toBe(200);
@@ -760,6 +810,7 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			fs.mkdirSync(path.join(adminDist, 'assets'), { recursive: true });
 			fs.writeFileSync(path.join(adminDist, 'index.html'), INDEX_HTML_TEMPLATE);
 			fs.writeFileSync(path.join(adminDist, 'assets', 'app.js'), 'console.log("bundle");');
+			writeCompressedFixture(path.join(adminDist, 'assets'), 'index-B1c2D3e4.js');
 
 			adapter = config.createAdapter();
 			const panel = createStubPanel();
@@ -858,6 +909,25 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			const res = await fetch(`${baseUrl}/assets/app.js`);
 			expect(res.status).toBe(200);
 			expect(await res.text()).toContain('bundle');
+		});
+
+		it('caches hashed admin assets for good, precompressed, and never the shell (F4)', async () => {
+			const hashed = await fetch(`${baseUrl}/assets/index-B1c2D3e4.js`, {
+				headers: { 'Accept-Encoding': 'br' },
+			});
+			expect(hashed.status).toBe(200);
+			expect(hashed.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+			expect(hashed.headers.get('content-encoding')).toBe('br');
+			expect(hashed.headers.get('content-type')).toContain('javascript');
+			expect(await hashed.text()).toBe('console.log("br")');
+
+			const unhashed = await fetch(`${baseUrl}/assets/app.js`);
+			await unhashed.arrayBuffer();
+			expect(unhashed.headers.get('cache-control') ?? '').not.toContain('immutable');
+
+			const shell = await fetch(`${baseUrl}/some/client/route`);
+			await shell.text();
+			expect(shell.headers.get('cache-control')).toBe('no-cache');
 		});
 
 		it('API routes win over the SPA fallback', async () => {

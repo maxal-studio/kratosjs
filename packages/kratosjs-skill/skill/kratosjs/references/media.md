@@ -25,7 +25,7 @@ Security (v4):
 
 - Keys and upload paths that would leave `uploadPath` (`..`, absolute, backslash) are refused with a 400.
 - Stored names are `<clean-base>-<32 hex>.<ext>` (128 random bits) — never predictable.
-- The upload folder is served as **untrusted**: `nosniff`, a sandbox CSP for SVG, HTML/XML/JS as sandboxed downloads. Use `panel.useStatic(path, dir, { untrusted: true })` for your own upload folders.
+- The upload folder is served as **untrusted**: `nosniff`, a sandbox CSP for SVG, HTML/XML/JS as sandboxed downloads. Use `panel.useStatic(path, dir, { untrusted: true })` for your own upload folders. Uploads named by the adapter (`-<32 hex>` suffix) are served `Cache-Control: public, max-age=31536000, immutable`.
 - `visibility: 'private'` (`FileUpload.make('x').visibility('private')` or adapter `defaultVisibility: 'private'`) stores the file in `privateUploadPath` (default `<uploadPath>-private`), key prefixed `~private/`, URL = short-lived signed link `{basePath}/media/file/<bucket>/<token>?expires=&signature=` (`signedUrlExpiration`, default 3600 s). The panel re-signs on every read.
 
 ## S3
@@ -43,6 +43,8 @@ new S3MediaAdapter({
 	isDefault: true,
 });
 ```
+
+Signed URLs (private files) are reused for half their lifetime (`signedUrlCacheSize`, default 1000; `0` = sign every time). **List rows** carry a URL for the value and its `thumbnail` variant only — other variants come as `{ key, bucket }`; forms/record views sign every variant.
 
 Register multiple adapters and target one from a `FileUpload` field with `.disk('s3')`. Exactly one adapter should be `isDefault: true`. The name must match a registered adapter: `start()` fails on a `disk()` no adapter answers to, and saving such a field answers 400.
 

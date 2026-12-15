@@ -28,7 +28,8 @@ static table() {
 
 ## Formatting methods (shared)
 
-- `.formatStateUsing((value, row) => ...)` — transform the cell. **May be async.** Return a string/number, or HTML (with `.stripHtml(false)`).
+- `.formatStateUsing((value, row) => ...)` — transform the cell. **May be async.** Return a string/number, or HTML (with `.stripHtml(false)`). Runs **once per row** — a query in it is N queries per page.
+- `.formatStatesUsing(async rows => ...)` — format the column for the whole page in one call (one grouped query for counts/lookups); return an array in row order or a `Map` keyed by row `id`. Replaces `formatStateUsing` on that column.
 - `.stripHtml(false)` — render the returned string as HTML (default strips tags). Required for `references/cells.md` identity cells.
 - `.money(currency = 'USD', divideBy?, { decimals?, minimumFractionDigits?, maximumFractionDigits? })` — `1234.56` → `$1,234.56`; `.money('USD', 100)` for cents; `.money('USD', 1_000_000, { maximumFractionDigits: 6 })` shows micros as `$0.002475`. (Before v4 `divideBy` was ignored.)
 - `.date(format?)` / `.dateTime(format?)` — format dates.
@@ -58,6 +59,8 @@ By default only fields with a column are loaded onto each row. To use raw fields
 .populate([{ path: 'brand' }, { path: 'category' }])  // populate APPENDS relation paths
 ```
 
+The list **query** selects only these too (columns, `extraFields`, key, populated relations — a relation's key and `select` fields when it has `select`), so a big text column the table doesn't show is never read. A computed column (`persist: false`, formula, embeddable) makes it load the whole row; `lazy` properties are never loaded by a list.
+
 **Order matters:** call `.extraFields()` before `.populate()`. `extraFields()` replaces the internal projection list; `populate()` appends to it. Reversed, `extraFields` wipes the populated relations. (Gotcha #1.)
 
 ## Actions on a table
@@ -72,4 +75,4 @@ See `references/actions.md`. Do not add view/edit/delete here — they're built 
 
 ## Query & layout methods
 
-`.searchable()`, `.paginate(n)`, `.paginationPageOptions([...])`, `.defaultSort(field, 'asc'|'desc')`, `.filters([...])` (→ `references/filters.md`), `.groupBy(field)` / `.grouping(...)`, `.metrics([...])`, `.tabs([...])`, `.poll(ms)`, `.striped()`, `.exportable()`, `.queryBuilder(...)`, `.defaultLayout(...)`, `.gridColumns(...)`, `.showColumnSettings()`.
+`.searchable()`, `.paginate(n)`, `.simplePagination()` (no count query; previous/next only — for large tables), `.paginationPageOptions([...])`, `.defaultSort(field, 'asc'|'desc')`, `.filters([...])` (→ `references/filters.md`), `.groupBy(field)` / `.grouping(...)`, `.metrics([...])`, `.tabs([...])`, `.poll(ms)`, `.striped()`, `.exportable()`, `.queryBuilder(...)`, `.defaultLayout(...)`, `.gridColumns(...)`, `.showColumnSettings()`.

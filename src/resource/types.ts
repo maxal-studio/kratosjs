@@ -12,8 +12,10 @@ import type { EntityManager } from '@mikro-orm/core';
  */
 export interface ResourceConfig {
 	adapter: DataAdapter;
-	formSchema: SerializedForm;
-	tableSchema: SerializedTable;
+	/** The form schema, or a function that builds it when it is first needed */
+	formSchema: SerializedForm | (() => SerializedForm);
+	/** The table schema, or a function that builds it when it is first needed */
+	tableSchema: SerializedTable | (() => SerializedTable);
 	hooks?: ResourceHooks;
 	resourceClass: typeof BaseResource;
 }
@@ -69,7 +71,18 @@ export interface QueryParams {
 	filters?: Record<string, any>;
 	queryBuilders?: Record<string, QueryBuilderRule[]>;
 	populate?: PopulateOption[];
-	/** Skip the total count (global search, option lookups): `pagination.total` is then the page size */
+	/**
+	 * The record fields the caller uses (a table's columns and `extraFields`). The adapter
+	 * may load only these, the key and the populated relations; an adapter may ignore it.
+	 * The MikroORM adapter loads everything when one of them is computed (`persist: false`,
+	 * a formula or an embeddable), and never loads a `lazy` property this way.
+	 */
+	select?: string[];
+	/**
+	 * Skip the total count (tables with `simplePagination()`, global search): the adapter
+	 * reads one row more than the page to set `hasNext`; `pagination.total` is then the
+	 * records up to this page and `pagination.counted` is false
+	 */
 	skipCount?: boolean;
 	/** Grouping configuration for aggregated queries */
 	grouping?: GroupingConfig;
@@ -103,6 +116,11 @@ export interface PaginationMeta {
 	hasNext: boolean;
 	/** Whether there's a previous page */
 	hasPrev: boolean;
+	/**
+	 * `false` when the list was not counted (`skipCount`, a table with `simplePagination()`):
+	 * `total` is then the records up to this page and `pages` this page (+1 when `hasNext`)
+	 */
+	counted?: boolean;
 }
 
 /**
