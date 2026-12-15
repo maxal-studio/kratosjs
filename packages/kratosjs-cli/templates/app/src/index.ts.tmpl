@@ -1,92 +1,23 @@
 import 'dotenv/config';
-import path from 'path';
-import { Panel, LocalMediaAdapter, EmailAuthProvider } from '@maxal_studio/kratosjs';
-{{adapterImport}}
-{{driverImport}}
-{{migratorImport}}
-import { UserResource } from './resources/UserResource';
-import { User } from './entities/User';
-import { seedAdminUser } from './seedAdminUser';
+import { createPanel } from './panel';
+import { adminSeedCredentials, seedAdminUser } from './seedAdminUser';
 
-const PORT = parseInt(process.env.PORT || '3000');
-const uploadsPath = path.join(process.cwd(), 'uploads');
-const assetsPath = path.join(process.cwd(), 'assets');
+const PORT = parseInt(process.env.PORT || '3000', 10);
 
-const adminPanel = Panel.make('admin')
-	.title('{{appTitle}}')
-	.favicon('/assets/icon.png')
-	.icon('/assets/icon.png')
-	// The HTTP framework is pluggable ({{adapterLabel}}).
-	.httpAdapter({{adapterNew}})
-	// The admin UI mounts at '/admin', leaving '/' free for your server-rendered
-	// front end (see the Views section below). Set it back to '/' for an admin-only app.
-	.panelPath('/admin')
-	.orm(
-		{{ormConfig}},
-		{ migrate: true, updateSchema: true },
-	)
-	.mediaAdapters([
-		new LocalMediaAdapter({
-			name: 'local-uploads',
-			uploadPath: uploadsPath,
-			publicUrl: `http://localhost:${PORT}/uploads`,
-			createDirectories: true,
-			isDefault: true,
-		}),
-	])
-	.resources([UserResource])
-	.plugins([]);
+async function main(): Promise<void> {
+	const panel = createPanel();
+	await panel.start(PORT);
+	await seedAdminUser(panel);
 
-// Multilingual support (optional). This is the single source of truth for
-// languages — the admin client auto-configures itself from what you register here.
-//
-// adminPanel
-// 	.i18n({ locales: ['en', 'sq'], defaultLocale: 'en', fallbackLocale: 'en' })
-// 	.registerTranslations('app', {
-// 		en: { 'users.label': 'Users' },
-// 		sq: { 'users.label': 'Përdoruesit' },
-// 	});
+	console.log(`🚀 {{appTitle}} running on http://localhost:${PORT}`);
+{{startupLog}}	console.log(`📊 Admin Panel: http://localhost:${PORT}${panel.getPanelPath()}`);
+	const seed = adminSeedCredentials();
+	if (seed?.defaults) {
+		console.log(`🔐 Login: ${seed.email} / ${seed.password}`);
+	}
+}
 
-// Email/password login. With `userEntity` set, `validateCredentials` and `getUserById`
-// are provided by default (look up the user, verify the password). Providers return the
-// raw user entity; a single `serializeUser` shapes it for the client across every provider
-// and endpoint — set it to expose extra columns. Map non-standard field names with `userFields`.
-adminPanel.auth({
-	jwt: {
-		secret: process.env.JWT_SECRET || 'your-secret-key-change-in-production',
-		accessTokenExpiry: '15m',
-		refreshTokenExpiry: '7d',
-	},
-	userEntity: User,
-	providers: [new EmailAuthProvider()],
-	// Expose extra columns to the client (and req.user) once via `extendUser`; it merges
-	// over the default user and applies to every provider and endpoint:
-	// extendUser: (user) => ({ department: user.department }),
+main().catch((error: unknown) => {
+	console.error('Failed to start panel:', error);
+	process.exit(1);
 });
-
-// Serve static assets (including panel icon)
-adminPanel.useStatic('/assets', assetsPath);
-
-// Server-rendered front page at '/'. The handler returns `reply.view(component, props)`;
-// the React component lives in src/views/pages/Home.tsx. Add more public pages with
-// `adminPanel.route('get', '/path', (req, reply) => reply.view('Name', props))`.
-adminPanel.route('get', '/', (_req, reply) =>
-	reply.view('Home', {
-		title: '{{appTitle}}',
-		adminUrl: adminPanel.getPanelPath(),
-		renderedAt: new Date().toISOString(),
-	}),
-);
-
-adminPanel
-	.start(PORT, async () => {
-		await seedAdminUser(adminPanel);
-		console.log(`🚀 {{appTitle}} running on http://localhost:${PORT}`);
-		console.log(`🏠 Landing page: http://localhost:${PORT}/`);
-		console.log(`📊 Admin Panel: http://localhost:${PORT}${adminPanel.getPanelPath()}`);
-		console.log('🔐 Login: admin@example.com / password');
-	})
-	.catch((error: unknown) => {
-		console.error('Failed to start panel:', error);
-		process.exit(1);
-	});

@@ -3,14 +3,7 @@
 	"version": "1.0.0",
 	"private": true,
 	"description": "A KratosJs admin panel ({{driverLabel}})",
-	"scripts": {
-		"dev": "tsx watch src/index.ts",
-		"build": "npm run build:server && npm run build:admin && npm run build:views",
-		"build:server": "tsc",
-		"build:admin": "vite build",
-		"build:views": "vite build -c vite.views.config.mts && vite build -c vite.views.config.mts --ssr src/views/entry-server.tsx",
-		"start": "NODE_ENV=production node dist/index.js"
-	},
+	"scripts": {{scripts}},
 	"dependencies": {{dependencies}},
 	"devDependencies": {{devDependencies}}
 }

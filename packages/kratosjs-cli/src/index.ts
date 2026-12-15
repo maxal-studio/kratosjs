@@ -4,8 +4,10 @@ import pc from 'picocolors';
 import { runNew } from './commands/new';
 import { runPlugin } from './commands/plugin';
 import { runInit } from './commands/init';
+import { runMakeResource } from './commands/make';
 import { DRIVER_KEYS } from './drivers';
 import { ADAPTER_KEYS } from './adapters';
+import { ID_KINDS } from './ids';
 
 const program = new Command();
 
@@ -18,6 +20,8 @@ program
 	.description('Create a new KratosJs app')
 	.option('--driver <driver>', `database driver (${DRIVER_KEYS.join('|')})`)
 	.option('--http <adapter>', `HTTP framework (${ADAPTER_KEYS.join('|')})`)
+	.option('--id <kind>', `primary key of the User entity (${ID_KINDS.join('|')}; default increment)`)
+	.option('--no-views', 'API + admin only: no server-rendered views (no views client or build)')
 	.option('--no-install', 'skip installing dependencies')
 	.option('--local', 'use file: links to the monorepo packages (for local testing)')
 	.option('--merge', 'scaffold into a non-empty folder, keeping the files already there')
@@ -40,6 +44,16 @@ program
 	.description('Scaffold the admin client entry into an existing app')
 	.action(async () => {
 		await runInit();
+	});
+
+const make = program.command('make').description('Generate code in an existing app');
+
+make.command('resource')
+	.argument('<name>', 'entity name, e.g. Post or "blog post"')
+	.description('Create an entity and its admin resource (src/entities/<Name>.ts, src/resources/<Name>Resource.ts)')
+	.option('--id <kind>', `primary key (${ID_KINDS.join('|')}; default: the same as src/entities/User.ts)`)
+	.action(async (name, options) => {
+		await runMakeResource(name, options);
 	});
 
 program.parseAsync(process.argv).catch((error: unknown) => {

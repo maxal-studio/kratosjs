@@ -14,8 +14,7 @@ generates a ready-to-run full-stack app:
 
 ```bash
 cd my-app
-cp .env.example .env   # set your database credentials
-npm run dev
+npm run dev   # .env was written with a random JWT_SECRET; adjust the database settings first
 ```
 
 The generated app is **full-stack** out of the box:
@@ -26,9 +25,28 @@ The generated app is **full-stack** out of the box:
   keywords, and favicon defaults live there).
 - Plugins are **auto-wired** on the client via `virtual:kratos-client` — you never edit
   `src/admin/main.tsx` to add one.
+- The panel is defined in `src/panel.ts` (`createPanel()`); `src/index.ts` starts it and
+  seeds an admin user (`admin@example.com` / `password` in development, or
+  `ADMIN_SEED_EMAIL` / `ADMIN_SEED_PASSWORD`; production seeds nothing unless both are set).
+- `JWT_SECRET` is required in production (at least 32 characters).
+- SQL databases get versioned migrations: `src/mikro-orm.config.ts` is shared with the
+  MikroORM CLI (`npm run migration:create`, `migration:up`, `migration:down`), and the
+  migrations listed in `src/migrations/index.ts` run on boot. Outside production the
+  schema is also synced from the entities (`updateSchema`); production uses migrations only.
+- `npm test` (Vitest: boots the API and signs in), `npm run lint` (typescript-eslint), and
+  a two-stage `Dockerfile`.
 
-Flags: `--driver <driver>`, `--http <adapter>`, `--no-install`, `--local` (use `file:`
-links to a local monorepo checkout).
+Flags:
+
+| Flag                 | Effect                                                                   |
+| -------------------- | ------------------------------------------------------------------------ |
+| `--driver <driver>`  | `mysql`, `postgresql`, `mariadb`, `sqlite` or `mongo`                    |
+| `--http <adapter>`   | `express` (default), `fastify`, `hapi` or `koa`                          |
+| `--id uuid`          | UUID primary key on the `User` entity (SQL only; default auto-increment) |
+| `--no-views`         | API + admin only: no server-rendered views client and no `build:views`   |
+| `--no-install`       | skip `npm install` and the first build                                   |
+| `--local`            | use `file:` links to a local monorepo checkout                           |
+| `--merge`, `--force` | scaffold into a non-empty folder (see below)                             |
 
 The target folder must be empty, unless you choose what happens to the files already there:
 
@@ -37,14 +55,25 @@ npx @maxal_studio/kratosjs-cli new . --merge   # scaffold into the current folde
 npx @maxal_studio/kratosjs-cli new my-app --force   # overwrite the files the scaffold writes
 ```
 
-`--merge` lists the files it kept; if it kept your `package.json`, it prints the dependencies
-to add. `--force` never deletes a file the scaffold does not write.
+`--merge` lists the files it kept; if it kept your `package.json`, it prints the scripts and
+dependencies to add. `--force` never deletes a file the scaffold does not write, and never
+replaces an existing `.env`.
 
 The admin client builds into `dist/admin-client/`, apart from the server code `tsc` writes
 to `dist/` (code in `src/admin/` included).
 
 Build for production with `npm run build` (compiles the server, the admin bundle, and the
 views bundle) and run with `npm start`.
+
+## Add a resource to an app
+
+```bash
+npx @maxal_studio/kratosjs-cli make resource Post
+```
+
+Writes `src/entities/Post.ts` (with the app's driver and primary-key style; `--id uuid` to
+override) and `src/resources/PostResource.ts`, never overwriting a file, and prints where to
+register them (`src/panel.ts`, `src/entities/index.ts`, and a migration for SQL apps).
 
 ## Scaffold a plugin
 

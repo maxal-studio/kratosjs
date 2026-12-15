@@ -1,0 +1,26 @@
+import 'dotenv/config';
+import { defineConfig } from '{{driverPackage}}';
+import { Migrator } from '@mikro-orm/migrations';
+import { entities } from './entities';
+
+/**
+ * MikroORM configuration ({{driverLabel}}), shared by the app (src/panel.ts) and the
+ * MikroORM CLI: `npm run migration:create`, `migration:up` and `migration:down`.
+ */
+export default defineConfig({
+	{{connection}}
+	entities,
+	extensions: [Migrator],
+	migrations: {
+		path: 'dist/migrations',
+		pathTs: 'src/migrations',
+		// The migration files only, not src/migrations/index.ts
+		glob: 'Migration*.{js,ts}',
+		// `migration:create` diffs your entities against the snapshot it keeps in
+		// src/migrations. Running migrations never rewrites it, so tables and columns that
+		// plugins or updateSchema (development) add to the database do not leak into it.
+		snapshotOnMigrate: false,
+		// Never generate DROP TABLE for tables this config does not list (plugin tables)
+		dropTables: false,
+	},
+});

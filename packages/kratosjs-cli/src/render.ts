@@ -40,6 +40,23 @@ export function replaceTokens(content: string, tokens: TokenMap): string {
 	});
 }
 
+export interface RenderOptions {
+	/** Overwrite files that already exist (default: keep them and report them as skipped). */
+	overwrite?: boolean;
+	/** Leave out a file or folder, by its rendered path relative to the target root (`/` separators). */
+	skip?: (relativePath: string) => boolean;
+}
+
+/**
+ * The name a template entry renders to: `.tmpl` stripped, tokens replaced, and a leading
+ * `_` turned into a dot (`_gitignore` -> `.gitignore`), because npm leaves `.gitignore`
+ * files out of published packages.
+ */
+function renderName(name: string, tokens: TokenMap): string {
+	const rendered = replaceTokens(name.replace(/\.tmpl$/, ''), tokens);
+	return rendered.startsWith('_') ? `.${rendered.slice(1)}` : rendered;
+}
+
 /**
  * Recursively render a template directory into the target directory.
  *
@@ -47,39 +64,51 @@ export function replaceTokens(content: string, tokens: TokenMap): string {
  * - Other files are copied verbatim.
  * - Existing files are skipped (idempotent), unless `overwrite` is set.
  * - File/directory names also get token replacement (so `{{name}}.ts` works).
+ * - Reported paths are relative to `targetDir`.
  */
 export function renderTemplateTree(
 	templateDir: string,
 	targetDir: string,
 	tokens: TokenMap,
 	result: RenderResult = { created: [], skipped: [] },
-	options: { overwrite?: boolean } = {},
+	options: RenderOptions = {},
 ): RenderResult {
+	renderInto(templateDir, targetDir, targetDir, tokens, result, options);
+	return result;
+}
+
+function renderInto(
+	templateDir: string,
+	targetDir: string,
+	rootDir: string,
+	tokens: TokenMap,
+	result: RenderResult,
+	options: RenderOptions,
+): void {
 	const entries = fs.readdirSync(templateDir, { withFileTypes: true });
 
 	for (const entry of entries) {
 		const sourcePath = path.join(templateDir, entry.name);
-		const renderedName = replaceTokens(entry.name.replace(/\.tmpl$/, ''), tokens);
-		const targetPath = path.join(targetDir, renderedName);
+		const targetPath = path.join(targetDir, renderName(entry.name, tokens));
+		const relative = path.relative(rootDir, targetPath).split(path.sep).join('/');
 
-		if (entry.isDirectory()) {
-			fs.mkdirSync(targetPath, { recursive: true });
-			renderTemplateTree(sourcePath, targetPath, tokens, result, options);
+		if (options.skip?.(relative)) {
 			continue;
 		}
 
-		const relative = path.relative(targetDir, targetPath);
+		if (entry.isDirectory()) {
+			renderInto(sourcePath, targetPath, rootDir, tokens, result, options);
+			continue;
+		}
 
 		if (fs.existsSync(targetPath) && !options.overwrite) {
 			result.skipped.push(relative);
 			continue;
 		}
 
-		const isTemplate = entry.name.endsWith('.tmpl');
-
 		fs.mkdirSync(path.dirname(targetPath), { recursive: true });
 
-		if (isTemplate) {
+		if (entry.name.endsWith('.tmpl')) {
 			const raw = fs.readFileSync(sourcePath, 'utf-8');
 			fs.writeFileSync(targetPath, replaceTokens(raw, tokens), 'utf-8');
 		} else {
@@ -88,8 +117,6 @@ export function renderTemplateTree(
 
 		result.created.push(relative);
 	}
-
-	return result;
 }
 
 /** Resolve a path inside the shipped templates directory. */

@@ -1,0 +1,14 @@
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+	test: {
+		include: ['test/**/*.test.ts'],
+		env: {
+			NODE_ENV: 'test',
+			// src/panel.ts needs a secret; this one is for tests only
+			JWT_SECRET: 'test-only-secret-of-at-least-32-characters',
+{{testEnv}}
+		},
+		testTimeout: 30_000,
+	},
+});
