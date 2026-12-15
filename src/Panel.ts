@@ -13,6 +13,8 @@ import type {
 import { KratosHttpAdapter } from './http/KratosHttpAdapter';
 import { AdminSpaService, normalizePanelPath } from './http/adminSpa';
 import { buildPanelRouteTable } from './http/pipeline';
+import { parseByteSize } from './http/request';
+import { DEFAULT_BODY_LIMIT, DEFAULT_UPLOAD_BODY_LIMIT } from './http/bodyLimits';
 import { ViewService } from './views/ViewService';
 import { composeRoute } from './views/pipeline';
 import { scaffoldViewsClient, hasViewsClientEntry } from './scaffold/viewsClient';
@@ -22,6 +24,7 @@ import type {
 	AdminRouteConfig,
 	BufferedRoute,
 	KratosRouteFn,
+	RouteOptions,
 	ResolvedViewsConfig,
 	ViewsConfig,
 	ViewShareFn,
@@ -51,6 +54,7 @@ import { defaultSerializeUser } from './auth/serializeUser';
 import { verifyPassword as defaultVerifyPassword } from './auth/password';
 import { authMiddleware, optionalAuthMiddleware } from './auth/middleware';
 import { MediaAdapter } from './adapters/media/MediaAdapter';
+import { MediaSigner } from './adapters/media/signing';
 import { Page } from './Page';
 import { Widget } from './widgets/Widget';
 import { getRequestContext } from './RequestContextStorage';
@@ -111,6 +115,16 @@ function mergeResources(target: I18nResources, source: I18nResources): void {
 	}
 }
 
+/** Options of {@link Panel.http}. */
+export interface PanelHttpOptions {
+	/** JSON body limit of every route without its own (default '1mb'). */
+	bodyLimit?: string;
+	/** Body limit of the panel's media upload routes (default '50mb'). */
+	uploadBodyLimit?: string;
+	/** CORS policy (default `false`: no CORS headers). */
+	cors?: CorsOptions;
+}
+
 /**
  * Panel - Central orchestrator for KratosJs admin panels
  *
@@ -150,6 +164,10 @@ export class Panel {
 	private _resourceHooks: Map<ResourceClass, ResourceHooks> = new Map();
 	private _mediaHooks: MediaHooks = {};
 	private _authManager?: AuthManager;
+	/** JWT secret from auth(); media signing keys are derived from it */
+	private _jwtSecret?: string;
+	private _mediaSigner?: MediaSigner;
+	private _privateFileSigner?: MediaSigner;
 	private _httpAdapter?: KratosHttpAdapter;
 	/** Routes registered via route() / registerRoute(), buffered until start() */
 	private _routes: BufferedRoute[] = [];
@@ -158,7 +176,7 @@ export class Panel {
 	/** The final route table, built during start() */
 	private _routeTable?: RouteDefinition[];
 	/** HTTP behavior options passed to the adapter's init() */
-	private _httpOptions: { bodyLimit?: string; cors?: CorsOptions } = {};
+	private _httpOptions: PanelHttpOptions = {};
 	/** Whether to serve the admin SPA client (disable for headless / API-only usage) */
 	private _serveAdminClient = true;
 	private _adminSpa?: AdminSpaService;
@@ -599,13 +617,27 @@ export class Panel {
 	}
 
 	/**
-	 * Configure HTTP behavior passed to the adapter (JSON body limit, CORS).
-	 * Defaults: bodyLimit '50mb' (file uploads travel as base64 JSON),
-	 * cors { origin: true, credentials: true }.
+	 * Configure HTTP behavior passed to the adapter. Honoured by every official adapter.
+	 *
+	 * - `bodyLimit` — JSON body limit of every route without its own (default '1mb').
+	 *   Raise it per route with `panel.route(method, path, { bodyLimit: '10mb' }, handler)`.
+	 * - `uploadBodyLimit` — limit of the panel's media upload routes (default '50mb';
+	 *   files travel as base64 JSON, about 4/3 of the file size).
+	 * - `cors` — CORS policy (default `false`: no CORS headers; the admin client, Views
+	 *   and the Vite dev server are same-origin). Give an allow-list for cross-origin
+	 *   clients: `{ origin: ['https://app.example.com'], credentials: true }`.
 	 */
-	http(options: { bodyLimit?: string; cors?: CorsOptions }): this {
+	http(options: PanelHttpOptions): this {
+		for (const key of ['bodyLimit', 'uploadBodyLimit'] as const) {
+			if (options[key] !== undefined) parseByteSize(options[key]!); // fail fast on a typo
+		}
 		this._httpOptions = { ...this._httpOptions, ...options };
 		return this;
+	}
+
+	/** The upload routes' body limit (`panel.http({ uploadBodyLimit })`). @internal */
+	getUploadBodyLimit(): string {
+		return this._httpOptions.uploadBodyLimit ?? DEFAULT_UPLOAD_BODY_LIMIT;
 	}
 
 	/**
@@ -691,6 +723,17 @@ export class Panel {
 	 * ```
 	 */
 	route(method: 'get' | 'post' | 'put' | 'patch' | 'delete', path: string, handler: KratosRouteFn): this;
+	route(
+		method: 'get' | 'post' | 'put' | 'patch' | 'delete',
+		path: string,
+		options: RouteOptions,
+		...handlers: [...KratosMiddleware[], KratosRouteFn]
+	): this;
+	route(
+		method: 'get' | 'post' | 'put' | 'patch' | 'delete',
+		path: string,
+		...handlers: [...(KratosMiddleware | RouteOptions)[], KratosRouteFn]
+	): this;
 	// Variadic tuple: zero-or-more middleware then the terminal handler. Typing the LAST
 	// element as KratosRouteFn lets TypeScript infer the handler's (req, reply) params
 	// even when middleware is passed before it.
@@ -703,6 +746,18 @@ export class Panel {
 		if (handlers.length === 0) {
 			throw new Error(`[kratosjs] route('${method}', '${path}') needs at least one handler`);
 		}
+
+		// An options object may sit anywhere before the handler:
+		// route(method, path, { bodyLimit }, ...handlers) or route(method, path, adminRoute(panel), { … }, handler)
+		let options: RouteOptions | undefined;
+		handlers = handlers.filter(h => {
+			if (h && typeof h === 'object' && !Array.isArray(h)) {
+				options = { ...options, ...(h as RouteOptions) };
+				return false;
+			}
+			return true;
+		});
+		if (options?.bodyLimit !== undefined) parseByteSize(options.bodyLimit); // fail fast on a typo
 
 		// Detect and strip the adminRoute() marker; it drives prefixing + auth.
 		let admin: AdminRouteConfig | undefined;
@@ -725,6 +780,7 @@ export class Panel {
 			handlers: realHandlers,
 			admin,
 			source: this._registeringPlugins ? 'plugin' : 'app',
+			...(options ? { options } : {}),
 		});
 		return this;
 	}
@@ -758,8 +814,8 @@ export class Panel {
 	 * @param path - URL path to serve files from
 	 * @param directory - Directory path to serve files from
 	 */
-	useStatic(path: string, directory: string): this {
-		this._staticMounts.push({ urlPath: path, directory });
+	useStatic(path: string, directory: string, options: { untrusted?: boolean } = {}): this {
+		this._staticMounts.push({ urlPath: path, directory, ...(options.untrusted ? { untrusted: true } : {}) });
 		return this;
 	}
 
@@ -1090,14 +1146,24 @@ export class Panel {
 			}
 		}
 
+		const cors = this._httpOptions.cors ?? false;
+		if (cors && cors.origin === true && cors.credentials && process.env.NODE_ENV === 'production') {
+			console.warn(
+				'[kratosjs] panel.http({ cors: { origin: true, credentials: true } }) lets ANY website make ' +
+					"authenticated requests with your users' cookies. Use an allow-list: " +
+					"cors: { origin: ['https://app.example.com'], credentials: true }.",
+			);
+		}
+
+		this.configureLocalPrivateFiles();
 		this._routeTable = this.getRouteTable();
 
 		await adapter.init({
 			panel: this,
 			basePath: this._basePath,
 			panelPath: this._panelPath,
-			bodyLimit: this._httpOptions.bodyLimit ?? '50mb',
-			cors: this._httpOptions.cors ?? { origin: true, credentials: true },
+			bodyLimit: this._httpOptions.bodyLimit ?? DEFAULT_BODY_LIMIT,
+			cors: this._httpOptions.cors ?? false,
 		});
 
 		for (const mount of this._staticMounts) {
@@ -1202,10 +1268,48 @@ export class Panel {
 	mediaAdapters(adapters: MediaAdapter[]): this {
 		const staticMounts = this._mediaManager.register(adapters);
 		// LocalMediaAdapters need their upload directories served statically
+		// Upload folders hold user files: served with nosniff + a sandbox CSP
 		for (const mount of staticMounts) {
-			this.useStatic(mount.path, mount.directory);
+			this.useStatic(mount.path, mount.directory, { untrusted: true });
 		}
 		return this;
+	}
+
+	/**
+	 * The signer for media upload receipts. Derived from the JWT secret when
+	 * `auth()` is configured (stable across restarts and instances), otherwise a
+	 * random per-process key.
+	 * @internal
+	 */
+	getMediaSigner(): MediaSigner {
+		if (!this._mediaSigner) {
+			this._mediaSigner = this._jwtSecret
+				? MediaSigner.derive(this._jwtSecret, 'media-receipts')
+				: MediaSigner.random();
+		}
+		return this._mediaSigner;
+	}
+
+	/** Signer for private local-file URLs (see LocalMediaAdapter visibility 'private'). @internal */
+	private _getPrivateFileSigner(): MediaSigner {
+		if (!this._privateFileSigner) {
+			this._privateFileSigner = this._jwtSecret
+				? MediaSigner.derive(this._jwtSecret, 'media-private-files')
+				: MediaSigner.random();
+		}
+		return this._privateFileSigner;
+	}
+
+	/**
+	 * Wire every LocalMediaAdapter's private files to the panel's signed-URL route
+	 * (`GET {basePath}/media/file/:bucket/:token`). Called from start().
+	 * @internal
+	 */
+	configureLocalPrivateFiles(): void {
+		this._mediaManager.configureLocalPrivateFiles({
+			signer: this._getPrivateFileSigner(),
+			urlBase: `${this._basePath}/media/file`,
+		});
 	}
 
 	/**
@@ -1300,6 +1404,9 @@ export class Panel {
 		verifyPassword?: (plain: string, hash: string | undefined | null) => Promise<boolean>;
 	}): this {
 		this._authManager = new AuthManager(config.jwt);
+		this._jwtSecret = config.jwt.secret;
+		this._mediaSigner = undefined;
+		this._privateFileSigner = undefined;
 
 		const fields = this._resolveUserFields(config.userFields);
 		const verifyPassword = config.verifyPassword ?? defaultVerifyPassword;
@@ -1859,6 +1966,7 @@ export class Panel {
 			path: route.admin ? `${this._basePath}${route.path}` : route.path,
 			handler: composeRoute(this, route),
 			source: route.source,
+			...(route.options?.bodyLimit ? { bodyLimit: route.options.bodyLimit } : {}),
 		}));
 
 		return [...routes, ...buildPanelRouteTable(this)];

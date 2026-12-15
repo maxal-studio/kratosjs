@@ -187,6 +187,7 @@ export class S3MediaAdapter extends MediaAdapter<S3MediaAdapterConfig> {
 	 * Delete a file from S3
 	 */
 	async delete(key: string, _options?: MediaDeleteOptions): Promise<void> {
+		this.assertSafeKey(key);
 		await this.client.send(
 			new DeleteObjectCommand({
 				Bucket: this.config.bucket,

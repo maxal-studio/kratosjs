@@ -79,12 +79,35 @@ All media endpoints require authentication. On top of that:
 - **Global routes** have no resource context (they back page/block/settings uploads), so they are
   authenticated by default and authorized through the media hooks below.
 
+### Upload receipts (who may delete what)
+
+Every upload answer carries a signed **receipt**:
+
+```json
+{ "data": { "key": "photo-3f9c…e1.png", "url": "/uploads/photo-3f9c…e1.png", "bucket": "local", "receipt": "1797…" } }
+```
+
+The receipt binds the user, the bucket and the key, and is valid for 24 hours. A delete
+request (`{ key, bucket?, receipt }`) without a valid receipt answers `403`, so a signed-in
+user can remove a file they just uploaded — what the admin client does when you replace or
+remove a file before saving — but never an arbitrary key. Files that belong to saved records
+are removed by the framework itself when the record is updated or deleted (no receipt needed).
+
+Receipts are signed with a key derived from your `auth({ jwt: { secret } })`, so they survive
+restarts and work across instances. Without auth they use a random per-process key.
+
 ### Authorization hooks
 
-Two single-handler hooks gate uploads and deletes. Each is optional — when unset, the request
-is allowed (subject to the per-resource write check above). Returning `false` yields a `403`.
-They're the only policy gate the **global** routes get beyond authentication, and the guard
-against arbitrary-key deletion.
+Two single-handler hooks gate uploads and deletes. Each is optional. Returning `false`
+yields a `403`.
+
+- **Uploads**: when the hook is unset, any signed-in user may upload (subject to the
+  per-resource write check above). Names are random (128 bits) and adapters refuse paths
+  outside their root.
+- **Deletes**: when the hook is unset, a delete needs a valid upload receipt. When you
+  register a hook, **it decides** — `ctx.receiptValid` tells it whether the request carried a
+  valid receipt, so `return ctx.receiptValid || (await isOwner(ctx.key, ctx.user))` keeps the
+  default and adds your own rule.
 
 ```typescript
 register(panel: Panel): void {
@@ -94,9 +117,9 @@ register(panel: Panel): void {
     return ctx.user?.role === 'editor';
   });
 
-  // Authorize a deletion — verify the requesting user actually owns ctx.key.
+  // Authorize a deletion. ctx.receiptValid = the request carried this user's upload receipt.
   panel.registerMediaDeleteAccessCheckHook(async (ctx) => {
-    return await mediaIsOwnedBy(ctx.key, ctx.user?.id);
+    return ctx.receiptValid || (await mediaIsOwnedBy(ctx.key, ctx.user?.id));
   });
 }
 ```
@@ -124,6 +147,14 @@ panel.registerMediaHooks({
 
 See **[Media Hooks](/media/hooks)** for the full lifecycle, the `MediaHookContext` fields, and
 worked examples (image compression, key tracking, error auditing).
+
+### Untrusted files
+
+Uploaded files are served with `X-Content-Type-Options: nosniff`. SVG files also get a
+sandbox `Content-Security-Policy`, and active types (HTML, XML, JavaScript and anything else
+that is not an image, video, audio, PDF or plain text) are sent as sandboxed downloads
+(`Content-Disposition: attachment`), so an uploaded file cannot run script on your domain.
+Your own `panel.useStatic(path, dir, { untrusted: true })` mounts get the same headers.
 
 ## Resolving Media URLs
 

@@ -3,6 +3,7 @@ import { Panel } from '../src';
 import { MediaController } from '../src/panel/controllers/MediaController';
 import { PanelHooks, MediaHooks, MediaHookContext } from '../src/panel/PanelHooks';
 import { mergeMediaHooks } from '../src/utils/panelHelpers';
+import { MediaSigner, issueUploadReceipt } from '../src/adapters/media/signing';
 
 /** Minimal response double capturing status + json. */
 function makeRes() {
@@ -25,6 +26,7 @@ function makeAdapter() {
 	return {
 		upload: vi.fn(async () => ({ key: 'uploads/file.png', url: 'http://x/uploads/file.png' })),
 		delete: vi.fn(async () => undefined),
+		getName: () => 'local',
 	};
 }
 
@@ -33,10 +35,13 @@ function makeAdapter() {
 function makePanel(adapter = makeAdapter()) {
 	const hooks = new PanelHooks();
 	let mediaHooks: MediaHooks = {};
+	const signer = MediaSigner.random();
 	const panel: any = {
 		hooks,
+		getMediaSigner: () => signer,
 		media: {
-			getAdapter: vi.fn(() => adapter),
+			// Named lookups answer an adapter of that name (sharing the spies)
+			getAdapter: vi.fn((name?: string) => (name ? { ...adapter, getName: () => name } : adapter)),
 			getOrCreateDefaultAdapter: vi.fn(() => adapter),
 		},
 		registerMediaHooks(next: MediaHooks) {
@@ -124,8 +129,13 @@ describe('MediaController authorization', () => {
 
 	describe('per-resource delete', () => {
 		it('allows delete (image replace during edit) for an editor lacking record-delete', async () => {
+			const receipt = issueUploadReceipt(panel.getMediaSigner(), {
+				userId: 'u1',
+				bucket: 'local',
+				key: 'uploads/file.png',
+			});
 			const req: any = {
-				body: { key: 'uploads/file.png' },
+				body: { key: 'uploads/file.png', receipt },
 				panelResource: makeResource({ edit: true, del: false }),
 				authUser: { id: 'u1' },
 			};
@@ -177,6 +187,64 @@ describe('MediaController authorization', () => {
 		});
 	});
 
+	describe('upload receipts (default delete authorization)', () => {
+		it('answers every upload with the bucket and a receipt that authorizes deleting that file', async () => {
+			const upRes = makeRes();
+			await controller.handleUpload({ body: { file: base64 }, authUser: { id: 'u1' } } as any, upRes);
+			expect(upRes.statusCode).toBe(200);
+			expect(upRes.body.data).toMatchObject({ key: 'uploads/file.png', bucket: 'local' });
+			expect(typeof upRes.body.data.receipt).toBe('string');
+
+			const delRes = makeRes();
+			await controller.handleDelete(
+				{ body: { key: 'uploads/file.png', receipt: upRes.body.data.receipt }, authUser: { id: 'u1' } } as any,
+				delRes,
+			);
+			expect(delRes.statusCode).toBe(200);
+			expect(adapter.delete).toHaveBeenCalledWith('uploads/file.png');
+		});
+
+		it('refuses to delete an arbitrary key without a receipt (no hook registered)', async () => {
+			const res = makeRes();
+			await controller.handleDelete(
+				{ body: { key: 'someone-elses/file.png' }, authUser: { id: 'u1' } } as any,
+				res,
+			);
+			expect(res.statusCode).toBe(403);
+			expect(adapter.delete).not.toHaveBeenCalled();
+		});
+
+		it('refuses a receipt issued to another user or for another key', async () => {
+			const signer = panel.getMediaSigner();
+			const otherUser = issueUploadReceipt(signer, { userId: 'u2', bucket: 'local', key: 'a.png' });
+			const otherKey = issueUploadReceipt(signer, { userId: 'u1', bucket: 'local', key: 'b.png' });
+			for (const receipt of [otherUser, otherKey, 'garbage', `${Math.floor(Date.now() / 1000) - 10}.x`]) {
+				const res = makeRes();
+				await controller.handleDelete({ body: { key: 'a.png', receipt }, authUser: { id: 'u1' } } as any, res);
+				expect(res.statusCode).toBe(403);
+			}
+			expect(adapter.delete).not.toHaveBeenCalled();
+		});
+
+		it('lets a registered delete hook decide, telling it whether the receipt was valid', async () => {
+			hooks.mediaDeleteAccessCheck = vi.fn(async (ctx: MediaHookContext) => ctx.receiptValid === false);
+			const res = makeRes();
+			await controller.handleDelete({ body: { key: 'x.png' }, authUser: { id: 'u1' } } as any, res);
+			expect(res.statusCode).toBe(200);
+			expect(adapter.delete).toHaveBeenCalledWith('x.png');
+		});
+
+		it('does not leak internal error messages when the adapter fails', async () => {
+			adapter.upload.mockRejectedValueOnce(new Error('ENOENT: /srv/secret/path'));
+			const res = makeRes();
+			const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+			await controller.handleUpload({ body: { file: base64 }, authUser: { id: 'u1' } } as any, res);
+			errSpy.mockRestore();
+			expect(res.statusCode).toBe(500);
+			expect(JSON.stringify(res.body)).not.toContain('/srv/secret');
+		});
+	});
+
 	describe('lifecycle hooks', () => {
 		it('fires afterMediaUpload with ctx.result and a rich context', async () => {
 			const afterMediaUpload = vi.fn();
@@ -206,8 +274,13 @@ describe('MediaController authorization', () => {
 		it('fires afterMediaDelete with the resolved key after deletion', async () => {
 			const afterMediaDelete = vi.fn();
 			panel.registerMediaHooks({ afterMediaDelete: [afterMediaDelete] });
+			const receipt = issueUploadReceipt(panel.getMediaSigner(), {
+				userId: 'u1',
+				bucket: 's3',
+				key: 'uploads/file.png',
+			});
 			const req: any = {
-				body: { key: { key: 'uploads/file.png', bucket: 's3' }, fieldName: 'cover' },
+				body: { key: { key: 'uploads/file.png', bucket: 's3' }, fieldName: 'cover', receipt },
 				panelResource: makeResource(),
 				authUser: { id: 'u1' },
 			};

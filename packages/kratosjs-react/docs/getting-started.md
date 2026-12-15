@@ -72,8 +72,8 @@ npm install @maxal_studio/kratosjs @maxal_studio/kratosjs-express @mikro-orm/cor
 ```
 
 The HTTP framework is pluggable: `@maxal_studio/kratosjs-express` is the default adapter —
-configure it with `panel.httpAdapter(new ExpressAdapter())`. CORS, body parsing, and
-cookies are managed automatically.
+configure it with `panel.httpAdapter(new ExpressAdapter())`. Body parsing and cookies are
+managed automatically; CORS is off until you configure it (`panel.http({ cors })`).
 
 #### Frontend
 
@@ -197,7 +197,7 @@ await adminPanel.start(PORT);
 
 - **HTTP server setup**: the adapter creates the framework app (Express by default) — no manual `express()`
 - **MikroORM initialization**: Entities from resources and plugins are collected automatically
-- **Defaults**: CORS, JSON body parsing (50MB for uploads), and cookie parsing
+- **Defaults**: JSON body parsing (1MB per request, 50MB on the media upload routes), cookie parsing, and no CORS headers (same-origin)
 - **Static file serving**: LocalMediaAdapter registers static routes from `publicUrl`
 - **Route registration**: All panel routes are registered at the base path
 

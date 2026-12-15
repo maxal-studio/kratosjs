@@ -9,6 +9,8 @@ import {
 	type Panel,
 	type RouteDefinition,
 	type StaticMount,
+	untrustedFileHeaders,
+	BodyLimitTable,
 } from '@maxal_studio/kratosjs';
 import { ExpressReplyDriver, toKratosRequest } from './driver.js';
 
@@ -16,7 +18,7 @@ export interface ExpressAdapterOptions {
 	/**
 	 * Mount KratosJs onto an existing Express app instead of creating one.
 	 * When provided, the adapter assumes CORS is the host app's responsibility;
-	 * JSON body parsing (with the panel body limit) is still installed.
+	 * JSON body parsing (with the panel's per-route body limits) is still installed.
 	 */
 	app?: Express;
 }
@@ -46,6 +48,9 @@ export class ExpressAdapter extends KratosHttpAdapter {
 	private panel!: Panel;
 	private server?: Server;
 	private spa?: AdminSpaService;
+	private bodyLimits!: BodyLimitTable;
+	/** One json parser per distinct limit (in bytes) */
+	private readonly jsonParsers = new Map<number, ReturnType<typeof express.json>>();
 
 	constructor(options: ExpressAdapterOptions = {}) {
 		super();
@@ -59,10 +64,35 @@ export class ExpressAdapter extends KratosHttpAdapter {
 		if (ctx.cors !== false && this.ownsApp) {
 			this.app.use(cors({ origin: ctx.cors.origin as any, credentials: ctx.cors.credentials }));
 		}
-		this.app.use(express.json({ limit: ctx.bodyLimit }));
+
+		// JSON parsing runs before routing, so the limit is chosen per request from the
+		// route table (routes may carry their own bodyLimit; the rest get ctx.bodyLimit).
+		this.bodyLimits = new BodyLimitTable(ctx.bodyLimit);
+		this.app.use((req: Request, res: Response, next: NextFunction) => {
+			const limit = this.bodyLimits.limitFor(req.method, req.path);
+			let parser = this.jsonParsers.get(limit);
+			if (!parser) {
+				parser = express.json({ limit });
+				this.jsonParsers.set(limit, parser);
+			}
+			parser(req, res, next);
+		});
+		// Body errors answer JSON like every other panel error
+		this.app.use((error: any, _req: Request, res: Response, next: NextFunction) => {
+			if (error?.type === 'entity.too.large') {
+				res.status(413).json({ message: 'Payload too large', code: 'payload_too_large' });
+				return;
+			}
+			if (error?.type === 'entity.parse.failed') {
+				res.status(400).json({ message: 'Invalid JSON body', code: 'invalid_json' });
+				return;
+			}
+			next(error);
+		});
 	}
 
 	registerRoute(route: RouteDefinition): void {
+		this.bodyLimits.add(route);
 		const method = route.method.toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete';
 		this.app[method](route.path, async (req: Request, res: Response) => {
 			const kratosRequest = toKratosRequest(req, this.panel);
@@ -72,7 +102,22 @@ export class ExpressAdapter extends KratosHttpAdapter {
 	}
 
 	useStatic(mount: StaticMount): void {
-		this.app.use(mount.urlPath, express.static(mount.directory));
+		this.app.use(
+			mount.urlPath,
+			express.static(mount.directory, {
+				index: false,
+				// Upload folders: nosniff + a sandbox CSP so a stored file can't run script here
+				...(mount.untrusted
+					? {
+							setHeaders: (res: Response, filePath: string) => {
+								for (const [name, value] of Object.entries(untrustedFileHeaders(filePath))) {
+									res.setHeader(name, value);
+								}
+							},
+						}
+					: {}),
+			}),
+		);
 	}
 
 	async serveAdminSpa(spa: AdminSpaService): Promise<void> {

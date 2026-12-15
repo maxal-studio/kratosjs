@@ -1,6 +1,7 @@
 // Core
 export { Resource } from './Resource.js';
 export { Panel, DEFAULT_PANEL_FAVICON } from './Panel';
+export type { PanelHttpOptions } from './Panel';
 export type { DriverKind, OrmOptions } from './panel/OrmManager';
 export { idProps } from './orm/idProps';
 export { BaseResource } from './BaseResource.js';
@@ -14,7 +15,18 @@ export { MikroOrmAdapter } from './adapters/database/MikroOrmAdapter';
 // HTTP contract (v2 pluggable HTTP framework support)
 // Framework adapters live in their own packages, e.g. @maxal_studio/kratosjs-express.
 export { KratosHttpAdapter } from './http/KratosHttpAdapter';
-export { createReply, buildKratosRequest, parseByteSize, composeHandler } from './http';
+export {
+	createReply,
+	buildKratosRequest,
+	parseByteSize,
+	composeHandler,
+	contentTypeFor,
+	untrustedFileHeaders,
+	BodyLimitTable,
+	compileRoutePath,
+	DEFAULT_BODY_LIMIT,
+	DEFAULT_UPLOAD_BODY_LIMIT,
+} from './http';
 export { serializeCookie, serializeClearCookie, parseCookieHeader } from './http/cookies';
 export { AdminSpaService, transformAdminIndexHtml } from './http/adminSpa';
 export type { AdminSpaDevServer, ConnectMiddleware } from './http/adminSpa';
@@ -66,6 +78,7 @@ export type {
 	KratosViewReply,
 	KratosViewHandler,
 	KratosRouteFn,
+	RouteOptions,
 	ViewReplyOptions,
 	AdminRouteConfig,
 	ViewsConfig,
@@ -76,7 +89,18 @@ export type {
 } from './views';
 
 // Media Adapters
-export { MediaAdapter, S3MediaAdapter, LocalMediaAdapter } from './adapters/media';
+export {
+	MediaAdapter,
+	S3MediaAdapter,
+	LocalMediaAdapter,
+	LOCAL_PRIVATE_PREFIX,
+	isSafeMediaKey,
+	normalizeMediaPath,
+	MediaSigner,
+	issueUploadReceipt,
+	verifyUploadReceipt,
+	UPLOAD_RECEIPT_TTL_SECONDS,
+} from './adapters/media';
 export type {
 	MediaUploadResult,
 	MediaUploadOptions,
@@ -152,6 +176,17 @@ export type {
 	ResourceHooks,
 } from './resource/types';
 export { ValidationError } from './resource/types';
+export {
+	HttpError,
+	BadRequestError,
+	UnauthorizedError,
+	ForbiddenError,
+	NotFoundError,
+	ConflictError,
+	PayloadTooLargeError,
+	isHttpError,
+} from './http/HttpError';
+export type { HttpErrorOptions } from './http/HttpError';
 
 // FormBuilder
 export {

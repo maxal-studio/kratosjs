@@ -39,9 +39,13 @@ init(ctx) → useStatic(...) per mount → registerRoute(...) per route
 
 ### `init(ctx)`
 
-Create the native app. Install JSON body parsing honoring `ctx.bodyLimit` (uploads travel
-as base64 JSON — the default is 50mb) and CORS per `ctx.cors`
-(`{ origin, credentials } | false`). Do **not** install cookie parsing — core parses the
+Create the native app. Install JSON body parsing honoring `ctx.bodyLimit` — the default for
+routes without their own limit ('1mb') — **and** each route's `route.bodyLimit` (the panel's
+upload routes carry `uploadBodyLimit`, '50mb'). A larger body must get a JSON `413` and never
+be parsed. When the parser runs before routing (Express, Koa), `BodyLimitTable` from core
+picks the limit per request. Apply CORS per `ctx.cors` (`{ origin, credentials } | false`;
+the panel default is `false`). Static mounts flagged `untrusted` (upload folders) must send
+`untrustedFileHeaders(filePath)` with every file. Do **not** install cookie parsing — core parses the
 `Cookie` header itself. `ctx.panelPath` is the admin UI mount path (default `'/'`) — used
 in `serveAdminSpa` to scope the SPA.
 

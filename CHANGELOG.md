@@ -1,5 +1,75 @@
 # Changelog
 
+## 4.0.0 — Hardening (unreleased)
+
+A security and consistency release driven by running KratosJs in production. All
+`@maxal_studio/kratosjs-*` packages move to `4.0.0`. Upgrade guide:
+[Migrating to v4](https://docs.kratosjs.com/migration-v4).
+
+### Action needed
+
+- **Cross-origin clients:** CORS is now off by default. Add
+  `panel.http({ cors: { origin: ['https://your.app'], credentials: true } })`.
+- **Large JSON bodies on your own routes:** the default limit is now `1mb`. Add
+  `{ bodyLimit: '10mb' }` to those routes (`panel.route(method, path, { bodyLimit }, handler)`)
+  or raise `panel.http({ bodyLimit })`. Media uploads keep `50mb` (`uploadBodyLimit`).
+- **Fastify/Hapi:** move `new FastifyAdapter({ bodyLimit })` / `new HapiAdapter({ bodyLimit })`
+  to `panel.http({ bodyLimit })` (the adapter option is deprecated).
+- **Custom media delete calls:** send the `receipt` from the upload answer, or register a
+  delete access-check hook (it now decides alone and sees `ctx.receiptValid`).
+- **Error messages:** unexpected errors answer a generic `500`; throw `HttpError` subclasses
+  for messages the client should see.
+
+### Security
+
+- **Local media path traversal (KJS-21).** `LocalMediaAdapter` refused nothing: a delete key
+  or upload path with `..` could remove or write files anywhere the process could. Keys and
+  paths are now confined to the adapter's root on upload, delete, URL and lookup (`400`
+  otherwise); S3 deletes refuse the same keys.
+- **Predictable file names (KJS-26).** Names used `Date.now()` and `Math.random()`. Every
+  adapter now adds 128 crypto-random bits (`photo-<32 hex>.png`) and keeps only plain
+  alphanumeric extensions.
+- **Private local files (KJS-26).** `visibility: 'private'` was ignored by the local adapter.
+  Private files now live in `privateUploadPath` (outside the public mount) and are served by
+  `GET {basePath}/media/file/:bucket/:token` through short-lived signed URLs.
+- **Arbitrary media deletion.** Any signed-in user could delete any key through
+  `/media/delete`. Uploads now return a signed receipt (user + bucket + key, 24 h) that
+  authorizes deleting that file; without one, deletes answer `403` unless the app's delete
+  access-check hook allows them.
+- **Stored XSS through uploads.** Upload folders are served as untrusted: `nosniff`, a sandbox
+  CSP for SVG, and HTML/XML/JS as sandboxed downloads (`StaticMount.untrusted`,
+  `panel.useStatic(path, dir, { untrusted: true })`).
+- **CORS (KJS-01).** The default reflected every origin with credentials. The default is now
+  `cors: false`; `origin: true` + `credentials` warns in production.
+- **Body limit (KJS-22, KJS-14).** Every route accepted 50mb, and Fastify/Hapi ignored
+  `panel.http({ bodyLimit })`. The default is now `1mb` (`413` JSON above it), the media upload
+  routes use `uploadBodyLimit` (`50mb`), routes can set their own `bodyLimit`, and every
+  adapter honours all three.
+- **Dependencies (KJS-02).** `@fastify/static` 9 → 11 (path and directory-listing advisories),
+  `fastify` ≥ 5.12.9, MikroORM ≥ 7.2.14, `vite` ≥ 7.3.8; `npm audit --omit=dev` is clean and
+  now part of `precommit` and `release` (`npm run audit:prod`).
+- **Error leaks.** Unexpected errors no longer return their raw message (paths, SQL) to the
+  client; they are logged and answered with `Internal server error` (raw message only with
+  `NODE_ENV=development`).
+
+### Added
+
+- `HttpError`, `BadRequestError`, `UnauthorizedError`, `ForbiddenError`, `NotFoundError`,
+  `ConflictError`, `PayloadTooLargeError`, `isHttpError` — thrown from hooks or routes they
+  answer their status and message.
+- `panel.http({ uploadBodyLimit })` and route options `panel.route(method, path, { bodyLimit }, …)`;
+  `RouteDefinition.bodyLimit` for adapters; `BodyLimitTable` and `compileRoutePath` helpers.
+- `LocalMediaAdapter` options `defaultVisibility`, `privateUploadPath`, `signedUrlExpiration`,
+  `signingSecret`; `MediaHookContext.receiptValid`; `isSafeMediaKey`, `normalizeMediaPath`,
+  `MediaSigner`, `issueUploadReceipt`, `verifyUploadReceipt`, `untrustedFileHeaders`,
+  `contentTypeFor` exports.
+- Upload answers include `bucket` and `receipt`.
+
+### Changed
+
+- The HTTP contract suite checks body limits (default and per route, JSON `413`), CORS off,
+  and untrusted static headers on every adapter.
+
 ## 3.0.2
 
 ### Fixed

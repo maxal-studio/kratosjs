@@ -233,14 +233,18 @@ export function buildPanelRouteTable(panel: Panel): RouteDefinition[] {
 		handler: KratosHandler,
 		options: PanelPipelineOptions,
 		source: RouteDefinition['source'] = 'panel',
+		bodyLimit?: string,
 	) => {
 		routes.push({
 			method,
 			path: `${basePath}${path}`,
 			handler: composePanelHandler(panel, handler, options),
 			source,
+			...(bodyLimit ? { bodyLimit } : {}),
 		});
 	};
+	// Files travel as base64 JSON: the upload routes get their own, larger limit
+	const uploadBodyLimit = panel.getUploadBodyLimit();
 
 	// Panel metadata + badges (optional auth)
 	add(
@@ -282,8 +286,17 @@ export function buildPanelRouteTable(panel: Panel): RouteDefinition[] {
 	add('POST', '/global-search', searchController.handleGlobalSearch.bind(searchController), { auth: 'required' });
 
 	// Generic media upload/delete routes (before resource routes to avoid conflicts)
-	add('POST', '/media/upload', mediaController.handleUpload.bind(mediaController), { auth: 'required' });
+	add(
+		'POST',
+		'/media/upload',
+		mediaController.handleUpload.bind(mediaController),
+		{ auth: 'required' },
+		'panel',
+		uploadBodyLimit,
+	);
 	add('POST', '/media/delete', mediaController.handleDelete.bind(mediaController), { auth: 'required' });
+	// Private local files: the signed URL is the credential (no session needed)
+	add('GET', '/media/file/:bucket/:token', mediaController.handlePrivateFile.bind(mediaController), { auth: 'none' });
 
 	// Resource routes with :resource parameter (require resource resolution)
 	const resource = { auth: 'required' as const, requiresResource: true };
@@ -317,7 +330,14 @@ export function buildPanelRouteTable(panel: Panel): RouteDefinition[] {
 	);
 
 	// Media upload/delete routes
-	add('POST', '/:resource/media/upload', mediaController.handleUpload.bind(mediaController), resource);
+	add(
+		'POST',
+		'/:resource/media/upload',
+		mediaController.handleUpload.bind(mediaController),
+		resource,
+		'panel',
+		uploadBodyLimit,
+	);
 	add('POST', '/:resource/media/delete', mediaController.handleDelete.bind(mediaController), resource);
 
 	add('GET', '/:resource/:id', crudController.handleFindById.bind(crudController), resource);

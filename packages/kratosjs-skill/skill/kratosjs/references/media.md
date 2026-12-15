@@ -21,6 +21,13 @@ import path from 'path';
 
 Files are written under `uploadPath` and served from `publicUrl`. A stored media object's `url` = `publicUrl + '/' + key`. **The stored `key` is the source of truth** — if you seed images, copy the files under `uploadPath/<key>` or they won't resolve.
 
+Security (v4):
+
+- Keys and upload paths that would leave `uploadPath` (`..`, absolute, backslash) are refused with a 400.
+- Stored names are `<clean-base>-<32 hex>.<ext>` (128 random bits) — never predictable.
+- The upload folder is served as **untrusted**: `nosniff`, a sandbox CSP for SVG, HTML/XML/JS as sandboxed downloads. Use `panel.useStatic(path, dir, { untrusted: true })` for your own upload folders.
+- `visibility: 'private'` (`FileUpload.make('x').visibility('private')` or adapter `defaultVisibility: 'private'`) stores the file in `privateUploadPath` (default `<uploadPath>-private`), key prefixed `~private/`, URL = short-lived signed link `{basePath}/media/file/<bucket>/<token>?expires=&signature=` (`signedUrlExpiration`, default 3600 s). The panel re-signs on every read.
+
 ## S3
 
 ```ts
@@ -49,6 +56,13 @@ const url = panel.resolveMediaUrl(record.image); // returns stored .url, else de
 
 This is what identity cells use (`references/cells.md`).
 
-## Media hooks
+## Media routes, receipts and hooks
 
-Media routes are gated on write access. Lifecycle hooks (before/after upload, before/after delete, `onMediaError`) let you validate or post-process uploads via a `MediaHooks` array on the adapter/panel config. Use them for things like enforcing dimensions or logging. The logging plugin records `media.*` events.
+`POST {basePath}/media/upload|delete` (global) and `{basePath}/:resource/media/upload|delete` (per resource, needs create-or-edit access) all require a signed-in user.
+
+- Upload answers `{ data: { key, url, bucket, receipt } }`. The **receipt** (HMAC of user + bucket + key, 24 h) is what authorizes deleting that file: `POST .../media/delete { key, bucket, receipt }`. Without a valid receipt a delete is **403** — a user can remove what they just uploaded, never an arbitrary key. The admin client sends it automatically.
+- `panel.registerMediaUploadAccessCheckHook(ctx => boolean)` — unset = any signed-in user may upload.
+- `panel.registerMediaDeleteAccessCheckHook(ctx => boolean)` — when set, **it decides** instead of the receipt check; `ctx.receiptValid` tells it whether the receipt was valid. Keep the default with `return ctx.receiptValid || await myOwnerCheck(ctx)`.
+- Lifecycle hooks via `panel.registerMediaHooks({ beforeMediaUpload, afterMediaUpload, beforeMediaDelete, afterMediaDelete, onMediaError })` (arrays, run in order) — transform bytes, rename, log. The logging plugin records `media.*` events.
+- Files of saved records are removed by the framework on update/delete (`panel.deleteMediaFiles`), with no access check.
+- Throw an `HttpError` (`BadRequestError`, `ForbiddenError`, …) from a hook to answer that status; any other error is a generic 500.

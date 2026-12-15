@@ -4,7 +4,7 @@ import os from 'os';
 import path from 'path';
 import type { Panel } from '../../Panel';
 import type { KratosHttpAdapter } from '../KratosHttpAdapter';
-import type { KratosMiddleware } from '../types';
+import type { KratosHandler, KratosMiddleware } from '../types';
 import { composeHandler } from '../pipeline';
 import { AdminSpaService } from '../adminSpa';
 import { ValidationError } from '../../resource/types';
@@ -84,7 +84,10 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 				panel,
 				basePath: '/kratosjs/api',
 				panelPath: '/',
-				bodyLimit: '50mb',
+				// Small default so an over-limit body still fits in socket buffers: Fastify
+				// closes the connection after a 413, and a client still writing megabytes
+				// would see a reset instead of the response.
+				bodyLimit: '16kb',
 				cors: { origin: true, credentials: true },
 			});
 
@@ -96,8 +99,34 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			// under `/views/assets`, which real adapters (express.static, @fastify/static)
 			// mount differently than a single-segment prefix.
 			adapter.useStatic({ urlPath: '/views/assets', directory: staticDir });
+			// An upload folder (untrusted): served with nosniff + a sandbox CSP
+			fs.writeFileSync(
+				path.join(staticDir, 'evil.svg'),
+				'<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>',
+			);
+			fs.writeFileSync(path.join(staticDir, 'page.html'), '<script>1</script>');
+			adapter.useStatic({ urlPath: '/uploads', directory: staticDir, untrusted: true });
 
 			// --- Routes. Registration order matters: /echo/greet must beat /echo/:resource ---
+
+			// Body limits: the default (16kb here) and per-route limits above and below it
+			const bodySize: KratosHandler = async (req, reply) =>
+				reply.json({ size: typeof req.body?.file === 'string' ? req.body.file.length : 0 });
+			adapter.registerRoute({ method: 'POST', path: '/limits/default', source: 'app', handler: bodySize });
+			adapter.registerRoute({
+				method: 'POST',
+				path: '/limits/big/:id',
+				source: 'app',
+				bodyLimit: '8mb',
+				handler: bodySize,
+			});
+			adapter.registerRoute({
+				method: 'POST',
+				path: '/limits/tiny',
+				source: 'app',
+				bodyLimit: '1kb',
+				handler: bodySize,
+			});
 
 			adapter.registerRoute({
 				method: 'GET',
@@ -404,10 +433,10 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			expect((await res.json()).message).toBe('Record not found');
 		});
 
-		it('maps unexpected errors to 500', async () => {
+		it('maps unexpected errors to 500 without leaking their message', async () => {
 			const res = await fetch(`${baseUrl}/errors/generic`);
 			expect(res.status).toBe(500);
-			expect((await res.json()).message).toBe('Something exploded');
+			expect((await res.json()).message).toBe('Internal server error');
 		});
 
 		it('middleware short-circuits without reaching the handler, in order', async () => {
@@ -433,22 +462,57 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			expect(await res.text()).toBe('static hello');
 		});
 
+		it('serves untrusted mounts (uploads) with nosniff and a sandbox CSP', async () => {
+			const png = await fetch(`${baseUrl}/uploads/hello.txt`);
+			expect(png.status).toBe(200);
+			expect(png.headers.get('x-content-type-options')).toBe('nosniff');
+
+			const svg = await fetch(`${baseUrl}/uploads/evil.svg`);
+			expect(svg.status).toBe(200);
+			expect(svg.headers.get('x-content-type-options')).toBe('nosniff');
+			expect(svg.headers.get('content-security-policy')).toContain('sandbox');
+
+			const html = await fetch(`${baseUrl}/uploads/page.html`);
+			expect(html.headers.get('content-security-policy')).toContain('sandbox');
+			expect(html.headers.get('content-disposition')).toBe('attachment');
+
+			// Trusted mounts are unchanged
+			const trusted = await fetch(`${baseUrl}/assets/hello.txt`);
+			expect(trusted.headers.get('content-security-policy')).toBeNull();
+		});
+
 		it('serves static mounts', async () => {
 			const res = await fetch(`${baseUrl}/assets/hello.txt`);
 			expect(res.status).toBe(200);
 			expect(await res.text()).toBe('static hello');
 		});
 
-		it('accepts multi-megabyte JSON bodies (base64 upload requirement)', async () => {
-			const payload = { file: 'a'.repeat(4 * 1024 * 1024) };
-			const res = await fetch(`${baseUrl}/echo/files/1`, {
+		const postJson = (url: string, size: number) =>
+			fetch(`${baseUrl}${url}`, {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify(payload),
+				body: JSON.stringify({ file: 'a'.repeat(size) }),
 			});
+
+		it('accepts multi-megabyte JSON bodies on a route with a raised bodyLimit (uploads)', async () => {
+			const res = await postJson('/limits/big/1', 4 * 1024 * 1024);
 			expect(res.status).toBe(200);
-			const data = await res.json();
-			expect(data.body.file.length).toBe(4 * 1024 * 1024);
+			expect((await res.json()).size).toBe(4 * 1024 * 1024);
+		});
+
+		it('answers a JSON 413 above the default body limit', async () => {
+			expect((await postJson('/limits/default', 8 * 1024)).status).toBe(200);
+			const res = await postJson('/limits/default', 32 * 1024);
+			expect(res.status).toBe(413);
+			expect(res.headers.get('content-type')).toContain('application/json');
+			expect(typeof (await res.json()).message).toBe('string');
+		});
+
+		it('answers a JSON 413 above a lowered per-route limit', async () => {
+			expect((await postJson('/limits/tiny', 100)).status).toBe(200);
+			const res = await postJson('/limits/tiny', 4 * 1024);
+			expect(res.status).toBe(413);
+			expect(res.headers.get('content-type')).toContain('application/json');
 		});
 
 		it('returns CORS headers reflecting the origin with credentials', async () => {
@@ -481,7 +545,7 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 				basePath: '/kratosjs/api',
 				panelPath: '/',
 				bodyLimit: '1mb',
-				cors: { origin: true, credentials: true },
+				cors: false,
 			});
 
 			adapter.registerRoute({
@@ -500,6 +564,13 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 		afterAll(async () => {
 			await adapter.close();
 			fs.rmSync(appRoot, { recursive: true, force: true });
+		});
+
+		it('sends no CORS headers when cors is false (the panel default)', async () => {
+			const res = await fetch(`${baseUrl}/kratosjs/api/meta`, { headers: { Origin: 'https://evil.example' } });
+			expect(res.status).toBe(200);
+			expect(res.headers.get('Access-Control-Allow-Origin')).toBeNull();
+			expect(res.headers.get('Access-Control-Allow-Credentials')).toBeNull();
 		});
 
 		it('serves the transformed index.html as SPA fallback with injected globals', async () => {

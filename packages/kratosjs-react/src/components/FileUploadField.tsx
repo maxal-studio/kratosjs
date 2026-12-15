@@ -27,6 +27,8 @@ interface FileItem {
 	file?: File;
 	/** Local blob URL for preview */
 	blobUrl?: string;
+	/** Signed upload receipt from the server: authorizes deleting this fresh upload */
+	receipt?: string;
 	/** Upload status */
 	status: 'pending' | 'uploading' | 'uploaded' | 'existing' | 'error';
 	/** Error message if status is 'error' */
@@ -40,8 +42,17 @@ interface UploadResponse {
 	data: {
 		url: string;
 		key: string;
+		bucket?: string;
+		receipt?: string;
 	};
 }
+
+/** Delete payload for a fresh upload: key, bucket and the receipt that authorizes it. */
+const deletePayloadFor = (file: FileItem): { key: string; bucket?: string; receipt?: string } => ({
+	key: file.key!,
+	...(file.bucket ? { bucket: file.bucket } : {}),
+	...(file.receipt ? { receipt: file.receipt } : {}),
+});
 
 /**
  * Generate a unique ID for file tracking
@@ -376,7 +387,7 @@ export function FileUploadField({
 	 * Delete a file from bucket
 	 */
 	const deleteFromStorage = useCallback(
-		async (payload: string | { key: string; bucket?: string }): Promise<boolean> => {
+		async (payload: string | { key: string; bucket?: string; receipt?: string }): Promise<boolean> => {
 			if (!deleteEndpoint) return true;
 
 			try {
@@ -480,10 +491,7 @@ export function FileUploadField({
 
 					if (existingFile.key && existingFile.status === 'uploaded') {
 						// Delete immediately (not saved yet) - backend will handle existing files
-						const deletePayload = existingFile.bucket
-							? { key: existingFile.key, bucket: existingFile.bucket }
-							: { key: existingFile.key };
-						deleteFromStorage(deletePayload);
+						deleteFromStorage(deletePayloadFor(existingFile));
 					}
 					// Note: For existing files, backend will detect deletion automatically
 				}
@@ -535,13 +543,14 @@ export function FileUploadField({
 						}
 						// Create new object explicitly to avoid any issues with spread
 						// Extract bucket from formatted data if available
-						const bucketName = bucket;
+						const bucketName = uploadResult.result.data.bucket ?? bucket;
 						finalFiles.push({
 							id: fileItem.id,
 							file: fileItem.file,
 							key: uploadResult.result.data.key,
 							bucket: bucketName,
 							url: uploadResult.result.data.url,
+							receipt: uploadResult.result.data.receipt,
 							status: 'uploaded' as const,
 						});
 					} else {
@@ -582,10 +591,7 @@ export function FileUploadField({
 
 			if (fileToRemove.key && fileToRemove.status === 'uploaded') {
 				// Delete immediately (not saved to DB yet) - backend will handle existing files
-				const deletePayload = fileToRemove.bucket
-					? { key: fileToRemove.key, bucket: fileToRemove.bucket }
-					: { key: fileToRemove.key };
-				const deleted = await deleteFromStorage(deletePayload);
+				const deleted = await deleteFromStorage(deletePayloadFor(fileToRemove));
 				if (!deleted) {
 					setErrors(['Failed to delete file from bucket']);
 					return;
@@ -814,6 +820,7 @@ export function FileUploadField({
 								<button
 									type="button"
 									onClick={() => removeFile(file.id)}
+									aria-label="Remove file"
 									className="ml-3 text-red-500 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 focus:outline-none"
 									disabled={disabled || isLoading}>
 									<Trash2 className="h-5 w-5" />

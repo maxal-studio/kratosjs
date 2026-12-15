@@ -10,8 +10,9 @@ Since v2 the core has no HTTP framework built in. Every panel needs an adapter o
 import { ExpressAdapter } from '@maxal_studio/kratosjs-express';
 Panel.make('admin').httpAdapter(new ExpressAdapter());
 // or FastifyAdapter / HapiAdapter / KoaAdapter from @maxal_studio/kratosjs-fastify / -hapi / -koa
-// fastify & hapi: set bodyLimit on the adapter (new FastifyAdapter({ bodyLimit })), not panel.http()
 ```
+
+Since v4 every adapter honours `panel.http({ bodyLimit, uploadBodyLimit, cors })`. Defaults: `bodyLimit: '1mb'` (a bigger body gets a JSON 413), `uploadBodyLimit: '50mb'` (media upload routes), `cors: false` (no CORS headers). Raise one route's limit with `panel.route('post', '/imports', adminRoute(panel), { bodyLimit: '20mb' }, handler)`. A client on another origin needs an allow-list: `cors: { origin: ['https://app.example.com'], credentials: true }`.
 
 Custom routes get `(req: KratosRequest, reply: KratosReply)` — NOT Express `req`/`res`. Use `reply.json/send/html/redirect/redirectTo`, `reply.header(k, v)` (not `res.setHeader`), `req.header('x')` / `req.host` (not `req.get(...)`). New in v2: `getRequestContext()` and server `t()` work inside custom routes. For raw framework access use `getExpressApp(panel)` and register raw routes **before** `start()` (after it, the admin SPA catch-all swallows them). `panel.middleware([...])` takes `(req, reply, next)` where `next()` returns a promise.
 

@@ -1,6 +1,7 @@
 import * as path from 'path';
 import { MediaAdapter } from '../adapters/media/MediaAdapter';
 import { LocalMediaAdapter } from '../adapters/media/LocalMediaAdapter';
+import type { MediaSigner } from '../adapters/media/signing';
 import { SerializedForm } from '../formbuilder/types';
 import { MediaFileInfo, findExistingMediaByKey } from '../utils/mediaHelpers';
 import { findFieldConfigByName } from '../utils/formHelpers';
@@ -22,6 +23,7 @@ export class MediaManager {
 	private _adapters: Map<string, MediaAdapter> = new Map();
 	private _defaultAdapterName?: string;
 	private _defaultLocalAdapter?: LocalMediaAdapter;
+	private _privateFiles?: { signer: MediaSigner; urlBase: string };
 
 	/**
 	 * Register media adapters, replacing any previously registered ones.
@@ -84,6 +86,22 @@ export class MediaManager {
 	}
 
 	/**
+	 * Wire every LocalMediaAdapter (current and lazily created) to the panel's
+	 * signed private-file route.
+	 */
+	configureLocalPrivateFiles(options: { signer: MediaSigner; urlBase: string }): void {
+		this._privateFiles = options;
+		for (const adapter of this._adapters.values()) {
+			if (adapter instanceof LocalMediaAdapter) adapter.configurePrivateFiles(options);
+		}
+	}
+
+	/** Every registered adapter (including the lazily created default local one). */
+	getAdapters(): MediaAdapter[] {
+		return [...this._adapters.values()];
+	}
+
+	/**
 	 * Get the default adapter name
 	 */
 	getDefaultAdapterName(): string | undefined {
@@ -107,6 +125,7 @@ export class MediaManager {
 				createDirectories: true,
 				isDefault: true,
 			});
+			if (this._privateFiles) this._defaultLocalAdapter.configurePrivateFiles(this._privateFiles);
 			this._adapters.set('local', this._defaultLocalAdapter);
 			this._defaultAdapterName = 'local';
 		}

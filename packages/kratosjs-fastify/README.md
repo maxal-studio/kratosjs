@@ -35,12 +35,15 @@ panel.registerRoute('get', '/greet', (req, reply) => {
 
 ### Body limit
 
-Fastify fixes the body size limit at instance creation, so configure it on the adapter
-(not via `panel.http({ bodyLimit })`):
+Since 4.0 this adapter honours `panel.http({ bodyLimit, uploadBodyLimit })` (defaults '1mb'
+and '50mb') and per-route limits, using Fastify's per-route `bodyLimit`:
 
 ```typescript
-panel.httpAdapter(new FastifyAdapter({ bodyLimit: '100mb' }));
+panel.http({ bodyLimit: '2mb' });
+panel.route('post', '/imports', adminRoute(panel), { bodyLimit: '20mb' }, handler);
 ```
+
+`new FastifyAdapter({ bodyLimit })` still works but is deprecated.
 
 ### Escape hatch: the raw Fastify instance
 
@@ -59,8 +62,8 @@ listen, and the admin SPA fallback is wired last.
 ```typescript
 import fastify from 'fastify';
 
-const app = fastify({ bodyLimit: 50 * 1024 * 1024 });
+const app = fastify();
 panel.httpAdapter(new FastifyAdapter({ app }));
 ```
 
-CORS and the body limit are then the host app's responsibility.
+CORS is then the host app's responsibility; the panel's routes still get their own body limits.

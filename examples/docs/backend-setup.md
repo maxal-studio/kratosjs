@@ -36,8 +36,9 @@ frameworks (NestJS, ...) can be supported by implementing the same contract; see
 ```typescript
 // Optional HTTP behavior (defaults shown):
 adminPanel.http({
-	bodyLimit: '50mb', // JSON limit — file uploads travel as base64 JSON
-	cors: { origin: true, credentials: true },
+	bodyLimit: '1mb', // JSON limit of every route without its own
+	uploadBodyLimit: '50mb', // the panel's media upload routes (base64 JSON)
+	cors: false, // no CORS headers; give an allow-list for a client on another origin
 });
 ```
 
@@ -95,8 +96,9 @@ In production, the favicon is also injected into the admin HTML shell automatica
 
 When you start a Panel, it automatically:
 
-1. **Drives the HTTP adapter**: creates the framework app (e.g. Express), installs CORS and
-   JSON body parsing (50MB limit for base64 file uploads) per your `http()` options
+1. **Drives the HTTP adapter**: creates the framework app (e.g. Express) and installs JSON
+   body parsing (1MB per request, 50MB on the media upload routes) and, only when you
+   configure it, CORS — per your `http()` options
 2. **Parses cookies**: handled by the core on every adapter — no cookie middleware needed
 3. **Initializes MikroORM**: collects entities from resources and plugins, runs migrations (SQL), and optionally updates schema
 4. **Registers panel routes**: every resource/auth/media endpoint is registered at the base path with a fully composed pipeline (ORM context, locale, auth, request context, error handling)

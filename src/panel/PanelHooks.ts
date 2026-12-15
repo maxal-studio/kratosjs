@@ -70,6 +70,12 @@ export interface MediaHookContext {
 	metadata?: Record<string, any>;
 	// delete-only
 	key?: string;
+	/**
+	 * Delete only. Server-computed: true when the request carried a valid upload receipt
+	 * for this user, bucket and key (the user uploaded this file). Without a delete
+	 * access-check hook, a delete is allowed only when this is true.
+	 */
+	receiptValid?: boolean;
 	/** Populated after a successful upload, before afterMediaUpload hooks run. */
 	result?: { key: string; url?: string; bucket?: string };
 	/** Set when onMediaError hooks run. */

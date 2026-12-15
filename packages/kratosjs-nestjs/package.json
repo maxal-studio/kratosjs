@@ -52,7 +52,7 @@
 		"@maxal_studio/kratosjs": "^3.0.2",
 		"@maxal_studio/kratosjs-express": "^3.0.2",
 		"@maxal_studio/kratosjs-fastify": "^3.0.2",
-		"@mikro-orm/sqlite": "^7.1.4",
+		"@mikro-orm/sqlite": "^7.2.14",
 		"@nestjs/common": "^11.0.0",
 		"@nestjs/core": "^11.0.0",
 		"@nestjs/platform-express": "^11.0.0",

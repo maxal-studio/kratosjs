@@ -6,6 +6,7 @@ import type { AdapterInitContext, KratosRequest, ReplyDriver, RouteDefinition, S
 import type { AdminSpaService } from '../adminSpa';
 import { buildKratosRequest, parseByteSize } from '../request';
 import { createReply } from '../reply';
+import { untrustedFileHeaders } from '../staticFiles';
 
 interface MatchedRoute {
 	route: RouteDefinition;
@@ -245,7 +246,8 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 		res: ServerResponse,
 		url: string,
 	): Promise<void> {
-		const body = await this.readJsonBody(req, res);
+		const limit = matched.route.bodyLimit ? parseByteSize(matched.route.bodyLimit) : this.bodyLimitBytes;
+		const body = await this.readJsonBody(req, res, limit);
 		if (body === TOO_LARGE) {
 			return; // 413 already sent
 		}
@@ -302,7 +304,7 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 		return query;
 	}
 
-	private async readJsonBody(req: IncomingMessage, res: ServerResponse): Promise<any> {
+	private async readJsonBody(req: IncomingMessage, res: ServerResponse, limit: number): Promise<any> {
 		const method = (req.method || 'GET').toUpperCase();
 		if (method === 'GET' || method === 'HEAD') {
 			return undefined;
@@ -311,24 +313,20 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 		const chunks: Buffer[] = [];
 		let total = 0;
 
+		// Over the limit: stop buffering but drain the rest, so the client reads the 413
 		const tooLarge = await new Promise<boolean>((resolve, reject) => {
 			req.on('data', (chunk: Buffer) => {
 				total += chunk.length;
-				if (total > this.bodyLimitBytes) {
-					resolve(true);
-					req.destroy();
-					return;
-				}
-				chunks.push(chunk);
+				if (total <= limit) chunks.push(chunk);
 			});
-			req.on('end', () => resolve(false));
+			req.on('end', () => resolve(total > limit));
 			req.on('error', reject);
 		});
 
 		if (tooLarge) {
 			res.statusCode = 413;
 			res.setHeader('Content-Type', 'application/json; charset=utf-8');
-			res.end(JSON.stringify({ message: 'Payload too large' }));
+			res.end(JSON.stringify({ message: 'Payload too large', code: 'payload_too_large' }));
 			return TOO_LARGE;
 		}
 
@@ -361,7 +359,7 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 				if (filePath !== base && !filePath.startsWith(base + path.sep)) {
 					continue;
 				}
-				if (this.tryServeFile(filePath, res)) {
+				if (this.tryServeFile(filePath, res, mount.untrusted)) {
 					return true;
 				}
 			}
@@ -369,12 +367,17 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 		return false;
 	}
 
-	private tryServeFile(filePath: string, res: ServerResponse): boolean {
+	private tryServeFile(filePath: string, res: ServerResponse, untrusted = false): boolean {
 		if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
 			return false;
 		}
 		res.statusCode = 200;
 		res.setHeader('Content-Type', MIME_TYPES[path.extname(filePath).toLowerCase()] || 'application/octet-stream');
+		if (untrusted) {
+			for (const [name, value] of Object.entries(untrustedFileHeaders(filePath))) {
+				res.setHeader(name, value);
+			}
+		}
 		res.end(fs.readFileSync(filePath));
 		return true;
 	}

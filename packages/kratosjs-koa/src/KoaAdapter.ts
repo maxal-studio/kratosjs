@@ -14,6 +14,9 @@ import {
 	type Panel,
 	type RouteDefinition,
 	type StaticMount,
+	untrustedFileHeaders,
+	BodyLimitTable,
+	DEFAULT_BODY_LIMIT,
 } from '@maxal_studio/kratosjs';
 import { KoaReplyDriver, toKratosRequest } from './driver.js';
 
@@ -45,7 +48,7 @@ function runConnectMiddleware(mw: ConnectMiddleware, req: IncomingMessage, res: 
 }
 
 /** Serve a file from rootDir if it exists (guards path traversal). Returns true if served. */
-function serveFileFrom(ctx: Context, rootDir: string, requestPath: string): boolean {
+function serveFileFrom(ctx: Context, rootDir: string, requestPath: string, untrusted = false): boolean {
 	const base = path.resolve(rootDir);
 	const relative = decodeURIComponent(requestPath).replace(/^\/+/, '');
 	const filePath = path.resolve(base, relative);
@@ -56,6 +59,11 @@ function serveFileFrom(ctx: Context, rootDir: string, requestPath: string): bool
 		return false;
 	}
 	ctx.type = path.extname(filePath);
+	if (untrusted) {
+		for (const [name, value] of Object.entries(untrustedFileHeaders(filePath))) {
+			ctx.set(name, value);
+		}
+	}
 	ctx.body = fs.readFileSync(filePath);
 	return true;
 }
@@ -86,7 +94,9 @@ export class KoaAdapter extends KratosHttpAdapter {
 	private readonly app: Koa;
 	private readonly router: Router;
 	private panel!: Panel;
-	private bodyLimit = '50mb';
+	private bodyLimits = new BodyLimitTable(DEFAULT_BODY_LIMIT);
+	/** One body parser per distinct limit (in bytes) */
+	private readonly bodyParsers = new Map<number, ReturnType<typeof bodyParser>>();
 	private cors: CorsOptions = false;
 	private staticMounts: StaticMount[] = [];
 	private spa?: AdminSpaService;
@@ -101,11 +111,12 @@ export class KoaAdapter extends KratosHttpAdapter {
 
 	init(ctx: AdapterInitContext): void {
 		this.panel = ctx.panel;
-		this.bodyLimit = ctx.bodyLimit;
+		this.bodyLimits = new BodyLimitTable(ctx.bodyLimit);
 		this.cors = ctx.cors;
 	}
 
 	registerRoute(route: RouteDefinition): void {
+		this.bodyLimits.add(route);
 		const method = route.method.toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete';
 		// @koa/router understands ':param' natively — no path translation needed.
 		this.router[method](route.path, async (ctx: Context) => {
@@ -138,7 +149,7 @@ export class KoaAdapter extends KratosHttpAdapter {
 
 	/** Wire the middleware stack in order. Called once, from listen(). */
 	private assembleMiddleware(): void {
-		this.app.use(bodyParser({ jsonLimit: this.bodyLimit, encoding: 'utf-8' }));
+		this.app.use((ctx, next) => this.bodyMiddleware(ctx, next));
 		this.app.use((ctx, next) => this.corsMiddleware(ctx, next));
 		this.app.use(this.router.routes());
 
@@ -154,6 +165,36 @@ export class KoaAdapter extends KratosHttpAdapter {
 			}
 			this.app.use(ctx => this.spaFallback(ctx));
 		}
+	}
+
+	/** JSON body parsing with the matched route's limit; body errors answer JSON. */
+	private async bodyMiddleware(ctx: Context, next: Next): Promise<void> {
+		const limit = this.bodyLimits.limitFor(ctx.method, ctx.path);
+		let parser = this.bodyParsers.get(limit);
+		if (!parser) {
+			parser = bodyParser({ jsonLimit: limit, encoding: 'utf-8' });
+			this.bodyParsers.set(limit, parser);
+		}
+		let parsed = false;
+		try {
+			await parser(ctx, async () => {
+				parsed = true;
+			});
+		} catch (error: any) {
+			const status = error?.status ?? error?.statusCode;
+			if (status === 413) {
+				ctx.status = 413;
+				ctx.body = { message: 'Payload too large', code: 'payload_too_large' };
+				return;
+			}
+			if (status === 400 || status === 422) {
+				ctx.status = 400;
+				ctx.body = { message: 'Invalid JSON body', code: 'invalid_json' };
+				return;
+			}
+			throw error;
+		}
+		if (parsed) await next();
 	}
 
 	private async corsMiddleware(ctx: Context, next: Next): Promise<void> {
@@ -199,7 +240,7 @@ export class KoaAdapter extends KratosHttpAdapter {
 			return next();
 		}
 		if (ctx.path === mount.urlPath || ctx.path.startsWith(`${mount.urlPath}/`)) {
-			if (serveFileFrom(ctx, mount.directory, ctx.path.slice(mount.urlPath.length))) {
+			if (serveFileFrom(ctx, mount.directory, ctx.path.slice(mount.urlPath.length), mount.untrusted)) {
 				return;
 			}
 		}

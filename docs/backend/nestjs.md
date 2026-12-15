@@ -49,15 +49,16 @@ bootstrap();
 ### Disable Nest's body parser
 
 Nest's default JSON body parser has a **100 kb** limit and runs before KratosJs's own parser.
-KratosJs sends media uploads as base64 JSON (50 mb by default), which Nest would reject with a
-`413`. Create the app with `{ bodyParser: false }` so KratosJs owns JSON parsing:
+KratosJs sends media uploads as base64 JSON (up to `uploadBodyLimit`, 50mb by default), which
+Nest's own parser would reject with a `413`. Create the app with `{ bodyParser: false }` so
+KratosJs owns JSON parsing and applies its per-route limits:
 
 ```typescript
 const app = await NestFactory.create(AppModule, { bodyParser: false });
 ```
 
-On Fastify the body limit is fixed at instance creation, so set it on Nest's platform
-adapter instead (`new FastifyAdapter({ bodyLimit: 52428800 })`).
+On Nest's Fastify platform, KratosJs sets each panel route's `bodyLimit`, so
+`panel.http({ bodyLimit, uploadBodyLimit })` applies there too.
 
 ## What you get
 

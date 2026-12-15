@@ -38,7 +38,8 @@
 	],
 	"scripts": {
 		"version:all": "node scripts/version.mjs",
-		"release": "npm run build && npm run publish:packages",
+		"release": "npm run audit:prod && npm run build && npm run publish:packages",
+		"audit:prod": "npm audit --omit=dev --audit-level=high",
 		"publish:packages": "npm publish --access public && npm publish --access public -w @maxal_studio/kratosjs-express && npm publish --access public -w @maxal_studio/kratosjs-fastify && npm publish --access public -w @maxal_studio/kratosjs-hapi && npm publish --access public -w @maxal_studio/kratosjs-koa && npm publish --access public -w @maxal_studio/kratosjs-nestjs && npm publish --access public -w @maxal_studio/kratosjs-react && npm publish --access public -w @maxal_studio/kratosjs-cli && npm publish --access public -w @maxal_studio/kratosjs-skill",
 		"build": "npm run clean && tsc && npm run build:packages",
 		"build:packages": "npm run build:express && npm run build:fastify && npm run build:hapi && npm run build:koa && npm run build:nestjs && npm run build:react && npm run build:cli",
@@ -51,7 +52,7 @@
 		"build:cli": "npm run build -w @maxal_studio/kratosjs-cli",
 		"lint": "eslint ./src",
 		"format": "prettier --write 'src/**/*.{ts,js,json,md}'",
-		"precommit": "npm run lint && npm run format:check && npm test && npm run test --workspaces --if-present && npm run build",
+		"precommit": "npm run lint && npm run format:check && npm run audit:prod && npm test && npm run test --workspaces --if-present && npm run build",
 		"format:check": "prettier --check \"**/*.{js,jsx,ts,tsx,json,md}\"",
 		"format:fix": "prettier --write \"**/*.{js,jsx,ts,tsx,json,md}\"",
 		"prepublishOnly": "npm run lint && npm test",
@@ -113,19 +114,19 @@
 	"dependencies": {
 		"@aws-sdk/client-s3": "^3.0.0",
 		"@aws-sdk/s3-request-presigner": "^3.0.0",
-		"@mikro-orm/core": "^7.1.4",
+		"@mikro-orm/core": "^7.2.14",
 		"@vitejs/plugin-react": "^5.2.0",
 		"bcryptjs": "^3.0.3",
 		"i18next": "^26.3.1",
 		"i18next-icu": "^2.4.0",
 		"jsonwebtoken": "^9.0.3",
-		"vite": "^7.3.5"
+		"vite": "^7.3.8"
 	},
 	"devDependencies": {
 		"@eslint/js": "^9.39.4",
-		"@mikro-orm/migrations": "^7.1.4",
-		"@mikro-orm/mongodb": "^7.1.4",
-		"@mikro-orm/sqlite": "^7.1.4",
+		"@mikro-orm/migrations": "^7.2.14",
+		"@mikro-orm/mongodb": "^7.2.14",
+		"@mikro-orm/sqlite": "^7.2.14",
 		"@swc/core": "^1.15.41",
 		"@types/jsonwebtoken": "^9.0.10",
 		"@types/node": "^25.9.3",

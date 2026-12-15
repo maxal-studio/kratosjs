@@ -3,6 +3,11 @@ import type { Panel } from '../../Panel';
 import { getFilteredCapabilities } from '../access';
 import { MediaHookContext } from '../PanelHooks';
 import { t } from '../../i18n/serverT';
+import { handleError } from '../../http/errors';
+import { issueUploadReceipt, verifyUploadReceipt } from '../../adapters/media/signing';
+import { LocalMediaAdapter } from '../../adapters/media/LocalMediaAdapter';
+import { contentTypeFor, untrustedFileHeaders } from '../../http/staticFiles';
+import { promises as fsp } from 'fs';
 
 /**
  * Generic media upload/delete endpoints (global and per-resource).
@@ -13,9 +18,13 @@ import { t } from '../../i18n/serverT';
  *   write access (canCreate || canEdit) on the resource. Media delete here means
  *   "remove/replace a file while editing a record", so it intentionally does NOT require
  *   the record `delete` capability.
- * - The media access-check hooks (`mediaUploadAccessCheck` / `mediaDeleteAccessCheck`) layer
- *   on top for fine-grained / ownership-based authorization and are the only policy gate the
- *   global (non-resource) routes get beyond authentication. Default (unset) = allow.
+ * - Uploads: the upload access-check hook (`mediaUploadAccessCheck`), when registered, decides;
+ *   unset = any authenticated user may upload (keys get a 128-bit random name, and adapters
+ *   refuse paths outside their root). Every upload answer carries a signed `receipt`.
+ * - Deletes: the delete access-check hook (`mediaDeleteAccessCheck`), when registered, decides
+ *   (it sees `ctx.receiptValid`); unset = allowed only with a valid receipt issued to the same
+ *   user for that bucket and key. So a user can remove a file they just uploaded (what the admin
+ *   client does) but never an arbitrary key.
  * - The array-based media lifecycle hooks (`beforeMediaUpload`/`afterMediaUpload`/
  *   `beforeMediaDelete`/`afterMediaDelete`/`onMediaError`, registered via
  *   `panel.registerMediaHooks`) let plugins transform the uploaded bytes (compress/crop),
@@ -126,7 +135,8 @@ export class MediaController {
 				metadata: context.metadata,
 			});
 
-			context.result = { key: uploadResult.key, url: uploadResult.url, bucket: context.bucket };
+			const bucketName = mediaAdapter.getName();
+			context.result = { key: uploadResult.key, url: uploadResult.url, bucket: bucketName };
 
 			// Lifecycle: let plugins link the stored file to its owner, log, etc.
 			await this.panel.executeMediaHooks('afterMediaUpload', context);
@@ -135,14 +145,18 @@ export class MediaController {
 				data: {
 					url: context.result.url,
 					key: context.result.key,
+					bucket: bucketName,
+					receipt: issueUploadReceipt(this.panel.getMediaSigner(), {
+						userId: req.authUser?.id,
+						bucket: bucketName,
+						key: uploadResult.key,
+					}),
 				},
 			});
 		} catch (error: any) {
 			await this.runErrorHooks(context, error);
 			console.error('Error uploading media:', error);
-			reply.status(500).json({
-				message: error.message || 'Failed to upload media',
-			});
+			handleError(reply, error);
 		}
 	}
 
@@ -179,21 +193,6 @@ export class MediaController {
 				key: actualKey,
 			};
 
-			// Plugin authorization hook: guards against arbitrary-key deletion.
-			// A media-manager plugin can verify the key is owned by the requesting user.
-			if (this.panel.hooks.mediaDeleteAccessCheck) {
-				const allowed = await this.panel.hooks.mediaDeleteAccessCheck(context);
-				if (!allowed) {
-					reply.status(403).json({
-						message: t('core:media.no_permission_delete'),
-					});
-					return;
-				}
-			}
-
-			// Lifecycle: let plugins inspect/abort before deletion
-			await this.panel.executeMediaHooks('beforeMediaDelete', context);
-
 			const mediaAdapter = context.bucket
 				? this.panel.media.getAdapter(context.bucket)
 				: this.panel.media.getAdapter() || this.panel.media.getOrCreateDefaultAdapter();
@@ -205,8 +204,34 @@ export class MediaController {
 				return;
 			}
 
-			// Delete the file
-			await mediaAdapter.delete(context.key as string);
+			context.bucket = mediaAdapter.getName();
+
+			// Upload receipt: proof the requesting user uploaded this exact bucket/key.
+			context.receiptValid =
+				typeof actualKey === 'string' &&
+				verifyUploadReceipt(this.panel.getMediaSigner(), req.body?.receipt, {
+					userId: req.authUser?.id,
+					bucket: mediaAdapter.getName(),
+					key: actualKey,
+				});
+
+			// Authorization: the app's hook decides when registered; otherwise only the
+			// uploader of the file (valid receipt) may delete it. Never arbitrary keys.
+			const allowed = this.panel.hooks.mediaDeleteAccessCheck
+				? await this.panel.hooks.mediaDeleteAccessCheck(context)
+				: context.receiptValid;
+			if (!allowed) {
+				reply.status(403).json({
+					message: t('core:media.no_permission_delete'),
+				});
+				return;
+			}
+
+			// Lifecycle: let plugins inspect/abort before deletion
+			await this.panel.executeMediaHooks('beforeMediaDelete', context);
+
+			// Delete the file (the authorized key, not one a hook may have swapped in)
+			await mediaAdapter.delete(actualKey);
 
 			// Lifecycle: let plugins remove the owner link, log, etc.
 			await this.panel.executeMediaHooks('afterMediaDelete', context);
@@ -218,9 +243,7 @@ export class MediaController {
 		} catch (error: any) {
 			await this.runErrorHooks(context, error);
 			console.error('Error deleting media:', error);
-			reply.status(500).json({
-				message: error.message || 'Failed to delete media',
-			});
+			handleError(reply, error);
 		}
 	}
 
@@ -236,5 +259,39 @@ export class MediaController {
 		} catch (hookError) {
 			console.error('Error in onMediaError hook:', hookError);
 		}
+	}
+
+	/**
+	 * Serve a private local file through its short-lived signed URL
+	 * (`GET {basePath}/media/file/:bucket/:token?expires=&signature=`). The URL is
+	 * the credential (like an S3 presigned URL), so the route needs no session;
+	 * a missing, expired or tampered signature answers 403.
+	 */
+	async handlePrivateFile(req: KratosRequest, reply: KratosReply): Promise<void> {
+		const adapter = this.panel.media.getAdapter(req.params.bucket);
+		if (!(adapter instanceof LocalMediaAdapter)) {
+			reply.status(404).json({ message: 'Not found' });
+			return;
+		}
+		const filePath = adapter.verifyPrivateRequest(req.params.token, req.query.expires, req.query.signature);
+		if (!filePath) {
+			reply.status(403).json({ message: 'Invalid or expired link' });
+			return;
+		}
+		let body: Buffer;
+		try {
+			body = await fsp.readFile(filePath);
+		} catch {
+			reply.status(404).json({ message: 'Not found' });
+			return;
+		}
+		reply
+			.status(200)
+			.header('Content-Type', contentTypeFor(filePath))
+			.header('Cache-Control', 'private, max-age=300');
+		for (const [name, value] of Object.entries(untrustedFileHeaders(filePath))) {
+			reply.header(name, value);
+		}
+		reply.send(body);
 	}
 }

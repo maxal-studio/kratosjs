@@ -13,9 +13,9 @@
 	"dependencies": {
 		"@maxal_studio/kratosjs": "file:../..",
 		"@maxal_studio/kratosjs-express": "file:../../packages/kratosjs-express",
-		"@mikro-orm/core": "^7.1.4",
-		"@mikro-orm/migrations": "^7.1.4",
-		"@mikro-orm/mysql": "^7.1.4",
+		"@mikro-orm/core": "^7.2.14",
+		"@mikro-orm/migrations": "^7.2.14",
+		"@mikro-orm/mysql": "^7.2.14",
 		"dotenv": "^17.4.2"
 	},
 	"devDependencies": {

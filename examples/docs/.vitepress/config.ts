@@ -12,6 +12,7 @@ const sidebar: DefaultTheme.SidebarMulti = {
 				{ text: 'Database & MikroORM', link: '/database/overview' },
 				{ text: 'HTTP Adapters', link: '/backend/http-adapters' },
 				{ text: 'Views (SSR)', link: '/backend/views' },
+				{ text: 'Migrating to v4', link: '/migration-v4' },
 				{ text: 'Migrating to v3', link: '/migration-v3' },
 				{ text: 'Migrating to v2', link: '/migration-v2' },
 			],

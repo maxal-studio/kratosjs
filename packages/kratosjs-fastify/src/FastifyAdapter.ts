@@ -12,21 +12,23 @@ import {
 	type Panel,
 	type RouteDefinition,
 	type StaticMount,
+	untrustedFileHeaders,
 } from '@maxal_studio/kratosjs';
 import { FastifyReplyDriver, toKratosRequest } from './driver.js';
 
 export interface FastifyAdapterOptions {
 	/**
 	 * Mount KratosJs onto an existing Fastify instance instead of creating one.
-	 * When provided, the adapter assumes CORS and the body limit are the host
-	 * app's responsibility (fastify's bodyLimit is fixed at instance creation).
+	 * When provided, the adapter assumes CORS is the host app's responsibility; the
+	 * panel's routes still get their body limits (fastify's per-route `bodyLimit`).
 	 */
 	app?: FastifyInstance;
 
 	/**
-	 * JSON body size limit, e.g. '50mb' (the default — file uploads travel as
-	 * base64 JSON). Fastify fixes the limit at instance creation, so with this
-	 * adapter it is configured HERE rather than via `panel.http({ bodyLimit })`.
+	 * @deprecated Use `panel.http({ bodyLimit })` (default '1mb') and
+	 * `panel.route(method, path, { bodyLimit }, handler)` — both are honoured by
+	 * this adapter. When set, this value replaces the panel default for routes
+	 * without their own limit.
 	 */
 	bodyLimit?: string;
 }
@@ -58,7 +60,8 @@ export class FastifyAdapter extends KratosHttpAdapter {
 
 	private readonly app: FastifyInstance;
 	private readonly ownsApp: boolean;
-	private readonly bodyLimit: string;
+	private readonly bodyLimitOption?: string;
+	private defaultBodyLimit = 1024 * 1024;
 	private panel!: Panel;
 	private spa?: AdminSpaService;
 	private staticMountCount = 0;
@@ -66,21 +69,23 @@ export class FastifyAdapter extends KratosHttpAdapter {
 	constructor(options: FastifyAdapterOptions = {}) {
 		super();
 		this.ownsApp = !options.app;
-		this.bodyLimit = options.bodyLimit ?? '50mb';
-		// The body limit is an instance-creation option in fastify, so the app is
-		// created here (which also makes getFastifyApp(panel) usable before start()).
-		this.app = options.app ?? fastify({ bodyLimit: parseByteSize(this.bodyLimit) });
+		this.bodyLimitOption = options.bodyLimit;
+		// Created here so getFastifyApp(panel) is usable before start(). Panel routes
+		// set their own per-route bodyLimit, so the instance default only affects the
+		// app's own routes.
+		this.app = options.app ?? fastify(options.bodyLimit ? { bodyLimit: parseByteSize(options.bodyLimit) } : {});
 	}
 
 	async init(ctx: AdapterInitContext): Promise<void> {
 		this.panel = ctx.panel;
 
-		if (this.ownsApp && ctx.bodyLimit !== this.bodyLimit && ctx.bodyLimit !== '50mb') {
+		if (this.bodyLimitOption) {
 			console.warn(
-				`[kratosjs] panel.http({ bodyLimit: '${ctx.bodyLimit}' }) has no effect with the fastify adapter — ` +
-					`pass it to the adapter instead: new FastifyAdapter({ bodyLimit: '${ctx.bodyLimit}' })`,
+				'[kratosjs] new FastifyAdapter({ bodyLimit }) is deprecated: use panel.http({ bodyLimit }) ' +
+					'and per-route limits (panel.route(method, path, { bodyLimit }, handler)).',
 			);
 		}
+		this.defaultBodyLimit = parseByteSize(this.bodyLimitOption ?? ctx.bodyLimit);
 
 		if (this.ownsApp) {
 			// Express-parity JSON parsing: tolerate an empty body instead of 400ing.
@@ -111,6 +116,7 @@ export class FastifyAdapter extends KratosHttpAdapter {
 		this.app.route({
 			method: route.method,
 			url: route.path,
+			bodyLimit: route.bodyLimit ? parseByteSize(route.bodyLimit) : this.defaultBodyLimit,
 			handler: async (request: FastifyRequest, fastifyReply: FastifyReply) => {
 				const kratosRequest = toKratosRequest(request, this.panel);
 				const reply = createReply(new FastifyReplyDriver(fastifyReply));
@@ -131,6 +137,17 @@ export class FastifyAdapter extends KratosHttpAdapter {
 			// Only the first registration may decorate the reply object
 			decorateReply: this.staticMountCount === 0,
 			index: false,
+			// Upload folders: nosniff + a sandbox CSP so a stored file can't run script here
+			...(mount.untrusted
+				? {
+						// @fastify/static >= 10 passes the FastifyReply
+						setHeaders: (reply: FastifyReply, filePath: string) => {
+							for (const [name, value] of Object.entries(untrustedFileHeaders(filePath))) {
+								reply.header(name, value);
+							}
+						},
+					}
+				: {}),
 		});
 		this.staticMountCount++;
 	}

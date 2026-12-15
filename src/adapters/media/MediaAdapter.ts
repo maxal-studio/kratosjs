@@ -1,3 +1,37 @@
+import { randomBytes } from 'crypto';
+import * as path from 'path';
+import { BadRequestError } from '../../http/HttpError';
+
+/**
+ * True when `key` is a safe relative storage key (see {@link MediaAdapter.assertSafeKey}).
+ */
+export function isSafeMediaKey(key: unknown): key is string {
+	if (typeof key !== 'string' || key.length === 0 || key.length > 1024) return false;
+	if (key.includes('\0') || key.includes('\\')) return false;
+	if (key.startsWith('/') || /^[a-zA-Z]:/.test(key)) return false;
+	return key.split('/').every(segment => segment !== '.' && segment !== '..');
+}
+
+/**
+ * Normalize an upload directory (`path` option / `FileUpload.directory()`): trims
+ * slashes, drops empty segments, and throws a 400 for `.`/`..` segments, backslashes,
+ * NUL bytes, or segments starting with `~` (reserved for adapter namespaces such as the
+ * local adapter's `~private/`).
+ */
+export function normalizeMediaPath(dir: unknown): string {
+	if (dir === undefined || dir === null || dir === '') return '';
+	if (typeof dir !== 'string') {
+		throw new BadRequestError('Invalid media path', { code: 'invalid_media_path' });
+	}
+	const segments = dir.split('/').filter(segment => segment.length > 0);
+	for (const segment of segments) {
+		if (segment === '.' || segment === '..' || segment.startsWith('~') || /[\\\0]/.test(segment)) {
+			throw new BadRequestError('Invalid media path', { code: 'invalid_media_path' });
+		}
+	}
+	return segments.join('/');
+}
+
 /**
  * Result returned after a successful media upload
  */
@@ -240,24 +274,33 @@ export abstract class MediaAdapter<TConfig = Record<string, any>> {
 	}
 
 	/**
-	 * Generate a unique filename with timestamp and random suffix
-	 * @param originalFilename - Original filename
-	 * @returns Unique filename
+	 * Generate an unguessable filename: the sanitized original base name (for humans),
+	 * a 128-bit random suffix from `crypto.randomBytes`, and the sanitized extension.
+	 * Example: `invoice_march-3f0c9a1b2d4e5f60718293a4b5c6d7e8.pdf`.
+	 * @param originalFilename - Original filename (untrusted)
 	 */
 	protected generateUniqueFilename(originalFilename: string): string {
-		const timestamp = Date.now();
-		const randomSuffix = Math.random().toString(36).substring(2, 10);
-		const ext = originalFilename.includes('.') ? originalFilename.split('.').pop() : '';
-		const baseName = originalFilename.includes('.')
-			? originalFilename.substring(0, originalFilename.lastIndexOf('.'))
-			: originalFilename;
+		const name = path.posix.basename(String(originalFilename || 'file').replace(/\\/g, '/'));
+		const dot = name.lastIndexOf('.');
+		const rawBase = dot > 0 ? name.slice(0, dot) : name;
+		const rawExt = dot > 0 ? name.slice(dot + 1) : '';
 
-		// Sanitize the base name
-		const sanitizedBaseName = baseName.replace(/[^a-zA-Z0-9_-]/g, '_').substring(0, 50);
+		const base = rawBase.replace(/[^a-zA-Z0-9_-]/g, '_').substring(0, 50) || 'file';
+		const ext = /^[a-zA-Z0-9]{1,12}$/.test(rawExt) ? rawExt.toLowerCase() : '';
+		const random = randomBytes(16).toString('hex');
 
-		return ext
-			? `${sanitizedBaseName}-${timestamp}-${randomSuffix}.${ext}`
-			: `${sanitizedBaseName}-${timestamp}-${randomSuffix}`;
+		return ext ? `${base}-${random}.${ext}` : `${base}-${random}`;
+	}
+
+	/**
+	 * Throw a 400 unless `key` is a safe relative storage key: a non-empty string with no
+	 * NUL byte, no backslash, no leading slash or drive letter, and no `.` / `..` segment.
+	 * Every adapter checks keys that come from a request before using them.
+	 */
+	protected assertSafeKey(key: unknown): asserts key is string {
+		if (!isSafeMediaKey(key)) {
+			throw new BadRequestError('Invalid media key', { code: 'invalid_media_key' });
+		}
 	}
 
 	/**
@@ -267,7 +310,7 @@ export abstract class MediaAdapter<TConfig = Record<string, any>> {
 	 * @returns Full bucket key
 	 */
 	protected buildStorageKey(options: MediaUploadOptions | undefined, filename: string): string {
-		const path = options?.path?.replace(/^\/|\/$/g, '') || '';
-		return path ? `${path}/${filename}` : filename;
+		const dir = normalizeMediaPath(options?.path);
+		return dir ? `${dir}/${filename}` : filename;
 	}
 }

@@ -1,0 +1,110 @@
+/**
+ * Typed HTTP errors. Throw one from a resource hook, an action, a custom route or a
+ * plugin and the panel answers with its status and `{ message, code?, details? }`.
+ *
+ * ```typescript
+ * import { NotFoundError, ForbiddenError } from '@maxal_studio/kratosjs';
+ *
+ * beforeUpdate: [async ctx => {
+ *   if (!canEdit(ctx.user)) throw new ForbiddenError('You cannot edit this order');
+ * }],
+ * ```
+ *
+ * The status comes from the class, never from the message text.
+ */
+export interface HttpErrorOptions {
+	/** Machine-readable code sent as `code` (e.g. 'order_locked'). */
+	code?: string;
+	/** Extra JSON-safe data sent as `details`. */
+	details?: unknown;
+	/** The underlying error, kept for logging (never sent to the client). */
+	cause?: unknown;
+}
+
+export class HttpError extends Error {
+	readonly status: number;
+	readonly code?: string;
+	readonly details?: unknown;
+
+	constructor(status: number, message: string, options: HttpErrorOptions = {}) {
+		super(message);
+		this.name = 'HttpError';
+		this.status = status;
+		this.code = options.code;
+		this.details = options.details;
+		if (options.cause !== undefined) {
+			(this as { cause?: unknown }).cause = options.cause;
+		}
+	}
+
+	/** The JSON body sent to the client. */
+	toJSON(): { message: string; code?: string; details?: unknown } {
+		return {
+			message: this.message,
+			...(this.code !== undefined ? { code: this.code } : {}),
+			...(this.details !== undefined ? { details: this.details } : {}),
+		};
+	}
+}
+
+/** 400: the request is malformed or its values are unusable. */
+export class BadRequestError extends HttpError {
+	constructor(message = 'Bad request', options?: HttpErrorOptions) {
+		super(400, message, options);
+		this.name = 'BadRequestError';
+	}
+}
+
+/** 401: no valid credentials. */
+export class UnauthorizedError extends HttpError {
+	constructor(message = 'Unauthorized', options?: HttpErrorOptions) {
+		super(401, message, options);
+		this.name = 'UnauthorizedError';
+	}
+}
+
+/** 403: authenticated, but not allowed. */
+export class ForbiddenError extends HttpError {
+	constructor(message = 'Forbidden', options?: HttpErrorOptions) {
+		super(403, message, options);
+		this.name = 'ForbiddenError';
+	}
+}
+
+/** 404: the target does not exist (or is hidden from this user). */
+export class NotFoundError extends HttpError {
+	constructor(message = 'Not found', options?: HttpErrorOptions) {
+		super(404, message, options);
+		this.name = 'NotFoundError';
+	}
+}
+
+/** 409: the request conflicts with the current state (duplicate, stale version). */
+export class ConflictError extends HttpError {
+	constructor(message = 'Conflict', options?: HttpErrorOptions) {
+		super(409, message, options);
+		this.name = 'ConflictError';
+	}
+}
+
+/** 413: the request body is larger than the route allows. */
+export class PayloadTooLargeError extends HttpError {
+	constructor(message = 'Request body too large', options?: HttpErrorOptions) {
+		super(413, message, options);
+		this.name = 'PayloadTooLargeError';
+	}
+}
+
+/** True for any {@link HttpError}, including copies from another module instance. */
+export function isHttpError(error: unknown): error is HttpError {
+	return (
+		error instanceof HttpError ||
+		(typeof error === 'object' &&
+			error !== null &&
+			typeof (error as HttpError).status === 'number' &&
+			(error as Error).name?.endsWith('Error') === true &&
+			typeof (error as HttpError).toJSON === 'function' &&
+			(error as HttpError).status >= 400 &&
+			(error as HttpError).status < 600)
+	);
+}

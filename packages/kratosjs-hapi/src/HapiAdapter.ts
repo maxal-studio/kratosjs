@@ -14,21 +14,23 @@ import {
 	type Panel,
 	type RouteDefinition,
 	type StaticMount,
+	untrustedFileHeaders,
 } from '@maxal_studio/kratosjs';
 import { HapiReplyDriver, toKratosRequest } from './driver.js';
 
 export interface HapiAdapterOptions {
 	/**
 	 * Mount KratosJs onto an existing Hapi server instead of creating one.
-	 * When provided, CORS and the payload limit are the host server's
-	 * responsibility (both are instance-creation options in Hapi).
+	 * When provided, CORS is the host server's responsibility; the panel's routes
+	 * still get their body limits (Hapi's per-route `payload.maxBytes`).
 	 */
 	app?: Server;
 
 	/**
-	 * JSON body size limit, e.g. '50mb' (the default — file uploads travel as
-	 * base64 JSON). Hapi fixes the payload limit at server creation, so with this
-	 * adapter it is configured HERE rather than via `panel.http({ bodyLimit })`.
+	 * @deprecated Use `panel.http({ bodyLimit })` (default '1mb') and
+	 * `panel.route(method, path, { bodyLimit }, handler)` — both are honoured by
+	 * this adapter. When set, this value replaces the panel default for routes
+	 * without their own limit.
 	 */
 	bodyLimit?: string;
 }
@@ -83,7 +85,8 @@ export class HapiAdapter extends KratosHttpAdapter {
 
 	private readonly server: Server;
 	private readonly ownsServer: boolean;
-	private readonly bodyLimit: string;
+	private readonly bodyLimitOption?: string;
+	private defaultBodyLimit = 1024 * 1024;
 	private panel!: Panel;
 	private cors: CorsOptions = false;
 	private spa?: AdminSpaService;
@@ -93,26 +96,27 @@ export class HapiAdapter extends KratosHttpAdapter {
 	constructor(options: HapiAdapterOptions = {}) {
 		super();
 		this.ownsServer = !options.app;
-		this.bodyLimit = options.bodyLimit ?? '50mb';
+		this.bodyLimitOption = options.bodyLimit;
+		// Panel routes set their own payload.maxBytes; the server default only
+		// affects the app's own routes.
 		this.server =
 			options.app ??
-			Hapi.server({
-				routes: {
-					payload: { maxBytes: parseByteSize(this.bodyLimit) },
-				},
-			});
+			Hapi.server(
+				options.bodyLimit ? { routes: { payload: { maxBytes: parseByteSize(options.bodyLimit) } } } : {},
+			);
 	}
 
 	async init(ctx: AdapterInitContext): Promise<void> {
 		this.panel = ctx.panel;
 		this.cors = ctx.cors;
 
-		if (this.ownsServer && ctx.bodyLimit !== this.bodyLimit && ctx.bodyLimit !== '50mb') {
+		if (this.bodyLimitOption) {
 			console.warn(
-				`[kratosjs] panel.http({ bodyLimit: '${ctx.bodyLimit}' }) has no effect with the hapi adapter — ` +
-					`pass it to the adapter instead: new HapiAdapter({ bodyLimit: '${ctx.bodyLimit}' })`,
+				'[kratosjs] new HapiAdapter({ bodyLimit }) is deprecated: use panel.http({ bodyLimit }) ' +
+					'and per-route limits (panel.route(method, path, { bodyLimit }, handler)).',
 			);
 		}
+		this.defaultBodyLimit = parseByteSize(this.bodyLimitOption ?? ctx.bodyLimit);
 
 		await this.ensureInert();
 
@@ -132,7 +136,17 @@ export class HapiAdapter extends KratosHttpAdapter {
 		this.server.route({
 			method: route.method,
 			path: toHapiPath(route.path),
-			options: { cors: false },
+			options: {
+				cors: false,
+				// GET routes cannot take payload options in Hapi
+				...(route.method === 'GET'
+					? {}
+					: {
+							payload: {
+								maxBytes: route.bodyLimit ? parseByteSize(route.bodyLimit) : this.defaultBodyLimit,
+							},
+						}),
+			},
 			handler: async (request: Request, h: ResponseToolkit) => {
 				const driver = new HapiReplyDriver(h);
 				const reply = createReply(driver);
@@ -146,7 +160,28 @@ export class HapiAdapter extends KratosHttpAdapter {
 		this.server.route({
 			method: 'GET',
 			path: `${mount.urlPath}/{param*}`,
-			options: { cors: false },
+			options: {
+				cors: false,
+				// Upload folders: nosniff + a sandbox CSP so a stored file can't run script here
+				...(mount.untrusted
+					? {
+							ext: {
+								onPreResponse: {
+									method: (request: Request, h: ResponseToolkit) => {
+										const response = request.response as any;
+										if (!response.isBoom && typeof response.header === 'function') {
+											const file = String(request.params.param ?? '');
+											for (const [name, value] of Object.entries(untrustedFileHeaders(file))) {
+												response.header(name, value);
+											}
+										}
+										return h.continue;
+									},
+								},
+							},
+						}
+					: {}),
+			},
 			handler: {
 				directory: { path: path.resolve(mount.directory), index: false, redirectToSlash: false },
 			},

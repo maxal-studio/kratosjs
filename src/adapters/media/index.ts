@@ -1,5 +1,5 @@
 // Media Adapter exports
-export { MediaAdapter } from './MediaAdapter';
+export { MediaAdapter, isSafeMediaKey, normalizeMediaPath } from './MediaAdapter';
 export type {
 	MediaUploadResult,
 	MediaUploadOptions,
@@ -12,5 +12,7 @@ export type {
 export { S3MediaAdapter } from './S3MediaAdapter';
 export type { S3MediaAdapterConfig } from './S3MediaAdapter';
 
-export { LocalMediaAdapter } from './LocalMediaAdapter';
+export { LocalMediaAdapter, LOCAL_PRIVATE_PREFIX } from './LocalMediaAdapter';
 export type { LocalMediaAdapterConfig } from './LocalMediaAdapter';
+
+export { MediaSigner, issueUploadReceipt, verifyUploadReceipt, UPLOAD_RECEIPT_TTL_SECONDS } from './signing';

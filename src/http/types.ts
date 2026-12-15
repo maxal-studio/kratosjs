@@ -200,6 +200,13 @@ export interface RouteDefinition {
 
 	/** Where the route came from (debugging / getRegisteredRoutes) */
 	source: 'panel' | 'auth' | 'plugin' | 'app';
+
+	/**
+	 * JSON body size limit for this route, e.g. '10mb'. Unset = the panel default
+	 * (`AdapterInitContext.bodyLimit`). Adapters must answer a larger body with a
+	 * JSON 413 and never parse it.
+	 */
+	bodyLimit?: string;
 }
 
 /**
@@ -208,6 +215,12 @@ export interface RouteDefinition {
 export interface StaticMount {
 	urlPath: string;
 	directory: string;
+	/**
+	 * The folder holds user uploads. Adapters must add {@link import('./staticFiles').untrustedFileHeaders}
+	 * to every file they serve from it (nosniff, and a sandbox CSP / attachment for HTML, SVG and
+	 * other active types), so an uploaded file cannot run script on the app's origin.
+	 */
+	untrusted?: boolean;
 }
 
 /**
@@ -233,11 +246,14 @@ export interface AdapterInitContext {
 	panelPath: string;
 
 	/**
-	 * JSON body size limit the adapter must allow (file uploads travel as base64 JSON).
-	 * Human-readable byte size, e.g. '50mb'.
+	 * Default JSON body size limit for routes without their own `bodyLimit`
+	 * (`panel.http({ bodyLimit })`, default '1mb'). Human-readable byte size.
+	 * Routes may raise or lower it via {@link RouteDefinition.bodyLimit}; the
+	 * panel's media upload routes carry `panel.http({ uploadBodyLimit })` ('50mb').
 	 */
 	bodyLimit: string;
 
+	/** CORS policy. `false` (the default since 4.0) = no CORS headers at all. */
 	cors: CorsOptions;
 }
 

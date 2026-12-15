@@ -27,6 +27,7 @@ export type {
 	KratosViewReply,
 	KratosViewHandler,
 	KratosRouteFn,
+	RouteOptions,
 	ViewReplyOptions,
 	AdminRouteConfig,
 	ViewsConfig,

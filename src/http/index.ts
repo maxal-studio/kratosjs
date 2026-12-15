@@ -4,6 +4,18 @@ export { buildKratosRequest, parseByteSize } from './request';
 export { serializeCookie, serializeClearCookie, parseCookieHeader } from './cookies';
 export { composeHandler } from './pipeline';
 export { handleError } from './errors';
+export { BodyLimitTable, compileRoutePath, DEFAULT_BODY_LIMIT, DEFAULT_UPLOAD_BODY_LIMIT } from './bodyLimits';
+export { contentTypeFor, untrustedFileHeaders } from './staticFiles';
+export {
+	HttpError,
+	BadRequestError,
+	UnauthorizedError,
+	ForbiddenError,
+	NotFoundError,
+	ConflictError,
+	PayloadTooLargeError,
+	isHttpError,
+} from './HttpError';
 export type { ErrorReplyTarget } from './errors';
 export { AdminSpaService, transformAdminIndexHtml, normalizePanelPath } from './adminSpa';
 export type { AdminSpaDevServer, ConnectMiddleware } from './adminSpa';

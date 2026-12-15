@@ -35,6 +35,7 @@ Each hook receives one mutable `MediaHookContext`:
 - **`file`**: _(upload)_ The file **buffer** — replace it in `beforeMediaUpload` to transform the bytes
 - **`filename`**, **`contentType`**, **`path`**, **`metadata`**: _(upload)_ Storage options, all mutable in `beforeMediaUpload`
 - **`key`**: _(delete)_ The storage key being deleted
+- **`receiptValid`**: _(delete, server-computed)_ `true` when the request carried a valid upload receipt for this user, bucket and key
 - **`result`**: Populated after a successful upload — `{ key, url?, bucket? }`
 - **`error`**: Set only for `onMediaError` hooks
 
@@ -46,8 +47,8 @@ Each hook receives one mutable `MediaHookContext`:
 
 When making **authorization** decisions, mind where each field comes from:
 
-- **Server-trusted**: `user` (from the JWT), `resourceSlug` (from the route), and `key` (the storage key on delete).
-- **Client hints**: `fieldName`, `isArray`, `existingValue` arrive in the request body on the upload route and can be forged. Use them for logging/UX or to scope a transform, **not** to gate access. Verify `key` ownership in `mediaDeleteAccessCheck`.
+- **Server-trusted**: `user` (from the JWT), `resourceSlug` (from the route), `key` (the storage key on delete) and `receiptValid`.
+- **Client hints**: `fieldName`, `isArray`, `existingValue` arrive in the request body on the upload route and can be forged. Use them for logging/UX or to scope a transform, **not** to gate access. A delete hook that replaces the receipt check must verify `key` ownership itself.
 
 ### Backend cascade deletes
 
@@ -127,7 +128,7 @@ panel.registerMediaHooks({
 			ctx.path = 'uploads'; // first: force a folder
 		},
 		async (ctx: MediaHookContext) => {
-			ctx.filename = `${Date.now()}-${ctx.filename}`; // second: prefix a timestamp
+			ctx.filename = `${ctx.user?.id}-${ctx.filename}`; // second: prefix the uploader's id
 		},
 	],
 });
@@ -135,16 +136,18 @@ panel.registerMediaHooks({
 
 ## Error Handling
 
-If a `before*` hook (or the storage adapter) throws, the upload/delete is aborted and the
-request returns `500`. Your `onMediaError` hooks run **exactly once** with `ctx.error`
-set — useful for auditing failures — and never rethrow:
+If a `before*` hook (or the storage adapter) throws, the upload/delete is aborted. A thrown
+`HttpError` (`BadRequestError`, `ForbiddenError`, … from `@maxal_studio/kratosjs`) keeps its
+status and message; any other error answers `500` with the generic message
+`Internal server error` (the error itself is logged on the server). Your `onMediaError` hooks
+run **exactly once** with `ctx.error` set — useful for auditing failures — and never rethrow:
 
 ```typescript
 panel.registerMediaHooks({
 	beforeMediaUpload: [
 		async (ctx: MediaHookContext) => {
 			if ((ctx.file?.length ?? 0) > 10 * 1024 * 1024) {
-				throw new Error('File exceeds 10MB');
+				throw new BadRequestError('File exceeds 10MB'); // answers 400 with this message
 			}
 		},
 	],

@@ -78,12 +78,11 @@ import { FastifyAdapter } from '@maxal_studio/kratosjs-fastify';
 const panel = Panel.make('admin').httpAdapter(new FastifyAdapter());
 ```
 
-Fastify fixes the body size limit at instance creation, so configure it on the adapter
-rather than via `panel.http({ bodyLimit })`:
-
-```typescript
-panel.httpAdapter(new FastifyAdapter({ bodyLimit: '100mb' }));
-```
+Body limits come from `panel.http({ bodyLimit })` and per-route options, like every other
+adapter (see [HTTP options](#http-options)); they are applied with Fastify's per-route
+`bodyLimit`. The adapter's own `bodyLimit` option is deprecated. Fastify closes the connection after a
+`413` so it never reads the rest of an oversized body; a client still sending a large body may
+see a connection reset instead of the response.
 
 Mount onto an existing instance with `new FastifyAdapter({ app })`.
 
@@ -100,11 +99,8 @@ import { HapiAdapter } from '@maxal_studio/kratosjs-hapi';
 const panel = Panel.make('admin').httpAdapter(new HapiAdapter());
 ```
 
-Like Fastify, Hapi fixes the payload limit at server creation — set it on the adapter:
-
-```typescript
-panel.httpAdapter(new HapiAdapter({ bodyLimit: '100mb' }));
-```
+Body limits come from `panel.http({ bodyLimit })` and per-route options (applied as Hapi's
+per-route `payload.maxBytes`). The adapter's own `bodyLimit` option is deprecated.
 
 Mount onto an existing server with `new HapiAdapter({ app })`.
 
@@ -121,8 +117,7 @@ import { KoaAdapter } from '@maxal_studio/kratosjs-koa';
 const panel = Panel.make('admin').httpAdapter(new KoaAdapter());
 ```
 
-Koa honors `panel.http({ bodyLimit })` (unlike Fastify/Hapi). Mount onto an existing app
-with `new KoaAdapter({ app })`.
+Mount onto an existing app with `new KoaAdapter({ app })`.
 
 ### Escape hatch: the native app
 
@@ -142,14 +137,46 @@ after the server starts; for Koa, bring your own `@koa/router`).
 
 ```typescript
 panel.http({
-	bodyLimit: '50mb', // JSON body limit (uploads travel as base64 JSON)
-	cors: { origin: true, credentials: true }, // or false to disable
+	bodyLimit: '1mb', // default JSON body limit of every route (default '1mb')
+	uploadBodyLimit: '50mb', // the panel's media upload routes (default '50mb', base64 JSON)
+	cors: false, // default: no CORS headers (admin, Views and the dev server are same-origin)
 });
 
 panel.adminClient(false); // headless / API-only: skip serving the admin SPA
 
 panel.panelPath('/admin'); // serve the admin UI under /admin (default '/'); frees the rest
 ```
+
+Every official adapter honours these options. A body above the limit gets a JSON `413`
+(`{ "message": "Payload too large" }`) and is never parsed.
+
+### Per-route body limits
+
+Give one route a bigger (or smaller) limit with an options object before the handlers:
+
+```typescript
+// A JSON import endpoint that takes up to 20mb
+panel.route('post', '/imports', adminRoute(panel), { bodyLimit: '20mb' }, async (req, reply) => {
+	reply.json({ rows: req.body.rows.length });
+});
+```
+
+The options object may come anywhere before the handler; `adminRoute(panel)` and other
+middleware keep working.
+
+### CORS
+
+CORS is **off** by default: the admin client, Views pages and the Vite dev server are served
+from the same origin as the API, so browsers need no CORS headers. Turn it on only for a
+client on another origin, with an allow-list:
+
+```typescript
+panel.http({ cors: { origin: ['https://app.example.com'], credentials: true } });
+```
+
+`origin: true` reflects any origin; combined with `credentials: true` it lets **any**
+website make requests with your users' cookies, so the panel warns about it when
+`NODE_ENV=production`.
 
 When `panelPath` is non-root, the SPA fallback and its assets are scoped to that path — any
 adapter serves the panel only under it, and every other path falls through (404 / your own

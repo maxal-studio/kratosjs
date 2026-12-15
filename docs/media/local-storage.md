@@ -30,6 +30,36 @@ const adminPanel = Panel.make('admin').mediaAdapters([
 - **`publicUrl`**: Base URL for accessing uploaded files
 - **`createDirectories`**: Automatically create directories if they don't exist
 - **`isDefault`**: Set as the default adapter (used when no disk is specified)
+- **`defaultVisibility`**: `'public'` (default) or `'private'` — used when an upload does not ask for one
+- **`privateUploadPath`**: Directory of private files (default: `uploadPath` + `-private`, e.g. `uploads-private`). Must not be inside `uploadPath`, which is served publicly
+- **`signedUrlExpiration`**: Lifetime in seconds of private-file URLs (default `3600`)
+- **`signingSecret`**: Secret for private-file URLs (at least 16 characters). Optional: by default a key is derived from your `auth({ jwt: { secret } })`
+
+## Security
+
+- **Keys stay inside the root.** Upload paths, delete keys and file lookups that would leave
+  `uploadPath` (`..`, absolute paths, backslashes) are refused with a `400`.
+- **Unguessable names.** Stored names keep a cleaned base name and add 128 random bits:
+  `photo-3f9c2a…e1.png`. Only plain alphanumeric extensions are kept.
+- **Safe serving.** The upload folder is mounted as untrusted: every file gets
+  `X-Content-Type-Options: nosniff`, SVGs a sandbox CSP, and active types (HTML, XML, …) are
+  sent as sandboxed downloads.
+
+## Private files
+
+Files uploaded with visibility `'private'` (`FileUpload.make('statement').visibility('private')`,
+or `defaultVisibility: 'private'` on the adapter) are stored in `privateUploadPath`, outside the
+public mount. Their key starts with `~private/` and their URL is a short-lived signed link
+served by the panel:
+
+```
+/kratosjs/api/media/file/<bucket>/<token>?expires=1797291576&signature=…
+```
+
+The panel signs a fresh link each time it returns a record, so tables and forms always show a
+working link. A link with a wrong signature or past its expiry answers `403`. Like an S3
+presigned URL, the link itself is the credential: anyone who has it can read the file until
+it expires, so keep `signedUrlExpiration` short.
 
 ## Serving Static Files
 
@@ -70,13 +100,12 @@ const adminPanel = Panel.make('admin')
 Files will be stored in the specified `uploadPath` directory:
 
 ```
-uploads/
-  ├── 2024/
-  │   ├── 01/
-  │   │   └── file-1234567890-abc123.png
-  │   └── 02/
-  │       └── file-1234567891-def456.jpg
+uploads/                      # public, mounted at publicUrl
+  ├── avatars/
+  │   └── photo-3f9c2a7d0b1e4c6f8a9b0c1d2e3f4a5b.png
   └── ...
+uploads-private/              # private, served only through signed links
+  └── statement-9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d.pdf
 ```
 
 ## Using in Forms

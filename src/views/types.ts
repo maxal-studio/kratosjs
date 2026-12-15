@@ -76,4 +76,17 @@ export interface BufferedRoute {
 	/** Present when marked via {@link adminRoute}: prefix basePath + attach auth. */
 	admin?: AdminRouteConfig;
 	source: 'app' | 'plugin';
+	/** Options passed as `panel.route(method, path, options, ...handlers)`. */
+	options?: RouteOptions;
+}
+
+/**
+ * Per-route options: `panel.route(method, path, { bodyLimit: '10mb' }, handler)`.
+ */
+export interface RouteOptions {
+	/**
+	 * JSON body size limit for this route (e.g. '10mb' or '4kb'). Unset = the panel
+	 * default from `panel.http({ bodyLimit })` ('1mb'). A larger body gets a JSON 413.
+	 */
+	bodyLimit?: string;
 }

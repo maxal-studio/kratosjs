@@ -20,7 +20,7 @@ import { NestAdapter } from './NestAdapter.js';
  * import { buildAdminPanel } from './panel';
  *
  * async function bootstrap() {
- *   // bodyParser:false — let KratosJs own JSON parsing (its 50mb limit covers
+ *   // bodyParser:false — let KratosJs own JSON parsing (its per-route limits cover
  *   // base64 media uploads, which Nest's default 100kb parser would 413).
  *   const app = await NestFactory.create(AppModule, { bodyParser: false });
  *   await mountKratos(app, buildAdminPanel());
