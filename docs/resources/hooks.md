@@ -322,6 +322,35 @@ beforeCreate: [
 
 Hooks are executed in order, so each hook can see the modifications made by previous hooks.
 
+### Sharing hooks between resources
+
+`mergeHooks(...sets)` composes hook sets: each event gets every set's handlers, in order. Use it
+to add shared behaviour (an audit trail, cache invalidation) to a resource's own hooks:
+
+```typescript
+import { mergeHooks, type ResourceHooks } from '@maxal_studio/kratosjs';
+
+// src/hooks/audit.ts
+export const auditHooks: ResourceHooks = {
+	afterCreate: async ctx => audit.record('create', ctx.user, ctx.output?.records, ctx.ip),
+	afterUpdate: async ctx => audit.record('update', ctx.user, ctx.output?.changes, ctx.ip),
+};
+
+class OrderResource extends BaseResource {
+	static hooks() {
+		return mergeHooks(auditHooks, {
+			beforeCreate: async ctx => {
+				ctx.input.data![0].ownerId = ctx.user?.id;
+			},
+		});
+	}
+}
+```
+
+Services a hook needs (a mailer, a queue) can live in a module the hook imports, or be passed
+to a hook factory (`auditHooks(auditService)`) when you build the panel: hooks are plain
+functions, so no registry is needed.
+
 ## Error Handling
 
 If a hook throws an error, the operation is aborted. **The error's class decides the HTTP

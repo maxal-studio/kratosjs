@@ -4,23 +4,24 @@ import { traverseComponent } from './formSchemaTraversal';
 import { MediaFileInfo, extractMediaKeys, extractMediaFilesWithStorage, getStorageForMediaKey } from './mediaHelpers';
 
 /**
- * Merge two hook configurations
- * Arrays are concatenated, not replaced
+ * Compose resource hook sets: every event gets the handlers of each set, in order
+ * (arrays are concatenated, not replaced). The inputs are not changed.
+ *
+ * ```typescript
+ * static hooks() {
+ *   return mergeHooks(auditHooks, { beforeCreate: setOwner });
+ * }
+ * ```
  */
-export function mergeHooks(existing: ResourceHooks, newHooks: ResourceHooks): ResourceHooks {
-	const merged: ResourceHooks = {};
-	const allEvents = new Set([...Object.keys(existing), ...Object.keys(newHooks)]) as Set<keyof ResourceHooks>;
-
-	for (const event of allEvents) {
-		const existingHandlers = existing[event] || [];
-		const newHandlers = newHooks[event] || [];
-		merged[event] = [
-			...(Array.isArray(existingHandlers) ? existingHandlers : [existingHandlers]),
-			...(Array.isArray(newHandlers) ? newHandlers : [newHandlers]),
-		];
+export function mergeHooks(...configs: ResourceHooks[]): ResourceHooks {
+	const merged: Record<string, unknown[]> = {};
+	for (const config of configs) {
+		for (const [event, handlers] of Object.entries(config ?? {})) {
+			if (handlers === undefined || handlers === null) continue;
+			(merged[event] ??= []).push(...(Array.isArray(handlers) ? handlers : [handlers]));
+		}
 	}
-
-	return { ...existing, ...merged };
+	return merged as ResourceHooks;
 }
 
 /**

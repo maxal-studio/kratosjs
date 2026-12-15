@@ -59,6 +59,14 @@ describe('kratosjs new --http', () => {
 		});
 	}
 
+	it('wires health checks and a graceful shutdown', async () => {
+		await runNew('app', { driver: 'sqlite', http: 'express', install: false });
+		expect(read('app', 'src', 'panel.ts')).toContain('.health()');
+		const index = read('app', 'src', 'index.ts');
+		expect(index).toContain('panel.enableShutdownHooks()');
+		expect(index.indexOf('enableShutdownHooks')).toBeLessThan(index.indexOf('panel.start('));
+	});
+
 	it('rejects an unknown adapter', async () => {
 		await expect(runNew('app', { driver: 'sqlite', http: 'nope', install: false })).rejects.toThrow(ExitError);
 		expect(errors.join('\n')).toMatch(/Unknown HTTP adapter "nope"/);

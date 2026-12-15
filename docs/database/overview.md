@@ -145,6 +145,37 @@ const panel = Panel.make('admin').orm(
 );
 ```
 
+## Migrations for your app
+
+`updateSchema: true` syncs the tables with your entities on every start: handy in
+development, but in production the schema should change only through reviewed migrations.
+Apps created with `kratosjs new` (SQL drivers) are set up for this:
+
+- `src/mikro-orm.config.ts` is the one ORM config, shared by the app and the MikroORM CLI;
+- `npm run migration:create` diffs your entities against the last snapshot and writes
+  `src/migrations/Migration<timestamp>.ts`;
+- add the new class to `src/migrations/index.ts`; the panel runs that list in order on every
+  boot (`panel.registerMigrations(migrations)` with `{ migrate: true }`), skipping those
+  already applied;
+- `npm run migration:up` / `migration:down` apply or roll back by hand;
+- `updateSchema` is on only outside production.
+
+For an existing app, the same in code:
+
+```typescript
+import { Migrator } from '@mikro-orm/migrations';
+import ormConfig from './mikro-orm.config'; // defineConfig({ ..., extensions: [Migrator], migrations: { pathTs: 'src/migrations' } })
+import { migrations } from './migrations'; // export const migrations = [Migration20260101000000, …]
+
+panel
+	.orm(ormConfig, { migrate: true, updateSchema: process.env.NODE_ENV !== 'production' })
+	.registerMigrations(migrations);
+```
+
+Plugins register their own migrations the same way; see
+[Entities & Migrations](/plugins/migrations). MongoDB has no schema to migrate: keep
+`updateSchema: true` for its indexes.
+
 ## Linking Resources to Entities
 
 Resources reference entities via the static `entity` property (not `model`):

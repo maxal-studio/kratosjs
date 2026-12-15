@@ -305,6 +305,10 @@ text/html` (a browser navigation) to a route that throws gets an HTML page with 
 
 ### Added
 
+- **`mergeHooks(...sets)`** is exported: compose shared resource hooks (an audit trail) with a
+  resource's own, every handler kept in order. It now takes any number of sets.
+- Apps scaffolded with `kratosjs new` call `.health()` (`/healthz`, `/readyz`) and
+  `panel.enableShutdownHooks()`. The database docs have a "Migrations for your app" section.
 - **`createTestClient(panel)`** in `@maxal_studio/kratosjs/testing`: a cookie-jar HTTP client
   for integration tests (`login()`, `get/post/put/patch/delete`, same-origin `Origin` so
   cookie writes pass the cross-site check). New docs pages: Security (a production checklist)

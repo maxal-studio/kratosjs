@@ -6,6 +6,8 @@ const PORT = parseInt(process.env.PORT || '3000', 10);
 
 async function main(): Promise<void> {
 	const panel = createPanel();
+	// SIGTERM / SIGINT: answer 503 to new requests, let running ones finish, close the database
+	panel.enableShutdownHooks();
 	await panel.start(PORT);
 	await seedAdminUser(panel);
 

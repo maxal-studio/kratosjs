@@ -100,3 +100,5 @@ export const orderItemHooks: ResourceHooks = {
 ```
 
 Stash intermediate data on the shared `ctx` object (`(ctx as any).__foo`) to pass it between the before/after phases of the same operation.
+
+Compose shared hook sets with `mergeHooks(auditHooks, ownHooks, …)` (exported from core): every event keeps each set's handlers, in order. Pass services to hooks through a factory (`auditHooks(service)`) or an imported module — don't hang them on static fields of the resource.

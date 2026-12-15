@@ -62,6 +62,8 @@ export function createPanel(): Panel {
 			}),
 		])
 		.resources([UserResource])
+		// GET /healthz (alive) and /readyz (database reachable) for your load balancer
+		.health()
 {{viewsChain}}		.plugins([]);
 {{migrationWarning}}
 	// Multilingual support (optional). This is the single source of truth for
