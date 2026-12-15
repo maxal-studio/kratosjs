@@ -81,13 +81,37 @@ Opt into cross-cutting concerns with exported middleware:
 | `adminRoute(panel)`     | Prefix the API base path + require auth when `panel.auth()` is configured (`adminRoute(panel, { auth: 'required' })` also answers 401 without it).          |
 | `requireAuth(panel)`    | Require auth (JSON 401), no path prefix. Same as `{ auth: 'required' }`.                                                                                    |
 | `optionalAuth(panel)`   | Attach the user when signed in; never block.                                                                                                                |
-| `viewAuth(panel)`       | Protected page: browser → redirect to login, XHR → 409.                                                                                                     |
+| `viewAuth(panel)`       | Protected page: browser → redirect to login (`?redirect=`), XHR → 409.                                                                                      |
 | `csrfProtection(panel)` | CSRF check on non-GET: the signed `kratosjs_csrf` cookie against the `X-Kratos-CSRF` header (the client router sends it) or a `_csrf` field in a JSON body. |
 
 ```typescript
 import { viewAuth } from '@maxal_studio/kratosjs';
 panel.route('get', '/account', viewAuth(panel), (req, reply) => reply.view('Account', { user: req.authUser }));
 ```
+
+### Back to the page after signing in
+
+`viewAuth` sends a visitor to `loginPath` with the page they asked for:
+`/login?redirect=%2Faccount`. The admin login page follows it. With your own login view,
+send the user back with `reply.intended(fallback)` (a `303` redirect) or build the URL with
+`intendedPath(req, fallback)`. Both read `redirect` from the query or from a posted
+`redirect` field and accept only a path on this site (no other origin, `//host`, backslashes
+or control characters); anything else goes to `fallback` (default `'/'`).
+
+```typescript
+import { csrfProtection, intendedPath } from '@maxal_studio/kratosjs';
+
+panel.views({ loginPath: '/login' });
+panel.route('get', '/login', (req, reply) => reply.view('auth/Login', { redirect: intendedPath(req, '/account') }));
+panel.route('post', '/login', csrfProtection(panel), async (req, reply) => {
+	// ...check the credentials and set the session cookies...
+	reply.intended('/account');
+});
+```
+
+Post the form to the same URL (`router.post(page.url, data)`, so the query comes along) or
+include the `redirect` value in the body. `safeRedirectPath(value)` checks any other
+"return to" value by the same rule.
 
 ## Error pages
 

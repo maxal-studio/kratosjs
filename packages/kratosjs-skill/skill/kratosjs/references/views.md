@@ -36,7 +36,7 @@ middleware. Opt into cross-cutting concerns with exported middleware:
 - **Route options** (an object before the handler): `{ auth: 'required' | 'optional', bodyLimit: '10mb' }` — `panel.route('get', '/me/export', { auth: 'required' }, handler)`. Custom routes are public until you add one of these; `'required'` answers 401 (also when the panel has no `auth()`).
 - `adminRoute(panel)` — makes it an admin/API route: prefixes `basePath` + requires auth.
 - `requireAuth(panel)` / `optionalAuth(panel)` — auth without prefixing (same as the `auth` option; resolved per request, fail closed).
-- `viewAuth(panel)` — protected page: browser → 302 to `loginPath`, view-XHR → 409.
+- `viewAuth(panel)` — protected page: browser → 302 to `loginPath?redirect=<url>` (`&redirect=` if `loginPath` has a query), view-XHR → 409. Your own login POST sends the user back with `reply.intended('/account')` (303) or `intendedPath(req, fallback)` — reads `redirect` from query or body, same-site paths only (`safeRedirectPath(value)` = the rule: single leading `/`, no `//`, `\\`, control chars). Post the login form to `page.url` (keeps the query) or include `redirect` in the body. The admin login follows `?redirect=` itself.
 - `csrfProtection(panel)` — CSRF check on non-GET: the signed `kratosjs_csrf` cookie vs the `X-Kratos-CSRF` header (Views client sends it) or a `_csrf` JSON field. Don't mint your own tokens.
 - `reply.back({ errors }, { fallback })` — redirects to the Referer only when it is on this site, else the fallback ('/').
 

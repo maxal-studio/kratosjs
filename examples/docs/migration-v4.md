@@ -262,6 +262,9 @@ See [Lifecycle Order](/resources/hooks#lifecycle-order).
 - In production, `start()` warns when the app has the views source (`views.html`,
   `src/views/entry-server.tsx`) but no `dist/views` build. Build the views in your deploy
   step, or call `panel.views(false)` in an app that renders none.
+- A custom login view can send the user back to the page `viewAuth` protected: finish the
+  login route with `reply.intended('/account')` (or redirect to `intendedPath(req, fallback)`).
+  Replace hand-written reads of `req.query.redirect`: they accepted any URL.
 - `reply.view()` keeps the status set with `reply.status(code)` before it (it answered `200`).
   If a route set an error status and still wanted `200` for the page, drop the
   `reply.status()` call. The client router now renders a page answered with `4xx`/`5xx`.

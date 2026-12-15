@@ -9,6 +9,7 @@ import { acceptsHtml, describeViewError, fallbackErrorHtml } from './errors';
 import type { BufferedRoute, KratosViewReply, ViewReplyOptions } from './types';
 import { FLASH_COOKIE, VIEW_HEADER } from './protocol';
 import { encodeFlash } from './flash';
+import { intendedPath } from './redirect';
 
 /** True when the request came from the client router (expects a JSON page, not HTML). */
 function isViewRequest(req: KratosRequest): boolean {
@@ -91,6 +92,10 @@ function createViewReply(
 			});
 		}
 		reply.redirect(referer, 303);
+	};
+
+	viewReply.intended = fallback => {
+		reply.redirect(intendedPath(req, fallback), 303);
 	};
 
 	return viewReply;

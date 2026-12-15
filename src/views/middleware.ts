@@ -4,12 +4,17 @@ import { optionalAuthMiddleware } from '../auth/middleware';
 import { t } from '../i18n/serverT';
 import { CSRF_COOKIE, CSRF_HEADER, VIEW_HEADER, VIEW_LOCATION_HEADER } from './protocol';
 import { verifyCsrfToken } from './csrf';
+import { withRedirectParam } from './redirect';
 
 /**
  * HTML-aware auth for protected view pages. Unlike {@link requireAuth} (which always
  * 401s JSON), a browser navigation is redirected to the login page while a
  * client-router (view XHR) request gets a 409 with `X-Kratos-Location` so the router
  * can hard-navigate. `onAuthFailure: 'json'` opts back into a plain 401.
+ *
+ * The login URL carries `?redirect=<the page asked for>`. The admin login follows it;
+ * your own login route sends the user back with `reply.intended(fallback)` (or
+ * `intendedPath(req, fallback)`), which accept only paths on this site.
  *
  * ```typescript
  * panel.route('get', '/dashboard', viewAuth(panel), (req, reply) =>
@@ -36,8 +41,8 @@ export function viewAuth(panel: Panel, opts?: { onAuthFailure?: 'redirect' | 'js
 			return;
 		}
 
-		const loginPath = panel.getResolvedViewsConfig().loginPath;
-		const target = `${loginPath}?redirect=${encodeURIComponent(req.url)}`;
+		// The login handler sends the user back with `reply.intended()` / `intendedPath(req)`
+		const target = withRedirectParam(panel.getResolvedViewsConfig().loginPath, req.url);
 		if (req.header(VIEW_HEADER) === 'true') {
 			reply.status(409).header(VIEW_LOCATION_HEADER, target).json({ location: target });
 		} else {

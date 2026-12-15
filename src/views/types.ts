@@ -21,6 +21,13 @@ export interface KratosViewReply extends KratosReply {
 	 * (default '/').
 	 */
 	back(data?: { errors?: Record<string, string> } & Record<string, unknown>, options?: { fallback?: string }): void;
+
+	/**
+	 * 303-redirect to the page the user asked for before signing in — the `?redirect=` that
+	 * `viewAuth` put on the login URL (query or a posted `redirect` field) — when it is a
+	 * path on this site; otherwise to `fallback` (default '/'). See `intendedPath()`.
+	 */
+	intended(fallback?: string): void;
 }
 
 export interface ViewReplyOptions {

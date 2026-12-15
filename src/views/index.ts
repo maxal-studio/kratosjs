@@ -5,6 +5,7 @@ export { viewAuth, csrfProtection } from './middleware';
 export { mintCsrfToken, verifyCsrfToken } from './csrf';
 export { encodeFlash, decodeFlash } from './flash';
 export { describeViewError } from './errors';
+export { safeRedirectPath, intendedPath } from './redirect';
 export {
 	lazyProp,
 	isLazyProp,

@@ -71,6 +71,8 @@ export {
 	encodeFlash,
 	decodeFlash,
 	describeViewError,
+	safeRedirectPath,
+	intendedPath,
 	VIEW_HEADER,
 	VIEW_VERSION_HEADER,
 	VIEW_ONLY_HEADER,

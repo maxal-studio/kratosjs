@@ -298,6 +298,8 @@ text/html` (a browser navigation) to a route that throws gets an HTML page with 
   gets `{ status, message, code? }`, a handler `(req, reply, { status, message, code, error })`.
   Types `ViewErrorInfo`, `ErrorViewHandler`; `describeViewError(error)` gives the status and
   the message a page may show.
+- **`reply.intended(fallback)`, `intendedPath(req, fallback)`, `safeRedirectPath(value)`.**
+  Send the user back to the page `viewAuth` sent to the login, same-site paths only.
 - **`panel.notFound(handler)` (KJS-20).** Answers every unmatched path (after routes, static
   files and the admin SPA) with your handler — e.g. a 404 view — with the status preset to 404. The API base path keeps the JSON 404. Adapter authors: see `ctx.notFound` and
   `remoteAddress` in "Writing an Adapter".
@@ -396,6 +398,11 @@ text/html`, or a client-router visit), with the error's status: a `404` renders
   "Call panel.views()". `start()` now warns (and fails, as before, when `panel.views()` was
   called — now before the server is set up), and the per-request error says to run
   `build:views`.
+
+- **`viewAuth`'s `?redirect=` led nowhere.** Nothing on the server read it, so a custom login
+  view could not send the user back safely. `reply.intended(fallback)` and
+  `intendedPath(req, fallback)` read it (query or posted field) and accept only paths on this
+  site. `viewAuth` appends `&redirect=` when `loginPath` already has a query.
 
 ### Documentation
 

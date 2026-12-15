@@ -1,0 +1,51 @@
+import type { KratosRequest } from '../http/types';
+
+/** The query/body field `viewAuth` (and the admin login) use for the page to return to. */
+export const REDIRECT_PARAM = 'redirect';
+
+const SAME_ORIGIN = 'http://kratos.invalid';
+
+/**
+ * `value` when it is a path on this site, else `null`: it must start with a single `/`
+ * (not `//` or `/\`) and hold no backslash or control character (browsers strip tabs
+ * and newlines, turning `/\t/evil.example` into `//evil.example`). Same rule as the
+ * admin client's login redirect. Use it on any untrusted "return to" value.
+ */
+export function safeRedirectPath(value: unknown): string | null {
+	if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return null;
+	// eslint-disable-next-line no-control-regex -- rejecting control characters is the point
+	if (/[\\\u0000-\u001f\u007f]/.test(value)) return null;
+	try {
+		const url = new URL(value, SAME_ORIGIN);
+		if (url.origin !== SAME_ORIGIN) return null;
+		return url.pathname + url.search + url.hash;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Where to send a user after signing in: the `redirect` that {@link viewAuth} put on the
+ * login URL (`/login?redirect=/account`), read from the query or from a `redirect` field
+ * of the posted body, when it is a path on this site ({@link safeRedirectPath}); else
+ * `fallback`.
+ *
+ * ```typescript
+ * panel.route('post', '/login', csrfProtection(panel), async (req, reply) => {
+ *   // ...verify the credentials and set the session cookies...
+ *   reply.redirect(intendedPath(req, '/account'), 303); // or reply.intended('/account')
+ * });
+ * ```
+ */
+export function intendedPath(req: KratosRequest, fallback = '/'): string {
+	const fromQuery = req.query?.[REDIRECT_PARAM];
+	const fromBody = (req.body as Record<string, unknown> | undefined)?.[REDIRECT_PARAM];
+	return (
+		safeRedirectPath(Array.isArray(fromQuery) ? fromQuery[0] : fromQuery) ?? safeRedirectPath(fromBody) ?? fallback
+	);
+}
+
+/** `path` with `?redirect=<returnTo>` appended (`&` when it already has a query). */
+export function withRedirectParam(path: string, returnTo: string): string {
+	return `${path}${path.includes('?') ? '&' : '?'}${REDIRECT_PARAM}=${encodeURIComponent(returnTo)}`;
+}
