@@ -19,6 +19,7 @@ export type {
 
 // Base classes
 export { Column } from './Column';
+export type { FormatterFn, BatchFormatterFn } from './Column';
 
 // Table Builder
 export { TableBuilder } from './table/TableBuilder';

@@ -326,6 +326,8 @@ export type {
 	FiltersLayout,
 	IconName,
 	IconColor,
+	FormatterFn,
+	BatchFormatterFn,
 } from './tablebuilder';
 
 // Widgets

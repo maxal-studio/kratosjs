@@ -28,7 +28,8 @@ static table() {
 
 ## Formatting methods (shared)
 
-- `.formatStateUsing((value, row) => ...)` — transform the cell. **May be async.** Return a string/number, or HTML (with `.stripHtml(false)`).
+- `.formatStateUsing((value, row) => ...)` — transform the cell. **May be async.** Return a string/number, or HTML (with `.stripHtml(false)`). Runs **once per row** — a query in it is N queries per page.
+- `.formatStatesUsing(async rows => ...)` — format the column for the whole page in one call (one grouped query for counts/lookups); return an array in row order or a `Map` keyed by row `id`. Replaces `formatStateUsing` on that column.
 - `.stripHtml(false)` — render the returned string as HTML (default strips tags). Required for `references/cells.md` identity cells.
 - `.money(currency = 'USD', divideBy?, { decimals?, minimumFractionDigits?, maximumFractionDigits? })` — `1234.56` → `$1,234.56`; `.money('USD', 100)` for cents; `.money('USD', 1_000_000, { maximumFractionDigits: 6 })` shows micros as `$0.002475`. (Before v4 `divideBy` was ignored.)
 - `.date(format?)` / `.dateTime(format?)` — format dates.

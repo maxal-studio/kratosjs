@@ -2,7 +2,9 @@ import { TableBuilder } from '../tablebuilder';
 import { FormBuilder } from '../formbuilder';
 
 /**
- * Apply column formatters to records
+ * Apply column formatters to records, column by column (a column sees the values the
+ * columns before it produced). A `formatStatesUsing` column is formatted with one call for
+ * all records; a `formatStateUsing` column once per record (records in parallel).
  * @param records - Array of records to format
  * @param tableBuilder - TableBuilder instance with column formatters
  * @returns Formatted records array
@@ -12,27 +14,40 @@ export async function applyColumnFormatters(records: any[], tableBuilder: TableB
 		return records;
 	}
 
-	const columns = tableBuilder.getColumns();
-	const columnsWithFormatters = columns.filter((col: any) => col.hasFormatter());
-
+	const columnsWithFormatters = tableBuilder.getColumns().filter((col: any) => col.hasFormatter());
 	if (columnsWithFormatters.length === 0) {
 		return records;
 	}
 
-	return Promise.all(
-		records.map(async (record: any) => {
-			const formattedRecord = { ...record };
-			for (const column of columnsWithFormatters) {
-				const columnName = column.getName();
-				const value = formattedRecord[columnName];
-				const formatter = column.getFormatter();
-				if (formatter) {
-					formattedRecord[columnName] = await formatter(value, formattedRecord);
+	const formatted = records.map(record => ({ ...record }));
+	for (const column of columnsWithFormatters as any[]) {
+		const columnName = column.getName();
+		const batch = column.getBatchFormatter?.();
+		if (batch) {
+			const values = await batch(formatted);
+			if (values instanceof Map) {
+				for (const row of formatted) {
+					const key = row.id ?? row._id;
+					row[columnName] = values.has(key) ? values.get(key) : values.get(String(key));
 				}
+			} else if (Array.isArray(values)) {
+				formatted.forEach((row, index) => {
+					row[columnName] = values[index];
+				});
+			} else {
+				throw new Error(`formatStatesUsing on column "${columnName}" must return an array or a Map`);
 			}
-			return formattedRecord;
-		}),
-	);
+			continue;
+		}
+		const formatter = column.getFormatter();
+		if (formatter) {
+			const values = await Promise.all(formatted.map(row => formatter(row[columnName], row)));
+			formatted.forEach((row, index) => {
+				row[columnName] = values[index];
+			});
+		}
+	}
+	return formatted;
 }
 
 /**

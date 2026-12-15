@@ -117,6 +117,28 @@ TextColumn.make('name').formatStateUsing((value, record) => {
 });
 ```
 
+`formatStateUsing` runs once per row. When a value needs a query (a count of related
+records, a lookup in another table), that is one query per row: a page of 25 rows runs 25.
+Format the column for the whole page at once with `formatStatesUsing`, which receives every
+row and returns one value per row (an array, in row order) or a `Map` keyed by the row's `id`:
+
+```typescript
+TextColumn.make('postCount')
+	.label('Posts')
+	.formatStatesUsing(async rows => {
+		const em = getRequestContext()!.em!;
+		const counts = await em.getConnection().execute(
+			`select author_id as id, count(*) as n from post
+			 where author_id in (${rows.map(() => '?').join(',')}) group by author_id`,
+			rows.map(row => row.id),
+		);
+		return new Map(counts.map((c: any) => [c.id, Number(c.n)])); // rows not in the map: empty
+	});
+```
+
+Columns are formatted in order, each seeing the values the columns before it produced. A column
+has one or the other: the later call of `formatStateUsing`/`formatStatesUsing` wins.
+
 ## Styling
 
 ### Font Weight

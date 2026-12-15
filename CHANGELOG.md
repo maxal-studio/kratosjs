@@ -259,6 +259,11 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
 
 ### Added
 
+- **`Column.formatStatesUsing(rows => values)`** formats a column for the whole page in one
+  call (F11): return an array in row order or a `Map` keyed by row `id`. A count of related
+  records per row is now one grouped query per page instead of one query per row (a page of
+  10 authors with a post count: 12 queries → 3). Columns format in order, each seeing the
+  values of the columns before it.
 - **`TableBuilder.simplePagination()`** pages without a count query (F9): the list reads one
   row more than the page for `hasNext`, answers `pagination.counted: false`, and the admin
   table shows previous/next instead of page numbers and a total. For large tables.
