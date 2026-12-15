@@ -32,6 +32,20 @@ panel.route('get', '/posts/:slug', async (req, reply) => {
 });
 ```
 
+### Status codes
+
+`reply.view()` answers `200` unless the route chose another status: set it with
+`reply.status(code)` (in the handler or a route middleware) or pass `{ status }`:
+
+```typescript
+reply.status(422).view('contact/Form', { errors });
+reply.view('errors/Gone', {}, { status: 410 }); // the option wins over reply.status()
+```
+
+The status applies to the first load (HTML) and to client-router visits (JSON) alike. The
+router renders a page whatever its status, so an error page or a form re-rendered with
+`422` shows up like any other page.
+
 Call `panel.views(config)` only to **configure** it (`loginPath`, `assetsBase`, `csrf`,
 `version`) or to **force** activation (auto-scaffolding the client files in development).
 Disable it entirely with `panel.views(false)`.

@@ -24,6 +24,8 @@ panel.route('get', '/posts/:slug', async (req, reply) => {
 });
 ```
 
+**Status:** `reply.view()` keeps a status set earlier with `reply.status(code)` (handler or route middleware; chaining `reply.status(404).view(...)` works); `{ status }` in the 3rd argument wins; default 200. Applies to HTML and JSON answers; the client router renders a page whatever its status (a 422 _page_ is rendered, a 422 _error bag_ `{ errors }` goes to `useForm`).
+
 ## `panel.route()` — the ONE route primitive (replaces `registerRoute`)
 
 `panel.route(method, path, ...handlers)` registers a **bare, top-level, public** route.

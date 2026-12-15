@@ -245,6 +245,9 @@ See [Lifecycle Order](/resources/hooks#lifecycle-order).
   `vi.mock(...)` stand-ins that only existed because the package did not load.
 - Hydration keeps the address bar as the visitor typed it (`#hash` included). Code that wrote
   the visitor's URL back into page props to stop the router from changing the address can go.
+- `reply.view()` keeps the status set with `reply.status(code)` before it (it answered `200`).
+  If a route set an error status and still wanted `200` for the page, drop the
+  `reply.status()` call. The client router now renders a page answered with `4xx`/`5xx`.
 - `<Head>` no longer duplicates server-rendered tags. If you removed tags from `views.html` to
   avoid duplicates, you can put site-wide defaults back: a page's tag overrides them.
 

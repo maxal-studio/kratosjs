@@ -39,8 +39,11 @@ export function backTarget(req: KratosRequest, fallback = '/'): string {
 
 /**
  * Wrap the neutral reply into a {@link KratosViewReply} by delegation, adding
- * `view()` and `back()`. The base reply's methods keep working (they close over
- * the original reply), so `reply.status().json()` and chaining are unaffected.
+ * `view()` and `back()`. Every route step (user middleware included) receives it.
+ *
+ * The chainable methods are overridden to return the view reply, so
+ * `reply.status(404).view(...)` works, and the status set with `reply.status()` is
+ * remembered: `reply.view()` keeps it instead of answering 200.
  */
 function createViewReply(
 	panel: Panel,
@@ -49,11 +52,31 @@ function createViewReply(
 	defaultStatus?: number,
 ): KratosViewReply {
 	const viewReply = Object.create(reply) as KratosViewReply;
+	// The status the route chose (`reply.status()`), else the route's preset (404 for notFound)
+	let status = defaultStatus;
+
+	viewReply.status = (code: number) => {
+		status = code;
+		reply.status(code);
+		return viewReply;
+	};
+	viewReply.header = (name: string, value: string) => {
+		reply.header(name, value);
+		return viewReply;
+	};
+	viewReply.cookie = (name, value, options) => {
+		reply.cookie(name, value, options);
+		return viewReply;
+	};
+	viewReply.clearCookie = (name, options) => {
+		reply.clearCookie(name, options);
+		return viewReply;
+	};
 
 	viewReply.view = (component: string, props: Record<string, unknown> = {}, options?: ViewReplyOptions) =>
 		panel
 			.getViewService()
-			.handleView(req, reply, component, props, defaultStatus ? { status: defaultStatus, ...options } : options);
+			.handleView(req, reply, component, props, { ...options, status: options?.status ?? status });
 
 	viewReply.back = (data, options) => {
 		const referer = backTarget(req, options?.fallback ?? '/');
@@ -139,14 +162,19 @@ export function composeRoute(
 	steps.push(...userMiddlewares);
 
 	const finalHandler: KratosHandler = async (req, reply) => {
-		if (options.defaultStatus) reply.status(options.defaultStatus);
-		const viewReply = createViewReply(panel, req, reply, options.defaultStatus);
 		try {
-			await userHandler(req, viewReply, async () => {});
+			await userHandler(req, reply as KratosViewReply, async () => {});
 		} catch (error) {
 			await handleRouteError(req, reply, error);
 		}
 	};
 
-	return composeHandler(steps, finalHandler);
+	const composed = composeHandler(steps, finalHandler);
+	return async (req, reply) => {
+		// One view reply per request, handed to every step: middleware typed as
+		// `KratosRouteFn` gets `view()`/`back()` too, and a status it sets is kept
+		const viewReply = createViewReply(panel, req, reply, options.defaultStatus);
+		if (options.defaultStatus) viewReply.status(options.defaultStatus);
+		await composed(req, viewReply);
+	};
 }

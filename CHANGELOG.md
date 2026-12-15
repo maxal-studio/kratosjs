@@ -367,6 +367,13 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
   adding a twin, and overrides (then restores) a default of the same identity from
   `views.html`.
 
+- **`reply.view()` answered `200` after `reply.status(code)`.** A status set earlier by the
+  handler or a route middleware (`reply.status(404)`, `reply.status(422)`) is now kept on the
+  HTML and the JSON answer, `reply.status(404).view(...)` chains (it threw: `status()`
+  returned the plain reply), and route middleware receive the view-capable reply their type
+  promised. The client router renders a page answered with any status (a `422` or `409`
+  _page_ was taken for an error bag or a hard-navigation signal).
+
 ### Documentation
 
 - `docs/resources/hooks.md`: the `beforeDelete` examples read `ctx.input.data`, which delete

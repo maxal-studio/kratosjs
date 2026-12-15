@@ -24,7 +24,12 @@ export interface KratosViewReply extends KratosReply {
 }
 
 export interface ViewReplyOptions {
-	/** Override the HTTP status (default 200; ignored for JSON view responses). */
+	/**
+	 * The HTTP status. Default: the status set earlier with `reply.status(code)` (by the
+	 * handler or a route middleware), else 200 (404 in `panel.notFound()`). Applies to the
+	 * HTML and the JSON (client router) answer alike; the router renders a page whatever
+	 * its status.
+	 */
 	status?: number;
 }
 

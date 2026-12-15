@@ -115,3 +115,7 @@ The default `getUserById` (with `auth({ userEntity })`) uses the entity's primar
 ## 15. `ERESOLVE` on a MikroORM driver when installing or upgrading
 
 `npm install @maxal_studio/kratosjs@…` can stop with `ERESOLVE` naming `@mikro-orm/mariadb` (or another driver) and `@mikro-orm/core`: the core lists the drivers as optional peers, and the newest driver pins `@mikro-orm/core` exactly. Upgrade the app's MikroORM packages together to one version (`npm install @mikro-orm/core@latest @mikro-orm/mysql@latest @mikro-orm/migrations@latest`) rather than reaching for `--force`.
+
+## 16. Views: status codes
+
+`reply.view()` keeps the status set with `reply.status(code)` before it (`reply.status(404).view('errors/NotFound')`), on the HTML and the JSON (client router) answer; `{ status }` as its 3rd argument wins. The client router renders a page whatever its status, so don't rely on a non-2xx page triggering `useForm`'s `onError` — only a bare `{ errors }` 422 bag does (a `ValidationError` thrown on a client-router request).

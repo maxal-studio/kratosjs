@@ -84,6 +84,61 @@ describe('views router address handling', () => {
 	});
 });
 
+describe('views router and error statuses', () => {
+	let router: Router;
+
+	beforeEach(() => {
+		window.history.replaceState(null, '', '/');
+		router = new Router();
+		window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
+	});
+
+	afterEach(() => {
+		router.dispose();
+		vi.restoreAllMocks();
+	});
+
+	function viewResponseWithStatus(body: ViewPage, status: number) {
+		return new Response(JSON.stringify(body), {
+			status,
+			headers: { 'Content-Type': 'application/json', 'X-Kratos-View': 'true' },
+		});
+	}
+
+	it('renders a page answered with an error status (404, 409, 422, 500)', async () => {
+		router.init(resolver, { Component, page: page('/') });
+		for (const [status, component] of [
+			[404, 'errors/NotFound'],
+			[409, 'errors/Conflict'],
+			[422, 'Form'],
+			[500, 'errors/Error'],
+		] as const) {
+			const onError = vi.fn();
+			vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+				viewResponseWithStatus(page(`/p${status}`, component), status),
+			);
+			await router.visit(`/p${status}`, { onError });
+			expect(router.getState()?.page.component).toBe(component);
+			expect(window.location.pathname).toBe(`/p${status}`);
+			expect(onError).not.toHaveBeenCalled();
+		}
+	});
+
+	it('still hands a 422 error bag (no page) to onError', async () => {
+		router.init(resolver, { Component, page: page('/') });
+		vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+			new Response(JSON.stringify({ errors: { title: 'Required' } }), {
+				status: 422,
+				headers: { 'Content-Type': 'application/json' },
+			}),
+		);
+		const onError = vi.fn();
+		await router.post('/posts', { title: '' }, { onError });
+		expect(onError).toHaveBeenCalledWith({ title: 'Required' });
+		expect(router.getState()?.page.component).toBe('Home');
+	});
+});
+
 describe('<Link> and #anchors', () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
