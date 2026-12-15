@@ -1,9 +1,14 @@
 import type { Plugin, UserConfig, UserConfigFn } from 'vite';
 
 export interface KratosClientPluginOptions {
-	/** Explicit plugin client specifiers to include (merged with auto-discovery). */
+	/** Explicit plugin client specifiers for `virtual:kratos-client` (merged with auto-discovery). */
 	clientEntries?: string[];
-	/** Scan the app's dependencies for a `kratosjs.client` package.json field (default true). */
+	/** Explicit plugin views specifiers for `virtual:kratos-views` (merged with auto-discovery). */
+	viewsEntries?: string[];
+	/**
+	 * Scan the app's dependencies for the `kratosjs.client` and `kratosjs.views`
+	 * package.json fields (default true).
+	 */
 	autoDiscover?: boolean;
 }
 
@@ -38,7 +43,7 @@ export interface KratosViewsViteOptions {
 	serverOutDir?: string;
 	/** Public base for built view assets (default '/views/') */
 	base?: string;
-	/** Options forwarded to the `virtual:kratos-client` plugin. */
+	/** Options forwarded to the `virtual:kratos-client` / `virtual:kratos-views` plugin. */
 	client?: KratosClientPluginOptions;
 	/** Extra Vite config merged on top of the defaults */
 	vite?: UserConfig;
@@ -56,5 +61,9 @@ export declare function kratosAdminVite(options?: KratosAdminViteOptions): UserC
  */
 export declare function kratosViewsVite(options?: KratosViewsViteOptions): UserConfigFn;
 
-/** Vite plugin exposing the `virtual:kratos-client` module. */
+/**
+ * Vite plugin exposing `virtual:kratos-client` (`pluginClients`: every plugin's
+ * `kratosjs.client` manifest, for the admin entry) and `virtual:kratos-views`
+ * (`pluginViews`: only `kratosjs.views` manifests, for the views entries).
+ */
 export declare function kratosClientPlugin(options?: KratosClientPluginOptions): Plugin;

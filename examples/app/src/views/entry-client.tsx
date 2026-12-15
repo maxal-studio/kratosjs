@@ -1,7 +1,8 @@
 import { hydrateViewsApp } from '@maxal_studio/kratosjs-react/views';
-import { pluginClients } from 'virtual:kratos-client';
+// Plugins' Views pages only (`kratosjs.views`): their admin code stays out of this bundle
+import { pluginViews } from 'virtual:kratos-views';
 
 // Every file under ./pages is a view component, keyed by path (e.g. 'blog/Show').
 const pages = import.meta.glob('./pages/**/*.tsx');
 
-hydrateViewsApp({ pages, plugins: pluginClients });
+hydrateViewsApp({ pages, plugins: pluginViews });

@@ -28,20 +28,22 @@ export default defineConfig(kratosViewsVite());
 `;
 
 const ENTRY_CLIENT = `import { hydrateViewsApp } from '@maxal_studio/kratosjs-react/views';
-import { pluginClients } from 'virtual:kratos-client';
+// Plugins' Views pages only (\`kratosjs.views\`): their admin code stays out of this bundle
+import { pluginViews } from 'virtual:kratos-views';
 
 // Every file under ./pages is a view component, keyed by path (e.g. 'blog/Show').
 const pages = import.meta.glob('./pages/**/*.tsx');
 
-hydrateViewsApp({ pages, plugins: pluginClients });
+hydrateViewsApp({ pages, plugins: pluginViews });
 `;
 
 const ENTRY_SERVER = `import { createServerRenderer } from '@maxal_studio/kratosjs-react/server';
-import { pluginClients } from 'virtual:kratos-client';
+// Plugins' Views pages only (\`kratosjs.views\`): their admin code stays out of this bundle
+import { pluginViews } from 'virtual:kratos-views';
 
 const pages = import.meta.glob('./pages/**/*.tsx');
 
-export const render = createServerRenderer({ pages, plugins: pluginClients });
+export const render = createServerRenderer({ pages, plugins: pluginViews });
 `;
 
 const HOME_PAGE = `import { Head, usePage } from '@maxal_studio/kratosjs-react/views';
@@ -55,7 +57,7 @@ export default function Home() {
 				<meta name="description" content="Built with KratosJs Views" />
 			</Head>
 			<h1>{props.title ?? 'Welcome to KratosJs Views'}</h1>
-			<p>Edit <code>src/views/pages/Home.tsx</code> and register routes with <code>panel.view()</code>.</p>
+			<p>Edit <code>src/views/pages/Home.tsx</code> and register routes with <code>panel.route()</code>.</p>
 		</main>
 	);
 }

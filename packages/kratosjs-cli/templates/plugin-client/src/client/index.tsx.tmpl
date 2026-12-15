@@ -12,6 +12,10 @@ import {{PluginName}}Panel from './{{PluginName}}Panel';
  *   - `slots` — inject UI into fixed placements (header, detail view, form footer …);
  *     unlike the registries above (1:1 override), slots stack (1:many).
  *   - `pages` — SSR view pages for the Views layer, referenced as `{{pluginName}}::Key`.
+ *     Apps bundle Views pages from the `kratosjs.views` entry (`virtual:kratos-views`),
+ *     not from this manifest, so admin code stays out of their public site: put pages in
+ *     a pages-only `definePluginClient({ name, pages })` module exported as `./views`
+ *     and add `"views": "<package>/views"` next to `"client"` in package.json.
  *
  * Translations are NOT declared here — register them on the backend in the plugin's
  * `register()` via `panel.registerTranslations('{{pluginName}}', {...})`; the server
@@ -34,6 +38,5 @@ export default definePluginClient({
 		},
 	},
 
-	// SSR view pages for the Views layer (rendered via `reply.view('{{pluginName}}::Key', props)`):
-	// pages: { 'Post/Show': PostShow },
+	// SSR view pages go in the `./views` entry instead (see above).
 });

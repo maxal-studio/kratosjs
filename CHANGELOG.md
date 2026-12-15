@@ -136,6 +136,15 @@ text/html` (a browser navigation) to a route that throws gets an HTML page with 
   of `reply.view()` run at the same time. If one relied on another having run first (or two
   wrote through the same `EntityManager`), compute it inside one function.
 
+- **Views entries should import `virtual:kratos-views`.** In `src/views/entry-client.tsx`
+  and `entry-server.tsx`, replace `import { pluginClients } from 'virtual:kratos-client'`
+  with `import { pluginViews } from 'virtual:kratos-views'` (and `plugins: pluginViews`), and
+  declare the module in `src/vite-env.d.ts` (see the migration guide). Entries that keep
+  `virtual:kratos-client` still work, with every plugin's admin code in the bundle.
+  **Plugins with Views pages** must add `"views": "<package>/<entry>"` to their `kratosjs`
+  package.json field (the CMS plugin: `"views": "@maxal_studio/kratosjs-plugin-cms/client"`),
+  or their pages are missing from `virtual:kratos-views`.
+
 ### Security
 
 - **Stored XSS in the admin client.** Modal titles, global-search titles and select labels
@@ -308,6 +317,8 @@ text/html` (a browser navigation) to a route that throws gets an HTML page with 
   the message a page may show.
 - **`reply.intended(fallback)`, `intendedPath(req, fallback)`, `safeRedirectPath(value)`.**
   Send the user back to the page `viewAuth` sent to the login, same-site paths only.
+- **`virtual:kratos-views`** (`pluginViews`) and the `kratosjs.views` package.json field for
+  plugin Views pages; `kratosClientPlugin({ viewsEntries })`.
 - **`panel.notFound(handler)` (KJS-20).** Answers every unmatched path (after routes, static
   files and the admin SPA) with your handler — e.g. a 404 view — with the status preset to 404. The API base path keeps the JSON 404. Adapter authors: see `ctx.notFound` and
   `remoteAddress` in "Writing an Adapter".
@@ -423,6 +434,12 @@ text/html`, or a client-router visit), with the error's status: a `404` renders
   concurrently. In production a page's HTML preloads its own chunks and CSS from the Vite
   manifest (`modulepreload`), so the page no longer waits for the entry script to discover
   them, and its CSS is in before the first paint.
+
+- **Plugins' admin code was bundled into the public views.** The views entries imported
+  `virtual:kratos-client`, i.e. every plugin's admin manifest (two-factor challenges,
+  permissions and profile pages, fields, slots) only to read the `pages` of some. Views
+  entries now import `virtual:kratos-views`, which bundles only the manifests plugins
+  declare as `kratosjs.views` (scaffolds, the CLI template and the example app are updated).
 
 ### Documentation
 

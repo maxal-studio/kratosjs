@@ -98,8 +98,8 @@ A layout wraps every page. Define a component taking `{ children }` and pass it 
 ```tsx
 // entry-server.tsx / entry-client.tsx
 import Layout from './Layout';
-createServerRenderer({ pages, plugins: pluginClients, layout: Layout }); // server
-hydrateViewsApp({ pages, plugins: pluginClients, layout: Layout }); // client
+createServerRenderer({ pages, plugins: pluginViews, layout: Layout }); // server
+hydrateViewsApp({ pages, plugins: pluginViews, layout: Layout }); // client
 ```
 
 Pages then render as `<Layout><Page/></Layout>`. The layout instance PERSISTS across
@@ -109,8 +109,14 @@ Resolution: page static `layout` → entry-file `layout` → unwrapped.
 
 ## Plugins
 
-A plugin registers view routes in `register()` and ships page components in its
-client manifest `pages` (namespaced `pluginName::Key` at render):
+A plugin registers view routes in `register()` and ships page components in a
+**views manifest** `pages` (namespaced `pluginName::Key` at render), declared as
+`"kratosjs": { "client": "<pkg>/client", "views": "<pkg>/views" }` in its package.json.
+The app's views entries import `pluginViews` from **`virtual:kratos-views`** (only
+`kratosjs.views` manifests — no plugin admin code in the public bundle);
+`virtual:kratos-client` / `pluginClients` is for the admin entry only. Pages-only client
+manifest → `views` may point at the same entry. A plugin with pages but no `views` field:
+its pages are missing from `pluginViews` ("Unknown view component ns::Key").
 
 ```typescript
 // client: import definePluginClient from '@maxal_studio/kratosjs-react/plugin' (NOT the

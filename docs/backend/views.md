@@ -222,11 +222,11 @@ export default function Layout({ children }: { children: ReactNode }) {
 ```tsx
 // entry-server.tsx
 import Layout from './Layout';
-export const render = createServerRenderer({ pages, plugins: pluginClients, layout: Layout });
+export const render = createServerRenderer({ pages, plugins: pluginViews, layout: Layout });
 
 // entry-client.tsx
 import Layout from './Layout';
-hydrateViewsApp({ pages, plugins: pluginClients, layout: Layout });
+hydrateViewsApp({ pages, plugins: pluginViews, layout: Layout });
 ```
 
 Every page now renders as `<Layout><Page /></Layout>` — no per-page wiring.
@@ -323,14 +323,27 @@ deploy step, or call `panel.views(false)` if the app renders none.
 
 ## Plugins
 
-A plugin registers view routes in `register()` and ships page components in its client
-manifest `pages` (namespaced `pluginName::Key`):
+A plugin registers view routes in `register()` and ships its page components in a
+**views manifest** (namespaced `pluginName::Key`), declared in its `package.json` next to the
+admin `client` entry:
+
+```json
+{ "kratosjs": { "client": "kratosjs-plugin-blog/client", "views": "kratosjs-plugin-blog/views" } }
+```
 
 ```typescript
-// client manifest: definePluginClient({ name: 'blog', pages: { 'Post/Show': PostShow } })
+// views entry: export default definePluginClient({ name: 'blog', pages: { 'Post/Show': PostShow } })
 // server register():  panel.route('get', '/posts/:slug', (req, reply) =>
 //                       reply.view('blog::Post/Show', { post }))
 ```
+
+The app's views entries import `pluginViews` from `virtual:kratos-views`, which bundles only
+the `views` manifests; `virtual:kratos-client` (`pluginClients`, every plugin's admin
+manifest) is for the admin entry. So a plugin's admin fields, widgets and slots never reach
+the public site's bundle. A plugin whose client manifest holds only pages can point `views`
+at the same entry. To name entries yourself, pass `client: { viewsEntries: ['pkg/views'] }` to
+both `kratosViewsVite()` and `kratosAdminVite()` (development renders views through the admin
+Vite config).
 
 ## Caching
 
