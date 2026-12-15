@@ -1,6 +1,7 @@
 import { randomBytes } from 'crypto';
 import * as path from 'path';
 import { BadRequestError } from '../../http/HttpError';
+import { getLogger } from '../../http/logger';
 
 /**
  * True when `key` is a safe relative storage key (see {@link MediaAdapter.assertSafeKey}).
@@ -239,7 +240,7 @@ export abstract class MediaAdapter<TConfig = Record<string, any>> {
 			const adapter = getAdapterByName ? getAdapterByName(bucketName) : this;
 
 			if (!adapter) {
-				console.warn(`Media adapter "${bucketName}" not found`);
+				getLogger().warn(`Media adapter "${bucketName}" not found`);
 				return null;
 			}
 

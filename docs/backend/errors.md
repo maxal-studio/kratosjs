@@ -89,7 +89,11 @@ panel.http({
 | `error`                                 | the original error: never send it as is                        |
 
 The admin client reads `message` (and `code`): keep both if the admin panel uses the same
-API. A formatter that throws is logged and the default body is sent.
+API. A formatter that throws, or returns a body that cannot be sent as JSON (the request or
+the original error, which are circular), is logged and the default body is sent.
+
+The panel's own API answers refusals this way too: a missing record, a refused operation, an
+unknown action or page all come with a `code` and go through `formatError`.
 
 In your own code, answer an error the same way with `sendError(reply, error)` or build the
 answer with `panel.errorResponse(error, req)` (`{ status, headers, body }`).

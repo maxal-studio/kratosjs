@@ -3,6 +3,7 @@ import type { KratosRequest, KratosReply } from '../../http/types';
 import type { Panel } from '../../Panel';
 import { checkOperationAccess } from '../access';
 import type { RegisteredResource } from '../types';
+import { getLogger } from '../../http/logger';
 
 /** Shortest query searched. */
 const MIN_QUERY_LENGTH = 2;
@@ -135,7 +136,7 @@ export class SearchController {
 			};
 		} catch (error: any) {
 			// Log and continue with the other resources
-			console.error(`Error searching resource ${slug}:`, error);
+			getLogger().error(`Error searching resource ${slug}`, { error });
 			return null;
 		}
 	}

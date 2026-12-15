@@ -18,6 +18,7 @@ import type { BaseResource } from './BaseResource';
 import type { RequestContext } from './RequestContext';
 import { getRequestContext } from './RequestContextStorage';
 import { t } from './i18n/serverT';
+import { getLogger } from './http/logger';
 
 /** How many records `findManyById` loads at once through the find hooks. */
 const FIND_CONCURRENCY = 20;
@@ -171,7 +172,7 @@ export class Resource {
 				await handler(context);
 			} catch (error) {
 				// If onError hook itself throws, log it but don't throw again to avoid infinite loops
-				console.error('Error in onError hook:', error);
+				getLogger().error('Error in onError hook', { error });
 			}
 		}
 	}

@@ -23,6 +23,7 @@ import {
 	resolveStaticFile,
 	type ResolvedStaticFile,
 } from '../staticFiles';
+import { getLogger } from '../logger';
 
 interface MatchedRoute {
 	route: RouteDefinition;
@@ -71,7 +72,7 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 	async listen(port: number, callback?: () => void): Promise<void> {
 		this.server = http.createServer((req, res) => {
 			this.handle(req, res).catch(error => {
-				console.error('[kratosjs] InMemoryHttpAdapter unhandled error:', error);
+				getLogger().error('InMemoryHttpAdapter unhandled error', { error });
 				if (!res.headersSent) {
 					res.statusCode = 500;
 					res.setHeader('Content-Type', 'application/json; charset=utf-8');

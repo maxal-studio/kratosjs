@@ -4,6 +4,7 @@ import type { MediaHookContext } from './PanelHooks';
 import { issueUploadReceipt } from '../adapters/media/signing';
 import { BadRequestError, ForbiddenError } from '../http/HttpError';
 import { t } from '../i18n/serverT';
+import { getLogger } from '../http/logger';
 
 /** Options of {@link Panel.uploadMedia}. */
 export interface UploadMediaOptions {
@@ -116,7 +117,7 @@ export async function uploadMedia(
 		try {
 			await panel.executeMediaHooks('onMediaError', context);
 		} catch (hookError) {
-			console.error('[kratosjs] Error in onMediaError hook:', hookError);
+			getLogger().error('Error in onMediaError hook', { error: hookError });
 		}
 		throw error;
 	}

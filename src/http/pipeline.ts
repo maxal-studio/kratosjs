@@ -20,6 +20,7 @@ import { MediaController } from '../panel/controllers/MediaController';
 import { SearchController } from '../panel/controllers/SearchController';
 import { PageController } from '../panel/controllers/PageController';
 import { t } from '../i18n/serverT';
+import { getLogger } from './logger';
 
 /**
  * Compose middleware steps and a final handler into ONE neutral handler.
@@ -67,7 +68,7 @@ export function composeHandler(steps: KratosMiddleware[], handler: KratosHandler
 			if (!reply.sent) {
 				sendError(reply, error, req);
 			} else {
-				console.error('[kratosjs] Unhandled error after response was sent:', error);
+				getLogger().error('Unhandled error after response was sent', { error });
 			}
 		}
 	};

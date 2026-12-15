@@ -8,6 +8,7 @@ import { SerializedForm } from '../formbuilder/types';
 import { MediaFileInfo, findExistingMediaByKey } from '../utils/mediaHelpers';
 import { findFieldConfigByName } from '../utils/formHelpers';
 import { getFileUploadFields, getMediaFieldsFromTableSchema } from '../utils/panelHelpers';
+import { getLogger } from '../http/logger';
 
 export interface StaticMount {
 	path: string;
@@ -429,7 +430,9 @@ export class MediaManager {
 						await adapter.delete(key);
 					}
 				} catch (err) {
-					console.warn(`Failed to delete file ${key} from bucket ${bucket || 'default'}:`, err);
+					getLogger().warn(`Failed to delete file ${key} from bucket ${bucket || 'default'}:`, {
+						error: err,
+					});
 				}
 			}),
 		);

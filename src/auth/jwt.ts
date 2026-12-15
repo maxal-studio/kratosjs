@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { AuthUser, JWTConfig } from './types';
 import { normalizeRoleId } from './normalizeRole';
+import { getLogger } from '../http/logger';
 
 /** The one algorithm KratosJS signs and accepts. */
 const ALGORITHM = 'HS256' as const;
@@ -50,7 +51,7 @@ export function assertStrongSecret(secret: unknown, env: string | undefined = pr
 	if (!problem) return;
 	const message = `[kratosjs] auth({ jwt: { secret } }) ${problem}.`;
 	if (env === 'production') throw new Error(message);
-	console.warn(`${message} This is refused when NODE_ENV=production.`);
+	getLogger().warn(`${message} This is refused when NODE_ENV=production.`);
 }
 
 /**

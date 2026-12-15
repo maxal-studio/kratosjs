@@ -423,6 +423,13 @@ requestIdHeader })`), sent back as `X-Request-Id` and added to error bodies.
 
 ### Fixed
 
+- The panel's own API answered refusals (a missing record, a refused operation, relation,
+  action, page or media request) as `{ message }` only: they now carry `code` and `requestId`
+  and go through `formatError`, like every other error.
+- A `formatError` that returned a body that cannot be serialised (the request or the error)
+  left the request without an answer; the default body is sent instead.
+- Core's own warnings and errors (plugin boot, hooks, media cleanup, ORM filters, OAuth) went
+  to `console` directly; they now go to `panel.logger()`, so `logger(false)` silences them.
 - `adminRoute(panel)` fails closed: without `panel.auth()` it answers `401`
   (`auth_not_configured`), like `requireAuth`. 3.x let the request through unless
   `{ auth: 'required' }` was passed. `{ auth: 'optional' }` keeps anonymous access.

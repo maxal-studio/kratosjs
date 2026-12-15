@@ -1,5 +1,6 @@
 import type { CookieOptions, KratosReply, ReplyDriver } from './types';
 import { serializeCookie, serializeClearCookie } from './cookies';
+import { getLogger } from './logger';
 
 /**
  * Build the framework-neutral {@link KratosReply} over an adapter-supplied {@link ReplyDriver}.
@@ -18,7 +19,7 @@ export function createReply(driver: ReplyDriver): KratosReply {
 		if (sent) {
 			const message = `[kratosjs] reply.${method}() called after the response was already sent`;
 			if (process.env.NODE_ENV === 'production') {
-				console.warn(message);
+				getLogger().warn(message);
 				return false;
 			}
 			throw new Error(message);

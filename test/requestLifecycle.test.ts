@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { consoleLogger, HttpError, Panel, type KratosLogger, type ResponseInfo } from '../src';
+import { consoleLogger, ForbiddenError, HttpError, Panel, type KratosLogger, type ResponseInfo } from '../src';
 import { InMemoryHttpAdapter } from '../src/http/testing';
 
 type Line = { level: string; message: string; fields?: Record<string, unknown> };
@@ -88,6 +88,26 @@ describe('request lifecycle: ids, logger, panel.use(), onResponse, stop(), healt
 		expect(logged?.message).toBe('Unhandled error');
 		expect((logged?.fields?.error as Error).message).toBe('db password is hunter2');
 		expect(logged?.fields).toMatchObject({ method: 'GET', path: '/crash' });
+	});
+
+	it("sends core's own warnings and errors to panel.logger(), not the console", async () => {
+		const lines: Line[] = [];
+		await start(p => {
+			p.logger(memoryLogger(lines)).http({
+				formatError: () => {
+					throw new Error('formatter bug');
+				},
+			});
+			p.route('get', '/denied', () => {
+				throw new ForbiddenError('No');
+			});
+		});
+		const res = await fetch(`${baseUrl}/denied`);
+		expect(res.status).toBe(403);
+		expect(await res.json()).toMatchObject({ message: 'No', code: 'forbidden' });
+		const logged = lines.find(line => line.level === 'error');
+		expect(logged?.message).toMatch(/formatError failed/);
+		expect((logged?.fields?.error as Error).message).toBe('formatter bug');
 	});
 
 	it('writes an access log line per request when asked', async () => {

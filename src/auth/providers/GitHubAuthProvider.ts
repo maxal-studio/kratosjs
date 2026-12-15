@@ -1,5 +1,6 @@
 import { AuthProvider } from '../AuthProvider';
 import { AuthProviderConfig, AuthButtonConfig } from '../types';
+import { getLogger } from '../../http/logger';
 
 /**
  * Configuration for GitHub OAuth provider
@@ -93,7 +94,7 @@ export class GitHubAuthProvider extends AuthProvider {
 			});
 
 			if (!tokenResponse.ok) {
-				console.error('Failed to exchange code for token:', await tokenResponse.text());
+				getLogger().error('Failed to exchange code for token', { detail: await tokenResponse.text() });
 				return null;
 			}
 
@@ -104,13 +105,13 @@ export class GitHubAuthProvider extends AuthProvider {
 			};
 
 			if (tokenData.error) {
-				console.error('GitHub OAuth error:', tokenData.error_description || tokenData.error);
+				getLogger().error('GitHub OAuth error', { error: tokenData.error_description || tokenData.error });
 				return null;
 			}
 
 			const accessToken = tokenData.access_token;
 			if (!accessToken) {
-				console.error('No access token received from GitHub');
+				getLogger().error('No access token received from GitHub');
 				return null;
 			}
 
@@ -123,7 +124,7 @@ export class GitHubAuthProvider extends AuthProvider {
 			});
 
 			if (!userResponse.ok) {
-				console.error('Failed to get user profile from GitHub:', await userResponse.text());
+				getLogger().error('Failed to get user profile from GitHub', { detail: await userResponse.text() });
 				return null;
 			}
 
@@ -156,7 +157,7 @@ export class GitHubAuthProvider extends AuthProvider {
 			}
 
 			if (!email) {
-				console.error('No verified email found for GitHub user');
+				getLogger().error('No verified email found for GitHub user');
 				return null;
 			}
 
@@ -171,7 +172,7 @@ export class GitHubAuthProvider extends AuthProvider {
 
 			return user ?? null;
 		} catch (error) {
-			console.error('GitHub OAuth callback error:', error);
+			getLogger().error('GitHub OAuth callback error', { error });
 			return null;
 		}
 	}

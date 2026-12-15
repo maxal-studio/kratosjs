@@ -6,6 +6,7 @@ import type { RelationConfig, SerializedRelation, ResourceHooks } from './resour
 import type { Widget } from './widgets/Widget';
 import type { RequestContext } from './RequestContext';
 import { getRequestContext } from './RequestContextStorage';
+import { getLogger } from './http/logger';
 
 /**
  * Base Resource class for creating resources
@@ -438,7 +439,7 @@ export abstract class BaseResource {
 			try {
 				return this.recordTitleAttribute(record);
 			} catch (error) {
-				console.error('Error computing record title:', error);
+				getLogger().error('Error computing record title', { error });
 				return undefined;
 			}
 		}

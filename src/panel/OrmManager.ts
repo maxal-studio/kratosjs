@@ -1,5 +1,6 @@
 import { MikroORM, RequestContext as OrmRequestContext, EntityManager } from '@mikro-orm/core';
 import type { KratosMiddleware } from '../http/types';
+import { getLogger } from '../http/logger';
 
 export interface OrmOptions {
 	migrate?: boolean;
@@ -238,7 +239,7 @@ export class OrmManager {
 				const migrator = this._orm.migrator;
 				await migrator.up();
 			} catch (error) {
-				console.error('Error running migrations:', error);
+				getLogger().error('Error running migrations', { error });
 				throw error;
 			}
 		}
@@ -258,7 +259,7 @@ export class OrmManager {
 				try {
 					await generator.ensureIndexes();
 				} catch (error) {
-					console.warn('Failed to ensure indexes:', error);
+					getLogger().warn('Failed to ensure indexes', { error });
 				}
 			}
 		}

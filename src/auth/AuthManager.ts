@@ -44,6 +44,7 @@ import {
 } from '../http/rateLimit';
 import { t } from '../i18n/serverT';
 import { isCrossSiteWrite, trustedOriginsOf } from '../http/crossSite';
+import { getLogger } from '../http/logger';
 
 /** Options of the AuthManager (set by `panel.auth()`). */
 export interface AuthManagerOptions {
@@ -92,7 +93,7 @@ export function sendAuthError(
 	if (error instanceof ChallengeAttemptsExceededError) {
 		typed = new HttpError(429, error.message, { code: 'too_many_attempts' });
 	} else if (!isHttpError(error)) {
-		console.error('[kratosjs] auth request failed:', error);
+		getLogger().error('auth request failed', { error });
 		typed = new HttpError(status, t(fallbackKey), { code: codeForStatus(status) });
 	}
 	sendError(reply, typed, undefined, { legacyErrorField: true });

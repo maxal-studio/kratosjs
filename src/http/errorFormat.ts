@@ -1,6 +1,7 @@
 import { ValidationError } from '../resource/types';
 import { BadRequestError, HttpError, PayloadTooLargeError, UnauthorizedError, isHttpError } from './HttpError';
 import type { KratosRequest } from './types';
+import { getLogger } from './logger';
 
 /**
  * Everything known about an error the framework answers with, before it is turned into a
@@ -139,14 +140,18 @@ export function buildErrorResponse(
 	const info = describeError(error, options.req);
 	if (info.unexpected) {
 		if (options.log) options.log(info);
-		else console.error('[kratosjs] Unhandled error:', error);
+		else getLogger().error('Unhandled error', { error });
 	}
 	let body: unknown = defaultErrorBody(info);
 	if (options.formatter) {
 		try {
-			body = options.formatter(info, options.req);
+			const formatted = options.formatter(info, options.req);
+			// The body must serialise: a formatter that returns the request or the error
+			// (circular) would leave the client without an answer
+			JSON.stringify(formatted);
+			body = formatted;
 		} catch (formatError) {
-			console.error('[kratosjs] formatError threw; answering with the default error body:', formatError);
+			getLogger().error('formatError failed; answering with the default error body', { error: formatError });
 		}
 	}
 	return { status: info.status, headers: info.headers, body };

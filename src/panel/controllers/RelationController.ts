@@ -1,4 +1,5 @@
-import { handleError } from '../../http/errors';
+import { BadRequestError, ForbiddenError, NotFoundError } from '../../http/HttpError';
+import { handleError, sendError } from '../../http/errors';
 import type { KratosRequest, KratosReply } from '../../http/types';
 import type { Panel } from '../../Panel';
 import { SerializedRelation } from '../../resource/types';
@@ -31,18 +32,18 @@ export class RelationController {
 	): Promise<Record<string, any> | null> {
 		const parentAccess = await checkOperationAccess(this.panel, parent, 'read', req.authUser);
 		if (!parentAccess.allowed) {
-			reply.status(403).json({ message: parentAccess.message });
+			sendError(reply, new ForbiddenError(parentAccess.message));
 			return null;
 		}
 		const relatedAccess = await checkOperationAccess(this.panel, related, operation, req.authUser);
 		if (!relatedAccess.allowed) {
-			reply.status(403).json({ message: relatedAccess.message });
+			sendError(reply, new ForbiddenError(relatedAccess.message));
 			return null;
 		}
 
 		const parentRecord = await this.panel.createResourceInstance(parent).findById(parentId);
 		if (!parentRecord) {
-			reply.status(404).json({ message: t('core:record.not_found') });
+			sendError(reply, new NotFoundError(t('core:record.not_found')));
 			return null;
 		}
 		if (this.panel.hooks.dataFilter) {
@@ -53,7 +54,7 @@ export class RelationController {
 				req.authUser,
 			);
 			if (visible.length === 0) {
-				reply.status(403).json({ message: t('core:record.access_denied_view') });
+				sendError(reply, new ForbiddenError(t('core:record.access_denied_view')));
 				return null;
 			}
 		}
@@ -115,14 +116,14 @@ export class RelationController {
 			const relation = relations.find(r => r.name === relationName);
 
 			if (!relation) {
-				reply.status(404).json({ message: t('core:relation.not_found') });
+				sendError(reply, new NotFoundError(t('core:relation.not_found')));
 				return;
 			}
 
 			// Get related resource
 			const relatedResource = this.panel.getResource(relation.resourceSlug);
 			if (!relatedResource) {
-				reply.status(404).json({ message: t('core:relation.related_not_found') });
+				sendError(reply, new NotFoundError(t('core:relation.related_not_found')));
 				return;
 			}
 			if (!(await this.authorize(req, reply, registered, id, relatedResource, 'read'))) return;
@@ -202,14 +203,14 @@ export class RelationController {
 			const relation = relations.find(r => r.name === relationName);
 
 			if (!relation) {
-				reply.status(404).json({ message: t('core:relation.not_found') });
+				sendError(reply, new NotFoundError(t('core:relation.not_found')));
 				return;
 			}
 
 			// Get related resource
 			const relatedResource = this.panel.getResource(relation.resourceSlug);
 			if (!relatedResource) {
-				reply.status(404).json({ message: t('core:relation.related_not_found') });
+				sendError(reply, new NotFoundError(t('core:relation.related_not_found')));
 				return;
 			}
 
@@ -268,8 +269,6 @@ export class RelationController {
 	 * Update a relation (not supported for hasMany - update the related record directly)
 	 */
 	async handleUpdateRelation(_req: KratosRequest, reply: KratosReply): Promise<void> {
-		reply.status(400).json({
-			message: t('core:relation.update_unsupported'),
-		});
+		sendError(reply, new BadRequestError(t('core:relation.update_unsupported')));
 	}
 }

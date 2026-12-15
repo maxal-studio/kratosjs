@@ -1607,8 +1607,8 @@ export class Panel {
 		// Without auth() the panel's whole API (and every adminRoute) is open: fine while
 		// developing, a mistake in production
 		if (!this._authManager && process.env.NODE_ENV === 'production' && this._resources.size > 0) {
-			console.warn(
-				'[kratosjs] panel.auth() is not configured: the admin API and adminRoute() routes are open to anyone. ' +
+			this.getLogger().warn(
+				'panel.auth() is not configured: the admin API and adminRoute() routes are open to anyone. ' +
 					'Configure auth, or use adminRoute(panel, { auth: "required" }) / { auth: "required" } to refuse requests.',
 			);
 		}
@@ -1646,8 +1646,8 @@ export class Panel {
 			}
 		} else if (viewsMode === 'production' && this.isViewsEnabled() && hasViewsClientEntry(process.cwd())) {
 			// The app has views but no build: every reply.view() would fail per request
-			console.warn(
-				`[kratosjs] NODE_ENV=production and this app has views (views.html, src/views/entry-server.tsx) ` +
+			this.getLogger().warn(
+				`NODE_ENV=production and this app has views (views.html, src/views/entry-server.tsx) ` +
 					`but no views build at ${path.join(process.cwd(), 'dist', 'views')}: every reply.view() ` +
 					'will fail. Run "npm run build:views" before starting, call panel.views() to make a missing ' +
 					'build fail start(), or panel.views(false) if the app renders no views.',
@@ -1656,8 +1656,8 @@ export class Panel {
 
 		const cors = this._httpOptions.cors ?? false;
 		if (cors && cors.origin === true && cors.credentials && process.env.NODE_ENV === 'production') {
-			console.warn(
-				'[kratosjs] panel.http({ cors: { origin: true, credentials: true } }) lets ANY website make ' +
+			this.getLogger().warn(
+				'panel.http({ cors: { origin: true, credentials: true } }) lets ANY website make ' +
 					"authenticated requests with your users' cookies. Use an allow-list: " +
 					"cors: { origin: ['https://app.example.com'], credentials: true }.",
 			);
@@ -1842,8 +1842,8 @@ export class Panel {
 			}
 			const booting = this._pluginInstances.filter(plugin => typeof plugin.boot === 'function');
 			if (booting.length > 0) {
-				console.warn(
-					`[kratosjs] No ORM configured: skipping boot() of ${booting
+				this.getLogger().warn(
+					`No ORM configured: skipping boot() of ${booting
 						.map(plugin => plugin.getName?.() ?? 'unknown')
 						.join(', ')}.`,
 				);
@@ -1874,7 +1874,7 @@ export class Panel {
 				try {
 					await plugin.boot(this._ormManager.getEm().fork(), this);
 				} catch (error) {
-					console.error(`Error booting plugin ${plugin.getName()}:`, error);
+					this.getLogger().error(`Error booting plugin ${plugin.getName()}`, { error });
 				}
 			}
 		}
@@ -2773,9 +2773,9 @@ export class Panel {
 				try {
 					await this.executeMediaHooks('onMediaError', ctx);
 				} catch (hookError) {
-					console.error('Error in onMediaError hook:', hookError);
+					this.getLogger().error('Error in onMediaError hook', { error: hookError });
 				}
-				console.warn(`Failed to delete media ${file.key}:`, error);
+				this.getLogger().warn(`Failed to delete media ${file.key}`, { error });
 			}
 		}
 	}

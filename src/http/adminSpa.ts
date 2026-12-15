@@ -3,6 +3,7 @@ import path from 'path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Panel } from '../Panel';
 import { hasAdminClientEntry, resolveAppViteConfig, scaffoldAdminClient } from '../scaffold/adminClient';
+import { getLogger } from './logger';
 
 /**
  * Connect-style middleware (what `vite.createServer({server:{middlewareMode:true}})`
@@ -143,9 +144,9 @@ export class AdminSpaService {
 		if (!hasAdminClientEntry(this.appRoot)) {
 			const result = scaffoldAdminClient(this.appRoot);
 			if (result.created.length > 0) {
-				console.log('[kratosjs] Auto-scaffolded admin client files:');
+				getLogger().info('Auto-scaffolded admin client files:');
 				for (const file of result.created) {
-					console.log(`  + ${file}`);
+					getLogger().info(`  + ${file}`);
 				}
 			}
 		}

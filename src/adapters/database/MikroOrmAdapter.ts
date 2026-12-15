@@ -15,6 +15,7 @@ import type {
 	PopulateOption,
 	GroupingConfig,
 } from '../../tablebuilder/types';
+import { getLogger } from '../../http/logger';
 
 /** Escape special regex characters for safe use inside a RegExp */
 const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -220,7 +221,7 @@ export class MikroOrmAdapter extends DataAdapter {
 			}
 			return ids.map(id => map.get(String(id))).filter((doc): doc is any => doc !== undefined);
 		} catch (error) {
-			console.error('Error in findByIds:', error);
+			getLogger().error('Error in findByIds', { error });
 			return [];
 		}
 	}
@@ -415,7 +416,7 @@ export class MikroOrmAdapter extends DataAdapter {
 
 			const rawField = settings.field || (type && type !== 'or' ? type : undefined);
 			if (!rawField) {
-				console.warn('QueryBuilderRule missing field in settings.field');
+				getLogger().warn('QueryBuilderRule missing field in settings.field');
 				continue;
 			}
 			const field = rawField.includes('->') ? rawField : this.mapField(rawField);
@@ -430,7 +431,7 @@ export class MikroOrmAdapter extends DataAdapter {
 					case 'number':
 						value = Number(value);
 						if (isNaN(value)) {
-							console.warn(`Invalid number value for field ${field}: ${settings.value}`);
+							getLogger().warn(`Invalid number value for field ${field}: ${settings.value}`);
 							continue;
 						}
 						break;
@@ -653,7 +654,7 @@ export class MikroOrmAdapter extends DataAdapter {
 					break;
 
 				default:
-					console.warn(`Unknown operator: ${operator}`);
+					getLogger().warn(`Unknown operator: ${operator}`);
 					break;
 			}
 		}
@@ -691,7 +692,7 @@ export class MikroOrmAdapter extends DataAdapter {
 				const prop = this.meta.properties[relationPath];
 
 				if (!prop || !prop.type) {
-					console.warn(
+					getLogger().warn(
 						`Relation "${relationPath}" not found on entity "${this.entityName}". ` +
 							`Cannot resolve filter "${key}".`,
 					);
@@ -701,7 +702,7 @@ export class MikroOrmAdapter extends DataAdapter {
 				try {
 					const targetMeta = prop.targetMeta;
 					if (!targetMeta) {
-						console.warn(`Relation "${relationPath}" has no target metadata; cannot resolve "${key}".`);
+						getLogger().warn(`Relation "${relationPath}" has no target metadata; cannot resolve "${key}".`);
 						continue;
 					}
 					const targetField = this.mapField(nestedField, targetMeta);
@@ -722,7 +723,7 @@ export class MikroOrmAdapter extends DataAdapter {
 					const ids = matching.map((doc: any) => doc[targetPk]);
 					add(relationPath, { $in: ids });
 				} catch (error) {
-					console.warn(`Failed to resolve relation filter for ${key}:`, error);
+					getLogger().warn(`Failed to resolve relation filter for ${key}`, { error });
 				}
 			} else if (key === '$and' || key === '$or') {
 				if (Array.isArray(value)) {
@@ -868,7 +869,7 @@ export class MikroOrmAdapter extends DataAdapter {
 			for (const option of options) {
 				const prop = meta?.properties[option.path];
 				if (!prop || prop.kind === 'scalar' || prop.kind === 'embedded') {
-					console.warn(
+					getLogger().warn(
 						`Cannot populate "${prefix ? `${prefix}.` : ''}${option.path}": not a relation on "${meta?.className}"`,
 					);
 					continue;

@@ -1,9 +1,11 @@
-import { handleError } from '../../http/errors';
+import { ForbiddenError, NotFoundError } from '../../http/HttpError';
+import { handleError, sendError } from '../../http/errors';
 import type { KratosRequest, KratosReply } from '../../http/types';
 import type { Panel } from '../../Panel';
 import { t } from '../../i18n/serverT';
 import type { Widget } from '../../widgets/Widget';
 import type { RegisteredResource } from '../types';
+import { getLogger } from '../../http/logger';
 
 /**
  * Page endpoint: returns the serialized page definition with executed widget data.
@@ -20,9 +22,7 @@ export class PageController {
 			const PageClass = this.panel.getPages().get(pageSlug);
 
 			if (!PageClass) {
-				reply.status(404).json({
-					message: t('core:page.not_found', { slug: pageSlug }),
-				});
+				sendError(reply, new NotFoundError(t('core:page.not_found', { slug: pageSlug })));
 				return;
 			}
 
@@ -30,9 +30,7 @@ export class PageController {
 			if (this.panel.hooks.pageAccessCheck) {
 				const hasAccess = await this.panel.hooks.pageAccessCheck(pageSlug, req.authUser);
 				if (!hasAccess) {
-					reply.status(403).json({
-						message: t('core:page.access_denied'),
-					});
+					sendError(reply, new ForbiddenError(t('core:page.access_denied')));
 					return;
 				}
 			}
@@ -76,12 +74,14 @@ export class PageController {
 									.execute(this.panel.getEm(), found.registered.resourceClass.entity)
 									.then(data => ({ name: block.widget.name, data }))
 									.catch((error: any) => {
-										console.error(`Error rendering widget data for ${block.widget.name}:`, error);
+										getLogger().error(`Error rendering widget data for ${block.widget.name}`, {
+											error,
+										});
 										return { name: block.widget.name, data: null };
 									}),
 							);
 						} else {
-							console.warn(`Widget "${block.widget.name}" not found in any resource`);
+							getLogger().warn(`Widget "${block.widget.name}" not found in any resource`);
 							widgetPromises.push(Promise.resolve({ name: block.widget.name, data: null }));
 						}
 					} else if (block.type === 'tabs' && block.tabs) {

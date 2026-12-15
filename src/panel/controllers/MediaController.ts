@@ -1,14 +1,16 @@
+import { BadRequestError, ForbiddenError, NotFoundError } from '../../http/HttpError';
 import type { KratosRequest, KratosReply } from '../../http/types';
 import type { Panel } from '../../Panel';
 import { getFilteredCapabilities } from '../access';
 import { findFieldConfigByName } from '../../utils/formHelpers';
 import { MediaHookContext } from '../PanelHooks';
 import { t } from '../../i18n/serverT';
-import { handleError } from '../../http/errors';
+import { handleError, sendError } from '../../http/errors';
 import { verifyUploadReceipt } from '../../adapters/media/signing';
 import { LocalMediaAdapter } from '../../adapters/media/LocalMediaAdapter';
 import { contentTypeFor, untrustedFileHeaders } from '../../http/staticFiles';
 import { promises as fsp } from 'fs';
+import { getLogger } from '../../http/logger';
 
 /**
  * Generic media upload/delete endpoints (global and per-resource).
@@ -77,9 +79,7 @@ export class MediaController {
 
 		const caps = await getFilteredCapabilities(this.panel, registered, req.authUser);
 		if (!caps.canCreate && !caps.canEdit) {
-			reply.status(403).json({
-				message: t('core:media.no_permission_manage'),
-			});
+			sendError(reply, new ForbiddenError(t('core:media.no_permission_manage')));
 			return false;
 		}
 
@@ -96,9 +96,7 @@ export class MediaController {
 				req.body ?? {};
 
 			if (!file || typeof file !== 'string') {
-				reply.status(400).json({
-					message: t('core:media.file_required'),
-				});
+				sendError(reply, new BadRequestError(t('core:media.file_required')));
 				return;
 			}
 
@@ -147,9 +145,7 @@ export class MediaController {
 			const { key, bucket, fieldName } = req.body;
 
 			if (!key) {
-				reply.status(400).json({
-					message: t('core:media.key_required'),
-				});
+				sendError(reply, new BadRequestError(t('core:media.key_required')));
 				return;
 			}
 
@@ -176,9 +172,7 @@ export class MediaController {
 				: this.panel.media.getAdapter() || this.panel.media.getOrCreateDefaultAdapter();
 
 			if (!mediaAdapter) {
-				reply.status(400).json({
-					message: t('core:media.adapter_not_found'),
-				});
+				sendError(reply, new BadRequestError(t('core:media.adapter_not_found')));
 				return;
 			}
 
@@ -199,9 +193,7 @@ export class MediaController {
 				? await this.panel.hooks.mediaDeleteAccessCheck(context)
 				: context.receiptValid;
 			if (!allowed) {
-				reply.status(403).json({
-					message: t('core:media.no_permission_delete'),
-				});
+				sendError(reply, new ForbiddenError(t('core:media.no_permission_delete')));
 				return;
 			}
 
@@ -220,7 +212,7 @@ export class MediaController {
 			});
 		} catch (error: any) {
 			await this.runErrorHooks(context, error);
-			console.error('Error deleting media:', error);
+			getLogger().error('Error deleting media', { error });
 			handleError(reply, error);
 		}
 	}
@@ -235,7 +227,7 @@ export class MediaController {
 		try {
 			await this.panel.executeMediaHooks('onMediaError', context);
 		} catch (hookError) {
-			console.error('Error in onMediaError hook:', hookError);
+			getLogger().error('Error in onMediaError hook', { error: hookError });
 		}
 	}
 
@@ -248,19 +240,19 @@ export class MediaController {
 	async handlePrivateFile(req: KratosRequest, reply: KratosReply): Promise<void> {
 		const adapter = this.panel.media.getAdapter(req.params.bucket);
 		if (!(adapter instanceof LocalMediaAdapter)) {
-			reply.status(404).json({ message: 'Not found' });
+			sendError(reply, new NotFoundError('Not found'));
 			return;
 		}
 		const filePath = adapter.verifyPrivateRequest(req.params.token, req.query.expires, req.query.signature);
 		if (!filePath) {
-			reply.status(403).json({ message: 'Invalid or expired link' });
+			sendError(reply, new ForbiddenError('Invalid or expired link'));
 			return;
 		}
 		let body: Buffer;
 		try {
 			body = await fsp.readFile(filePath);
 		} catch {
-			reply.status(404).json({ message: 'Not found' });
+			sendError(reply, new NotFoundError('Not found'));
 			return;
 		}
 		reply

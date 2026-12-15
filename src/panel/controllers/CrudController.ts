@@ -1,3 +1,5 @@
+import { sendError } from '../../http/errors';
+import { BadRequestError, ForbiddenError, NotFoundError } from '../../http/HttpError';
 import type { KratosRequest, KratosReply } from '../../http/types';
 import type { Panel } from '../../Panel';
 import { ActionRequest } from '../types';
@@ -16,6 +18,7 @@ import { SchemaValidator } from '../../validators/SchemaValidator';
 import { listedFields, sanitizeListQuery } from '../listQuery';
 import { t } from '../../i18n/serverT';
 import { getRequestContext } from '../../RequestContextStorage';
+import { getLogger } from '../../http/logger';
 
 /**
  * CRUD + custom action endpoints for resources:
@@ -36,9 +39,7 @@ export class CrudController {
 			// Check operation access (combines resource flags and plugin permissions)
 			const accessCheck = await checkOperationAccess(this.panel, registered, 'create', req.authUser);
 			if (!accessCheck.allowed) {
-				reply.status(403).json({
-					message: accessCheck.message,
-				});
+				sendError(reply, new ForbiddenError(accessCheck.message));
 				return;
 			}
 
@@ -98,9 +99,7 @@ export class CrudController {
 			// Check operation access (combines resource flags and plugin permissions)
 			const accessCheck = await checkOperationAccess(this.panel, registered, 'read', req.authUser);
 			if (!accessCheck.allowed) {
-				reply.status(403).json({
-					message: accessCheck.message,
-				});
+				sendError(reply, new ForbiddenError(accessCheck.message));
 				return;
 			}
 
@@ -110,9 +109,7 @@ export class CrudController {
 			let result = await resourceInstance.findById(req.params.id);
 
 			if (!result) {
-				reply.status(404).json({
-					message: t('core:record.not_found'),
-				});
+				sendError(reply, new NotFoundError(t('core:record.not_found')));
 				return;
 			}
 
@@ -125,9 +122,7 @@ export class CrudController {
 					authUser,
 				);
 				if (filtered.length === 0) {
-					reply.status(403).json({
-						message: t('core:record.access_denied_view'),
-					});
+					sendError(reply, new ForbiddenError(t('core:record.access_denied_view')));
 					return;
 				}
 				result = filtered[0];
@@ -170,9 +165,7 @@ export class CrudController {
 			// Check operation access (combines resource flags and plugin permissions)
 			const accessCheck = await checkOperationAccess(this.panel, registered, 'read', req.authUser);
 			if (!accessCheck.allowed) {
-				reply.status(403).json({
-					message: accessCheck.message,
-				});
+				sendError(reply, new ForbiddenError(accessCheck.message));
 				return;
 			}
 
@@ -248,7 +241,7 @@ export class CrudController {
 		try {
 			const accessCheck = await checkOperationAccess(this.panel, registered, 'read', req.authUser);
 			if (!accessCheck.allowed) {
-				reply.status(403).json({ message: accessCheck.message });
+				sendError(reply, new ForbiddenError(accessCheck.message));
 				return;
 			}
 
@@ -290,7 +283,7 @@ export class CrudController {
 							.get(name)!
 							.execute(this.panel.getEm(), registered.resourceClass.entity)
 							.catch((error: any) => {
-								console.error(`Error executing widget "${name}":`, error);
+								getLogger().error(`Error executing widget "${name}"`, { error });
 								return null;
 							}),
 					),
@@ -360,14 +353,14 @@ export class CrudController {
 		try {
 			const accessCheck = await checkOperationAccess(this.panel, registered, 'read', req.authUser);
 			if (!accessCheck.allowed) {
-				reply.status(403).json({ message: accessCheck.message });
+				sendError(reply, new ForbiddenError(accessCheck.message));
 				return;
 			}
 
 			const format = (req.body.format as string) || 'csv';
 			const exporter = this.panel.getExporter(format);
 			if (!exporter) {
-				reply.status(400).json({ message: t('core:export.no_exporter', { format }) });
+				sendError(reply, new BadRequestError(t('core:export.no_exporter', { format })));
 				return;
 			}
 
@@ -385,7 +378,7 @@ export class CrudController {
 					(a: any) => a?.export === format,
 				);
 				if (!exportActions.some((a: any) => a.name === req.body.action)) {
-					reply.status(403).json({ message: t('core:export.no_permission') });
+					sendError(reply, new ForbiddenError(t('core:export.no_permission')));
 					return;
 				}
 				actionName = req.body.action;
@@ -399,7 +392,7 @@ export class CrudController {
 					req.authUser,
 				);
 				if (!allowed) {
-					reply.status(403).json({ message: t('core:export.no_permission') });
+					sendError(reply, new ForbiddenError(t('core:export.no_permission')));
 					return;
 				}
 			}
@@ -474,9 +467,7 @@ export class CrudController {
 			// Check operation access (combines resource flags and plugin permissions)
 			const accessCheck = await checkOperationAccess(this.panel, registered, 'update', req.authUser);
 			if (!accessCheck.allowed) {
-				reply.status(403).json({
-					message: accessCheck.message,
-				});
+				sendError(reply, new ForbiddenError(accessCheck.message));
 				return;
 			}
 
@@ -492,11 +483,11 @@ export class CrudController {
 			const existingRecord = await resourceInstance.findById(req.params.id);
 
 			if (!existingRecord) {
-				reply.status(404).json({ message: t('core:record.not_found') });
+				sendError(reply, new NotFoundError(t('core:record.not_found')));
 				return;
 			}
 			if (!(await filterRecordFor(this.panel, registered, existingRecord, 'update', req.authUser))) {
-				reply.status(403).json({ message: t('core:record.access_denied_update') });
+				sendError(reply, new ForbiddenError(t('core:record.access_denied_update')));
 				return;
 			}
 
@@ -556,16 +547,14 @@ export class CrudController {
 			// Check operation access (combines resource flags and plugin permissions)
 			const accessCheck = await checkOperationAccess(this.panel, registered, 'delete', req.authUser);
 			if (!accessCheck.allowed) {
-				reply.status(403).json({
-					message: accessCheck.message,
-				});
+				sendError(reply, new ForbiddenError(accessCheck.message));
 				return;
 			}
 
 			const { ids } = req.body;
 
 			if (!ids || !Array.isArray(ids) || ids.length === 0) {
-				reply.status(400).json({ message: t('core:request.ids_required') });
+				sendError(reply, new BadRequestError(t('core:request.ids_required')));
 				return;
 			}
 
@@ -583,11 +572,11 @@ export class CrudController {
 				req.authUser,
 			);
 			if (authorized.denied) {
-				reply.status(403).json({ message: t('core:record.access_denied_delete') });
+				sendError(reply, new ForbiddenError(t('core:record.access_denied_delete')));
 				return;
 			}
 			if (authorized.ids.length === 0) {
-				reply.status(404).json({ message: t('core:record.not_found') });
+				sendError(reply, new NotFoundError(t('core:record.not_found')));
 				return;
 			}
 
@@ -625,16 +614,12 @@ export class CrudController {
 			const { action, data } = req.body as ActionRequest;
 
 			if (!action) {
-				reply.status(400).json({
-					message: t('core:action.name_required'),
-				});
+				sendError(reply, new BadRequestError(t('core:action.name_required')));
 				return;
 			}
 
 			if (!data) {
-				reply.status(400).json({
-					message: t('core:action.data_required'),
-				});
+				sendError(reply, new BadRequestError(t('core:action.data_required')));
 				return;
 			}
 
@@ -642,9 +627,7 @@ export class CrudController {
 			const handler = registered.actions[action];
 
 			if (!handler) {
-				reply.status(404).json({
-					message: t('core:action.handler_not_found', { action }),
-				});
+				sendError(reply, new NotFoundError(t('core:action.handler_not_found', { action })));
 				return;
 			}
 
@@ -654,7 +637,7 @@ export class CrudController {
 			// A user who cannot read the resource cannot run its actions
 			const readAccess = await checkOperationAccess(this.panel, registered, 'read', req.authUser);
 			if (!readAccess.allowed) {
-				reply.status(403).json({ message: readAccess.message });
+				sendError(reply, new ForbiddenError(readAccess.message));
 				return;
 			}
 
@@ -670,7 +653,7 @@ export class CrudController {
 				...(offered?.headerActions ?? []),
 			].find((a: any) => a?.name === action);
 			if (!definition) {
-				reply.status(403).json({ message: t('core:action.no_permission') });
+				sendError(reply, new ForbiddenError(t('core:action.no_permission')));
 				return;
 			}
 
@@ -678,7 +661,7 @@ export class CrudController {
 			if (this.panel.hooks.actionAccessCheck) {
 				const allowed = await this.panel.hooks.actionAccessCheck(action, slug, req.authUser);
 				if (!allowed) {
-					reply.status(403).json({ message: t('core:action.no_permission') });
+					sendError(reply, new ForbiddenError(t('core:action.no_permission')));
 					return;
 				}
 			}
@@ -704,14 +687,14 @@ export class CrudController {
 					req.authUser,
 				);
 				if (authorized.denied) {
-					reply.status(403).json({ message: t('core:action.no_permission_bulk') });
+					sendError(reply, new ForbiddenError(t('core:action.no_permission_bulk')));
 					return;
 				}
 				records =
 					authorized.rows ??
 					(authorized.ids.length > 0 ? await registered.adapter.findByIds(authorized.ids) : []);
 				if (records.length === 0) {
-					reply.status(404).json({ message: t('core:action.no_valid_records') });
+					sendError(reply, new NotFoundError(t('core:action.no_valid_records')));
 					return;
 				}
 			}
@@ -746,9 +729,7 @@ export class CrudController {
 					...(result.refreshBadges ? { refreshBadges: true } : {}),
 				});
 			} else {
-				reply.status(400).json({
-					message: result.message || t('core:action.failed'),
-				});
+				sendError(reply, new BadRequestError(result.message || t('core:action.failed')));
 			}
 		} catch (error: any) {
 			handleError(reply, error);
