@@ -21,7 +21,7 @@ import { KratosHttpAdapter } from './http/KratosHttpAdapter';
 import { AdminSpaService, normalizePanelPath } from './http/adminSpa';
 import { buildPanelRouteTable } from './http/pipeline';
 import { parseByteSize } from './http/request';
-import { DEFAULT_BODY_LIMIT, DEFAULT_UPLOAD_BODY_LIMIT } from './http/bodyLimits';
+import { DEFAULT_BODY_LIMIT, DEFAULT_UPLOAD_BODY_LIMIT, assertPortableRoutePath } from './http/bodyLimits';
 import { ViewService } from './views/ViewService';
 import { composeRoute } from './views/pipeline';
 import { primaryKeyWhere } from './orm/primaryKey';
@@ -872,6 +872,7 @@ export class Panel {
 			return true;
 		});
 		if (options?.bodyLimit !== undefined) parseByteSize(options.bodyLimit); // fail fast on a typo
+		assertPortableRoutePath(path);
 		if (options?.auth !== undefined && options.auth !== 'required' && options.auth !== 'optional') {
 			throw new Error(`[kratosjs] route('${method}', '${path}'): auth must be 'required' or 'optional'`);
 		}
@@ -1250,6 +1251,15 @@ export class Panel {
 			}
 		}
 		this._registeringPlugins = false;
+
+		// Without auth() the panel's whole API (and every adminRoute) is open: fine while
+		// developing, a mistake in production
+		if (!this._authManager && process.env.NODE_ENV === 'production' && this._resources.size > 0) {
+			console.warn(
+				'[kratosjs] panel.auth() is not configured: the admin API and adminRoute() routes are open to anyone. ' +
+					'Configure auth, or use adminRoute(panel, { auth: "required" }) / { auth: "required" } to refuse requests.',
+			);
+		}
 
 		// Build the merged server i18n instance (core → plugins → app) now that all
 		// plugin catalogs are registered, and wire it to the global server `t()`.

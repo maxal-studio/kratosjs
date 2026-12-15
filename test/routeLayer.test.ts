@@ -5,6 +5,7 @@ import { adminRoute, requireAuth, optionalAuth, viewAuth, csrfProtection, mintCs
 import { AuthProvider } from '../src/auth/AuthProvider';
 import type { AuthUser } from '../src';
 import { InMemoryHttpAdapter } from '../src/http/testing';
+import { getRequestContext } from '../src/RequestContextStorage';
 import { CSRF_COOKIE, VIEW_HEADER, VIEW_LOCATION_HEADER } from '../src/views/protocol';
 import { Author } from './entities.sql';
 
@@ -82,6 +83,12 @@ beforeAll(async () => {
 		reply.json({ user: req.authUser?.email ?? null }),
 	);
 
+	// B2: the request context (forms, hooks, getRequestContext()) sees the signed-in user
+	const contextUser = (_req: unknown, reply: any) => reply.json({ user: getRequestContext()?.user?.email ?? null });
+	panel.route('get', '/ctx-required', { auth: 'required' }, contextUser);
+	panel.route('get', '/ctx-optional', { auth: 'optional' }, contextUser);
+	panel.route('get', '/ctx-require-auth', requireAuth(panel), contextUser);
+
 	// adminRoute: base-path-prefixed + auth required. Also beats the /:resource pattern.
 	panel.route('get', '/authors/special', adminRoute(panel), (_req, reply) => reply.json({ special: true }));
 
@@ -112,6 +119,16 @@ afterAll(async () => {
 });
 
 const bearer = () => ({ Authorization: `Bearer ${decodeURIComponent(accessToken)}` });
+
+describe('the request context on routes with auth', () => {
+	it('carries the signed-in user for { auth }, requireAuth and optionalAuth', async () => {
+		for (const path of ['/ctx-required', '/ctx-optional', '/ctx-require-auth']) {
+			const res = await fetch(`${baseUrl}${path}`, { headers: bearer() });
+			expect(await res.json()).toEqual({ user: alice.email });
+		}
+		expect(await (await fetch(`${baseUrl}/ctx-optional`)).json()).toEqual({ user: null });
+	});
+});
 
 describe('panel.route() bare routes', () => {
 	it('serves a bare route with no auth at a top-level path', async () => {

@@ -66,6 +66,7 @@ npm install @maxal_studio/kratosjs@^4 @maxal_studio/kratosjs-express@^4 @maxal_s
 | use a token lifetime other than `s`/`m`/`h`/`d` (or a typo)                        | check it: `'2w'`, `'1y'` and `'90 days'` work, unknown units fail at start        |
 | run several instances                                                              | share sign-in attempt counts with `panel.http({ rateLimitStore })`                |
 | post view forms with your own `kratosjs_csrf` token                                | use the token the server issues (it is signed now), as a header or `_csrf`        |
+| register `panel.route()` paths with `*`, `?`, `(…)` or `{…}` (e.g. `/v1/*`)        | use `:name` segments, and `panel.notFound(handler)` for catch-all answers         |
 
 ## 3. CORS is off by default
 

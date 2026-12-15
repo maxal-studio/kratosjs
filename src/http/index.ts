@@ -6,7 +6,13 @@ export type { TrustProxy, TrustProxyFn } from './clientIp';
 export { serializeCookie, serializeClearCookie, parseCookieHeader } from './cookies';
 export { composeHandler } from './pipeline';
 export { handleError } from './errors';
-export { BodyLimitTable, compileRoutePath, DEFAULT_BODY_LIMIT, DEFAULT_UPLOAD_BODY_LIMIT } from './bodyLimits';
+export {
+	BodyLimitTable,
+	compileRoutePath,
+	assertPortableRoutePath,
+	DEFAULT_BODY_LIMIT,
+	DEFAULT_UPLOAD_BODY_LIMIT,
+} from './bodyLimits';
 export { ACCESS_TOKEN_COOKIE, hasAuthCredentials, MISSING_CREDENTIALS } from './credentials';
 export { contentTypeFor, untrustedFileHeaders } from './staticFiles';
 export {

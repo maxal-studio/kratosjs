@@ -108,6 +108,10 @@ Behind a load balancer `req.ip` is the proxy's address until you set `panel.http
 
 Every response gets nosniff, `X-Frame-Options: SAMEORIGIN`, `frame-ancestors 'self'`, Referrer-Policy, COOP (HSTS in production) — change with `panel.http({ securityHeaders })` or `false`. Cookie-authenticated writes from another site get `403 cross_site_request`; list other front ends in the CORS allow-list. Sign-ins are limited (429). In tests that post with cookies, send `Origin` = the server, or use `Authorization: Bearer`.
 
+## 13c. Route paths: literal segments and `:name` only
+
+`panel.route()` throws on `*`, `?`, `(…)`, `{…}`, `+` — adapters read them differently. For a catch-all (e.g. JSON 404s under `/v1`), use `panel.notFound((req, reply) => …)` and check `req.path`.
+
 ## 14. User primary keys can be UUIDs
 
 The default `getUserById` (with `auth({ userEntity })`) uses the entity's primary key and only turns the token's id into a number for numeric keys — no custom `getUserById`/`serializeUser` is needed for UUID or BINARY(16) keys. In your own code (plugins, routes) look rows up with `primaryKeyWhere(em, entity, id)`, never `{ id: Number(id) }`.

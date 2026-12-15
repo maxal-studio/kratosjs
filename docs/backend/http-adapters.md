@@ -340,6 +340,11 @@ panel.middleware([audit]);
 | media helpers (`resolveMediaUrl`, ...) | `redirect(url)`, `redirectTo(path, data)`      |
 | `raw` — the native request             | `sent`, `raw` — the native response            |
 
+Route paths use literal segments and `:name` parameters only. `panel.route()` refuses `*`,
+`?`, `(…)`, `{…}` and `+`: each framework reads them differently, so a path would match other
+URLs (and get other body limits) depending on the adapter. For "anything else under a prefix"
+answers, use [`panel.notFound()`](#unknown-paths-panel-notfound).
+
 ## Testing without a framework
 
 Core ships a reference adapter built on bare `node:http`, plus the contract test suite —

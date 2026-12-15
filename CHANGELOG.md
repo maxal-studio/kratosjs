@@ -8,6 +8,9 @@ A security and consistency release driven by running KratosJs in production. All
 
 ### Action needed
 
+- **Route paths are literal segments and `:name` parameters only.** `panel.route()` refuses
+  `*`, `?`, `(…)`, `{…}` and `+` (they matched differently per adapter, and wildcard routes
+  lost their body limits). Use `panel.notFound(handler)` for catch-all answers.
 - **The admin page's injected settings are `window.__KRATOS_*`.** The server sets
   `__KRATOS_API_BASE_PATH__`, `__KRATOS_PANEL_PATH__` and `__KRATOS_I18N__` (not `__VALAJS_*`).
   A custom client reading the old globals must read the new ones. The `<!-- VALAJS_* -->`
@@ -321,6 +324,13 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
 
 ### Fixed
 
+- The body-limit table (Express, Koa) is indexed by method and no longer scanned for `GET`
+  and `HEAD` requests.
+- `panel.route(..., { auth })`, `requireAuth` and `optionalAuth` attached the user after the
+  request context was built, so `getRequestContext().user` (forms, tables, hooks) was empty
+  on those routes.
+- The docs said `adminRoute(panel)` always requires auth; like the panel's own API it does
+  when `panel.auth()` is configured. `start()` now warns in production without `auth()`.
 - Admin client performance: about 60% less JavaScript at start (lazy icons, rich editor and
   chart; no forced vendor chunk), table search debounced and earlier requests aborted, form
   fields re-render only when the values they depend on change, memoized table rows,

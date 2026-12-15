@@ -1,6 +1,7 @@
 import type { KratosMiddleware } from './types';
 import type { Panel } from '../Panel';
 import { authMiddleware, optionalAuthMiddleware } from '../auth/middleware';
+import { continueWithUser } from './context';
 import type { AdminRouteConfig } from '../views/types';
 
 /**
@@ -65,7 +66,7 @@ export function requireAuth(panel: Panel): KratosMiddleware {
 			return;
 		}
 		step ??= authMiddleware(authManager);
-		await step(req, reply, next);
+		await step(req, reply, () => continueWithUser(panel, req, next));
 	};
 }
 
@@ -74,6 +75,6 @@ export function optionalAuth(panel: Panel): KratosMiddleware {
 	let step: KratosMiddleware | undefined;
 	return async (req, reply, next) => {
 		step ??= optionalAuthMiddleware(panel.getAuthManager());
-		await step(req, reply, next);
+		await step(req, reply, () => continueWithUser(panel, req, next));
 	};
 }

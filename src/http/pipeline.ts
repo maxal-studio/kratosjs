@@ -10,6 +10,7 @@ import { handleError } from './errors';
 import type { Panel } from '../Panel';
 import type { RequestContext } from '../RequestContext';
 import { requestContextStorage } from '../RequestContextStorage';
+import { buildRequestContext, withEm } from './context';
 import { authMiddleware, optionalAuthMiddleware } from '../auth/middleware';
 import { SchemaController } from '../panel/controllers/SchemaController';
 import { CrudController } from '../panel/controllers/CrudController';
@@ -74,42 +75,6 @@ export function composeHandler(steps: KratosMiddleware[], handler: KratosHandler
 // ============================================================================
 // Panel pipeline
 // ============================================================================
-
-/**
- * Build the framework-neutral RequestContext from a KratosRequest.
- * (Moved unchanged from the v1 routes.ts — the context shape is unchanged.)
- */
-function buildRequestContext(panel: Panel, req: KratosRequest): RequestContext {
-	return withEm(panel, {
-		request: req,
-		ip: req.ip,
-		user: req.authUser,
-		query: req.query,
-		body: req.body as Record<string, any> | undefined,
-		headers: req.headers,
-		resolveMediaUrl: (mediaValue: any) => panel.resolveMediaUrl(mediaValue),
-		activeLocale: panel.resolveLocale({
-			query: req.query as Record<string, unknown>,
-			headers: req.headers,
-		}),
-	});
-}
-
-/** Expose the request's entity manager as `context.em`, resolved on first use (none without an ORM). */
-function withEm(panel: Panel, context: RequestContext): RequestContext {
-	Object.defineProperty(context, 'em', {
-		enumerable: false,
-		configurable: true,
-		get: () => {
-			try {
-				return panel.getEm();
-			} catch {
-				return undefined; // no ORM configured or not started
-			}
-		},
-	});
-	return context;
-}
 
 /**
  * Locale-only request context, established for EVERY route (auth, resource, media…)

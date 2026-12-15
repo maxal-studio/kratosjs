@@ -190,7 +190,9 @@ user may view.
 ## Protected Routes
 
 Routes added with `panel.route()` are **public** unless you add auth. For an admin API route
-(under the panel's base path, signed-in users only), use `adminRoute(panel)`:
+(under the panel's base path, signed-in users only), use `adminRoute(panel)`. Like the panel's
+own API it needs `panel.auth()`: without it the route is open (and the panel warns at start in
+production), unless you pass `adminRoute(panel, { auth: 'required' })`, which then answers `401`:
 
 ```typescript
 import { adminRoute } from '@maxal_studio/kratosjs';
