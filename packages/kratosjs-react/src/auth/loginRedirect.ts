@@ -9,6 +9,7 @@ import { navigateTo } from '../utils/browserNavigation';
 export function safeRedirectPath(search: string): string | null {
 	const target = new URLSearchParams(search).get('redirect');
 	if (!target || !target.startsWith('/') || target.startsWith('//')) return null;
+	// eslint-disable-next-line no-control-regex -- rejecting control characters is the point
 	if (/[\\\u0000-\u001f\u007f]/.test(target)) return null;
 	try {
 		const url = new URL(target, window.location.origin);
