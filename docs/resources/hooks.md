@@ -22,6 +22,13 @@ KratosJs provides the following lifecycle hooks:
 - **`afterListRelated`**: Executed after listing related records
 - **`beforeFindById`**: Executed before fetching a single record by ID
 - **`afterFindById`**: Executed after fetching a single record by ID
+
+    Bulk delete, bulk/row actions and "export selected" check the selected ids the way
+    `findById` loads a record. A resource **without** find hooks loads them all in one query;
+    with `beforeFindById`/`afterFindById` each id goes through the hooks (they see one record),
+    one query per id. Scope bulk operations in `beforeList`/`dataFilter` rather than find hooks
+    when large selections matter.
+
 - **`beforeValidate`**: Executed before schema validation in create/update
 - **`afterValidate`**: Executed after schema validation, with the validated data on `input.data`
 - **`beforeAction`**: Executed before a custom/bulk/header action handler runs

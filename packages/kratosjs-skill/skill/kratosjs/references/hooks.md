@@ -29,6 +29,8 @@ Each is an **array of handlers** `(ctx: HookContext) => void | Promise<void>`:
 
 `beforeCreate` / `afterCreate`, `beforeUpdate` / `afterUpdate`, `beforeDelete` / `afterDelete`, `beforeList` / `afterList`, `beforeListRelated` / `afterListRelated`, `beforeFindById` / `afterFindById`, `beforeValidate` / `afterValidate`, `beforeAction` / `afterAction`, and `onError`.
 
+Find hooks have a cost on bulk operations: bulk delete, actions and "export selected" load the selected ids in **one query** when the resource has no `beforeFindById`/`afterFindById`, but one `findById` (with the hooks) **per id** when it has them.
+
 ## `HookContext`
 
 ```ts

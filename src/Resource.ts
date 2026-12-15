@@ -19,6 +19,9 @@ import type { RequestContext } from './RequestContext';
 import { getRequestContext } from './RequestContextStorage';
 import { t } from './i18n/serverT';
 
+/** How many records `findManyById` loads at once through the find hooks. */
+const FIND_CONCURRENCY = 20;
+
 /** The fields of `after` whose value differs from `before` (compared as JSON). */
 function diffFormFields(before: Record<string, any>, after: Record<string, any>) {
 	const changes: Record<string, { from: unknown; to: unknown }> = {};
@@ -314,6 +317,58 @@ export class Resource {
 
 			return ctx.output.records[0];
 		});
+	}
+
+	/**
+	 * Whether `findById` runs hooks (`beforeFindById`/`afterFindById`), which see one
+	 * record at a time: loading many records must then go through them one by one.
+	 */
+	hasFindHooks(): boolean {
+		return Boolean(this.hooks?.beforeFindById?.length || this.hooks?.afterFindById?.length);
+	}
+
+	/**
+	 * Load records the way `findById` loads one, for many ids at once. Without find hooks
+	 * it is one query (`adapter.findByIds`); with them each id goes through `findById`
+	 * (a few at a time), since those hooks are written for one record.
+	 * @returns `records` in the order of `ids` (missing ids left out), the form's fields as
+	 *   `findById` answers them, and `fullRecords`: the stored rows by id when they came
+	 *   from the one query (callers that need whole rows then skip a second load)
+	 */
+	async findManyById(ids: string[]): Promise<{ records: Map<string, any>; fullRecords?: Map<string, any> }> {
+		const records = new Map<string, any>();
+		if (ids.length === 0) return { records };
+
+		if (!this.hasFindHooks()) {
+			const rows = await this.adapter.findByIds(ids);
+			const fullRecords = new Map<string, any>();
+			for (const row of rows) {
+				const id = String(row?.id ?? row?._id);
+				fullRecords.set(id, row);
+				records.set(
+					id,
+					this.formSchema ? SchemaValidator.filterFields(this.formSchema, row, ['id', '_id']) : row,
+				);
+			}
+			return { records, fullRecords };
+		}
+
+		for (let i = 0; i < ids.length; i += FIND_CONCURRENCY) {
+			const chunk = ids.slice(i, i + FIND_CONCURRENCY);
+			const found = await Promise.all(
+				chunk.map(async id => {
+					try {
+						return await this.findById(id);
+					} catch {
+						return null;
+					}
+				}),
+			);
+			found.forEach((record, index) => {
+				if (record) records.set(chunk[index], record);
+			});
+		}
+		return { records };
 	}
 
 	/**

@@ -332,6 +332,10 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
 
 ### Fixed
 
+- **Bulk delete, actions and "export selected" loaded records one at a time (F17).** Each
+  selected id was a `findById` query, then all were loaded again (10 records: 11 queries).
+  A resource without `beforeFindById`/`afterFindById` hooks now loads them in one query and
+  reuses the rows; with find hooks each id still goes through them.
 - **`/meta/badges` built every resource's form and table (F15).** It needed only the navigation;
   the `hasForm`/`hasTable`/`hasActions`/`hasRelations` flags are now computed when read, so
   badges build none (2 resources: 2 forms + 2 tables per badge refresh → 0). Resource and page

@@ -4,9 +4,6 @@ import type { RegisteredResource } from './types';
 import type { AuthUser } from '../auth/types';
 import type { DataOperation } from './PanelHooks';
 
-/** How many records are loaded at once when several ids are checked. */
-const LOAD_CONCURRENCY = 20;
-
 /**
  * Give the resource instance the form the user is allowed to see: the panel's
  * `formSchemaFilter` hook (e.g. the permissions plugin) may remove fields or mark
@@ -49,14 +46,19 @@ export interface AuthorizedIds {
 	ids: string[];
 	/** True when a record exists for the user but `dataFilter` refuses this operation on it. */
 	denied: boolean;
+	/**
+	 * The stored rows of `ids`, in that order, when they were loaded whole (a resource
+	 * without find hooks: one query). Undefined otherwise: load them with `adapter.findByIds`.
+	 */
+	rows?: any[];
 }
 
 /**
- * Check, for an operation that changes records (update, delete, an action), which
- * of the requested ids the user may act on. Each id goes through the resource's
- * `findById` (its `beforeFindById`/`afterFindById` hooks, where an app scopes
- * records, so an id the user cannot open counts as missing) and then through the
- * panel's `dataFilter` hook for `operation`.
+ * Check, for an operation that changes records (update, delete, an action, an export),
+ * which of the requested ids the user may act on. The ids load like `findById` loads
+ * them (a resource's `beforeFindById`/`afterFindById` hooks, where an app scopes records,
+ * see each id, so an id the user cannot open counts as missing; without such hooks all
+ * ids load in one query) and then go through the panel's `dataFilter` hook for `operation`.
  */
 export async function authorizeRecordIds(
 	panel: Panel,
@@ -67,26 +69,12 @@ export async function authorizeRecordIds(
 	user: AuthUser | undefined,
 ): Promise<AuthorizedIds> {
 	const unique = [...new Set(ids.filter(id => id !== null && id !== undefined && id !== '').map(id => String(id)))];
-	const found: Array<{ id: string; record: any }> = [];
-
-	for (let i = 0; i < unique.length; i += LOAD_CONCURRENCY) {
-		const chunk = unique.slice(i, i + LOAD_CONCURRENCY);
-		const records = await Promise.all(
-			chunk.map(async id => {
-				try {
-					return await instance.findById(id);
-				} catch {
-					return null;
-				}
-			}),
-		);
-		records.forEach((record, index) => {
-			if (record) found.push({ id: chunk[index], record });
-		});
-	}
+	const { records, fullRecords } = await instance.findManyById(unique);
+	const found = unique.filter(id => records.has(id)).map(id => ({ id, record: records.get(id) }));
+	const rows = fullRecords ? found.map(f => fullRecords.get(f.id)) : undefined;
 
 	if (!panel.hooks.dataFilter || found.length === 0) {
-		return { ids: found.map(f => f.id), denied: false };
+		return { ids: found.map(f => f.id), denied: false, rows };
 	}
 
 	const kept = await panel.hooks.dataFilter(
@@ -100,5 +88,5 @@ export async function authorizeRecordIds(
 	if (kept.length < found.length) {
 		return { ids: [], denied: true };
 	}
-	return { ids: found.map(f => f.id), denied: false };
+	return { ids: found.map(f => f.id), denied: false, rows };
 }

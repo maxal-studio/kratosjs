@@ -406,12 +406,15 @@ export class CrudController {
 			if (Array.isArray(recordIds) && recordIds.length > 0) {
 				// Each id must be one the resource would show (its find hooks run, as for the
 				// record view: an app may scope records there); only the table's columns leave
-				const ids = recordIds.slice(0, MAX_EXPORT_ROWS).map(id => String(id));
-				const visible = await Promise.all(
-					ids.map(async id => ((await resourceInstance.findById(id)) ? id : null)),
-				);
-				const allowedIds = visible.filter((id): id is string => id !== null);
-				rows = allowedIds.length > 0 ? await registered.adapter.findByIds(allowedIds) : [];
+				// (one query without find hooks)
+				const ids = [...new Set(recordIds.slice(0, MAX_EXPORT_ROWS).map(id => String(id)))];
+				const { records: visible, fullRecords } = await resourceInstance.findManyById(ids);
+				const allowedIds = ids.filter(id => visible.has(id));
+				rows = fullRecords
+					? allowedIds.map(id => fullRecords.get(id))
+					: allowedIds.length > 0
+						? await registered.adapter.findByIds(allowedIds)
+						: [];
 				rows = TableValidator.filterColumns(tableSchema, rows);
 			} else {
 				const visibleSchema = this.panel.hooks.tableSchemaFilter
@@ -584,8 +587,8 @@ export class CrudController {
 				return;
 			}
 
-			// Fetch the records before deleting to get their media files (full rows)
-			const recordsToDelete = await registered.adapter.findByIds(authorized.ids);
+			// The whole rows (for their media files): already loaded unless find hooks ran
+			const recordsToDelete = authorized.rows ?? (await registered.adapter.findByIds(authorized.ids));
 
 			const filesToDelete = collectMediaFilesFromRecords(recordsToDelete, fileUploadFields);
 
@@ -700,7 +703,9 @@ export class CrudController {
 					reply.status(403).json({ message: t('core:action.no_permission_bulk') });
 					return;
 				}
-				records = authorized.ids.length > 0 ? await registered.adapter.findByIds(authorized.ids) : [];
+				records =
+					authorized.rows ??
+					(authorized.ids.length > 0 ? await registered.adapter.findByIds(authorized.ids) : []);
 				if (records.length === 0) {
 					reply.status(404).json({ message: t('core:action.no_valid_records') });
 					return;
