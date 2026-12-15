@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { viewAuth } from '../src';
 import type { InMemoryHttpAdapter } from '../src/http/testing';
 import { asBrowser, asView, startViewPanel } from './viewTestPanel';
 
@@ -58,5 +59,52 @@ describe('reply.view() status', () => {
 	it('lets { status } in the view options win, and defaults to 200', async () => {
 		expect((await fetch(`${baseUrl}/option-wins`, { headers: asView })).status).toBe(410);
 		expect((await fetch(`${baseUrl}/default`, { headers: asView })).status).toBe(200);
+	});
+});
+
+describe('views cache headers', () => {
+	let adapter: InMemoryHttpAdapter;
+	let baseUrl: string;
+
+	beforeAll(async () => {
+		({ adapter, baseUrl } = await startViewPanel(panel => {
+			panel.views({ loginPath: '/login' });
+			panel.route('get', '/', (_req, reply) => reply.view('Home'));
+			panel.route('get', '/cached', (_req, reply) =>
+				reply.header('Cache-Control', 'public, max-age=60').header('Vary', 'Accept-Language').view('Home'),
+			);
+			panel.route('get', '/account', viewAuth(panel), (_req, reply) => reply.view('Account'));
+		}));
+	});
+
+	afterAll(async () => {
+		await adapter.close();
+	});
+
+	it('varies every answer on the view header (HTML and JSON)', async () => {
+		const html = await fetch(`${baseUrl}/`, { headers: asBrowser });
+		expect(html.headers.get('vary')).toBe('X-Kratos-View');
+		expect(html.headers.get('cache-control')).toBe('private, no-cache');
+
+		const json = await fetch(`${baseUrl}/`, { headers: asView });
+		expect(json.headers.get('vary')).toBe('X-Kratos-View');
+		expect(json.headers.get('cache-control')).toBe('no-store');
+	});
+
+	it("keeps the route's Cache-Control and merges its Vary", async () => {
+		const res = await fetch(`${baseUrl}/cached`, { headers: asBrowser });
+		expect(res.headers.get('cache-control')).toBe('public, max-age=60');
+		expect(res.headers.get('vary')).toBe('Accept-Language, X-Kratos-View');
+	});
+
+	it("varies viewAuth's redirect and 409 too", async () => {
+		const redirect = await fetch(`${baseUrl}/account`, { headers: asBrowser, redirect: 'manual' });
+		expect(redirect.status).toBe(302);
+		expect(redirect.headers.get('vary')).toBe('X-Kratos-View');
+
+		const conflict = await fetch(`${baseUrl}/account`, { headers: asView });
+		expect(conflict.status).toBe(409);
+		expect(conflict.headers.get('vary')).toBe('X-Kratos-View');
+		expect(conflict.headers.get('cache-control')).toBe('no-store');
 	});
 });

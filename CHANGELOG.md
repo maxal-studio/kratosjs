@@ -128,6 +128,10 @@ text/html` (a browser navigation) to a route that throws gets an HTML page with 
   client-router validation errors keep JSON. Replace `reply.status(404).html(...)` in view
   routes with `throw new NotFoundError()`.
 
+- **Views pages are `Cache-Control: private, no-cache`.** A CDN or proxy no longer keeps
+  them (they embed the visitor's CSRF token and user). For a page with nothing personal, set
+  `reply.header('Cache-Control', 'public, max-age=300')` before `reply.view()`.
+
 ### Security
 
 - **Stored XSS in the admin client.** Modal titles, global-search titles and select labels
@@ -403,6 +407,12 @@ text/html`, or a client-router visit), with the error's status: a `404` renders
   view could not send the user back safely. `reply.intended(fallback)` and
   `intendedPath(req, fallback)` read it (query or posted field) and accept only paths on this
   site. `viewAuth` appends `&redirect=` when `loginPath` already has a query.
+
+- **A cache could serve a view's JSON for its HTML (or the reverse).** Only the JSON answer
+  had `Vary: X-Kratos-View`, and none had `Cache-Control`. Every views answer (HTML, JSON,
+  `409`, the `422` error bag, `viewAuth`'s redirect) now varies on the view header (merged
+  with the route's own `Vary`), the HTML is `private, no-cache` and the JSON `no-store`
+  unless the route set `Cache-Control`.
 
 ### Documentation
 

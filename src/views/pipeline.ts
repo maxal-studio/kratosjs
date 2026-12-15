@@ -10,6 +10,7 @@ import type { BufferedRoute, KratosViewReply, ViewReplyOptions } from './types';
 import { FLASH_COOKIE, VIEW_HEADER } from './protocol';
 import { encodeFlash } from './flash';
 import { intendedPath } from './redirect';
+import { setViewCacheHeaders, type ViewHeadersSet } from './ViewService';
 
 /** True when the request came from the client router (expects a JSON page, not HTML). */
 function isViewRequest(req: KratosRequest): boolean {
@@ -57,6 +58,8 @@ function createViewReply(
 	const viewReply = Object.create(reply) as KratosViewReply;
 	// The status the route chose (`reply.status()`), else the route's preset (404 for notFound)
 	let status = defaultStatus;
+	// Cache headers the route chose: view() keeps them (see setViewCacheHeaders)
+	const headersSet: ViewHeadersSet = {};
 
 	viewReply.status = (code: number) => {
 		status = code;
@@ -64,6 +67,9 @@ function createViewReply(
 		return viewReply;
 	};
 	viewReply.header = (name: string, value: string) => {
+		const lower = name.toLowerCase();
+		if (lower === 'cache-control') headersSet.cacheControl = true;
+		if (lower === 'vary') headersSet.vary = value;
 		reply.header(name, value);
 		return viewReply;
 	};
@@ -79,7 +85,7 @@ function createViewReply(
 	viewReply.view = (component: string, props: Record<string, unknown> = {}, options?: ViewReplyOptions) =>
 		panel
 			.getViewService()
-			.handleView(req, reply, component, props, { ...options, status: options?.status ?? status });
+			.handleView(req, reply, component, props, { ...options, status: options?.status ?? status }, headersSet);
 
 	viewReply.back = (data, options) => {
 		const referer = backTarget(req, options?.fallback ?? '/');
@@ -127,6 +133,7 @@ async function handleRouteError(
 	}
 	const isView = isViewRequest(req);
 	if (error instanceof ValidationError && isView) {
+		setViewCacheHeaders(reply, 'json');
 		reply.status(422).json({ errors: errorBag(error), message: error.message });
 		return;
 	}

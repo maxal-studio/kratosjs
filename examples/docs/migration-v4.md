@@ -66,6 +66,7 @@ npm install @maxal_studio/kratosjs@^4 @maxal_studio/kratosjs-express@^4 @maxal_s
 | use a token lifetime other than `s`/`m`/`h`/`d` (or a typo)                        | check it: `'2w'`, `'1y'` and `'90 days'` work, unknown units fail at start        |
 | run several instances                                                              | share sign-in attempt counts with `panel.http({ rateLimitStore })`                |
 | throw from `panel.route()` routes that browsers visit (pages)                      | add `panel.errorView('errors/Error')`: browsers now get an HTML error page        |
+| cache views pages in a CDN or proxy                                                | set `Cache-Control` in those routes: views pages default to `private, no-cache`   |
 | post view forms with your own `kratosjs_csrf` token                                | use the token the server issues (it is signed now), as a header or `_csrf`        |
 
 ## 3. CORS is off by default
@@ -265,6 +266,9 @@ See [Lifecycle Order](/resources/hooks#lifecycle-order).
 - A custom login view can send the user back to the page `viewAuth` protected: finish the
   login route with `reply.intended('/account')` (or redirect to `intendedPath(req, fallback)`).
   Replace hand-written reads of `req.query.redirect`: they accepted any URL.
+- Views answers carry `Vary: X-Kratos-View` and `Cache-Control` (`private, no-cache` for
+  HTML, `no-store` for the router's JSON). If a CDN cached your public pages, set
+  `Cache-Control` in those routes before `reply.view()` (it wins over the default).
 - `reply.view()` keeps the status set with `reply.status(code)` before it (it answered `200`).
   If a route set an error status and still wanted `200` for the page, drop the
   `reply.status()` call. The client router now renders a page answered with `4xx`/`5xx`.

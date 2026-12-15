@@ -5,6 +5,7 @@ import { t } from '../i18n/serverT';
 import { CSRF_COOKIE, CSRF_HEADER, VIEW_HEADER, VIEW_LOCATION_HEADER } from './protocol';
 import { verifyCsrfToken } from './csrf';
 import { withRedirectParam } from './redirect';
+import { setViewCacheHeaders } from './ViewService';
 
 /**
  * HTML-aware auth for protected view pages. Unlike {@link requireAuth} (which always
@@ -43,7 +44,9 @@ export function viewAuth(panel: Panel, opts?: { onAuthFailure?: 'redirect' | 'js
 
 		// The login handler sends the user back with `reply.intended()` / `intendedPath(req)`
 		const target = withRedirectParam(panel.getResolvedViewsConfig().loginPath, req.url);
-		if (req.header(VIEW_HEADER) === 'true') {
+		const isView = req.header(VIEW_HEADER) === 'true';
+		setViewCacheHeaders(reply, isView ? 'json' : 'html');
+		if (isView) {
 			reply.status(409).header(VIEW_LOCATION_HEADER, target).json({ location: target });
 		} else {
 			reply.redirect(target, 302);

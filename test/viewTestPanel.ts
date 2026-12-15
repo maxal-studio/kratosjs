@@ -30,6 +30,9 @@ export async function startViewPanel(configure: (panel: Panel) => void): Promise
 	const adapter = new InMemoryHttpAdapter();
 	const panel = Panel.make('site').httpAdapter(adapter).adminClient(false);
 	configure(panel);
+	// The real views machinery stays off (it would scaffold the client into the cwd and
+	// start Vite); the fake service below is installed after start()
+	(panel as unknown as { shouldActivateViews: () => boolean }).shouldActivateViews = () => false;
 	await panel.start(0);
 	const service = new ViewService(panel, panel.getResolvedViewsConfig(), { appRoot, mode: 'development' });
 	service.bindDevServer({

@@ -322,6 +322,28 @@ manifest `pages` (namespaced `pluginName::Key`):
 //                       reply.view('blog::Post/Show', { post }))
 ```
 
+## Caching
+
+One URL answers HTML (a page load) or JSON (a client-router visit), so every views answer
+carries `Vary: X-Kratos-View`: a cache, or the browser's back button, never serves one for
+the other. The defaults:
+
+| Answer                     | `Cache-Control`     | Why                                                             |
+| -------------------------- | ------------------- | --------------------------------------------------------------- |
+| HTML (first load)          | `private, no-cache` | it carries the visitor's CSRF token and user: no shared caches  |
+| JSON (client-router visit) | `no-store`          | it never replaces the cached HTML that history navigation shows |
+
+A `Cache-Control` the route sets before `reply.view()` wins, and a `Vary` it sets is merged:
+
+```typescript
+panel.route('get', '/pricing', (_req, reply) =>
+	reply.header('Cache-Control', 'public, max-age=300').header('Vary', 'Accept-Language').view('Pricing'),
+);
+```
+
+Only do that for pages that show nothing personal: the HTML embeds the shared props
+(`auth.user`, `csrf`).
+
 ## Redirecting back and CSRF
 
 - `reply.back({ errors })` goes to the `Referer` only when it is a page of this site; a

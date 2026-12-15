@@ -36,7 +36,7 @@ middleware. Opt into cross-cutting concerns with exported middleware:
 - **Route options** (an object before the handler): `{ auth: 'required' | 'optional', bodyLimit: '10mb' }` — `panel.route('get', '/me/export', { auth: 'required' }, handler)`. Custom routes are public until you add one of these; `'required'` answers 401 (also when the panel has no `auth()`).
 - `adminRoute(panel)` — makes it an admin/API route: prefixes `basePath` + requires auth.
 - `requireAuth(panel)` / `optionalAuth(panel)` — auth without prefixing (same as the `auth` option; resolved per request, fail closed).
-- `viewAuth(panel)` — protected page: browser → 302 to `loginPath?redirect=<url>` (`&redirect=` if `loginPath` has a query), view-XHR → 409. Your own login POST sends the user back with `reply.intended('/account')` (303) or `intendedPath(req, fallback)` — reads `redirect` from query or body, same-site paths only (`safeRedirectPath(value)` = the rule: single leading `/`, no `//`, `\\`, control chars). Post the login form to `page.url` (keeps the query) or include `redirect` in the body. The admin login follows `?redirect=` itself.
+- `viewAuth(panel)` — protected page: browser → 302 to `loginPath?redirect=<url>` (`&redirect=` if `loginPath` has a query), view-XHR → 409. Your own login POST sends the user back with `reply.intended('/account')` (303) or `intendedPath(req, fallback)` — reads `redirect` from query or body, same-site paths only (`safeRedirectPath(value)` = the rule: single leading `/`, no `//`, `\`, control chars). Post the login form to `page.url` (keeps the query) or include `redirect` in the body. The admin login follows `?redirect=` itself.
 - `csrfProtection(panel)` — CSRF check on non-GET: the signed `kratosjs_csrf` cookie vs the `X-Kratos-CSRF` header (Views client sends it) or a `_csrf` JSON field. Don't mint your own tokens.
 - `reply.back({ errors }, { fallback })` — redirects to the Referer only when it is on this site, else the fallback ('/').
 
@@ -45,6 +45,8 @@ middleware. Opt into cross-cutting concerns with exported middleware:
 **404 page:** `panel.notFound((req, reply) => reply.view('errors/NotFound', { path: req.path }))` answers every unmatched path (after routes, static files and the admin SPA) with status 404; the API base path keeps the JSON 404 (`{ message: 'Cannot GET /x' }`, the default on every adapter). Ignored on NestJS.
 
 **Error pages:** a `panel.route()` route (handler or middleware) that throws answers a _page_ when the request wants one (browser `Accept: text/html`, or a client-router visit): a 404 `HttpError` → `panel.notFound()` handler; anything else → `panel.errorView('errors/Error')` (props `{ status, message, code? }`) or `panel.errorView((req, reply, { status, message, code, error }) => reply.view(...))`; neither → a plain HTML page (browser) / the JSON error (router, which then hard-loads). Status kept. Message rule = the API's: `HttpError`/`ValidationError` message, else `'Internal server error'` (raw only with `NODE_ENV=development`). JSON stays for API clients, `adminRoute` routes and the router's 422 `{ errors }` bag. So: `throw new NotFoundError()` in view routes instead of `reply.status(404).html(...)`.
+
+**Caching:** every views answer has `Vary: X-Kratos-View` (merged with a `Vary` the route set); `Cache-Control` defaults to `private, no-cache` (HTML — embeds csrf + auth.user) and `no-store` (router JSON). A `Cache-Control` set before `reply.view()` wins — only for pages with nothing personal.
 
 ## Client (kratosjs-react `/views` + `/server`)
 

@@ -41,6 +41,33 @@ const HEAD_PLACEHOLDER = '<!--kratos-head-->';
 const APP_PLACEHOLDER = '<!--kratos-app-->';
 const PAGE_PLACEHOLDER = '<!--kratos-page-->';
 
+/** Headers the route set itself before `reply.view()` (tracked by the view reply). */
+export interface ViewHeadersSet {
+	/** The route set `Cache-Control`: keep it. */
+	cacheControl?: boolean;
+	/** The route's own `Vary` value, merged with the view header. */
+	vary?: string;
+}
+
+/**
+ * The cache headers of a views answer. One URL answers HTML (a page load) or JSON (a
+ * client-router visit, `X-Kratos-View: true`), so every answer says `Vary: X-Kratos-View`
+ * — merged with a `Vary` the route set — or a cache could serve one for the other. By
+ * default the JSON is `no-store` (it never replaces the cached HTML the browser's back
+ * button shows) and the HTML is `private, no-cache` (it carries the visitor's CSRF token
+ * and user, so shared caches must not keep it). A `Cache-Control` the route set wins.
+ */
+export function setViewCacheHeaders(reply: KratosReply, kind: 'html' | 'json', headersSet: ViewHeadersSet = {}): void {
+	const vary = (headersSet.vary ?? '')
+		.split(',')
+		.map(part => part.trim())
+		.filter(part => part.length > 0 && part.toLowerCase() !== VIEW_HEADER);
+	reply.header('Vary', [...vary, VIEW_RESPONSE_HEADER].join(', '));
+	if (!headersSet.cacheControl) {
+		reply.header('Cache-Control', kind === 'json' ? 'no-store' : 'private, no-cache');
+	}
+}
+
 /**
  * Renders and serves view pages. Framework-agnostic: it only touches the neutral
  * {@link KratosRequest}/{@link KratosReply}, so it works on every adapter.
@@ -132,9 +159,11 @@ export class ViewService {
 		component: string,
 		props: Record<string, unknown>,
 		options?: ViewReplyOptions,
+		headersSet: ViewHeadersSet = {},
 	): Promise<void> {
 		const status = options?.status ?? 200;
 		const isView = req.header(VIEW_HEADER) === 'true';
+		setViewCacheHeaders(reply, isView ? 'json' : 'html', headersSet);
 
 		// Mint the CSRF token up front on full loads so it is available in shared props.
 		// A missing or unsigned (planted) cookie is replaced.
@@ -186,7 +215,7 @@ export class ViewService {
 				reply.status(409).header(VIEW_LOCATION_HEADER, req.url).json({ location: req.url });
 				return;
 			}
-			reply.status(status).header(VIEW_RESPONSE_HEADER, 'true').header('Vary', VIEW_RESPONSE_HEADER).json(page);
+			reply.status(status).header(VIEW_RESPONSE_HEADER, 'true').json(page);
 			return;
 		}
 
