@@ -1,4 +1,5 @@
 import { Constructor, Resolvable, ValidationRule, ValidationRuleInput } from '../types';
+import { serializeRegexPattern } from '../../validation/regex';
 
 /**
  * Mixin that adds validation rules to a component
@@ -55,9 +56,11 @@ export function CanBeValidated<TBase extends Constructor>(Base: TBase): TBase & 
 			return this.rule(rule as any, condition);
 		}
 
-		regex(pattern: string | Resolvable<string>, condition: Resolvable<boolean> = true): this {
+		regex(pattern: string | RegExp | Resolvable<string | RegExp>, condition: Resolvable<boolean> = true): this {
 			const rule =
-				typeof pattern === 'function' ? () => `regex:${(pattern as () => string)()}` : `regex:${pattern}`;
+				typeof pattern === 'function'
+					? () => `regex:${serializeRegexPattern((pattern as () => string | RegExp)())}`
+					: `regex:${serializeRegexPattern(pattern as string | RegExp)}`;
 
 			return this.rule(rule as any, condition);
 		}
@@ -155,7 +158,12 @@ export interface CanBeValidated {
 	alphaNum(condition?: Resolvable<boolean>): this;
 	min(value: number | Resolvable<number>, condition?: Resolvable<boolean>): this;
 	max(value: number | Resolvable<number>, condition?: Resolvable<boolean>): this;
-	regex(pattern: string | Resolvable<string>, condition?: Resolvable<boolean>): this;
+	/**
+	 * The value must match `pattern`. A `RegExp` keeps its flags (`i`, `m`, `s`, `u`;
+	 * `g` and `y` are dropped — they make `test()` stateful). A string is the pattern
+	 * source, as before: `.regex('^[A-Z]{3}$')`.
+	 */
+	regex(pattern: string | RegExp | Resolvable<string | RegExp>, condition?: Resolvable<boolean>): this;
 	uuid(condition?: Resolvable<boolean>): this;
 	json(condition?: Resolvable<boolean>): this;
 	confirmed(condition?: Resolvable<boolean>): this;

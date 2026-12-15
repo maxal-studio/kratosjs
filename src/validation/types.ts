@@ -20,6 +20,8 @@ export interface RuleContext {
 	label?: string;
 	/** Parameter after the first colon, e.g. `'5'` in `min:5`, `'name'` in `same:name`. */
 	param?: string;
+	/** Names of every rule on the field (e.g. `['required', 'numeric', 'min']`). */
+	ruleNames?: string[];
 }
 
 /**

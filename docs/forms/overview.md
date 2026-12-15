@@ -80,8 +80,28 @@ server with a `400` and a `{ field, rule, message }` body.
 Built-in rules: `required`, `email`, `url`, `integer`, `numeric`, `alpha`,
 `alpha_num`, `alpha_dash`, `uuid`, `json`, `confirmed`, `min:<n>`, `max:<n>`,
 `min_value:<n>`, `max_value:<n>`, `regex:<pattern>`, `same:<field>`,
-`confirmed:<field>`. The `min`/`max` rules are value-kind aware — they check
-string length, numeric value, or array length depending on the field's value.
+`confirmed:<field>`.
+
+**`min` / `max` measure what the value is:**
+
+| Field                                    | `.min(8)` means           |
+| ---------------------------------------- | ------------------------- |
+| text (`TextInput`, `Textarea`, password) | at least 8 **characters** |
+| text with `.numeric()` or `.integer()`   | a number **at least 8**   |
+| number value                             | a number at least 8       |
+| array (multi-select, tags, repeater)     | at least 8 **items**      |
+
+So `TextInput.make('password').password().min(12)` is a 12-character minimum, and
+`TextInput.make('age').integer().min(18)` is an age of at least 18. `minValue`/`maxValue`
+always compare the value; `minLength`/`maxLength` always count characters.
+
+`regex` takes a string (the pattern source) or a `RegExp`, whose flags are kept
+(`i`, `m`, `s`, `u`; `g` and `y` are dropped):
+
+```typescript
+TextInput.make('code').regex(/^[a-z]{3}-\d{4}$/i); // ABC-1234 and abc-1234 both pass
+TextInput.make('sku').regex('^[A-Z0-9-]+$');
+```
 
 Rules can be conditional, evaluated against the live form context:
 

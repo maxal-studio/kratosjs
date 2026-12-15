@@ -92,6 +92,8 @@ export interface ChallengePayload {
 	provider: string;
 	/** Ordered list of challenge types still to satisfy; index 0 is the active one. */
 	pending: string[];
+	/** Expiry (seconds since epoch), present on verified tokens. */
+	exp?: number;
 }
 
 /**
@@ -117,6 +119,7 @@ export function verifyChallengeToken(token: string, secret: string): ChallengePa
 			userId: decoded.userId,
 			provider: decoded.provider,
 			pending: decoded.pending ?? [],
+			exp: decoded.exp,
 		};
 	} catch (error) {
 		return null;

@@ -47,6 +47,7 @@ const sq = {
 	'auth.invalid_credentials': 'Kredenciale të pavlefshme',
 	'auth.invalid_challenge': 'Sfidë e pavlefshme',
 	'auth.verification_failed': 'Verifikimi dështoi',
+	'auth.too_many_attempts': 'Shumë përpjekje. Hyni përsëri më vonë.',
 	'auth.provider_required': 'Emri i ofruesit është i detyrueshëm',
 	'auth.challenge_fields_required': 'challengeToken dhe type janë të detyrueshme',
 	'auth.user_lookup_not_configured': 'Funksioni i kërkimit të përdoruesit nuk është konfiguruar',

@@ -48,16 +48,22 @@ export class CrudController {
 			await this.panel.transformMediaFieldsForStorage(formattedData, resourceInstance.getFormSchema());
 
 			// Save record
-			const result = await resourceInstance.create(formattedData);
+			const { data: created, message } = await resourceInstance.create(formattedData);
 
-			// Apply field formatters to result if any fields have formatters
-			const formattedResult = await applyFieldFormatters(result, formBuilder);
+			// Field formatters and media URLs apply to the record (not to the result wrapper)
+			const formattedRecord = await applyFieldFormatters(created, formBuilder);
+			const record = await this.panel.media.transformFieldsToUrls(
+				formattedRecord,
+				resourceInstance.getFormSchema(),
+				'form',
+			);
 
-			// Compute record title and return response
-			const recordTitle = registered.resourceClass.computeRecordTitle?.(formattedResult);
+			// One envelope for single-record answers: { data: record, message, metadata }
+			const recordTitle = registered.resourceClass.computeRecordTitle?.(record);
 			reply.header('X-KratosJs-Refresh-Badges', 'true');
 			reply.status(201).json({
-				data: formattedResult,
+				data: record,
+				message,
 				metadata: {
 					...(recordTitle ? { recordTitle } : {}),
 					refreshBadges: true,
@@ -136,9 +142,7 @@ export class CrudController {
 				},
 			});
 		} catch (error: any) {
-			reply.status(500).json({
-				message: error.message || 'Internal server error',
-			});
+			handleError(reply, error);
 		}
 	}
 
@@ -260,9 +264,7 @@ export class CrudController {
 				widgets: widgetData && Object.keys(widgetData).length > 0 ? widgetData : undefined,
 			});
 		} catch (error: any) {
-			reply.status(500).json({
-				message: error.message || 'Internal server error',
-			});
+			handleError(reply, error);
 		}
 	}
 
@@ -376,8 +378,7 @@ export class CrudController {
 				.header('Content-Disposition', `attachment; filename="${filename}"`)
 				.send(content);
 		} catch (error: any) {
-			console.error('Error exporting records:', error);
-			reply.status(500).json({ message: error.message || 'Internal server error' });
+			handleError(reply, error);
 		}
 	}
 
@@ -425,7 +426,7 @@ export class CrudController {
 			);
 
 			// Perform update (validation and hooks may still reject it)
-			const result = await resourceInstance.update(req.params.id, formattedData);
+			const { data: updated, message } = await resourceInstance.update(req.params.id, formattedData);
 
 			// Only now remove the replaced/removed files (fires media delete lifecycle hooks):
 			// a rejected update must not lose the record's current files.
@@ -434,17 +435,16 @@ export class CrudController {
 				resourceSlug: registered.resourceClass.getSlug(),
 			});
 
-			// Apply field formatters to result if any fields have formatters
-			const formattedResult = await applyFieldFormatters(result, formBuilder);
+			// Field formatters and media URLs apply to the record (not to the result wrapper)
+			const formattedRecord = await applyFieldFormatters(updated, formBuilder);
+			const record = await this.panel.media.transformFieldsToUrls(formattedRecord, formSchema, 'form');
 
-			// Transform media fields to URLs for the frontend
-			const transformedResult = await this.panel.media.transformFieldsToUrls(formattedResult, formSchema, 'form');
-
-			// Compute record title and return response
-			const recordTitle = registered.resourceClass.computeRecordTitle?.(transformedResult);
+			// One envelope for single-record answers: { data: record, message, metadata }
+			const recordTitle = registered.resourceClass.computeRecordTitle?.(record);
 			reply.header('X-KratosJs-Refresh-Badges', 'true');
 			reply.json({
-				data: transformedResult,
+				data: record,
+				message,
 				metadata: {
 					...(recordTitle ? { recordTitle } : {}),
 					refreshBadges: true,
@@ -612,10 +612,7 @@ export class CrudController {
 				});
 			}
 		} catch (error: any) {
-			console.error('Error executing action:', error);
-			reply.status(500).json({
-				message: error.message || 'Internal server error',
-			});
+			handleError(reply, error);
 		}
 	}
 }

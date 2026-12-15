@@ -37,12 +37,25 @@ export function formatValue(value: any, column: SerializedColumn, row?: Record<s
 
 	// Money formatting
 	if (column.moneyFormat) {
-		const numValue = typeof value === 'number' ? value : parseFloat(value);
-		if (isNaN(numValue)) return value;
+		const raw = typeof value === 'number' ? value : parseFloat(value);
+		if (isNaN(raw)) return value;
+		const numValue = column.moneyDivideBy ? raw / column.moneyDivideBy : raw;
+		const digits = column.moneyFractionDigits;
+		let minimumFractionDigits = digits?.minimum;
+		let maximumFractionDigits = digits?.maximum;
+		// Intl throws when min > max (e.g. only a maximum of 0 against USD's minimum of 2)
+		if (maximumFractionDigits !== undefined && minimumFractionDigits === undefined) {
+			minimumFractionDigits = Math.min(2, maximumFractionDigits);
+		}
+		if (minimumFractionDigits !== undefined && maximumFractionDigits === undefined) {
+			maximumFractionDigits = Math.max(2, minimumFractionDigits);
+		}
 
 		return new Intl.NumberFormat(getActiveLocale(), {
 			style: 'currency',
 			currency: column.moneyFormat || 'USD',
+			...(minimumFractionDigits !== undefined ? { minimumFractionDigits } : {}),
+			...(maximumFractionDigits !== undefined ? { maximumFractionDigits } : {}),
 		}).format(numValue);
 	}
 

@@ -44,17 +44,31 @@ export function readAdminRouteMarker(handler: unknown): AdminRouteConfig | undef
 
 /**
  * Require a valid auth token (JSON 401 on failure). Use on a `panel.route(...)` that
- * needs auth but should NOT be base-path-prefixed (unlike {@link adminRoute}).
+ * needs auth but should NOT be base-path-prefixed (unlike {@link adminRoute}), or pass
+ * `{ auth: 'required' }` as a route option.
+ *
+ * The panel's auth is looked up per request, so the order of `panel.auth()` and
+ * `panel.route()` does not matter. Without `panel.auth()` every request gets a 401
+ * (fails closed; v3 let requests through).
  */
 export function requireAuth(panel: Panel): KratosMiddleware {
-	const authManager = panel.getAuthManager();
-	if (!authManager) {
-		return async (_req, _reply, next) => next();
-	}
-	return authMiddleware(authManager);
+	let step: KratosMiddleware | undefined;
+	return async (req, reply, next) => {
+		const authManager = panel.getAuthManager();
+		if (!authManager) {
+			reply.status(401).json({ error: 'Authentication is not configured', code: 'auth_not_configured' });
+			return;
+		}
+		step ??= authMiddleware(authManager);
+		await step(req, reply, next);
+	};
 }
 
 /** Attach the authenticated user when a valid token is present; never blocks. */
 export function optionalAuth(panel: Panel): KratosMiddleware {
-	return optionalAuthMiddleware(panel.getAuthManager());
+	let step: KratosMiddleware | undefined;
+	return async (req, reply, next) => {
+		step ??= optionalAuthMiddleware(panel.getAuthManager());
+		await step(req, reply, next);
+	};
 }

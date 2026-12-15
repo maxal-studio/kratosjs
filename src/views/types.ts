@@ -85,6 +85,14 @@ export interface BufferedRoute {
  */
 export interface RouteOptions {
 	/**
+	 * Run the panel's auth on this route (routes are public by default):
+	 * - `'required'`: a valid token is needed (JSON 401 otherwise), `req.authUser` is set;
+	 * - `'optional'`: `req.authUser` is set when a valid token is sent, never blocks.
+	 * The path is not prefixed (use `adminRoute(panel)` for `${basePath}` API routes; with
+	 * it, this option replaces its `auth` setting).
+	 */
+	auth?: 'required' | 'optional';
+	/**
 	 * JSON body size limit for this route (e.g. '10mb' or '4kb'). Unset = the panel
 	 * default from `panel.http({ bodyLimit })` ('1mb'). A larger body gets a JSON 413.
 	 */

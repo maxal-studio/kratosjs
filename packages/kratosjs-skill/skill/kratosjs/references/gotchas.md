@@ -77,3 +77,25 @@ In hooks, actions, widgets, and seeders, always work on a fork: `panel.getEm().f
 ## 9. Packages are public — treat breaking changes with care
 
 The KratosJs packages are published on npm with real external consumers. When changing framework code, prefer deprecation paths and semver-appropriate versioning over silently deleting old behavior; don't make breaking changes casually.
+
+## 10. Throw typed errors — a plain `Error` is a generic 500
+
+The HTTP status comes from the error's class, never from its message: `BadRequestError` 400, `UnauthorizedError` 401, `ForbiddenError` 403, `NotFoundError` 404, `ConflictError` 409, `PayloadTooLargeError` 413, `new HttpError(status, message, { code, details })` for anything else (all exported from `@maxal_studio/kratosjs`). Any other error answers `500 { message: 'Internal server error' }` and is logged (the raw message only when `NODE_ENV=development`). v3 mapped messages containing "not found" to 404 — v4 does not, so `throw new Error('Order not found')` in a hook or route is now a 500.
+
+```ts
+import { ConflictError, NotFoundError } from '@maxal_studio/kratosjs';
+if (!order) throw new NotFoundError('Order not found');
+if (record.isLocked) throw new ConflictError('Record is locked', { code: 'record_locked' });
+```
+
+## 11. `min` / `max` measure the value's kind
+
+On text fields `.min(12)` is 12 **characters**; with `.numeric()` or `.integer()` on the same field it compares the **number**; on arrays it counts items. Use `.minLength()`/`.minValue()` to be explicit. `.regex(/…/i)` keeps `i`/`m`/`s`/`u` flags.
+
+## 12. Resource API envelope
+
+`POST /:slug` (201) and `POST /:slug/update/:id` answer `{ data: record, message, metadata }`, like `GET /:slug/:id` (`{ data: record, metadata }`). Read `body.data.id` — v3 nested it as `body.data.data`.
+
+## 13. User primary keys can be UUIDs
+
+The default `getUserById` (with `auth({ userEntity })`) uses the entity's primary key and only turns the token's id into a number for numeric keys — no custom `getUserById`/`serializeUser` is needed for UUID or BINARY(16) keys.

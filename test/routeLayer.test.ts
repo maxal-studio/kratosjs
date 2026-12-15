@@ -76,6 +76,12 @@ beforeAll(async () => {
 	// requireAuth without base-path prefixing.
 	panel.route('get', '/secret', requireAuth(panel), (_req, reply) => reply.json({ ok: true }));
 
+	// KJS-13: the auth route option (no middleware import needed).
+	panel.route('get', '/me-required', { auth: 'required' }, (req, reply) => reply.json({ user: req.authUser?.email }));
+	panel.route('get', '/me-optional', { auth: 'optional' }, (req, reply) =>
+		reply.json({ user: req.authUser?.email ?? null }),
+	);
+
 	// adminRoute: base-path-prefixed + auth required. Also beats the /:resource pattern.
 	panel.route('get', '/authors/special', adminRoute(panel), (_req, reply) => reply.json({ special: true }));
 
@@ -126,6 +132,42 @@ describe('panel.route() bare routes', () => {
 		expect(await anon.json()).toEqual({ user: null });
 		const authed = await fetch(`${baseUrl}/whoami`, { headers: bearer() });
 		expect(await authed.json()).toEqual({ user: alice.email });
+	});
+});
+
+describe('auth route option (KJS-13)', () => {
+	it("{ auth: 'required' } answers 401 without a token and sets authUser with one", async () => {
+		expect((await fetch(`${baseUrl}/me-required`)).status).toBe(401);
+		const res = await fetch(`${baseUrl}/me-required`, { headers: bearer() });
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ user: alice.email });
+	});
+
+	it("{ auth: 'optional' } never blocks", async () => {
+		expect(await (await fetch(`${baseUrl}/me-optional`)).json()).toEqual({ user: null });
+		expect(await (await fetch(`${baseUrl}/me-optional`, { headers: bearer() })).json()).toEqual({
+			user: alice.email,
+		});
+	});
+
+	it('requireAuth fails closed when the panel has no auth', async () => {
+		const other = new InMemoryHttpAdapter();
+		const bare = Panel.make('site').httpAdapter(other).adminClient(false);
+		bare.route('get', '/private', requireAuth(bare), (_req, reply) => reply.json({ ok: true }));
+		bare.route('get', '/private2', { auth: 'required' }, (_req, reply) => reply.json({ ok: true }));
+		await bare.start(0);
+		try {
+			expect((await fetch(`http://127.0.0.1:${other.getPort()}/private`)).status).toBe(401);
+			expect((await fetch(`http://127.0.0.1:${other.getPort()}/private2`)).status).toBe(401);
+		} finally {
+			await bare.stop();
+		}
+	});
+
+	it('rejects an unknown auth value', () => {
+		expect(() => panel.route('get', '/x', { auth: 'yes' as any }, (_req, reply) => reply.json({}))).toThrow(
+			/auth must be/,
+		);
 	});
 });
 

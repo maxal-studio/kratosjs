@@ -28,6 +28,42 @@ KratosJs provides the following lifecycle hooks:
 - **`afterAction`**: Executed after a custom action handler returns
 - **`onError`**: Executed once when any operation (including a thrown hook) fails
 
+## Lifecycle Order
+
+Create and update validate the submitted data **first**, then run the `before*` hook on
+the validated data:
+
+```text
+ request body
+     │
+     ▼
+ beforeValidate ──► validate (form rules) ──► afterValidate ──► beforeCreate ──► save ──► afterCreate
+                        │                                       beforeUpdate             afterUpdate
+                        └─ fails: 400 ValidationError (no before*/save/after* hooks run)
+
+ any thrown error ──► onError (once) ──► error answer
+```
+
+| Step                            | Sees                                                 | Use it to                                                       |
+| ------------------------------- | ---------------------------------------------------- | --------------------------------------------------------------- |
+| `beforeValidate`                | the raw request body                                 | normalise input the rules should check (trim, lowercase)        |
+| validation                      | —                                                    | apply the form's rules; fields not in the form are dropped      |
+| `afterValidate`                 | the validated data                                   | transform validated values (hash a password, parse JSON)        |
+| `beforeCreate` / `beforeUpdate` | the validated data (`ctx.output.previous` on update) | add server-side fields (`createdBy`), check permissions, reject |
+| `afterCreate` / `afterUpdate`   | the saved record in `ctx.output.records`             | side effects (audit, notifications)                             |
+
+Values a `before*` hook adds or changes are saved as they are: they are not validated and
+not filtered by the form (only the entity's own properties are written).
+
+::: tip Changed in v4
+Before v4, `beforeCreate`/`beforeUpdate` ran **before** validation: they saw the raw body,
+their output was validated, and fields they added that were not in the form were dropped.
+A hook that fills a **required** form field must move to `beforeValidate`.
+:::
+
+On update, an update from an **editable table column** is validated against that
+column's rules instead of the form.
+
 ## Hook Context
 
 Each hook receives a `HookContext` object with:
@@ -53,6 +89,7 @@ Each hook receives a `HookContext` object with:
 Hooks are defined in the resource's `hooks()` method:
 
 ```typescript
+import { BadRequestError, ForbiddenError } from '@maxal_studio/kratosjs';
 import type { ResourceHooks, HookContext } from '@maxal_studio/kratosjs';
 
 static hooks(): ResourceHooks {
@@ -107,7 +144,7 @@ beforeDelete: [
 		// Prevent deletion if conditions not met
 		const record = ctx.input.data?.[0];
 		if (record?.isProtected) {
-			throw new Error('Cannot delete protected record');
+			throw new ForbiddenError('Cannot delete protected record'); // → 403
 		}
 	},
 ],
@@ -163,9 +200,10 @@ afterListRelated: [
 
 ## Validate Hooks
 
-`beforeValidate` / `afterValidate` wrap schema validation in create and update. The data
-being validated is on `ctx.input.data[0]` — `afterValidate` sees the validated result and
-can still adjust it before it reaches the database:
+`beforeValidate` / `afterValidate` wrap schema validation in create and update; they run
+before `beforeCreate`/`beforeUpdate`. The data being validated is on `ctx.input.data[0]` —
+`afterValidate` sees the validated result and can still adjust it before it reaches the
+database:
 
 ```typescript
 beforeValidate: [
@@ -257,7 +295,7 @@ beforeCreate: [
 		// Second hook: Validate
 		if (ctx.input.data?.[0]) {
 			if (!ctx.input.data[0].email.includes('@')) {
-				throw new Error('Invalid email');
+				throw new BadRequestError('Invalid email'); // → 400
 			}
 		}
 	},
@@ -274,18 +312,37 @@ Hooks are executed in order, so each hook can see the modifications made by prev
 
 ## Error Handling
 
-If a hook throws an error, the operation is aborted:
+If a hook throws an error, the operation is aborted. **The error's class decides the HTTP
+answer** — throw a typed error to send the user a status and a message:
 
 ```typescript
+import { ConflictError, ForbiddenError, NotFoundError } from '@maxal_studio/kratosjs';
+
 beforeDelete: [
 	async (ctx: HookContext) => {
 		const record = ctx.input.data?.[0];
 		if (record?.isLocked) {
-			throw new Error('Cannot delete locked record');
+			throw new ConflictError('Cannot delete locked record', { code: 'record_locked' });
 		}
 	},
 ],
 ```
+
+| Thrown                                     | Answer                                                   |
+| ------------------------------------------ | -------------------------------------------------------- |
+| `ValidationError` (from the validator)     | `400 { message, field, rule }`                           |
+| `BadRequestError`                          | `400 { message, code?, details? }`                       |
+| `UnauthorizedError`                        | `401`                                                    |
+| `ForbiddenError`                           | `403`                                                    |
+| `NotFoundError`                            | `404`                                                    |
+| `ConflictError`                            | `409`                                                    |
+| `PayloadTooLargeError`                     | `413`                                                    |
+| `new HttpError(status, message, options)`  | any 4xx/5xx status                                       |
+| anything else (`Error`, a driver error, …) | `500 { message: 'Internal server error' }`, error logged |
+
+The status is **never** guessed from the message: since v4 a plain `Error('… not found')`
+is a 500, not a 404. In development (`NODE_ENV=development`) a 500 carries the original
+message to help debugging.
 
 When any operation fails — whether the error is thrown by a before/after hook or by the
 adapter — your `onError` hooks run **exactly once** with `ctx.error` set, then the error is

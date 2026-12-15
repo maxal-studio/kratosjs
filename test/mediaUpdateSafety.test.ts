@@ -82,7 +82,7 @@ describe('media files on update', () => {
 		const created = await post(api, { title: 'Summer', photo: photo.key });
 		expect(created.status).toBe(201);
 		const body = await created.json();
-		const recordId = body.data?.data?.id ?? body.data?.id;
+		const recordId = body.data.id;
 		expect(recordId).toBeDefined();
 
 		// Invalid: title too short. The photo is removed in the same request.

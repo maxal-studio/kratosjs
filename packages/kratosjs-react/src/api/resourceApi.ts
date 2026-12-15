@@ -5,8 +5,12 @@ import { apiGet, apiPost } from './http';
  * All functions take the panel apiBaseUrl (e.g. http://host/kratosjs/api) and a resource slug.
  */
 
+/** Single-record answer of the panel API (find, create, update, relation create). */
 export interface RecordEnvelope<T = any> {
+	/** The record itself (never a nested `{ data }`). */
 	data: T;
+	/** Success message on create/update ("Record created successfully"). */
+	message?: string;
 	metadata?: { recordTitle?: string; refreshBadges?: boolean; [key: string]: any };
 }
 

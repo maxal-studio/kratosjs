@@ -1,5 +1,6 @@
 import { EntityManager, EntityMetadata, EntityName, MikroORM, Utils, raw, wrap } from '@mikro-orm/core';
 import { DataAdapter } from './DataAdapter';
+import { NotFoundError } from '../../http/HttpError';
 import { QueryParams, QueryResult, RelationQueryParams, QueryBuilderRule } from '../../resource/types';
 import type {
 	CountMetric,
@@ -229,7 +230,7 @@ export class MikroOrmAdapter extends DataAdapter {
 		} as any);
 
 		if (!entity) {
-			throw new Error(`Record with id ${id} not found`);
+			throw new NotFoundError(`Record with id ${id} not found`, { code: 'record_not_found' });
 		}
 
 		const payload = this.pickKnownProps(data);

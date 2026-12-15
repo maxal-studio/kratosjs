@@ -1,3 +1,4 @@
+import { ChallengeAttemptLimiter, type ChallengeAttemptLimits } from './ChallengeAttemptLimiter';
 import type { HttpMethod, KratosHandler, KratosReply, KratosRequest } from '../http/types';
 import { AuthProvider } from './AuthProvider';
 import {
@@ -25,6 +26,11 @@ import {
 import crypto from 'crypto';
 import { t } from '../i18n/serverT';
 
+/** Thrown when a login challenge has had too many wrong answers (HTTP 429). */
+export class ChallengeAttemptsExceededError extends Error {
+	readonly code = 'too_many_attempts';
+}
+
 /**
  * AuthManager - Central manager for authentication
  * Handles provider registration, token generation, and auth routes
@@ -50,9 +56,12 @@ export class AuthManager {
 	 * refresh silently fails. Defaults to `/auth` (unprefixed mount).
 	 */
 	private authMountPath = '/auth';
+	/** Failed-answer counters for login challenges. */
+	private challengeLimiter: ChallengeAttemptLimiter;
 
-	constructor(jwtConfig: JWTConfig) {
+	constructor(jwtConfig: JWTConfig, options: { challengeAttempts?: ChallengeAttemptLimits } = {}) {
 		this.jwtConfig = jwtConfig;
+		this.challengeLimiter = new ChallengeAttemptLimiter(options.challengeAttempts);
 	}
 
 	/**
@@ -265,6 +274,12 @@ export class AuthManager {
 			throw new Error(t('core:auth.invalid_challenge'));
 		}
 
+		// Attempt limits: a known password must not make a short code brute-forceable.
+		const userKey = `${decoded.userId}:${type}`;
+		if (this.challengeLimiter.isBlocked(challengeToken, userKey)) {
+			throw new ChallengeAttemptsExceededError(t('core:auth.too_many_attempts'));
+		}
+
 		const rawUser = await getUserById(decoded.userId);
 		const challenge = this.challenges.get(type);
 		if (!rawUser || !challenge) {
@@ -274,8 +289,11 @@ export class AuthManager {
 		const user: AuthUser = withNormalizedRole(rawUser);
 		const ok = await challenge.verify(user, payload, ctx);
 		if (!ok) {
+			const ttlMs = Math.max(0, (decoded.exp ?? 0) * 1000 - Date.now()) || 5 * 60 * 1000;
+			this.challengeLimiter.recordFailure(challengeToken, userKey, ttlMs);
 			throw new Error(t('core:auth.verification_failed'));
 		}
+		this.challengeLimiter.recordSuccess(challengeToken, userKey);
 
 		const remaining = decoded.pending.slice(1);
 		if (remaining.length === 0) {
@@ -473,6 +491,10 @@ export class AuthManager {
 					this.respondWithResult(reply, result);
 				} catch (error: any) {
 					await this.runHook('onLoginFailure', error, ctx);
+					if (error instanceof ChallengeAttemptsExceededError) {
+						reply.status(429).json({ error: error.message, code: 'too_many_attempts' });
+						return;
+					}
 					reply.status(401).json({ error: error.message || 'Challenge verification failed' });
 				}
 			},

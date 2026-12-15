@@ -8,6 +8,26 @@ A security and consistency release driven by running KratosJs in production. All
 
 ### Action needed
 
+- **Create and update answer `{ data: record, message, metadata }` (KJS-11).** The record
+  was nested as `data.data`; clients and tests that read `body.data.data` must read
+  `body.data`. Field formatters and media URLs now apply to the record on create too
+  (they ran on the wrapper before, so they did nothing).
+
+- **Validation runs before `beforeCreate`/`beforeUpdate` (KJS-07).** The order is now
+  `beforeValidate` → validate → `afterValidate` → `beforeCreate`/`beforeUpdate` → save →
+  `after*`. `before*` hooks see validated data, and fields they add are saved even when
+  they are not in the form. A `before*` hook that fills a **required** form field must move
+  to `beforeValidate`; one that parsed or reshaped input for the rules no longer needs to.
+
+- **`requireAuth(panel)` fails closed.** It is resolved per request and answers `401` when
+  the panel has no `auth()`; in v3 it let every request through in that case.
+- **Errors are mapped by type, not by message (KJS-10).** A plain `Error` whose message
+  contains "not found" was a 404; it is now a 500 ("Internal server error"). Throw
+  `NotFoundError`, `ForbiddenError`, `ConflictError`, `BadRequestError` (or `HttpError`)
+  from hooks and routes for every error the user should see.
+- **`.numeric()` / `.integer()` fields compare `min`/`max` by value (KJS-08).**
+  `TextInput.make('age').numeric().min(18)` used to mean "at least 18 characters"; it now
+  means "at least 18". Text fields without those rules still count characters.
 - **Cross-origin clients:** CORS is now off by default. Add
   `panel.http({ cors: { origin: ['https://your.app'], credentials: true } })`.
 - **Large JSON bodies on your own routes:** the default limit is now `1mb`. Add
@@ -21,6 +41,14 @@ A security and consistency release driven by running KratosJs in production. All
   for messages the client should see.
 
 ### Security
+
+- **Login challenges have an attempt limit.** `POST /auth/challenge` answered every guess, so
+  a stolen password plus a brute-forced 6-digit code could sign in. A challenge token is now
+  refused after 5 wrong answers and a user after 10 in 15 minutes (`429`), configurable with
+  `auth({ challengeAttempts })`.
+- **Controller errors no longer leak.** List, export, action, search, page and relation
+  endpoints answered `500` with the raw error message (and turned validation errors from
+  hooks into `500`); they now use the shared error handler like create/update.
 
 - **Local media path traversal (KJS-21).** `LocalMediaAdapter` refused nothing: a delete key
   or upload path with `..` could remove or write files anywhere the process could. Keys and
@@ -54,6 +82,12 @@ A security and consistency release driven by running KratosJs in production. All
 
 ### Added
 
+- **`panel.route()` auth option (KJS-13).** `panel.route(method, path, { auth: 'required' | 'optional' }, handler)`
+  runs the panel's auth on a custom route without the base-path prefix. Custom routes stay
+  public by default; the docs now say so in the route reference.
+- **Start without an ORM (KJS-12).** A panel with no resources, plugin entities or
+  `auth({ userEntity })` starts without `panel.orm()` (plugin `boot()` is skipped with a
+  warning). Otherwise `start()` fails with an error listing what needs the database.
 - **`panel.uploadMedia(file, options)` and `req.uploadMedia(file, options)` (KJS-25).** One
   programmatic upload API returning `{ key, url, bucket, receipt }`, running the same pipeline
   as the admin upload routes (lifecycle hooks, containment, random names). The admin upload
@@ -73,6 +107,15 @@ A security and consistency release driven by running KratosJs in production. All
 
 ### Fixed
 
+- **UUID user ids logged users out (KJS-04).** The default `getUserById` cast the token's id
+  with `Number()`, so a UUID (or any non-numeric) primary key looked up `NaN` and `/me` and
+  `/refresh` failed. It now queries the entity's primary key and converts only numeric keys.
+- **`.regex()` lost flags (KJS-09).** `.regex()` accepts a `RegExp`; its `i`/`m`/`s`/`u` flags
+  are kept (serialised as `regex:/source/flags`; `g`/`y` dropped). Strings are unchanged.
+- **`money(currency, divideBy)` ignored `divideBy` (KJS-23).** The divisor is applied in table
+  cells and the view modal, and a third argument sets fraction digits
+  (`{ decimals, minimumFractionDigits, maximumFractionDigits }`), e.g.
+  `.money('USD', 1_000_000, { maximumFractionDigits: 6 })`.
 - **Updating a record deleted its files before validation.** Files removed or replaced in an
   update form were deleted before the update ran, so a rejected update (validation error,
   hook) lost the record's current files. They are now deleted only after the update succeeds.

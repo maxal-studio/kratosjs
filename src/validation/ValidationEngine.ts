@@ -51,6 +51,7 @@ class ValidationEngineImpl {
 		const violations: RuleViolation[] = [];
 		const empty = isEmpty(value);
 		const valueKind = kindOf(value);
+		const ruleNames = ruleStrings.filter(r => typeof r === 'string').map(r => this.parseRule(r).name);
 
 		for (const ruleString of ruleStrings) {
 			if (typeof ruleString !== 'string') continue;
@@ -70,6 +71,7 @@ class ValidationEngineImpl {
 				field: opts.field,
 				label: opts.label,
 				param,
+				ruleNames,
 			};
 
 			const result = def.validate(ctx);

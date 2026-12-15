@@ -88,6 +88,30 @@ const panel = Panel.make('admin')
 await panel.start(3001);
 ```
 
+## The Resource API
+
+Each resource gets JSON endpoints under the panel base path (default `/kratosjs/api`). The
+admin client uses them, and so can your own clients and tests (all need a signed-in user):
+
+| Endpoint                          | Answer                                    |
+| --------------------------------- | ----------------------------------------- |
+| `POST /:slug/list`                | `{ data: [records], pagination }`         |
+| `GET /:slug/:id`                  | `{ data: record, metadata }`              |
+| `POST /:slug`                     | `201 { data: record, message, metadata }` |
+| `POST /:slug/update/:id`          | `{ data: record, message, metadata }`     |
+| `POST /:slug/bulk-delete`         | `{ deleted, metadata }`                   |
+| `POST /:slug/:id/relations/:name` | `201 { data: record, message, metadata }` |
+
+`data` is always the record itself (field formatters applied, media resolved to URLs);
+`metadata.recordTitle` is the record's title. Errors answer `{ message, ... }` with the
+status of the error (`400` validation, `403`, `404`, `409`, … see
+[Error Handling](./hooks.md#error-handling)).
+
+::: tip Changed in v4
+Create and update used to nest the record as `data.data` (`{ data: { data: record, message } }`).
+Read `body.data` now.
+:::
+
 ## Next Steps
 
 - [Creating Resources](./creating-resources.md) - Detailed guide to building resources

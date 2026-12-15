@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AuthManager, verifyAccessToken } from '../src';
+import { AuthManager, ChallengeAttemptsExceededError, verifyAccessToken } from '../src';
 import type { AuthUser, AuthHookContext, AuthChallengeProvider } from '../src';
 
 // These tests pin the login pipeline: the hook lifecycle and the challenge protocol.
@@ -165,6 +165,65 @@ describe('AuthManager login pipeline', () => {
 				async () => alice,
 			),
 		).rejects.toThrow(/Verification failed/);
+	});
+
+	it('refuses a challenge token after 5 wrong answers, even with the right code (N5)', async () => {
+		const mgr = makeManager();
+		mgr.registerProvider(fakeProvider('email', alice));
+		mgr.registerChallenge({
+			type: '2fa-totp',
+			isRequired: () => true,
+			verify: (_user, payload: any) => payload?.code === '123456',
+		});
+		const login = await mgr.attemptLogin('email', {}, ctxFor('email'));
+		if (login.status !== 'challenge') throw new Error('expected challenge');
+		const answer = (code: string) =>
+			mgr.verifyChallenge(
+				login.challenge.challengeToken,
+				'2fa-totp',
+				{ code },
+				ctxFor('email'),
+				async () => alice,
+			);
+
+		for (let i = 0; i < 5; i++) await expect(answer('000000')).rejects.toThrow(/Verification failed/);
+		await expect(answer('123456')).rejects.toThrow(ChallengeAttemptsExceededError);
+	});
+
+	it('limits wrong answers per user across new challenge tokens', async () => {
+		const mgr = new AuthManager(jwtConfig, { challengeAttempts: { perChallenge: 100, perUser: 3 } });
+		mgr.registerProvider(fakeProvider('email', alice));
+		mgr.registerChallenge({ type: 'otp', isRequired: () => true, verify: (_u, p: any) => p?.code === 'ok' });
+		const fresh = async () => {
+			const login = await mgr.attemptLogin('email', {}, ctxFor('email'));
+			if (login.status !== 'challenge') throw new Error('expected challenge');
+			return login.challenge.challengeToken;
+		};
+		for (let i = 0; i < 3; i++) {
+			await expect(
+				mgr.verifyChallenge(await fresh(), 'otp', { code: 'bad' }, ctxFor('email'), async () => alice),
+			).rejects.toThrow(/Verification failed/);
+		}
+		await expect(
+			mgr.verifyChallenge(await fresh(), 'otp', { code: 'ok' }, ctxFor('email'), async () => alice),
+		).rejects.toThrow(ChallengeAttemptsExceededError);
+	});
+
+	it('a correct answer within the limit passes and resets the user counter', async () => {
+		const mgr = new AuthManager(jwtConfig, { challengeAttempts: { perUser: 3 } });
+		mgr.registerProvider(fakeProvider('email', alice));
+		mgr.registerChallenge({ type: 'otp', isRequired: () => true, verify: (_u, p: any) => p?.code === 'ok' });
+		const login = await mgr.attemptLogin('email', {}, ctxFor('email'));
+		if (login.status !== 'challenge') throw new Error('expected challenge');
+		const token = login.challenge.challengeToken;
+		await expect(
+			mgr.verifyChallenge(token, 'otp', { code: 'x' }, ctxFor('email'), async () => alice),
+		).rejects.toThrow();
+		await expect(
+			mgr.verifyChallenge(token, 'otp', { code: 'x' }, ctxFor('email'), async () => alice),
+		).rejects.toThrow();
+		const ok = await mgr.verifyChallenge(token, 'otp', { code: 'ok' }, ctxFor('email'), async () => alice);
+		expect(ok.status).toBe('authenticated');
 	});
 
 	it('chains multiple challenges before issuing tokens', async () => {

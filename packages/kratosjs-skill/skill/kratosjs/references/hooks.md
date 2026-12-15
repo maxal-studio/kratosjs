@@ -51,6 +51,15 @@ Each is an **array of handlers** `(ctx: HookContext) => void | Promise<void>`:
 }
 ```
 
+## Create / update order (v4)
+
+`beforeValidate` → validate (form rules; unknown fields dropped; 400 on failure) → `afterValidate` → `beforeCreate`/`beforeUpdate` → save → `afterCreate`/`afterUpdate`. `onError` runs once on any failure.
+
+- `beforeCreate`/`beforeUpdate` see **validated** data; fields they add (`createdBy`, `orderNumber`) are saved even if not in the form, and are not re-validated.
+- A hook that fills a **required** form field must be `beforeValidate` (validation runs before `beforeCreate`).
+- Transform validated values (hash a password, parse JSON) in `afterValidate` or `before*` — the rules checked the raw input.
+- Throw typed errors (`ForbiddenError`, `ConflictError`, …) to reject with a status; see gotchas.
+
 - **`before*`** hooks mutate `ctx.input` (e.g. set defaults, normalize data).
 - **`after*`** hooks read/modify `ctx.output.records`.
 - **Get an EM inside a hook**: `const em = (ctx.adapter as any).getEm().fork();`

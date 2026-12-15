@@ -48,7 +48,7 @@ static form() {
 
 ## Validation
 
-Chainable rules live on every field: `.required()`, `.min(n)` / `.max(n)` (numeric), `.minLength(n)` / `.maxLength(n)`, `.email()`, `.url()`, `.numeric()`, `.integer()`, `.alpha()`, `.alphaNum()`, `.alphaDash()`, `.uuid()`, `.regex(re)`, `.confirmed()`, `.same('otherField')`, and custom `.rule(fn)` / `.rules([...])`. Validation is isomorphic (same engine front and back); failures return HTTP 400.
+Chainable rules live on every field: `.required()`, `.min(n)` / `.max(n)` (characters on text, the value on numbers or when the field also has `.numeric()`/`.integer()`, the count on arrays), `.minLength(n)` / `.maxLength(n)`, `.minValue(n)` / `.maxValue(n)` (text inputs), `.email()`, `.url()`, `.numeric()`, `.integer()`, `.alpha()`, `.alphaNum()`, `.alphaDash()`, `.uuid()`, `.regex(/re/i)` (a RegExp keeps `i`/`m`/`s`/`u` flags; a string is the bare source), `.confirmed()`, `.same('otherField')`, and custom `.rule(fn)` / `.rules([...])`. Validation is isomorphic (same engine front and back); failures return HTTP 400.
 
 ## Conditional fields (`FormContext`)
 

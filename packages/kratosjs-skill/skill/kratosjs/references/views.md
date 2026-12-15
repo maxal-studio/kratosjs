@@ -31,8 +31,9 @@ No base-path prefix, no auth. Every handler gets a view-capable reply
 (`reply.view` / `reply.json` / `reply.html` / `reply.back`). All-but-last handlers are
 middleware. Opt into cross-cutting concerns with exported middleware:
 
+- **Route options** (an object before the handler): `{ auth: 'required' | 'optional', bodyLimit: '10mb' }` — `panel.route('get', '/me/export', { auth: 'required' }, handler)`. Custom routes are public until you add one of these; `'required'` answers 401 (also when the panel has no `auth()`).
 - `adminRoute(panel)` — makes it an admin/API route: prefixes `basePath` + requires auth.
-- `requireAuth(panel)` / `optionalAuth(panel)` — auth without prefixing.
+- `requireAuth(panel)` / `optionalAuth(panel)` — auth without prefixing (same as the `auth` option; resolved per request, fail closed).
 - `viewAuth(panel)` — protected page: browser → 302 to `loginPath`, view-XHR → 409.
 - `csrfProtection(panel)` — CSRF check on non-GET (Views client sends the token).
 

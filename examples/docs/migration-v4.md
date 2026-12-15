@@ -20,14 +20,20 @@ npm install @maxal_studio/kratosjs@^4 @maxal_studio/kratosjs-express@^4 @maxal_s
 
 ## 2. Checklist
 
-| You…                                                                       | Do this                                                                           |
-| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| call the API from **another origin** (separate SPA, mobile web view)       | add `panel.http({ cors: { origin: [...], credentials: true } })`                  |
-| accept JSON bodies **over 1mb** on your own routes                         | add `{ bodyLimit: '10mb' }` to those routes, or raise `panel.http({ bodyLimit })` |
-| set `new FastifyAdapter({ bodyLimit })` / `new HapiAdapter({ bodyLimit })` | move it to `panel.http({ bodyLimit })` (the adapter option is deprecated)         |
-| call `POST …/media/delete` **yourself**                                    | send the `receipt` from the upload answer, or register a delete hook              |
-| serve uploads and rely on HTML/SVG rendering inline                        | nothing to do for images; HTML/XML now download (by design)                       |
-| depend on the raw message of unexpected 500 errors                         | read the server log; set `NODE_ENV=development` to see messages locally           |
+| You…                                                                        | Do this                                                                           |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| call the API from **another origin** (separate SPA, mobile web view)        | add `panel.http({ cors: { origin: [...], credentials: true } })`                  |
+| accept JSON bodies **over 1mb** on your own routes                          | add `{ bodyLimit: '10mb' }` to those routes, or raise `panel.http({ bodyLimit })` |
+| set `new FastifyAdapter({ bodyLimit })` / `new HapiAdapter({ bodyLimit })`  | move it to `panel.http({ bodyLimit })` (the adapter option is deprecated)         |
+| call `POST …/media/delete` **yourself**                                     | send the `receipt` from the upload answer, or register a delete hook              |
+| serve uploads and rely on HTML/SVG rendering inline                         | nothing to do for images; HTML/XML now download (by design)                       |
+| depend on the raw message of unexpected 500 errors                          | read the server log; set `NODE_ENV=development` to see messages locally           |
+| `throw new Error('… not found')` (or any message for users) in hooks/routes | throw `NotFoundError` / `ForbiddenError` / `ConflictError` / `BadRequestError`    |
+| use `.numeric().min(n)` / `.integer().max(n)` on text inputs                | check `n`: it is now the number's bound, not a character count                    |
+| wrote a custom `getUserById` only because of UUID user ids                  | remove it: the default handles any primary key type                               |
+| read `body.data.data` from create/update answers (clients, tests)           | read `body.data`: `{ data: record, message, metadata }`                           |
+| fill a **required** form field in `beforeCreate` / `beforeUpdate`           | move that hook to `beforeValidate` (validation now runs first)                    |
+| stored money in minor units and formatted it yourself                       | use `.money('USD', 100)` (the divisor now works) and fraction-digit options       |
 
 ## 3. CORS is off by default
 
@@ -86,8 +92,37 @@ If you copied `MediaController` or called `adapter.upload()` yourself, switch to
 - New typed errors: `HttpError`, `BadRequestError`, `UnauthorizedError`, `ForbiddenError`,
   `NotFoundError`, `ConflictError`, `PayloadTooLargeError`. Throw them from hooks and routes
   to answer that status with your message.
+- **The status is no longer guessed from the message.** v3 answered `404` for any error whose
+  message contained "not found"; v4 answers `500` for every error that is not an `HttpError`
+  or a `ValidationError`. Replace `throw new Error('Order not found')` with
+  `throw new NotFoundError('Order not found')`, and a plain `Error` meant for the user (for
+  example "Cannot delete locked record") with the matching typed error, or the user sees
+  "Internal server error".
 
-## 7. Dependencies
+## 7. Resource hooks: validation comes first
+
+| v3                                                                    | v4                                                                    |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `beforeCreate` → `beforeValidate` → validate → `afterValidate` → save | `beforeValidate` → validate → `afterValidate` → `beforeCreate` → save |
+
+- A `beforeCreate`/`beforeUpdate` hook that **fills a required form field** (a slug, a
+  default) must move to `beforeValidate`, or validation rejects the empty field.
+- `beforeCreate`/`beforeUpdate` now see validated values (correct types, form fields
+  only) and can add server-side fields (`createdBy`, `tenantId`): they are saved instead of
+  being dropped by the form filter.
+- Workarounds that moved transforms to `afterValidate` keep working.
+
+See [Lifecycle Order](/resources/hooks#lifecycle-order).
+
+## 8. Forms and tables
+
+- `.numeric()`/`.integer()` + `.min()`/`.max()` compare the **value** (Laravel's rule). Text
+  fields without them still count characters: `.password().min(12)` is 12 characters.
+- `.regex()` accepts a `RegExp` and keeps its `i`/`m`/`s`/`u` flags.
+- `TextColumn.money(currency, divideBy, { decimals, minimumFractionDigits, maximumFractionDigits })`:
+  `divideBy` now divides (it was ignored).
+
+## 9. Dependencies
 
 - `@maxal_studio/kratosjs-fastify` uses `@fastify/static` 11 and `fastify` ≥ 5.12.9.
 - The framework's release checks run `npm audit --omit=dev`. Run it in your app after

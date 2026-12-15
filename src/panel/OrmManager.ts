@@ -41,6 +41,16 @@ export class OrmManager {
 		return !!this._orm;
 	}
 
+	/** Whether `panel.orm(...)` was called (a configuration or an instance). */
+	isConfigured(): boolean {
+		return !!this._orm || !!this._config;
+	}
+
+	/** Entities and migrations plugins registered (they need an ORM). */
+	getPluginNeeds(): { entities: number; migrations: number } {
+		return { entities: this._pluginEntities.length, migrations: this._pluginMigrations.length };
+	}
+
 	/**
 	 * Determine the database driver kind ('mongo' or 'sql') from the configuration.
 	 * Available as soon as configure() has been called — i.e. before the ORM is
@@ -66,7 +76,11 @@ export class OrmManager {
 	 */
 	getOrm(): MikroORM {
 		if (!this._orm) {
-			throw new Error('ORM not initialized. The ORM is initialized during panel.start().');
+			throw new Error(
+				this._config
+					? 'ORM not initialized. The ORM is initialized during panel.start().'
+					: 'No ORM configured. Call panel.orm({ driver, dbName, ... }) before start() to use the database.',
+			);
 		}
 		return this._orm;
 	}

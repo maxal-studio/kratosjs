@@ -182,6 +182,10 @@ export interface SerializedColumn {
 	dateFormat?: string;
 	dateFormatString?: string;
 	moneyFormat?: string;
+	/** Divide the value by this before formatting (e.g. 100 for cents). */
+	moneyDivideBy?: number;
+	/** Fraction digits of the money format. */
+	moneyFractionDigits?: { minimum?: number; maximum?: number };
 	badge?: boolean;
 	bulleted?: boolean;
 	listWithLineBreaks?: boolean;

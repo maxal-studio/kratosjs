@@ -1,3 +1,4 @@
+import { handleError } from '../../http/errors';
 import type { KratosRequest, KratosReply } from '../../http/types';
 import type { Panel } from '../../Panel';
 import { SerializedRelation } from '../../resource/types';
@@ -50,10 +51,7 @@ export class RelationController {
 
 			reply.json({ relations: enhancedRelations });
 		} catch (error: any) {
-			console.error('Error fetching relations:', error);
-			reply.status(500).json({
-				message: error.message || 'Failed to fetch relations',
-			});
+			handleError(reply, error);
 		}
 	}
 
@@ -112,10 +110,7 @@ export class RelationController {
 
 			reply.json(result);
 		} catch (error: any) {
-			console.error('Error loading relation data:', error);
-			reply.status(500).json({
-				message: error.message || 'Failed to load relation data',
-			});
+			handleError(reply, error);
 		}
 	}
 
@@ -164,28 +159,30 @@ export class RelationController {
 			// Create resource instance
 			const resourceInstance = this.panel.createResourceInstance(relatedResource);
 			// Create record
-			const created = await resourceInstance.create(dataWithForeignKey);
+			const { data: created, message } = await resourceInstance.create(dataWithForeignKey);
 
-			// Apply field formatters to result if any fields have formatters
+			// Field formatters and media URLs apply to the record (not to the result wrapper)
 			const formattedCreated = await applyFieldFormatters(created, formBuilder);
+			const record = await this.panel.media.transformFieldsToUrls(
+				formattedCreated,
+				resourceInstance.getFormSchema(),
+				'form',
+			);
 
-			// Compute record title
-			const recordTitle = relatedResource.resourceClass.computeRecordTitle?.(formattedCreated);
+			const recordTitle = relatedResource.resourceClass.computeRecordTitle?.(record);
 
-			// Wrap response in data/metadata structure
+			// One envelope for single-record answers: { data: record, message, metadata }
 			reply.header('X-KratosJs-Refresh-Badges', 'true');
 			reply.status(201).json({
-				data: formattedCreated,
+				data: record,
+				message,
 				metadata: {
 					...(recordTitle ? { recordTitle } : {}),
 					refreshBadges: true,
 				},
 			});
 		} catch (error: any) {
-			console.error('Error creating relation:', error);
-			reply.status(500).json({
-				message: error.message || 'Failed to create relation',
-			});
+			handleError(reply, error);
 		}
 	}
 

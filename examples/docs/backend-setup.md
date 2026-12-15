@@ -127,10 +127,19 @@ adminPanel.route('post', '/dashboard/stats', adminRoute(adminPanel), async (req,
 });
 ```
 
+For an authenticated route **outside** the base path, pass the `auth` route option
+(custom routes are public otherwise):
+
+```typescript
+adminPanel.route('get', '/exports/:id', { auth: 'required' }, async (req, reply) => {
+	reply.json({ id: req.params.id, by: req.authUser!.id });
+});
+```
+
 > `panel.registerRoute(...)` still works (deprecated) and is exactly
 > `panel.route(method, path, adminRoute(panel), ...handlers)`. Other opt-in middleware:
-> `requireAuth` / `optionalAuth` (auth without a prefix), `viewAuth` (protected pages),
-> `csrfProtection`.
+> `requireAuth` / `optionalAuth` (the same as `{ auth: 'required' | 'optional' }`),
+> `viewAuth` (protected pages), `csrfProtection`.
 
 ### The request and reply
 

@@ -123,32 +123,30 @@ export class Resource {
 	}
 
 	/**
-	 * Create a new record (form operation)
-	 * Validates data against form schema before creating
+	 * Create a new record (form operation).
+	 *
+	 * Order: beforeValidate → validate (form schema) → afterValidate → beforeCreate →
+	 * save → afterCreate. `beforeCreate` sees validated data and may add server-side
+	 * fields that are not in the form (they are saved as given).
 	 * @param data - The data to create
-	 * @param user - Optional authenticated user
 	 */
 	async create(data: any): Promise<CreateResult> {
 		const context = this.buildContext('create', { data: [data] });
 
 		return this.runOperation(context, async ctx => {
-			// beforeCreate - can modify input.data
-			await this.executeHooks('beforeCreate', ctx);
-
-			// Use potentially modified data
-			let validatedData = ctx.input.data?.[0] ?? data;
-
 			// Validate with form schema if available, wrapped in validate hooks
 			if (this.formSchema) {
 				await this.executeHooks('beforeValidate', ctx);
-				validatedData = SchemaValidator.validateCreate(this.formSchema, ctx.input.data?.[0] ?? validatedData);
-				ctx.input.data = [validatedData];
+				const validated = SchemaValidator.validateCreate(this.formSchema, ctx.input.data?.[0] ?? data);
+				ctx.input.data = [validated];
 				await this.executeHooks('afterValidate', ctx);
-				validatedData = ctx.input.data?.[0] ?? validatedData;
 			}
 
+			// beforeCreate - sees validated data, can modify input.data
+			await this.executeHooks('beforeCreate', ctx);
+
 			// Create record using adapter
-			let result = await this.adapter.create(validatedData);
+			let result = await this.adapter.create(ctx.input.data?.[0] ?? data);
 
 			// Filter fields if form schema is available
 			if (this.formSchema) {
@@ -167,11 +165,13 @@ export class Resource {
 	}
 
 	/**
-	 * Update an existing record (form or table operation)
-	 * Validates data against form or table schema before updating
+	 * Update an existing record (form or table operation).
+	 *
+	 * Order: beforeValidate → validate (form or editable table columns) → afterValidate →
+	 * beforeUpdate → save → afterUpdate. `ctx.output.previous` holds the stored record
+	 * from the start.
 	 * @param id - The record ID to update
 	 * @param data - The data to update
-	 * @param user - Optional authenticated user
 	 */
 	async update(id: any, data: any): Promise<UpdateResult> {
 		const context = this.buildContext('update', { data: [data], ids: [String(id)] });
@@ -181,30 +181,27 @@ export class Resource {
 			const previousRecord = await this.adapter.findById(id);
 			ctx.output.previous = previousRecord ? [previousRecord] : [];
 
-			// beforeUpdate - can modify input.data
-			await this.executeHooks('beforeUpdate', ctx);
-
-			// Use potentially modified data
-			let validatedData = ctx.input.data?.[0] ?? data;
-
 			// Validate with form or table schema, wrapped in validate hooks
 			if (this.formSchema || this.tableSchema) {
 				await this.executeHooks('beforeValidate', ctx);
-				const toValidate = ctx.input.data?.[0] ?? validatedData;
+				const toValidate = ctx.input.data?.[0] ?? data;
+				let validated: any;
 				if (this.formSchema) {
-					validatedData = SchemaValidator.validateUpdate(this.formSchema, toValidate);
-				} else if (this.tableSchema) {
+					validated = SchemaValidator.validateUpdate(this.formSchema, toValidate);
+				} else {
 					// For table updates, ensure only editable columns are updated
-					validatedData = TableValidator.validateEditableColumns(this.tableSchema, toValidate);
-					TableValidator.validateColumnValues(this.tableSchema, validatedData);
+					validated = TableValidator.validateEditableColumns(this.tableSchema!, toValidate);
+					TableValidator.validateColumnValues(this.tableSchema!, validated);
 				}
-				ctx.input.data = [validatedData];
+				ctx.input.data = [validated];
 				await this.executeHooks('afterValidate', ctx);
-				validatedData = ctx.input.data?.[0] ?? validatedData;
 			}
 
+			// beforeUpdate - sees validated data, can modify input.data
+			await this.executeHooks('beforeUpdate', ctx);
+
 			// Update record using adapter
-			let result = await this.adapter.update(id, validatedData);
+			let result = await this.adapter.update(id, ctx.input.data?.[0] ?? data);
 
 			// Filter fields if form schema is available
 			if (this.formSchema) {

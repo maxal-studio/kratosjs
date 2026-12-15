@@ -8,6 +8,7 @@ import type { KratosHandler, KratosMiddleware } from '../types';
 import { composeHandler } from '../pipeline';
 import { AdminSpaService } from '../adminSpa';
 import { ValidationError } from '../../resource/types';
+import { ConflictError, ForbiddenError, NotFoundError } from '../HttpError';
 
 /**
  * The test-runner primitives the suite needs, injected by the calling test file.
@@ -261,7 +262,34 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 				path: '/errors/not-found',
 				source: 'app',
 				handler: composeHandler([], async () => {
-					throw new Error('Record not found');
+					throw new NotFoundError('Record not found');
+				}),
+			});
+
+			adapter.registerRoute({
+				method: 'GET',
+				path: '/errors/forbidden',
+				source: 'app',
+				handler: composeHandler([], async () => {
+					throw new ForbiddenError('Not your record', { code: 'not_owner' });
+				}),
+			});
+
+			adapter.registerRoute({
+				method: 'GET',
+				path: '/errors/conflict',
+				source: 'app',
+				handler: composeHandler([], async () => {
+					throw new ConflictError('Email already taken', { details: { field: 'email' } });
+				}),
+			});
+
+			adapter.registerRoute({
+				method: 'GET',
+				path: '/errors/plain-not-found',
+				source: 'app',
+				handler: composeHandler([], async () => {
+					throw new Error('Category not found');
 				}),
 			});
 
@@ -427,10 +455,27 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			expect(data.rule).toBe('required');
 		});
 
-		it("maps 'not found' errors to 404", async () => {
-			const res = await fetch(`${baseUrl}/errors/not-found`);
-			expect(res.status).toBe(404);
-			expect((await res.json()).message).toBe('Record not found');
+		it('maps typed HTTP errors to their status', async () => {
+			const notFound = await fetch(`${baseUrl}/errors/not-found`);
+			expect(notFound.status).toBe(404);
+			expect((await notFound.json()).message).toBe('Record not found');
+
+			const forbidden = await fetch(`${baseUrl}/errors/forbidden`);
+			expect(forbidden.status).toBe(403);
+			expect(await forbidden.json()).toMatchObject({ message: 'Not your record', code: 'not_owner' });
+
+			const conflict = await fetch(`${baseUrl}/errors/conflict`);
+			expect(conflict.status).toBe(409);
+			expect(await conflict.json()).toMatchObject({
+				message: 'Email already taken',
+				details: { field: 'email' },
+			});
+		});
+
+		it('does not guess a status from the message of a plain Error', async () => {
+			const res = await fetch(`${baseUrl}/errors/plain-not-found`);
+			expect(res.status).toBe(500);
+			expect((await res.json()).message).toBe('Internal server error');
 		});
 
 		it('maps unexpected errors to 500 without leaking their message', async () => {

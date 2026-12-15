@@ -1,6 +1,15 @@
 import { SqliteDriver } from '@mikro-orm/sqlite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { BaseResource, FormBuilder, TableBuilder, TextColumn, TextInput, Panel, getRequestContext } from '../src';
+import {
+	BaseResource,
+	ForbiddenError,
+	FormBuilder,
+	TableBuilder,
+	TextColumn,
+	TextInput,
+	Panel,
+	getRequestContext,
+} from '../src';
 import { AuthProvider } from '../src/auth/AuthProvider';
 import type { AuthUser } from '../src';
 import { InMemoryHttpAdapter } from '../src/http/testing';
@@ -36,7 +45,10 @@ class AuthorResource extends BaseResource {
 	static form() {
 		return FormBuilder.make().schema([
 			TextInput.make('name').label('Name'),
-			TextInput.make('email').label('Email'),
+			// N3: formatters must see the record, not the { data, message } wrapper
+			TextInput.make('email')
+				.label('Email')
+				.formatStateUsing(value => (typeof value === 'string' ? value.toLowerCase() : value)),
 		]);
 	}
 
@@ -45,6 +57,19 @@ class AuthorResource extends BaseResource {
 			TextColumn.make('name').label('Name'),
 			TextColumn.make('email').label('Email'),
 		]);
+	}
+
+	// Errors from the list pipeline go through the shared error handler (typed status,
+	// generic 500) instead of a raw `500 { message: error.message }`.
+	static hooks() {
+		return {
+			beforeList: [
+				async (ctx: any) => {
+					if (ctx.input.params?.search === 'forbidden') throw new ForbiddenError('No listing for you');
+					if (ctx.input.params?.search === 'boom') throw new Error('SQLITE_ERROR: secret table detail');
+				},
+			],
+		};
 	}
 }
 
@@ -136,13 +161,30 @@ describe('Panel on InMemoryHttpAdapter', () => {
 		const create = await fetch(`${baseUrl}${basePath}/authors`, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json', ...authed() },
-			body: JSON.stringify({ name: 'Bob', email: 'bob@example.com' }),
+			body: JSON.stringify({ name: 'Bob', email: 'Bob@Example.com' }),
 		});
 		expect(create.status).toBe(201);
 		expect(create.headers.get('X-KratosJs-Refresh-Badges')).toBe('true');
 		const created = await create.json();
-		// resource.create() returns { data, message }, wrapped again by the controller
-		expect(created.data.data.name).toBe('Bob');
+		// KJS-11: one envelope { data: record, message, metadata } (v3 nested it as data.data)
+		expect(created.data.name).toBe('Bob');
+		expect(created.data.email).toBe('bob@example.com'); // formatter ran on the record
+		expect(created.data.id).toBeDefined();
+		expect(created.message).toBe('Record created successfully');
+		expect(created.data).not.toHaveProperty('data');
+
+		const update = await fetch(`${baseUrl}${basePath}/authors/update/${created.data.id}`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', ...authed() },
+			body: JSON.stringify({ name: 'Bobby' }),
+		});
+		expect(update.status).toBe(200);
+		const updated = await update.json();
+		expect(updated.data).toMatchObject({ id: created.data.id, name: 'Bobby' });
+		expect(updated.message).toBe('Record updated successfully');
+
+		const found = await fetch(`${baseUrl}${basePath}/authors/${created.data.id}`, { headers: authed() });
+		expect((await found.json()).data).toMatchObject({ id: created.data.id, name: 'Bobby' });
 
 		const list = await fetch(`${baseUrl}${basePath}/authors/list`, {
 			method: 'POST',
@@ -151,7 +193,23 @@ describe('Panel on InMemoryHttpAdapter', () => {
 		});
 		expect(list.status).toBe(200);
 		const rows = await list.json();
-		expect(rows.data.some((row: any) => row.email === 'bob@example.com')).toBe(true);
+		expect(rows.data.some((row: any) => row.name === 'Bobby')).toBe(true);
+	});
+
+	it('list errors keep their typed status and never leak raw messages', async () => {
+		const list = (search: string) =>
+			fetch(`${baseUrl}${basePath}/authors/list`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json', ...authed() },
+				body: JSON.stringify({ page: 1, perPage: 10, search }),
+			});
+		const forbidden = await list('forbidden');
+		expect(forbidden.status).toBe(403);
+		expect((await forbidden.json()).message).toBe('No listing for you');
+
+		const boom = await list('boom');
+		expect(boom.status).toBe(500);
+		expect((await boom.json()).message).toBe('Internal server error');
 	});
 
 	it('404s unknown resources through resolveResource', async () => {

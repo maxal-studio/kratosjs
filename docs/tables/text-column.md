@@ -58,11 +58,29 @@ TextColumn.make('status').badge().colors({
 
 ### Money Format
 
-Format as currency:
+Format as currency — `money(currency = 'USD', divideBy?, options?)`:
 
 ```typescript
-TextColumn.make('price').money('USD');
+TextColumn.make('price').money('USD'); // 1234.56 → $1,234.56
+
+// Stored in minor units: divide first
+TextColumn.make('priceCents').money('USD', 100); // 123456 → $1,234.56
+
+// Sub-cent amounts (e.g. AI costs stored in micro-dollars)
+TextColumn.make('costMicros').money('USD', 1_000_000, { maximumFractionDigits: 6 }); // 2475 → $0.002475
+
+// Fixed decimals
+TextColumn.make('rate').money('EUR', undefined, { decimals: 4 }); // 5 → €5.0000
 ```
+
+| Option                  | Meaning                                                  |
+| ----------------------- | -------------------------------------------------------- |
+| `decimals`              | Exact fraction digits (sets minimum and maximum)         |
+| `minimumFractionDigits` | At least this many fraction digits (default: currency's) |
+| `maximumFractionDigits` | At most this many fraction digits (default: currency's)  |
+
+The value is formatted in the browser with `Intl.NumberFormat` in the active locale, in
+table cells and the view modal.
 
 ### Date Format
 

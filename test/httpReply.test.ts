@@ -3,6 +3,7 @@ import { createReply } from '../src/http/reply';
 import { parseCookieHeader, serializeCookie, serializeClearCookie } from '../src/http/cookies';
 import { buildKratosRequest, parseByteSize } from '../src/http/request';
 import { composeHandler } from '../src/http/pipeline';
+import { NotFoundError } from '../src/http/HttpError';
 import type { KratosMiddleware, ReplyDriver } from '../src/http/types';
 import { createStubPanel } from '../src/http/testing/contractSuite';
 
@@ -173,12 +174,24 @@ describe('composeHandler', () => {
 		expect(record.status).toBe(401);
 	});
 
-	it('maps thrown errors through handleError', async () => {
-		const { req, reply, record } = fakeReqReply();
+	it('maps thrown errors through handleError (by type, not by message)', async () => {
+		const typed = fakeReqReply();
 		await composeHandler([], async () => {
-			throw new Error('User not found');
-		})(req, reply);
-		expect(record.status).toBe(404);
+			throw new NotFoundError('User not found');
+		})(typed.req, typed.reply);
+		expect(typed.record.status).toBe(404);
+
+		const plain = fakeReqReply();
+		const error = console.error;
+		console.error = () => {};
+		try {
+			await composeHandler([], async () => {
+				throw new Error('User not found');
+			})(plain.req, plain.reply);
+		} finally {
+			console.error = error;
+		}
+		expect(plain.record.status).toBe(500);
 	});
 
 	it('detects double next()', async () => {

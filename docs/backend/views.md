@@ -40,15 +40,35 @@ Disable it entirely with `panel.views(false)`.
 
 `panel.route(method, path, ...handlers)` replaces `registerRoute` (still available,
 deprecated). It registers a **bare, public, top-level** route whose reply can render a
-view. Opt into cross-cutting concerns with exported middleware:
+view.
 
-| Middleware              | Effect                                                        |
-| ----------------------- | ------------------------------------------------------------- |
-| `adminRoute(panel)`     | Prefix the API base path + require auth (an admin/API route). |
-| `requireAuth(panel)`    | Require auth (JSON 401), no path prefix.                      |
-| `optionalAuth(panel)`   | Attach the user when signed in; never block.                  |
-| `viewAuth(panel)`       | Protected page: browser → redirect to login, XHR → 409.       |
-| `csrfProtection(panel)` | CSRF check on non-GET (the client sends the token).           |
+::: warning Custom routes are public
+No auth runs on a `panel.route()` route unless you ask for it — even when `panel.auth()`
+is configured and even when the path is under the API base path. Pick one:
+
+```typescript
+// Route options: auth without importing anything
+panel.route('get', '/api/me/export', { auth: 'required' }, (req, reply) => reply.json({ id: req.authUser!.id }));
+panel.route('get', '/feed', { auth: 'optional' }, (req, reply) => reply.json({ personal: !!req.authUser }));
+
+// Admin API route at `${basePath}/reindex` (prefix + auth)
+panel.route('post', '/reindex', adminRoute(panel), (req, reply) => reply.json({ ok: true }));
+```
+
+`{ auth: 'required' }` answers `401` without a valid token (and when the panel has no
+`panel.auth()` at all) and sets `req.authUser`; `{ auth: 'optional' }` sets it when a valid
+token is sent and never blocks. Route options combine: `{ auth: 'required', bodyLimit: '10mb' }`.
+:::
+
+Opt into cross-cutting concerns with exported middleware:
+
+| Middleware              | Effect                                                                   |
+| ----------------------- | ------------------------------------------------------------------------ |
+| `adminRoute(panel)`     | Prefix the API base path + require auth (an admin/API route).            |
+| `requireAuth(panel)`    | Require auth (JSON 401), no path prefix. Same as `{ auth: 'required' }`. |
+| `optionalAuth(panel)`   | Attach the user when signed in; never block.                             |
+| `viewAuth(panel)`       | Protected page: browser → redirect to login, XHR → 409.                  |
+| `csrfProtection(panel)` | CSRF check on non-GET (the client sends the token).                      |
 
 ```typescript
 import { viewAuth } from '@maxal_studio/kratosjs';

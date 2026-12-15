@@ -76,14 +76,17 @@ providers: [
 ],
 ```
 
-**Custom user lookup** — pass `getUserById` (returns the already-shaped user):
+**Custom user lookup** — rarely needed: the default looks the user up by the entity's primary
+key, converting the token's id to a number only for numeric keys (UUID, string and
+custom-typed keys work as they are). To replace it, pass `getUserById` (returns the
+already-shaped user; `id` is always a string):
 
 ```typescript
 .auth({
 	jwt: { /* ... */ },
 	userEntity: User,
 	getUserById: async (id) => {
-		const user = await panel.getEm().findOne(User, { id: Number(id) });
+		const user = await panel.getEm().findOne(User, { id }); // numeric key: { id: Number(id) }
 		return user ? { id: String(user.id), email: user.email, name: user.firstname } : null;
 	},
 });

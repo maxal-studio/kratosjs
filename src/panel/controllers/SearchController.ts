@@ -1,6 +1,6 @@
+import { handleError } from '../../http/errors';
 import type { KratosRequest, KratosReply } from '../../http/types';
 import type { Panel } from '../../Panel';
-import { t } from '../../i18n/serverT';
 
 /**
  * Global search endpoint: searches every resource that defines
@@ -98,10 +98,7 @@ export class SearchController {
 
 			reply.json(results);
 		} catch (error: any) {
-			console.error('Error in global search:', error);
-			reply.status(500).json({
-				message: error.message || t('core:search.failed'),
-			});
+			handleError(reply, error);
 		}
 	}
 }

@@ -13,8 +13,9 @@ export interface ErrorReplyTarget {
 /**
  * Format an error into the appropriate HTTP response.
  * ValidationError → 400 with structured fields (client renders in active locale);
- * HttpError (NotFoundError, ForbiddenError, …) → its status; '... not found' messages → 404;
- * anything else → 500 with a generic message (the error is logged).
+ * HttpError (NotFoundError, ForbiddenError, …) → its status;
+ * anything else → 500 with a generic message (the error is logged). The status is never
+ * guessed from an error's message (v3 mapped any message containing "not found" to 404).
  * Also used as the outer catch of every composed route handler.
  */
 export function handleError(reply: ErrorReplyTarget, error: any): void {
@@ -29,10 +30,6 @@ export function handleError(reply: ErrorReplyTarget, error: any): void {
 		});
 	} else if (isHttpError(error)) {
 		reply.status(error.status).json(error.toJSON());
-	} else if (error?.message?.includes('not found')) {
-		reply.status(404).json({
-			message: error.message,
-		});
 	} else {
 		// Unexpected errors are logged server-side; the client gets a generic message so
 		// stack details, file paths and SQL never leak. Set NODE_ENV=development to see

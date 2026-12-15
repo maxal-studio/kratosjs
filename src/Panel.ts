@@ -1,3 +1,4 @@
+import type { ChallengeAttemptLimits } from './auth/ChallengeAttemptLimiter';
 import path from 'path';
 import { MikroORM, EntityManager } from '@mikro-orm/core';
 import type {
@@ -19,7 +20,7 @@ import { ViewService } from './views/ViewService';
 import { composeRoute } from './views/pipeline';
 import { scaffoldViewsClient, hasViewsClientEntry } from './scaffold/viewsClient';
 import fs from 'fs';
-import { adminRoute, readAdminRouteMarker } from './http/routeMiddleware';
+import { adminRoute, optionalAuth, readAdminRouteMarker, requireAuth } from './http/routeMiddleware';
 import type {
 	AdminRouteConfig,
 	BufferedRoute,
@@ -117,6 +118,30 @@ function mergeResources(target: I18nResources, source: I18nResources): void {
 	}
 }
 
+/**
+ * Build `{ <pk>: value }` for a user id taken from a token. The id is converted to a
+ * number only when the entity's primary key is numeric; UUID, string and custom-typed
+ * keys (e.g. a BINARY(16) UUID type) receive the string unchanged.
+ */
+function primaryKeyWhere(em: EntityManager, entity: unknown, id: string): Record<string, unknown> {
+	const meta = em.getMetadata().find(entity as any);
+	const pk = meta?.primaryKeys?.[0] ?? 'id';
+	const prop: any = meta?.properties?.[pk];
+	const type = String(prop?.runtimeType ?? prop?.type ?? '').toLowerCase();
+	const numeric = [
+		'number',
+		'integer',
+		'int',
+		'smallint',
+		'tinyint',
+		'mediumint',
+		'float',
+		'double',
+		'decimal',
+	].includes(type);
+	return { [pk]: numeric && /^-?\d+$/.test(id) ? Number(id) : id };
+}
+
 /** Options of {@link Panel.http}. */
 export interface PanelHttpOptions {
 	/** JSON body limit of every route without its own (default '1mb'). */
@@ -166,6 +191,7 @@ export class Panel {
 	private _resourceHooks: Map<ResourceClass, ResourceHooks> = new Map();
 	private _mediaHooks: MediaHooks = {};
 	private _authManager?: AuthManager;
+	private _authUserEntity?: unknown;
 	/** JWT secret from auth(); media signing keys are derived from it */
 	private _jwtSecret?: string;
 	private _mediaSigner?: MediaSigner;
@@ -704,6 +730,10 @@ export class Panel {
 	 * React page, or `reply.json()` / `reply.html()`. All but the last handler act as
 	 * middleware (they receive `next`).
 	 *
+	 * **Custom routes are public**: no auth runs unless you ask for it. Pass
+	 * `{ auth: 'required' }` (401 without a valid token) or `{ auth: 'optional' }` as a
+	 * route option, or use the middleware below.
+	 *
 	 * Opt into cross-cutting concerns with exported middleware:
 	 * - `adminRoute(panel)` — make it an admin/API route (prefix basePath + require auth)
 	 * - `requireAuth(panel)` / `optionalAuth(panel)` — auth without prefixing
@@ -760,6 +790,9 @@ export class Panel {
 			return true;
 		});
 		if (options?.bodyLimit !== undefined) parseByteSize(options.bodyLimit); // fail fast on a typo
+		if (options?.auth !== undefined && options.auth !== 'required' && options.auth !== 'optional') {
+			throw new Error(`[kratosjs] route('${method}', '${path}'): auth must be 'required' or 'optional'`);
+		}
 
 		// Detect and strip the adminRoute() marker; it drives prefixing + auth.
 		let admin: AdminRouteConfig | undefined;
@@ -774,6 +807,13 @@ export class Panel {
 		}
 		if (realHandlers.length === 0) {
 			throw new Error(`[kratosjs] route('${method}', '${path}') needs a handler function`);
+		}
+		if (options?.auth) {
+			if (admin) {
+				admin = { ...admin, auth: options.auth };
+			} else {
+				realHandlers.unshift((options.auth === 'required' ? requireAuth(this) : optionalAuth(this)) as any);
+			}
 		}
 
 		this._routes.push({
@@ -1208,6 +1248,26 @@ export class Panel {
 	 * database adapter per registered resource and run plugin boot() hooks.
 	 */
 	private async initializeOrm(): Promise<void> {
+		// A panel with only routes, views, auth providers without a user entity, … starts
+		// without a database. Anything that needs one fails here with the reasons.
+		if (!this._ormManager.isConfigured()) {
+			const needs = this.describeOrmNeeds();
+			if (needs.length > 0) {
+				throw new Error(
+					`[kratosjs] panel.orm({ driver, dbName, ... }) is required before start(): ${needs.join('; ')}.`,
+				);
+			}
+			const booting = this._pluginInstances.filter(plugin => typeof plugin.boot === 'function');
+			if (booting.length > 0) {
+				console.warn(
+					`[kratosjs] No ORM configured: skipping boot() of ${booting
+						.map(plugin => plugin.getName?.() ?? 'unknown')
+						.join(', ')}.`,
+				);
+			}
+			return;
+		}
+
 		// Collect entities from all registered resources
 		const resourceEntities: any[] = [];
 		for (const [, registered] of this._resources) {
@@ -1235,6 +1295,18 @@ export class Panel {
 				}
 			}
 		}
+	}
+
+	/** What in this panel needs a database (empty when it can start without one). */
+	private describeOrmNeeds(): string[] {
+		const needs: string[] = [];
+		const resources = [...this._resources.values()].map(r => r.resourceClass.getSlug());
+		if (resources.length > 0) needs.push(`resources (${resources.join(', ')})`);
+		const plugin = this._ormManager.getPluginNeeds();
+		if (plugin.entities > 0) needs.push(`${plugin.entities} plugin entit${plugin.entities === 1 ? 'y' : 'ies'}`);
+		if (plugin.migrations > 0) needs.push(`${plugin.migrations} plugin migration(s)`);
+		if (this._authUserEntity) needs.push('auth({ userEntity })');
+		return needs;
 	}
 
 	/**
@@ -1404,8 +1476,13 @@ export class Panel {
 		extendUser?: ExtendUser;
 		/** Verify a plaintext password against a stored hash. Defaults to bcrypt. */
 		verifyPassword?: (plain: string, hash: string | undefined | null) => Promise<boolean>;
+		/**
+		 * Wrong answers allowed on login challenges (e.g. a two-factor code) before they
+		 * are refused with 429. Defaults: 5 per challenge, 10 per user in 15 minutes.
+		 */
+		challengeAttempts?: ChallengeAttemptLimits;
 	}): this {
-		this._authManager = new AuthManager(config.jwt);
+		this._authManager = new AuthManager(config.jwt, { challengeAttempts: config.challengeAttempts });
 		this._jwtSecret = config.jwt.secret;
 		this._mediaSigner = undefined;
 		this._privateFileSigner = undefined;
@@ -1422,6 +1499,7 @@ export class Panel {
 		const serializeUser = this._composeSerializeUser(config.serializeUser, config.extendUser);
 
 		// Default to an email/password provider when none supplied and we have an entity.
+		this._authUserEntity = config.userEntity;
 		const providers = config.providers ?? (config.userEntity ? [new EmailAuthProvider()] : []);
 
 		const ctx: AuthDefaultsContext = {
@@ -1485,7 +1563,7 @@ export class Panel {
 	): (id: string) => Promise<AuthUser | null> {
 		return async (id: string): Promise<AuthUser | null> => {
 			const em = this.getEm();
-			const where = this.getDriverKind() === 'mongo' ? { id } : { id: Number(id) };
+			const where = this.getDriverKind() === 'mongo' ? { id } : primaryKeyWhere(em, userEntity, id);
 			const user: any = await em.findOne(userEntity as any, where);
 			if (!user) {
 				return null;

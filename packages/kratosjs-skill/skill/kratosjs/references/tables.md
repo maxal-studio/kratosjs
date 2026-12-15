@@ -30,7 +30,7 @@ static table() {
 
 - `.formatStateUsing((value, row) => ...)` — transform the cell. **May be async.** Return a string/number, or HTML (with `.stripHtml(false)`).
 - `.stripHtml(false)` — render the returned string as HTML (default strips tags). Required for `references/cells.md` identity cells.
-- `.money(currency = 'USD', divideBy?)` — `1234.56` → `$1,234.56`.
+- `.money(currency = 'USD', divideBy?, { decimals?, minimumFractionDigits?, maximumFractionDigits? })` — `1234.56` → `$1,234.56`; `.money('USD', 100)` for cents; `.money('USD', 1_000_000, { maximumFractionDigits: 6 })` shows micros as `$0.002475`. (Before v4 `divideBy` was ignored.)
 - `.date(format?)` / `.dateTime(format?)` — format dates.
 - `.badge(condition?)` — render the value in a colored badge.
 - `.color(color)` — colored swatch/value.

@@ -62,6 +62,7 @@ const en = {
 	'auth.invalid_credentials': 'Invalid credentials',
 	'auth.invalid_challenge': 'Invalid challenge',
 	'auth.verification_failed': 'Verification failed',
+	'auth.too_many_attempts': 'Too many attempts. Sign in again later.',
 	'auth.provider_required': 'Provider name is required',
 	'auth.challenge_fields_required': 'challengeToken and type are required',
 	'auth.user_lookup_not_configured': 'User lookup function not configured',

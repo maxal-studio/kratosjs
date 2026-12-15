@@ -17,6 +17,10 @@ export type {
 	LoginResult,
 } from './types';
 
+// Login challenge attempt limits
+export { ChallengeAttemptLimiter } from './ChallengeAttemptLimiter';
+export type { ChallengeAttemptLimits } from './ChallengeAttemptLimiter';
+
 // Base provider
 export { AuthProvider } from './AuthProvider';
 
@@ -31,7 +35,7 @@ export { GitHubAuthProvider } from './providers/GitHubAuthProvider';
 export type { GitHubAuthProviderConfig } from './providers/GitHubAuthProvider';
 
 // Manager
-export { AuthManager } from './AuthManager';
+export { AuthManager, ChallengeAttemptsExceededError } from './AuthManager';
 
 // Middleware
 export { authMiddleware, optionalAuthMiddleware } from './middleware';

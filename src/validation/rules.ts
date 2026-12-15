@@ -4,6 +4,7 @@
 // (backend `SchemaValidator` switch + frontend `useValidation` chain) did, so
 // nothing is lost and both sides now behave identically.
 
+import { parseRegexParam } from './regex';
 import { RuleDefinition, ValueKind } from './types';
 
 const EMAIL_RE = /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i;
@@ -22,6 +23,23 @@ export function kindOf(value: any): ValueKind {
 	if (t === 'boolean') return 'boolean';
 	if (t === 'string') return 'string';
 	return 'any';
+}
+
+/** `min`/`max` compare the value (not the length) for numbers and numeric fields. */
+function comparesValue(ctx: { value: any; ruleNames?: string[] }): boolean {
+	if (typeof ctx.value === 'number') return true;
+	const numericField = ctx.ruleNames?.includes('numeric') || ctx.ruleNames?.includes('integer');
+	return (
+		Boolean(numericField) && typeof ctx.value === 'string' && ctx.value.trim() !== '' && !isNaN(Number(ctx.value))
+	);
+}
+
+/** The size `min`/`max` compare: the value, the array count, or the string length. */
+function sizeOf(ctx: { value: any; ruleNames?: string[] }): number | undefined {
+	const value = ctx.value;
+	if (comparesValue(ctx)) return Number(value);
+	if (Array.isArray(value)) return value.length;
+	return String(value).length;
 }
 
 /** True when a value is considered "empty" for validation purposes. */
@@ -112,29 +130,27 @@ export const builtInRules: RuleDefinition[] = [
 		validate: ctx => UUID_RE.test(String(ctx.value)),
 	},
 	{
-		// `min` is value-kind aware: string ⇒ length, number ⇒ value, array ⇒ length.
+		// `min` is value-kind aware: number ⇒ value, array ⇒ count, string ⇒ length —
+		// unless the field is also `numeric`/`integer`, where a numeric string is compared
+		// by value (Laravel's rule: `.numeric().min(5)` means "at least 5", not "5 chars").
 		name: 'min',
 		validate: ctx => {
 			const n = toNumber(ctx.param);
 			if (isNaN(n)) return true;
-			const value = ctx.value;
-			if (typeof value === 'number') return value >= n;
-			if (Array.isArray(value)) return value.length >= n;
-			return String(value).length >= n;
+			const size = sizeOf(ctx);
+			return size === undefined ? true : size >= n;
 		},
-		messageKey: ctx => (typeof ctx.value === 'number' ? 'validation.min.number' : 'validation.min.string'),
+		messageKey: ctx => (comparesValue(ctx) ? 'validation.min.number' : 'validation.min.string'),
 	},
 	{
 		name: 'max',
 		validate: ctx => {
 			const n = toNumber(ctx.param);
 			if (isNaN(n)) return true;
-			const value = ctx.value;
-			if (typeof value === 'number') return value <= n;
-			if (Array.isArray(value)) return value.length <= n;
-			return String(value).length <= n;
+			const size = sizeOf(ctx);
+			return size === undefined ? true : size <= n;
 		},
-		messageKey: ctx => (typeof ctx.value === 'number' ? 'validation.max.number' : 'validation.max.string'),
+		messageKey: ctx => (comparesValue(ctx) ? 'validation.max.number' : 'validation.max.string'),
 	},
 	{
 		// Explicit numeric-value aliases (kept for back-compat with `.minValue()`).
@@ -158,7 +174,7 @@ export const builtInRules: RuleDefinition[] = [
 		validate: ctx => {
 			if (!ctx.param) return true;
 			try {
-				return new RegExp(ctx.param).test(String(ctx.value));
+				return parseRegexParam(ctx.param).test(String(ctx.value));
 			} catch {
 				return true; // malformed pattern — don't block (matches frontend leniency)
 			}

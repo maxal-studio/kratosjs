@@ -107,6 +107,10 @@ class BaseTextColumn extends Column {
 		const moneyFormat = (this as any).getMoneyFormat?.();
 		if (moneyFormat) {
 			json.moneyFormat = moneyFormat;
+			const divideBy = (this as any).getMoneyDivideBy?.();
+			if (divideBy !== undefined) json.moneyDivideBy = divideBy;
+			const digits = (this as any).getMoneyFractionDigits?.();
+			if (digits) json.moneyFractionDigits = digits;
 		}
 
 		if ((this as any).isBadge?.()) {

@@ -30,6 +30,20 @@ describe('formatValue', () => {
 		expect(formatValue('abc', column({ moneyFormat: 'USD' }))).toBe('abc');
 	});
 
+	it('divides money by moneyDivideBy and applies fraction digits (KJS-23)', () => {
+		expect(formatValue(123456, column({ moneyFormat: 'USD', moneyDivideBy: 100 }))).toBe('$1,234.56');
+		expect(
+			formatValue(
+				2475,
+				column({ moneyFormat: 'USD', moneyDivideBy: 1_000_000, moneyFractionDigits: { maximum: 6 } }),
+			),
+		).toBe('$0.002475');
+		expect(formatValue(5, column({ moneyFormat: 'USD', moneyFractionDigits: { minimum: 4, maximum: 4 } }))).toBe(
+			'$5.0000',
+		);
+		expect(formatValue(1234.5, column({ moneyFormat: 'USD', moneyFractionDigits: { maximum: 0 } }))).toBe('$1,235');
+	});
+
 	it('strips HTML by default', () => {
 		expect(formatValue('<b>bold</b> text', column())).toBe('bold text');
 	});

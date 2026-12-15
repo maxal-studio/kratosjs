@@ -21,7 +21,9 @@ adminPanel.auth({
 
 ## `userEntity` defaults
 
-With `userEntity` set, `EmailAuthProvider` gets sensible defaults: `validateCredentials` looks the user up and verifies the password (core uses `bcryptjs`; helpers `hashPassword` / `verifyPassword`), and `getUserById` is provided. Override any of them by passing your own to the provider or to `.auth()`.
+Login challenges (2FA codes) are rate-limited by core: 5 wrong answers per challenge token, 10 per user in 15 minutes → `429 { code: 'too_many_attempts' }`. Tune with `auth({ challengeAttempts: { perChallenge, perUser, windowSeconds } })` (in-memory, per process).
+
+With `userEntity` set, `EmailAuthProvider` gets sensible defaults: `validateCredentials` looks the user up and verifies the password (core uses `bcryptjs`; helpers `hashPassword` / `verifyPassword`), and `getUserById` is provided (it queries the entity's primary key; the token's id becomes a number only for numeric keys, so UUID/string/custom-typed keys work — no custom `getUserById` needed). Override any of them by passing your own to the provider or to `.auth()`.
 
 ## User shaping — one place
 

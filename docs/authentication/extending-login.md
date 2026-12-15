@@ -49,6 +49,7 @@ POST /auth/login
 
 POST /auth/challenge  { challengeToken, type, payload }
   → verify the challengeToken (short-lived, type:'challenge')
+  → too many wrong answers? → 429 { code: 'too_many_attempts' }
   → challenge.verify(user, payload)?
        • more challenges remain → return the next   { status: 'challenge' }
        • none remain → issue tokens, set cookies     → { status: 'authenticated' }
@@ -103,6 +104,25 @@ The matching **client UI** is registered in the plugin's client manifest under
 `authChallenges` (keyed by the same `type`). See
 [Auth Challenge Plugins](/plugins/auth-plugins) for the full server + client pattern, with
 2FA as the worked example.
+
+## Attempt limits
+
+Wrong answers are counted so that a known password cannot be paired with a brute-forced
+short code. By default a challenge token is refused after **5** wrong answers (the user
+signs in again), and a user is refused for **15 minutes** after **10** wrong answers across
+tokens. A refused answer gets `429 { error, code: 'too_many_attempts' }`, even when the code
+is right. A correct answer resets the user's counter.
+
+```typescript
+panel.auth({
+	jwt: { secret: process.env.JWT_SECRET! },
+	userEntity: User,
+	challengeAttempts: { perChallenge: 5, perUser: 10, windowSeconds: 900 },
+});
+```
+
+The counters live in the server process's memory. With several instances, each counts on
+its own; put a rate limit in front of `POST /auth/challenge` too if that matters to you.
 
 ## Notes
 

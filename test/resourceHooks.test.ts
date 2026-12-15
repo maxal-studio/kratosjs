@@ -116,7 +116,7 @@ describe('Resource hook pipeline', () => {
 	});
 });
 
-describe('validation runs between before* hooks and afterValidate', () => {
+describe('validation runs before the before* hooks (KJS-07)', () => {
 	const formSchema = FormBuilder.make()
 		.schema([TextInput.make('password').label('Password').required().min(8).max(50)])
 		.toJSON();
@@ -148,7 +148,7 @@ describe('validation runs between before* hooks and afterValidate', () => {
 		expect(result.data.password).toBe(longHash);
 	});
 
-	it('a before hook that lengthens a field past max DOES fail validation (runs before it)', async () => {
+	it('beforeCreate runs after validation: a transformed value is not re-validated (KJS-07)', async () => {
 		const resource = makeFormResource({
 			beforeCreate: [
 				async (ctx: HookContext) => {
@@ -158,6 +158,59 @@ describe('validation runs between before* hooks and afterValidate', () => {
 			],
 		});
 
-		await expect(resource.create({ password: 'secret12' })).rejects.toThrow(/at most 50/);
+		const result = await resource.create({ password: 'secret12' });
+		expect(result.data.password).toBe('x'.repeat(60));
+	});
+
+	it('before* hooks may add server-side fields that are not in the form', async () => {
+		const created = vi.fn(async (data: any) => ({ id: 1, ...data }));
+		const updated = vi.fn(async (id: any, data: any) => ({ id, ...data }));
+		const resource = new Resource({
+			adapter: makeAdapter({ create: created, update: updated } as any),
+			formSchema: formSchema as any,
+			tableSchema: undefined as any,
+			hooks: {
+				beforeCreate: [async ctx => void (ctx.input.data![0].createdBy = 'u1')],
+				beforeUpdate: [async ctx => void (ctx.input.data![0].updatedBy = 'u2')],
+			},
+			resourceClass: class {} as any,
+		});
+
+		await resource.create({ password: 'secret12', isAdmin: true });
+		expect(created.mock.calls[0][0]).toEqual({ password: 'secret12', createdBy: 'u1' }); // isAdmin stripped by validation
+		await resource.update(1, { password: 'secret34' });
+		expect(updated.mock.calls[0][1]).toEqual({ password: 'secret34', updatedBy: 'u2' });
+	});
+
+	it('runs the hooks in the documented order', async () => {
+		const order: string[] = [];
+		const record = (name: string) => [async () => void order.push(name)];
+		const resource = makeFormResource({
+			beforeValidate: record('beforeValidate'),
+			afterValidate: record('afterValidate'),
+			beforeCreate: record('beforeCreate'),
+			afterCreate: record('afterCreate'),
+			beforeUpdate: record('beforeUpdate'),
+			afterUpdate: record('afterUpdate'),
+		});
+		await resource.create({ password: 'secret12' });
+		await resource.update(1, { password: 'secret12' });
+		expect(order).toEqual([
+			'beforeValidate',
+			'afterValidate',
+			'beforeCreate',
+			'afterCreate',
+			'beforeValidate',
+			'afterValidate',
+			'beforeUpdate',
+			'afterUpdate',
+		]);
+	});
+
+	it('a before hook cannot bypass validation of the submitted data', async () => {
+		const beforeCreate = vi.fn();
+		const resource = makeFormResource({ beforeCreate: [beforeCreate] });
+		await expect(resource.create({ password: 'short' })).rejects.toThrow(/at least 8/);
+		expect(beforeCreate).not.toHaveBeenCalled();
 	});
 });

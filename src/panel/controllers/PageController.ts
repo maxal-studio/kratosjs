@@ -1,3 +1,4 @@
+import { handleError } from '../../http/errors';
 import type { KratosRequest, KratosReply } from '../../http/types';
 import type { Panel } from '../../Panel';
 import { t } from '../../i18n/serverT';
@@ -108,10 +109,7 @@ export class PageController {
 				widgetData: Object.keys(widgetData).length > 0 ? widgetData : undefined,
 			});
 		} catch (error: any) {
-			console.error('Error fetching page data:', error);
-			reply.status(500).json({
-				message: error.message || 'Failed to fetch page data',
-			});
+			handleError(reply, error);
 		}
 	}
 }
