@@ -190,13 +190,28 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 			await this.dispatch({ route, params: {} }, req, res, url);
 			return;
 		}
-		this.sendErrorResponse(res, this.errorResponse(new NotFoundError(`Cannot ${method} ${pathname}`)));
+		this.sendErrorResponse(res, this.errorResponse(new NotFoundError(`Cannot ${method} ${pathname}`), req));
 	}
 
 	/** The panel's error answer (`panel.http({ formatError })`), or the default shape. */
-	private errorResponse(error: unknown): ErrorResponse {
-		const panel = this.ctx.panel as { errorResponse?: (error: unknown) => ErrorResponse };
-		return typeof panel?.errorResponse === 'function' ? panel.errorResponse(error) : buildErrorResponse(error);
+	private errorResponse(error: unknown, req?: IncomingMessage): ErrorResponse {
+		// The request (without a body) so the answer carries its id, like every adapter
+		const kratosRequest = req
+			? buildKratosRequest({
+					method: req.method ?? 'GET',
+					url: req.url ?? '/',
+					protocol: this.requestProtocol(req),
+					ip: req.socket.remoteAddress,
+					remoteAddress: req.socket.remoteAddress,
+					headers: req.headers,
+					raw: req,
+					panel: this.ctx.panel,
+				})
+			: undefined;
+		const panel = this.ctx.panel as { errorResponse?: (error: unknown, req?: KratosRequest) => ErrorResponse };
+		return typeof panel?.errorResponse === 'function'
+			? panel.errorResponse(error, kratosRequest)
+			: buildErrorResponse(error, { req: kratosRequest });
 	}
 
 	private sendErrorResponse(res: ServerResponse, answer: ErrorResponse): void {
@@ -283,7 +298,7 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 		if (matched.route.requiresCredentials && !hasAuthCredentials(req.headers)) {
 			this.sendErrorResponse(
 				res,
-				missingCredentialsResponse(error => this.errorResponse(error)),
+				missingCredentialsResponse(error => this.errorResponse(error, req)),
 			);
 			return;
 		}
@@ -363,7 +378,7 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 		});
 
 		if (tooLarge) {
-			this.sendErrorResponse(res, this.errorResponse(adapterErrors.payloadTooLarge()));
+			this.sendErrorResponse(res, this.errorResponse(adapterErrors.payloadTooLarge(), req));
 			return TOO_LARGE;
 		}
 
@@ -379,7 +394,7 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 		try {
 			return JSON.parse(Buffer.concat(chunks).toString('utf-8'));
 		} catch {
-			this.sendErrorResponse(res, this.errorResponse(adapterErrors.invalidJson()));
+			this.sendErrorResponse(res, this.errorResponse(adapterErrors.invalidJson(), req));
 			return INVALID_JSON;
 		}
 	}

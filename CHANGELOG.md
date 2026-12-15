@@ -443,6 +443,14 @@ requestIdHeader })`), sent back as `X-Request-Id` and added to error bodies.
 
 ### Fixed
 
+- **`onError` hooks lost `ctx.em`** (KJS-29): the error context was a spread copy, which drops
+  the getter. `onError` now gets the same entity manager as the other hooks.
+
+- **Errors answered before a route ran had no request id** (KJS-28). Body too large, invalid
+  JSON and missing credentials now carry `requestId` and `X-Request-Id` on every adapter, and
+  `formatError` gets the request for them. Custom adapters: pass the request to
+  `panel.errorResponse(error, req)`.
+
 - **Number inputs refused numbers** (KJS-27). `TextInput.type('number')` / `.numeric()` accept a
   JSON number again (the admin client sends one); plain text inputs still refuse it.
 

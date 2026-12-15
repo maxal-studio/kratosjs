@@ -46,6 +46,26 @@ describe('Resource hook pipeline', () => {
 		expect(onError).toHaveBeenCalledWith('boom');
 	});
 
+	it('gives onError the same entity manager as the other hooks (KJS-29)', async () => {
+		const em = { name: 'the-em' };
+		const seen: unknown[] = [];
+		const resource = makeResource(
+			{
+				beforeCreate: [
+					async (ctx: HookContext) => {
+						seen.push(ctx.em);
+						throw new Error('boom');
+					},
+				],
+				onError: [async (ctx: HookContext) => void seen.push(ctx.em)],
+			},
+			makeAdapter({ getEm: () => em } as any),
+		);
+
+		await expect(resource.create({ name: 'x' })).rejects.toThrow('boom');
+		expect(seen).toEqual([em, em]);
+	});
+
 	it('runs onError exactly once when the adapter throws', async () => {
 		const onError = vi.fn();
 		const adapter = makeAdapter({

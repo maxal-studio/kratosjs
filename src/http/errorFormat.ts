@@ -154,12 +154,20 @@ export function buildErrorResponse(
 			getLogger().error('formatError failed; answering with the default error body', { error: formatError });
 		}
 	}
-	return { status: info.status, headers: info.headers, body };
+	// Answers built outside the request pipeline (body parser, adapter 404) still carry
+	// the id the body and the log line name
+	const headers = { ...info.headers };
+	if (options.req?.id && !Object.keys(headers).some(name => name.toLowerCase() === 'x-request-id')) {
+		headers['X-Request-Id'] = options.req.id;
+	}
+	return { status: info.status, headers, body };
 }
 
 /**
  * The errors adapters answer before a route runs (body parsing, credentials), so every
- * adapter sends them in the panel's error shape: `panel.errorResponse(adapterErrors.x())`.
+ * adapter sends them in the panel's error shape:
+ * `panel.errorResponse(adapterErrors.x(), toKratosRequest(raw, panel))`. Pass the request:
+ * without it the answer has no `requestId` and no `X-Request-Id` header.
  */
 export const adapterErrors = {
 	payloadTooLarge: () => new PayloadTooLargeError('Payload too large', { code: 'payload_too_large' }),

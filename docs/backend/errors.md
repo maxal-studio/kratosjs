@@ -96,4 +96,7 @@ The panel's own API answers refusals this way too: a missing record, a refused o
 unknown action or page all come with a `code` and go through `formatError`.
 
 In your own code, answer an error the same way with `sendError(reply, error)` or build the
-answer with `panel.errorResponse(error, req)` (`{ status, headers, body }`).
+answer with `panel.errorResponse(error, req)` (`{ status, headers, body }`). With `req`, the
+answer carries the request id in the body (`requestId`) and the `X-Request-Id` header; the
+errors adapters answer before a route runs (body too large, invalid JSON, missing
+credentials) do too.

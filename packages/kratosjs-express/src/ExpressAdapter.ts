@@ -166,7 +166,9 @@ export class ExpressAdapter extends KratosHttpAdapter {
 			if (requiresCredentials && !hasAuthCredentials(req.headers)) {
 				this.sendErrorResponse(
 					res,
-					missingCredentialsResponse(error => this.panel.errorResponse(error)),
+					missingCredentialsResponse(error =>
+						this.panel.errorResponse(error, toKratosRequest(req, this.panel)),
+					),
 				);
 				return;
 			}
@@ -178,7 +180,7 @@ export class ExpressAdapter extends KratosHttpAdapter {
 			parser(req, res, next);
 		});
 		// Body errors answer JSON like every other panel error
-		this.app.use((error: any, _req: Request, res: Response, next: NextFunction) => {
+		this.app.use((error: any, req: Request, res: Response, next: NextFunction) => {
 			const bodyError =
 				error?.type === 'entity.too.large'
 					? adapterErrors.payloadTooLarge()
@@ -186,7 +188,7 @@ export class ExpressAdapter extends KratosHttpAdapter {
 						? adapterErrors.invalidJson()
 						: bodyParserError(error);
 			if (bodyError) {
-				this.sendErrorResponse(res, this.panel.errorResponse(bodyError));
+				this.sendErrorResponse(res, this.panel.errorResponse(bodyError, toKratosRequest(req, this.panel)));
 				return;
 			}
 			next(error);

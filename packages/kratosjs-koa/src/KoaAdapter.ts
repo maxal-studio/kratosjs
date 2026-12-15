@@ -223,7 +223,7 @@ export class KoaAdapter extends KratosHttpAdapter {
 		if (requiresCredentials && !hasAuthCredentials(ctx.headers)) {
 			this.sendErrorResponse(
 				ctx,
-				missingCredentialsResponse(error => this.panel.errorResponse(error)),
+				missingCredentialsResponse(error => this.panel.errorResponse(error, toKratosRequest(ctx, this.panel))),
 			);
 			return;
 		}
@@ -240,7 +240,7 @@ export class KoaAdapter extends KratosHttpAdapter {
 		} catch (error: any) {
 			const bodyError = bodyParserError(error);
 			if (bodyError) {
-				this.sendErrorResponse(ctx, this.panel.errorResponse(bodyError));
+				this.sendErrorResponse(ctx, this.panel.errorResponse(bodyError, toKratosRequest(ctx, this.panel)));
 				return;
 			}
 			throw error;

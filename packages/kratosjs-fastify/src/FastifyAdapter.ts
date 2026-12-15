@@ -164,7 +164,9 @@ export class FastifyAdapter extends KratosHttpAdapter {
 				? {
 						onRequest: async (request: FastifyRequest, fastifyReply: FastifyReply) => {
 							if (!hasAuthCredentials(request.headers)) {
-								const answer = missingCredentialsResponse(error => this.panel.errorResponse(error));
+								const answer = missingCredentialsResponse(error =>
+									this.panel.errorResponse(error, toKratosRequest(request, this.panel)),
+								);
 								fastifyReply.code(answer.status).headers(answer.headers).send(answer.body);
 								return fastifyReply;
 							}
@@ -173,8 +175,11 @@ export class FastifyAdapter extends KratosHttpAdapter {
 				: {}),
 			// Errors before the handler (body too large, invalid JSON, wrong content type)
 			// answer in the panel's error shape, not fastify's
-			errorHandler: (error: any, _request: FastifyRequest, fastifyReply: FastifyReply) => {
-				const answer = this.panel.errorResponse(bodyParserError(error) ?? error);
+			errorHandler: (error: any, request: FastifyRequest, fastifyReply: FastifyReply) => {
+				const answer = this.panel.errorResponse(
+					bodyParserError(error) ?? error,
+					toKratosRequest(request, this.panel),
+				);
 				fastifyReply.code(answer.status).headers(answer.headers).send(answer.body);
 			},
 			handler: async (request: FastifyRequest, fastifyReply: FastifyReply) => {
@@ -282,7 +287,10 @@ export class FastifyAdapter extends KratosHttpAdapter {
 				if (!reply.sent && !fastifyReply.sent) fastifyReply.code(404).send('');
 				return;
 			}
-			const answer = this.panel.errorResponse(new NotFoundError(`Cannot ${request.method} ${request.url}`));
+			const answer = this.panel.errorResponse(
+				new NotFoundError(`Cannot ${request.method} ${request.url}`),
+				toKratosRequest(request, this.panel),
+			);
 			fastifyReply.code(answer.status).headers(answer.headers).send(answer.body);
 		});
 	}

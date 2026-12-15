@@ -187,7 +187,7 @@ export class HapiAdapter extends KratosHttpAdapter {
 									method: (request: Request, h: ResponseToolkit) => {
 										if (hasAuthCredentials(request.headers)) return h.continue;
 										const answer = missingCredentialsResponse(error =>
-											this.panel.errorResponse(error),
+											this.panel.errorResponse(error, toKratosRequest(request, this.panel)),
 										);
 										const response = h.response(answer.body as object).code(answer.status);
 										for (const [name, value] of Object.entries(answer.headers))
@@ -277,7 +277,7 @@ export class HapiAdapter extends KratosHttpAdapter {
 		if (isBoom && (request.route?.settings?.app as { kratos?: boolean } | undefined)?.kratos) {
 			const bodyError = bodyParserError({ status: statusCode });
 			if (bodyError) {
-				const answer = this.panel.errorResponse(bodyError);
+				const answer = this.panel.errorResponse(bodyError, toKratosRequest(request, this.panel));
 				const replaced = h.response(answer.body as object).code(answer.status);
 				for (const [name, value] of Object.entries(answer.headers)) replaced.header(name, value);
 				this.applyCors(request, replaced as any);

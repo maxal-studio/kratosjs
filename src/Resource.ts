@@ -124,7 +124,10 @@ export class Resource {
 		try {
 			return await work(context);
 		} catch (error) {
-			await this.executeErrorHooks({ ...context, error } as HookContext);
+			// Copy with the property descriptors: a spread would drop the `em` getter
+			const errorContext = Object.defineProperties({}, Object.getOwnPropertyDescriptors(context)) as HookContext;
+			errorContext.error = error as HookContext['error'];
+			await this.executeErrorHooks(errorContext);
 			throw error;
 		}
 	}

@@ -767,6 +767,23 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			expect(typeof thrownBody.requestId).toBe('string');
 		});
 
+		it('gives errors answered before the handler a request id (body and header)', async () => {
+			const answers = [
+				await postJson('/limits/default', 32 * 1024),
+				await fetch(`${baseUrl}/limits/default`, {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: '{"file": ',
+				}),
+				await postJson('/limits/signed-in/1', 10),
+			];
+			for (const res of answers) {
+				const body = await res.json();
+				expect(typeof body.requestId).toBe('string');
+				expect(res.headers.get('x-request-id')).toBe(body.requestId);
+			}
+		});
+
 		it('applies the server settings (host, keep-alive timeout) to the server it creates', async () => {
 			const res = await fetch(`${baseUrl}/echo/greet`);
 			expect(res.status).toBe(200);
