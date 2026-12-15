@@ -8,6 +8,12 @@ A security and consistency release driven by running KratosJs in production. All
 
 ### Action needed
 
+- **One error shape: `{ message, code, details? }`.** Every framework error answer now has a
+  `code` (`not_found`, `validation_failed`, `internal_error`, `payload_too_large`,
+  `invalid_json`, …), on every adapter (Fastify and Hapi answered body errors in their own
+  formats, and unknown paths without a code). Auth answers carried only `error`: they now
+  carry `message` and `code`, with `error` kept as a copy until 5.0. Clients that read
+  `error` from auth answers should read `message`.
 - **Route paths are literal segments and `:name` parameters only.** `panel.route()` refuses
   `*`, `?`, `(…)`, `{…}` and `+` (they matched differently per adapter, and wildcard routes
   lost their body limits). Use `panel.notFound(handler)` for catch-all answers.
@@ -257,6 +263,9 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
 
 ### Added
 
+- `panel.http({ formatError })` shapes every error answer; `panel.errorResponse(error, req)`
+  and `sendError(reply, error)` answer errors in that shape from your own code. A new docs
+  page, [Errors](/backend/errors), lists the codes.
 - **CLI scaffold for 4.0** (`npx @maxal_studio/kratosjs-cli new`): the panel in `src/panel.ts`
   (`createPanel()`), a generated `.env` with a random `JWT_SECRET` (no fallback secret),
   development-only seeding (production seeds only with `ADMIN_SEED_EMAIL` and

@@ -22,6 +22,9 @@ import { AdminSpaService, normalizePanelPath } from './http/adminSpa';
 import { buildPanelRouteTable } from './http/pipeline';
 import { parseByteSize } from './http/request';
 import { DEFAULT_BODY_LIMIT, DEFAULT_UPLOAD_BODY_LIMIT, assertPortableRoutePath } from './http/bodyLimits';
+import { buildErrorResponse, type ErrorFormatter, type ErrorResponse } from './http/errorFormat';
+import { sendError } from './http/errors';
+import { NotFoundError } from './http/HttpError';
 import { ViewService } from './views/ViewService';
 import { composeRoute } from './views/pipeline';
 import { primaryKeyWhere } from './orm/primaryKey';
@@ -150,6 +153,13 @@ export interface PanelHttpOptions {
 	 * in production. Change any of them, or `false` to send none.
 	 */
 	securityHeaders?: SecurityHeadersOptions | false;
+	/**
+	 * Shape every error answer the framework sends (resource and auth routes, your routes'
+	 * thrown errors, unknown paths, body too large, invalid JSON, …). Gets the status,
+	 * message, code, details and headers; returns the body. Default:
+	 * `{ message, code, details?, requestId? }`.
+	 */
+	formatError?: ErrorFormatter;
 }
 
 /**
@@ -707,6 +717,14 @@ export class Panel {
 		return this._csrfSecret!;
 	}
 
+	/**
+	 * The answer for an error, shaped by `panel.http({ formatError })`: status, headers and
+	 * body. Adapters and plugins use it so every error looks the same.
+	 */
+	errorResponse(error: unknown, req?: KratosRequest): ErrorResponse {
+		return buildErrorResponse(error, { formatter: this._httpOptions.formatError, req });
+	}
+
 	/** The rate-limit store (`panel.http({ rateLimitStore })`). */
 	getRateLimitStore(): RateLimitStore {
 		return this._rateLimitStore;
@@ -791,7 +809,7 @@ export class Panel {
 	/** The adapter's last-resort handler (see {@link notFound}). @internal */
 	private buildNotFoundHandler(): KratosHandler {
 		const apiNotFound: KratosHandler = async (req, reply) => {
-			reply.status(404).json({ message: `Cannot ${req.method} ${req.path}` });
+			sendError(reply, new NotFoundError(`Cannot ${req.method} ${req.path}`), req);
 		};
 		if (!this._notFoundRoute) return apiNotFound;
 		const appNotFound = composeRoute(this, this._notFoundRoute, { defaultStatus: 404 });

@@ -17,7 +17,8 @@ import {
 	type StaticMount,
 	untrustedFileHeaders,
 	hasAuthCredentials,
-	MISSING_CREDENTIALS,
+	bodyParserError,
+	missingCredentialsResponse,
 } from '@maxal_studio/kratosjs';
 import { HapiReplyDriver, toKratosRequest } from './driver.js';
 
@@ -162,10 +163,13 @@ export class HapiAdapter extends KratosHttpAdapter {
 								onPreAuth: {
 									method: (request: Request, h: ResponseToolkit) => {
 										if (hasAuthCredentials(request.headers)) return h.continue;
-										return h
-											.response(MISSING_CREDENTIALS.body)
-											.code(MISSING_CREDENTIALS.status)
-											.takeover();
+										const answer = missingCredentialsResponse(error =>
+											this.panel.errorResponse(error),
+										);
+										const response = h.response(answer.body as object).code(answer.status);
+										for (const [name, value] of Object.entries(answer.headers))
+											response.header(name, value);
+										return response.takeover();
 									},
 								},
 							},
@@ -250,6 +254,21 @@ export class HapiAdapter extends KratosHttpAdapter {
 				this.applyCors(request, fallback);
 				this.applySecurityHeaders(request, fallback);
 				return fallback.takeover();
+			}
+		}
+
+		// Hapi refused a panel route's payload before the handler (too large, invalid JSON,
+		// wrong content type): answer in the panel's error shape. Panel routes never answer
+		// with a Boom themselves.
+		if (isBoom && (request.route?.settings?.app as { kratos?: boolean } | undefined)?.kratos) {
+			const bodyError = bodyParserError({ status: statusCode });
+			if (bodyError) {
+				const answer = this.panel.errorResponse(bodyError);
+				const replaced = h.response(answer.body as object).code(answer.status);
+				for (const [name, value] of Object.entries(answer.headers)) replaced.header(name, value);
+				this.applyCors(request, replaced as any);
+				this.applySecurityHeaders(request, replaced as any);
+				return replaced.takeover();
 			}
 		}
 

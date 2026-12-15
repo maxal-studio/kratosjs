@@ -2,6 +2,8 @@ import type { KratosMiddleware } from './types';
 import type { Panel } from '../Panel';
 import { authMiddleware, optionalAuthMiddleware } from '../auth/middleware';
 import { continueWithUser } from './context';
+import { UnauthorizedError } from './HttpError';
+import { sendError } from './errors';
 import type { AdminRouteConfig } from '../views/types';
 
 /**
@@ -62,7 +64,8 @@ export function requireAuth(panel: Panel): KratosMiddleware {
 	return async (req, reply, next) => {
 		const authManager = panel.getAuthManager();
 		if (!authManager) {
-			reply.status(401).json({ error: 'Authentication is not configured', code: 'auth_not_configured' });
+			const error = new UnauthorizedError('Authentication is not configured', { code: 'auth_not_configured' });
+			sendError(reply, error, req, { legacyErrorField: true });
 			return;
 		}
 		step ??= authMiddleware(authManager);

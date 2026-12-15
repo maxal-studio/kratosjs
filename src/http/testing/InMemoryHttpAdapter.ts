@@ -1,4 +1,6 @@
-import { hasAuthCredentials, MISSING_CREDENTIALS } from '../credentials';
+import { hasAuthCredentials } from '../credentials';
+import { adapterErrors, buildErrorResponse, missingCredentialsResponse, type ErrorResponse } from '../errorFormat';
+import { NotFoundError } from '../HttpError';
 import http, { IncomingMessage, Server, ServerResponse } from 'node:http';
 import fs from 'fs';
 import path from 'path';
@@ -190,9 +192,20 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 			await this.dispatch({ route, params: {} }, req, res, url);
 			return;
 		}
-		res.statusCode = 404;
+		this.sendErrorResponse(res, this.errorResponse(new NotFoundError(`Cannot ${method} ${pathname}`)));
+	}
+
+	/** The panel's error answer (`panel.http({ formatError })`), or the default shape. */
+	private errorResponse(error: unknown): ErrorResponse {
+		const panel = this.ctx.panel as { errorResponse?: (error: unknown) => ErrorResponse };
+		return typeof panel?.errorResponse === 'function' ? panel.errorResponse(error) : buildErrorResponse(error);
+	}
+
+	private sendErrorResponse(res: ServerResponse, answer: ErrorResponse): void {
+		res.statusCode = answer.status;
+		for (const [name, value] of Object.entries(answer.headers)) res.setHeader(name, value);
 		res.setHeader('Content-Type', 'application/json; charset=utf-8');
-		res.end(JSON.stringify({ message: `Cannot ${method} ${pathname}` }));
+		res.end(JSON.stringify(answer.body));
 	}
 
 	/** Reflective CORS (origin: true, credentials) matching the v1 express defaults. Returns true when a preflight was answered. */
@@ -270,8 +283,10 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 	): Promise<void> {
 		// Large-body routes that need a user: no credentials, no body read
 		if (matched.route.requiresCredentials && !hasAuthCredentials(req.headers)) {
-			res.writeHead(MISSING_CREDENTIALS.status, { 'content-type': 'application/json' });
-			res.end(JSON.stringify(MISSING_CREDENTIALS.body));
+			this.sendErrorResponse(
+				res,
+				missingCredentialsResponse(error => this.errorResponse(error)),
+			);
 			return;
 		}
 		const limit = matched.route.bodyLimit ? parseByteSize(matched.route.bodyLimit) : this.bodyLimitBytes;
@@ -350,9 +365,7 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 		});
 
 		if (tooLarge) {
-			res.statusCode = 413;
-			res.setHeader('Content-Type', 'application/json; charset=utf-8');
-			res.end(JSON.stringify({ message: 'Payload too large', code: 'payload_too_large' }));
+			this.sendErrorResponse(res, this.errorResponse(adapterErrors.payloadTooLarge()));
 			return TOO_LARGE;
 		}
 
@@ -368,9 +381,7 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 		try {
 			return JSON.parse(Buffer.concat(chunks).toString('utf-8'));
 		} catch {
-			res.statusCode = 400;
-			res.setHeader('Content-Type', 'application/json; charset=utf-8');
-			res.end(JSON.stringify({ message: 'Invalid JSON body' }));
+			this.sendErrorResponse(res, this.errorResponse(adapterErrors.invalidJson()));
 			return INVALID_JSON;
 		}
 	}

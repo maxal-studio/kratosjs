@@ -4,11 +4,12 @@ import os from 'os';
 import path from 'path';
 import type { Panel } from '../../Panel';
 import type { KratosHttpAdapter } from '../KratosHttpAdapter';
-import type { KratosHandler, KratosMiddleware } from '../types';
+import type { KratosHandler, KratosMiddleware, KratosRequest } from '../types';
 import { composeHandler } from '../pipeline';
 import { AdminSpaService } from '../adminSpa';
 import { ValidationError } from '../../resource/types';
-import { ConflictError, ForbiddenError, NotFoundError } from '../HttpError';
+import { ConflictError, ForbiddenError, HttpError, NotFoundError } from '../HttpError';
+import { buildErrorResponse, defaultErrorBody, type ErrorFormatter } from '../errorFormat';
 import { compileTrustProxy, type TrustProxy } from '../clientIp';
 import { resolveSecurityHeaders } from '../securityHeaders';
 
@@ -50,10 +51,12 @@ export interface HttpContractSuiteConfig {
 export function createStubPanel(
 	basePath = '/kratosjs/api',
 	panelPath = '/',
-	options: { trustProxy?: TrustProxy } = {},
+	options: { trustProxy?: TrustProxy; formatError?: ErrorFormatter } = {},
 ): Panel {
 	const trustProxyFn = options.trustProxy === undefined ? undefined : compileTrustProxy(options.trustProxy);
 	return {
+		errorResponse: (error: unknown, req?: KratosRequest) =>
+			buildErrorResponse(error, { formatter: options.formatError, req }),
 		getTrustProxyFn: () => trustProxyFn,
 		getBasePath: () => basePath,
 		getPanelPath: () => panelPath,
@@ -88,7 +91,11 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 		beforeAll(async () => {
 			adapter = config.createAdapter();
 			// Trust proxies on loopback: the suite's own requests come from 127.0.0.1
-			const panel = createStubPanel('/kratosjs/api', '/', { trustProxy: 'loopback' });
+			// Error answers carry a marker, so the suite sees the panel's formatter was used
+			const panel = createStubPanel('/kratosjs/api', '/', {
+				trustProxy: 'loopback',
+				formatError: info => ({ ...defaultErrorBody(info), formatted: true }),
+			});
 
 			await adapter.init({
 				panel,
@@ -150,6 +157,15 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 				source: 'app',
 				bodyLimit: '1kb',
 				handler: bodySize,
+			});
+
+			adapter.registerRoute({
+				method: 'GET',
+				path: '/errors/throttled',
+				source: 'app',
+				handler: composeHandler([], async () => {
+					throw new HttpError(429, 'Slow down', { code: 'slow_down', headers: { 'Retry-After': '7' } });
+				}),
 			});
 
 			adapter.registerRoute({
@@ -664,6 +680,29 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 				expect(res.status).toBe(200);
 				expect((await res.json()).size).toBe(4 * 1024 * 1024);
 			}
+		});
+
+		it('answers body, credential and thrown errors in the panel error shape', async () => {
+			const tooLarge = await postJson('/limits/default', 32 * 1024);
+			expect(await tooLarge.json()).toMatchObject({ code: 'payload_too_large', formatted: true });
+
+			const invalid = await fetch(`${baseUrl}/limits/default`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: '{"file": ',
+			});
+			expect(invalid.status).toBe(400);
+			expect(await invalid.json()).toMatchObject({ code: 'invalid_json', formatted: true });
+
+			const anonymous = await postJson('/limits/signed-in/1', 10);
+			const missing = await anonymous.json();
+			expect(missing).toMatchObject({ code: 'missing_credentials', formatted: true });
+			expect(missing.error).toBe(missing.message);
+
+			const thrown = await fetch(`${baseUrl}/errors/throttled`);
+			expect(thrown.status).toBe(429);
+			expect(thrown.headers.get('retry-after')).toBe('7');
+			expect(await thrown.json()).toEqual({ message: 'Slow down', code: 'slow_down', formatted: true });
 		});
 
 		it('answers a JSON 413 above a lowered per-route limit', async () => {

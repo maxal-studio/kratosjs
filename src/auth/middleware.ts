@@ -1,5 +1,7 @@
 import type { KratosMiddleware, KratosRequest } from '../http/types';
 import { AuthManager, sendAuthError } from './AuthManager';
+import { ForbiddenError, UnauthorizedError } from '../http/HttpError';
+import { sendError } from '../http/errors';
 import { t } from '../i18n/serverT';
 import { isCrossSiteWrite, trustedOriginsOf } from '../http/crossSite';
 
@@ -35,17 +37,24 @@ export function authMiddleware(authManager: AuthManager): KratosMiddleware {
 		try {
 			const { token, crossSite } = extractToken(req);
 			if (crossSite) {
-				reply.status(403).json({ error: t('core:auth.cross_site_request'), code: 'cross_site_request' });
+				const error = new ForbiddenError(t('core:auth.cross_site_request'), { code: 'cross_site_request' });
+				sendError(reply, error, req, { legacyErrorField: true });
 				return;
 			}
 			if (!token) {
-				reply.status(401).json({ error: t('core:auth.unauthorized_no_token') });
+				const error = new UnauthorizedError(t('core:auth.unauthorized_no_token'), {
+					code: 'missing_credentials',
+				});
+				sendError(reply, error, req, { legacyErrorField: true });
 				return;
 			}
 
 			const user = await authManager.getCurrentUser(token);
 			if (!user) {
-				reply.status(401).json({ error: t('core:auth.unauthorized_invalid_token') });
+				const error = new UnauthorizedError(t('core:auth.unauthorized_invalid_token'), {
+					code: 'invalid_token',
+				});
+				sendError(reply, error, req, { legacyErrorField: true });
 				return;
 			}
 

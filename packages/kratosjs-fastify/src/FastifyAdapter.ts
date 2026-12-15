@@ -15,7 +15,9 @@ import {
 	type StaticMount,
 	untrustedFileHeaders,
 	hasAuthCredentials,
-	MISSING_CREDENTIALS,
+	NotFoundError,
+	bodyParserError,
+	missingCredentialsResponse,
 } from '@maxal_studio/kratosjs';
 import { FastifyReplyDriver, toKratosRequest } from './driver.js';
 
@@ -142,12 +144,19 @@ export class FastifyAdapter extends KratosHttpAdapter {
 				? {
 						onRequest: async (request: FastifyRequest, fastifyReply: FastifyReply) => {
 							if (!hasAuthCredentials(request.headers)) {
-								fastifyReply.code(MISSING_CREDENTIALS.status).send(MISSING_CREDENTIALS.body);
+								const answer = missingCredentialsResponse(error => this.panel.errorResponse(error));
+								fastifyReply.code(answer.status).headers(answer.headers).send(answer.body);
 								return fastifyReply;
 							}
 						},
 					}
 				: {}),
+			// Errors before the handler (body too large, invalid JSON, wrong content type)
+			// answer in the panel's error shape, not fastify's
+			errorHandler: (error: any, _request: FastifyRequest, fastifyReply: FastifyReply) => {
+				const answer = this.panel.errorResponse(bodyParserError(error) ?? error);
+				fastifyReply.code(answer.status).headers(answer.headers).send(answer.body);
+			},
 			handler: async (request: FastifyRequest, fastifyReply: FastifyReply) => {
 				const kratosRequest = toKratosRequest(request, this.panel);
 				if (!this.ownsApp) fastifyReply.headers(this.securityHeaders);
@@ -238,7 +247,8 @@ export class FastifyAdapter extends KratosHttpAdapter {
 				if (!reply.sent && !fastifyReply.sent) fastifyReply.code(404).send('');
 				return;
 			}
-			fastifyReply.code(404).send({ message: `Cannot ${request.method} ${request.url}` });
+			const answer = this.panel.errorResponse(new NotFoundError(`Cannot ${request.method} ${request.url}`));
+			fastifyReply.code(answer.status).headers(answer.headers).send(answer.body);
 		});
 	}
 

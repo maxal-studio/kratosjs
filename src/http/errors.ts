@@ -1,10 +1,10 @@
-import { ValidationError } from '../resource/types';
-import { isHttpError } from './HttpError';
+import { getRequestContext } from '../RequestContextStorage';
+import { buildErrorResponse } from './errorFormat';
+import type { KratosRequest } from './types';
 
 /**
  * The minimal response surface handleError needs. Both {@link import('./types').KratosReply}
- * and an Express Response satisfy it structurally, so the v1 express path keeps working
- * while the neutral pipeline uses the same implementation.
+ * and an Express Response satisfy it structurally.
  */
 export interface ErrorReplyTarget {
 	status(code: number): { json(payload: unknown): unknown };
@@ -12,39 +12,38 @@ export interface ErrorReplyTarget {
 }
 
 /**
- * Format an error into the appropriate HTTP response.
- * ValidationError → 400 with structured fields (client renders in active locale);
- * HttpError (NotFoundError, ForbiddenError, …) → its status;
- * anything else → 500 with a generic message (the error is logged). The status is never
- * guessed from an error's message (v3 mapped any message containing "not found" to 404).
- * Also used as the outer catch of every composed route handler.
+ * Answer an error: `ValidationError` → 400 with the field, rule and translation key;
+ * `HttpError` (NotFoundError, ForbiddenError, …) → its status, code, details and headers;
+ * anything else → 500 with a generic message (the error is logged). The body is shaped by
+ * the panel's `panel.http({ formatError })` (default `{ message, code, … }`). The status is
+ * never guessed from an error's message.
+ *
+ * `req` defaults to the current request (the request context), which also gives the panel.
+ */
+export function sendError(
+	reply: ErrorReplyTarget,
+	error: unknown,
+	req?: KratosRequest,
+	options: { legacyErrorField?: boolean } = {},
+): void {
+	const request = req ?? (getRequestContext()?.request as KratosRequest | undefined);
+	const panel = request?.panel;
+	const response = panel?.errorResponse
+		? panel.errorResponse(error, request)
+		: buildErrorResponse(error, { req: request });
+	let body = response.body;
+	// Auth answers also carry the message as `error` (their 3.x field; removed in 5.0)
+	if (options.legacyErrorField && body && typeof body === 'object' && 'message' in body && !('error' in body)) {
+		body = { ...(body as Record<string, unknown>), error: (body as { message: unknown }).message };
+	}
+	for (const [name, value] of Object.entries(response.headers)) reply.header?.(name, value);
+	reply.status(response.status).json(body);
+}
+
+/**
+ * Format an error into the appropriate HTTP response (see {@link sendError}). Used as the
+ * outer catch of every composed route handler and by the panel's controllers.
  */
 export function handleError(reply: ErrorReplyTarget, error: any): void {
-	if (error instanceof ValidationError) {
-		reply.status(400).json({
-			message: error.message,
-			field: error.field,
-			rule: error.rule,
-			// Structured fields let the client render the message in the active locale.
-			...(error.messageKey ? { messageKey: error.messageKey } : {}),
-			...(error.params ? { params: error.params } : {}),
-		});
-	} else if (isHttpError(error)) {
-		for (const [name, value] of Object.entries(error.headers ?? {})) reply.header?.(name, value);
-		// Built from the known fields, never from an error's own toJSON()
-		reply.status(error.status).json({
-			message: String(error.message),
-			...(error.code !== undefined ? { code: error.code } : {}),
-			...(error.details !== undefined ? { details: error.details } : {}),
-		});
-	} else {
-		// Unexpected errors are logged server-side; the client gets a generic message so
-		// stack details, file paths and SQL never leak. Set NODE_ENV=development to see
-		// the raw message in responses while developing.
-		console.error('[kratosjs] Unhandled error:', error);
-		const expose = process.env.NODE_ENV === 'development' && typeof error?.message === 'string';
-		reply.status(500).json({
-			message: expose ? error.message : 'Internal server error',
-		});
-	}
+	sendError(reply, error);
 }

@@ -67,6 +67,8 @@ npm install @maxal_studio/kratosjs@^4 @maxal_studio/kratosjs-express@^4 @maxal_s
 | run several instances                                                              | share sign-in attempt counts with `panel.http({ rateLimitStore })`                |
 | post view forms with your own `kratosjs_csrf` token                                | use the token the server issues (it is signed now), as a header or `_csrf`        |
 | register `panel.route()` paths with `*`, `?`, `(…)` or `{…}` (e.g. `/v1/*`)        | use `:name` segments, and `panel.notFound(handler)` for catch-all answers         |
+| read `error` from auth answers (`/auth/login`, 401s) in your own client            | read `message` (and `code`); `error` stays as a copy until 5.0                    |
+| match error answers by their exact body in tests or clients                        | expect a `code` in every error body; see [Errors](/backend/errors)                |
 
 ## 3. CORS is off by default
 

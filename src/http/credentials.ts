@@ -20,5 +20,9 @@ export function hasAuthCredentials(headers: Record<string, string | string[] | u
 /** The answer to a `requiresCredentials` route without credentials (status 401). */
 export const MISSING_CREDENTIALS = {
 	status: 401,
-	body: { error: 'Unauthorized - No token provided', code: 'missing_credentials' },
+	body: {
+		message: 'Unauthorized - No token provided',
+		code: 'missing_credentials',
+		error: 'Unauthorized - No token provided',
+	},
 } as const;

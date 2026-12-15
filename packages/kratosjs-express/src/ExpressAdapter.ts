@@ -13,8 +13,11 @@ import {
 	untrustedFileHeaders,
 	BodyLimitTable,
 	hasAuthCredentials,
-	MISSING_CREDENTIALS,
+	adapterErrors,
+	bodyParserError,
+	missingCredentialsResponse,
 } from '@maxal_studio/kratosjs';
+import type { ErrorResponse } from '@maxal_studio/kratosjs';
 import { ExpressReplyDriver, toKratosRequest } from './driver.js';
 
 export interface ExpressAdapterOptions {
@@ -94,7 +97,10 @@ export class ExpressAdapter extends KratosHttpAdapter {
 			const { limit, requiresCredentials } = this.bodyLimits.match(req.method, req.path);
 			// Large-body routes that need a user: no credentials, no body read
 			if (requiresCredentials && !hasAuthCredentials(req.headers)) {
-				res.status(MISSING_CREDENTIALS.status).json(MISSING_CREDENTIALS.body);
+				this.sendErrorResponse(
+					res,
+					missingCredentialsResponse(error => this.panel.errorResponse(error)),
+				);
 				return;
 			}
 			let parser = this.jsonParsers.get(limit);
@@ -106,16 +112,24 @@ export class ExpressAdapter extends KratosHttpAdapter {
 		});
 		// Body errors answer JSON like every other panel error
 		this.app.use((error: any, _req: Request, res: Response, next: NextFunction) => {
-			if (error?.type === 'entity.too.large') {
-				res.status(413).json({ message: 'Payload too large', code: 'payload_too_large' });
-				return;
-			}
-			if (error?.type === 'entity.parse.failed') {
-				res.status(400).json({ message: 'Invalid JSON body', code: 'invalid_json' });
+			const bodyError =
+				error?.type === 'entity.too.large'
+					? adapterErrors.payloadTooLarge()
+					: error?.type === 'entity.parse.failed'
+						? adapterErrors.invalidJson()
+						: bodyParserError(error);
+			if (bodyError) {
+				this.sendErrorResponse(res, this.panel.errorResponse(bodyError));
 				return;
 			}
 			next(error);
 		});
+	}
+
+	/** Send an error answer built by the panel (`panel.http({ formatError })`). */
+	private sendErrorResponse(res: Response, answer: ErrorResponse): void {
+		for (const [name, value] of Object.entries(answer.headers)) res.setHeader(name, value);
+		res.status(answer.status).json(answer.body);
 	}
 
 	private notFound?: KratosHandler;

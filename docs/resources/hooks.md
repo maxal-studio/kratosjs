@@ -333,21 +333,21 @@ beforeDelete: [
 ],
 ```
 
-| Thrown                                       | Answer                                                   |
-| -------------------------------------------- | -------------------------------------------------------- |
-| `ValidationError` (from the validator)       | `400 { message, field, rule }`                           |
-| `BadRequestError`                            | `400 { message, code?, details? }`                       |
-| `UnauthorizedError`                          | `401`                                                    |
-| `ForbiddenError`                             | `403`                                                    |
-| `NotFoundError`                              | `404`                                                    |
-| `ConflictError`                              | `409`                                                    |
-| `PayloadTooLargeError`                       | `413`                                                    |
-| `TooManyRequestsError` (`{ retryAfter }`)    | `429`, with `Retry-After`                                |
-| `ServiceUnavailableError` (`{ retryAfter }`) | `503`, with `Retry-After`                                |
-| `new HttpError(status, message, options)`    | any 4xx/5xx status                                       |
-| anything else (`Error`, a driver error, …)   | `500 { message: 'Internal server error' }`, error logged |
+| Thrown                                       | Answer                                                                     |
+| -------------------------------------------- | -------------------------------------------------------------------------- |
+| `ValidationError` (from the validator)       | `400 { message, code: 'validation_failed', field, rule }`                  |
+| `BadRequestError`                            | `400 { message, code, details? }`                                          |
+| `UnauthorizedError`                          | `401`                                                                      |
+| `ForbiddenError`                             | `403`                                                                      |
+| `NotFoundError`                              | `404`                                                                      |
+| `ConflictError`                              | `409`                                                                      |
+| `PayloadTooLargeError`                       | `413`                                                                      |
+| `TooManyRequestsError` (`{ retryAfter }`)    | `429`, with `Retry-After`                                                  |
+| `ServiceUnavailableError` (`{ retryAfter }`) | `503`, with `Retry-After`                                                  |
+| `new HttpError(status, message, options)`    | any 4xx/5xx status                                                         |
+| anything else (`Error`, a driver error, …)   | `500 { message: 'Internal server error', code: 'internal_error' }`, logged |
 
-Every `HttpError` takes `headers` in its options (`new HttpError(429, 'Slow down', { headers:
+See [Errors](/backend/errors) for the codes and `panel.http({ formatError })`. Every `HttpError` takes `headers` in its options (`new HttpError(429, 'Slow down', { headers:
 { 'Retry-After': '30' } })`); they are sent with the answer. The status is **never** guessed from the message: since v4 a plain `Error('… not found')`
 is a 500, not a 404. In development (`NODE_ENV=development`) a 500 carries the original
 message to help debugging.

@@ -19,8 +19,10 @@ import {
 	BodyLimitTable,
 	DEFAULT_BODY_LIMIT,
 	hasAuthCredentials,
-	MISSING_CREDENTIALS,
+	bodyParserError,
+	missingCredentialsResponse,
 } from '@maxal_studio/kratosjs';
+import type { ErrorResponse } from '@maxal_studio/kratosjs';
 import { KoaReplyDriver, toKratosRequest } from './driver.js';
 
 export interface KoaAdapterOptions {
@@ -201,8 +203,10 @@ export class KoaAdapter extends KratosHttpAdapter {
 		const { limit, requiresCredentials } = this.bodyLimits.match(ctx.method, ctx.path);
 		// Large-body routes that need a user: no credentials, no body read
 		if (requiresCredentials && !hasAuthCredentials(ctx.headers)) {
-			ctx.status = MISSING_CREDENTIALS.status;
-			ctx.body = MISSING_CREDENTIALS.body;
+			this.sendErrorResponse(
+				ctx,
+				missingCredentialsResponse(error => this.panel.errorResponse(error)),
+			);
 			return;
 		}
 		let parser = this.bodyParsers.get(limit);
@@ -216,20 +220,21 @@ export class KoaAdapter extends KratosHttpAdapter {
 				parsed = true;
 			});
 		} catch (error: any) {
-			const status = error?.status ?? error?.statusCode;
-			if (status === 413) {
-				ctx.status = 413;
-				ctx.body = { message: 'Payload too large', code: 'payload_too_large' };
-				return;
-			}
-			if (status === 400 || status === 422) {
-				ctx.status = 400;
-				ctx.body = { message: 'Invalid JSON body', code: 'invalid_json' };
+			const bodyError = bodyParserError(error);
+			if (bodyError) {
+				this.sendErrorResponse(ctx, this.panel.errorResponse(bodyError));
 				return;
 			}
 			throw error;
 		}
 		if (parsed) await next();
+	}
+
+	/** Send an error answer built by the panel (`panel.http({ formatError })`). */
+	private sendErrorResponse(ctx: Context, answer: ErrorResponse): void {
+		for (const [name, value] of Object.entries(answer.headers)) ctx.set(name, value);
+		ctx.status = answer.status;
+		ctx.body = answer.body;
 	}
 
 	private async corsMiddleware(ctx: Context, next: Next): Promise<void> {

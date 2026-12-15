@@ -30,7 +30,17 @@ export {
 	ACCESS_TOKEN_COOKIE,
 	hasAuthCredentials,
 	MISSING_CREDENTIALS,
+	assertPortableRoutePath,
+	adapterErrors,
+	bodyParserError,
+	buildErrorResponse,
+	codeForStatus,
+	defaultErrorBody,
+	describeError,
+	missingCredentialsResponse,
+	sendError,
 } from './http';
+export type { ErrorFormatter, ErrorInfo, ErrorResponse } from './http';
 export { serializeCookie, serializeClearCookie, parseCookieHeader } from './http/cookies';
 export { compileTrustProxy, resolveClientIp } from './http/clientIp';
 export { resolveSecurityHeaders } from './http/securityHeaders';

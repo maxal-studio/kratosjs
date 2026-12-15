@@ -6,7 +6,8 @@ import type {
 	KratosRouteHandler,
 	RouteDefinition,
 } from './types';
-import { handleError } from './errors';
+import { handleError, sendError } from './errors';
+import { NotFoundError } from './HttpError';
 import type { Panel } from '../Panel';
 import type { RequestContext } from '../RequestContext';
 import { requestContextStorage } from '../RequestContextStorage';
@@ -64,7 +65,7 @@ export function composeHandler(steps: KratosMiddleware[], handler: KratosHandler
 			await dispatch(0);
 		} catch (error) {
 			if (!reply.sent) {
-				handleError(reply, error);
+				sendError(reply, error, req);
 			} else {
 				console.error('[kratosjs] Unhandled error after response was sent:', error);
 			}
@@ -112,9 +113,10 @@ function resolveResourceStep(panel: Panel): KratosMiddleware {
 		const resource = panel.getResource(resourceSlug);
 
 		if (!resource) {
-			reply.status(404).json({
-				message: t('core:resource.not_found', { slug: resourceSlug }),
+			const error = new NotFoundError(t('core:resource.not_found', { slug: resourceSlug }), {
+				code: 'resource_not_found',
 			});
+			sendError(reply, error, req);
 			return;
 		}
 

@@ -84,6 +84,8 @@ if (!order) throw new NotFoundError('Order not found');
 if (record.isLocked) throw new ConflictError('Record is locked', { code: 'record_locked' });
 ```
 
+Every error answer is `{ message, code, details? }` (auth answers also `error`, a copy). Change the shape for your API with `panel.http({ formatError: (info, req) => body })`; answer errors from your own code with `sendError(reply, error)`.
+
 ## 11. `min` / `max` measure the value's kind
 
 On text fields `.min(12)` is 12 **characters**; with `.numeric()` or `.integer()` on the same field it compares the **number**; on arrays it counts items. Use `.minLength()`/`.minValue()` to be explicit. `.regex(/…/i)` keeps `i`/`m`/`s`/`u` flags.

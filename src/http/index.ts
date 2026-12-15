@@ -50,3 +50,14 @@ export { resolveSecurityHeaders } from './securityHeaders';
 export type { SecurityHeadersOptions } from './securityHeaders';
 export { MemoryRateLimitStore } from './rateLimit';
 export type { RateLimitStore, RateLimitEntry, LoginAttemptLimits } from './rateLimit';
+export {
+	adapterErrors,
+	bodyParserError,
+	buildErrorResponse,
+	codeForStatus,
+	defaultErrorBody,
+	describeError,
+	missingCredentialsResponse,
+} from './errorFormat';
+export type { ErrorFormatter, ErrorInfo, ErrorResponse } from './errorFormat';
+export { sendError } from './errors';

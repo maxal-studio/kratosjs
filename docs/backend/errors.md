@@ -1,0 +1,95 @@
+# Errors
+
+Every error answer KratosJs sends has the same shape, on every HTTP adapter: the panel's
+resource and auth routes, errors thrown in your `panel.route()` handlers and hooks, unknown
+paths, bodies that are too large or not valid JSON, and large-body routes asked without
+credentials.
+
+```json
+{ "message": "Order is locked", "code": "order_locked", "details": { "orderId": 42 } }
+```
+
+| Field                                   | When                                                                        |
+| --------------------------------------- | --------------------------------------------------------------------------- |
+| `message`                               | always: text for people (a generic one for unexpected errors in production) |
+| `code`                                  | always: a stable, machine-readable code (see below)                         |
+| `details`                               | when the error has some (`new HttpError(…, { details })`)                   |
+| `field`, `rule`, `messageKey`, `params` | validation errors (`code: 'validation_failed'`)                             |
+| `requestId`                             | when the request has an id (see [Request ids](./http-adapters#request-ids)) |
+| `error`                                 | auth routes only: a copy of `message` (their 3.x field, removed in 5.0)     |
+
+## Throwing errors
+
+Throw an `HttpError` (or a subclass) anywhere a request runs — a route handler, a resource
+hook, an action, a plugin — and the panel answers with its status, code and headers:
+
+```typescript
+import { ConflictError, HttpError, TooManyRequestsError } from '@maxal_studio/kratosjs';
+
+throw new ConflictError('Order is locked', { code: 'order_locked', details: { orderId: 42 } });
+throw new TooManyRequestsError('Slow down', { retryAfter: 30 }); // Retry-After: 30
+throw new HttpError(402, 'Upgrade your plan', { code: 'plan_required', headers: { 'X-Plan': 'pro' } });
+```
+
+| Thrown                                       | Status | Default `code`           |
+| -------------------------------------------- | ------ | ------------------------ |
+| `ValidationError` (from the validator)       | 400    | `validation_failed`      |
+| `BadRequestError`                            | 400    | `bad_request`            |
+| `UnauthorizedError`                          | 401    | `unauthorized`           |
+| `ForbiddenError`                             | 403    | `forbidden`              |
+| `NotFoundError`                              | 404    | `not_found`              |
+| `ConflictError`                              | 409    | `conflict`               |
+| `PayloadTooLargeError`                       | 413    | `payload_too_large`      |
+| `TooManyRequestsError` (`{ retryAfter }`)    | 429    | `too_many_requests`      |
+| `ServiceUnavailableError` (`{ retryAfter }`) | 503    | `service_unavailable`    |
+| `new HttpError(status, message, options)`    | any    | the status's name        |
+| anything else (`Error`, a driver error, …)   | 500    | `internal_error`, logged |
+
+A `code` you pass wins over the default. The status is never guessed from a message: a plain
+`Error('… not found')` is a 500. Unexpected errors are logged and answered with
+`Internal server error`; with `NODE_ENV=development` the original message is sent instead.
+
+Errors the framework raises itself use these codes:
+
+| Code                  | Status | Raised by                                                |
+| --------------------- | ------ | -------------------------------------------------------- |
+| `not_found`           | 404    | a path no route, static file or admin page matches       |
+| `resource_not_found`  | 404    | `/:resource/…` with an unknown resource                  |
+| `payload_too_large`   | 413    | a body over the route's limit                            |
+| `invalid_json`        | 400    | a body that is not valid JSON                            |
+| `missing_credentials` | 401    | a large-body route asked without a token or cookie       |
+| `invalid_token`       | 401    | an expired or forged token                               |
+| `cross_site_request`  | 403    | a cookie-authenticated write from another site           |
+| `too_many_attempts`   | 429    | sign-in or two-factor attempts over the limit            |
+| `auth_not_configured` | 401    | `{ auth: 'required' }` on a panel without `panel.auth()` |
+
+## Your own error shape
+
+Give `panel.http({ formatError })` a function to answer in your API's own format. It gets
+everything known about the error and returns the body; the status and headers stay the
+error's:
+
+```typescript
+panel.http({
+	formatError: (error, req) => ({
+		error: { code: error.code, message: error.message, details: error.details },
+		requestId: error.requestId,
+	}),
+});
+```
+
+| `error` field                           | Content                                                        |
+| --------------------------------------- | -------------------------------------------------------------- |
+| `status`                                | the HTTP status                                                |
+| `message`, `code`                       | as in the default body                                         |
+| `details`, `headers`                    | from the `HttpError`                                           |
+| `field`, `rule`, `messageKey`, `params` | validation errors                                              |
+| `requestId`                             | the request's id, if any                                       |
+| `unexpected`                            | `true` for a 500 the framework did not expect (already logged) |
+| `error`                                 | the original error: never send it as is                        |
+
+The admin client reads `message` (and `code`): keep both if the admin panel uses the same
+API. A formatter that throws is logged and the default body is sent.
+
+In your own code, answer an error the same way with `sendError(reply, error)` or build the
+answer with `panel.errorResponse(error, req)` (`{ status, headers, body }`).

@@ -28,10 +28,13 @@ import crypto from 'crypto';
 import {
 	BadRequestError,
 	ForbiddenError,
+	HttpError,
 	TooManyRequestsError,
 	UnauthorizedError,
 	isHttpError,
 } from '../http/HttpError';
+import { codeForStatus } from '../http/errorFormat';
+import { sendError } from '../http/errors';
 import {
 	MemoryRateLimitStore,
 	resolveLoginAttemptLimits,
@@ -80,22 +83,24 @@ export class ChallengeAttemptsExceededError extends Error {
  * SQL and stack details never reach the client.
  */
 export function sendAuthError(
-	reply: { status(code: number): { json(body: unknown): unknown } },
+	reply: { status(code: number): { json(body: unknown): unknown }; header?(name: string, value: string): unknown },
 	error: unknown,
 	status: number,
 	fallbackKey: string,
 ): void {
+	let typed: unknown = error;
 	if (error instanceof ChallengeAttemptsExceededError) {
-		reply.status(429).json({ error: error.message, code: 'too_many_attempts' });
-		return;
+		typed = new HttpError(429, error.message, { code: 'too_many_attempts' });
+	} else if (!isHttpError(error)) {
+		console.error('[kratosjs] auth request failed:', error);
+		typed = new HttpError(status, t(fallbackKey), { code: codeForStatus(status) });
 	}
-	if (isHttpError(error)) {
-		for (const [name, value] of Object.entries(error.headers ?? {})) (reply as any).header?.(name, value);
-		reply.status(error.status).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
-		return;
-	}
-	console.error('[kratosjs] auth request failed:', error);
-	reply.status(status).json({ error: t(fallbackKey) });
+	sendError(reply, typed, undefined, { legacyErrorField: true });
+}
+
+/** Answer an auth route's own refusal (status, message and code) in the panel's error shape. */
+function authFailure(reply: KratosReply, req: KratosRequest, status: number, message: string, code: string): void {
+	sendError(reply, new HttpError(status, message, { code }), req, { legacyErrorField: true });
 }
 
 /**
@@ -661,7 +666,7 @@ export class AuthManager {
 				const ctx: AuthHookContext = { provider, req, credentials, getEm: _getEm };
 				try {
 					if (!provider) {
-						reply.status(400).json({ error: t('core:auth.provider_required') });
+						authFailure(reply, req, 400, t('core:auth.provider_required'), 'provider_required');
 						return;
 					}
 
@@ -693,11 +698,23 @@ export class AuthManager {
 				};
 				try {
 					if (typeof challengeToken !== 'string' || typeof type !== 'string' || !challengeToken || !type) {
-						reply.status(400).json({ error: t('core:auth.challenge_fields_required') });
+						authFailure(
+							reply,
+							req,
+							400,
+							t('core:auth.challenge_fields_required'),
+							'challenge_fields_required',
+						);
 						return;
 					}
 					if (!_getUserById) {
-						reply.status(500).json({ error: t('core:auth.user_lookup_not_configured') });
+						authFailure(
+							reply,
+							req,
+							500,
+							t('core:auth.user_lookup_not_configured'),
+							'user_lookup_not_configured',
+						);
 						return;
 					}
 
@@ -718,14 +735,14 @@ export class AuthManager {
 				try {
 					const token = this.extractToken(req);
 					if (!token) {
-						reply.status(401).json({ error: t('core:auth.no_token') });
+						authFailure(reply, req, 401, t('core:auth.no_token'), 'no_token');
 						return;
 					}
 
 					// Decode token to get user ID
 					const tokenUser = await this.getCurrentUser(token);
 					if (!tokenUser) {
-						reply.status(401).json({ error: t('core:auth.invalid_token') });
+						authFailure(reply, req, 401, t('core:auth.invalid_token'), 'invalid_token');
 						return;
 					}
 
@@ -736,7 +753,7 @@ export class AuthManager {
 						const fullUser = await _getUserById(tokenUser.id);
 						if (!fullUser) {
 							// The user is gone or may no longer sign in: the token alone is not enough
-							reply.status(401).json({ error: t('core:auth.invalid_token') });
+							authFailure(reply, req, 401, t('core:auth.invalid_token'), 'invalid_token');
 							return;
 						}
 						// `role` (if any) may be a relation reference/entity; expose its id consistently.
@@ -757,7 +774,13 @@ export class AuthManager {
 			handler: async (req, reply) => {
 				try {
 					if (!getUserById) {
-						reply.status(500).json({ error: t('core:auth.user_lookup_not_configured') });
+						authFailure(
+							reply,
+							req,
+							500,
+							t('core:auth.user_lookup_not_configured'),
+							'user_lookup_not_configured',
+						);
 						return;
 					}
 
@@ -773,13 +796,13 @@ export class AuthManager {
 						(typeof bodyToken === 'string' ? bodyToken : undefined) ||
 						req.cookies['kratosjs_refresh_token'];
 					if (!refreshToken) {
-						reply.status(400).json({ error: t('core:auth.refresh_token_required') });
+						authFailure(reply, req, 400, t('core:auth.refresh_token_required'), 'refresh_token_required');
 						return;
 					}
 
 					const tokens = await this.refresh(refreshToken, getUserById);
 					if (!tokens) {
-						reply.status(401).json({ error: t('core:auth.invalid_refresh_token') });
+						authFailure(reply, req, 401, t('core:auth.invalid_refresh_token'), 'invalid_refresh_token');
 						return;
 					}
 
@@ -799,7 +822,7 @@ export class AuthManager {
 			handler: async (req, reply) => {
 				const ctx: AuthHookContext = { provider: 'unknown', req, getEm: _getEm };
 				if (!req.header('authorization') && isCrossSiteWrite(req, trustedOriginsOf(req))) {
-					reply.status(403).json({ error: t('core:auth.cross_site_request'), code: 'cross_site_request' });
+					authFailure(reply, req, 403, t('core:auth.cross_site_request'), 'cross_site_request');
 					return;
 				}
 				await this.runHook('beforeLogout', ctx);
@@ -825,12 +848,24 @@ export class AuthManager {
 					const authProvider = this.getProvider(provider);
 
 					if (!authProvider) {
-						reply.status(404).json({ error: t('core:auth.provider_not_found', { provider }) });
+						authFailure(
+							reply,
+							req,
+							404,
+							t('core:auth.provider_not_found', { provider }),
+							'provider_not_found',
+						);
 						return;
 					}
 
 					if (!authProvider.getAuthorizationUrl) {
-						reply.status(400).json({ error: t('core:auth.provider_no_oauth', { provider }) });
+						authFailure(
+							reply,
+							req,
+							400,
+							t('core:auth.provider_no_oauth', { provider }),
+							'provider_no_oauth',
+						);
 						return;
 					}
 
@@ -842,7 +877,7 @@ export class AuthManager {
 					const requested = req.query.redirect_uri;
 					const redirectUri = requested ? this.safeRedirect(requested, req) : null;
 					if (requested && !redirectUri) {
-						reply.status(400).json({ error: t('core:auth.invalid_redirect') });
+						authFailure(reply, req, 400, t('core:auth.invalid_redirect'), 'invalid_redirect');
 						return;
 					}
 
@@ -885,25 +920,37 @@ export class AuthManager {
 					const { code, state } = req.query;
 
 					if (!code || !state) {
-						reply.status(400).json({ error: t('core:auth.missing_oauth_params') });
+						authFailure(reply, req, 400, t('core:auth.missing_oauth_params'), 'missing_oauth_params');
 						return;
 					}
 
 					const authProvider = this.getProvider(provider);
 					if (!authProvider) {
-						reply.status(404).json({ error: t('core:auth.provider_not_found', { provider }) });
+						authFailure(
+							reply,
+							req,
+							404,
+							t('core:auth.provider_not_found', { provider }),
+							'provider_not_found',
+						);
 						return;
 					}
 
 					if (!authProvider.handleCallback) {
-						reply.status(400).json({ error: t('core:auth.provider_no_oauth_callback', { provider }) });
+						authFailure(
+							reply,
+							req,
+							400,
+							t('core:auth.provider_no_oauth_callback', { provider }),
+							'provider_no_oauth_callback',
+						);
 						return;
 					}
 
 					// Verify state from cookie
 					const storedState = req.cookies[`oauth_state_${provider}`];
 					if (!storedState || storedState !== state) {
-						reply.status(400).json({ error: t('core:auth.invalid_state') });
+						authFailure(reply, req, 400, t('core:auth.invalid_state'), 'invalid_state');
 						return;
 					}
 

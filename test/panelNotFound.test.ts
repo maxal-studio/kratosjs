@@ -30,7 +30,7 @@ describe('panel.notFound()', () => {
 	it('keeps the JSON 404 under the API base path', async () => {
 		const res = await fetch(`${baseUrl}/kratosjs/api/nope`);
 		expect(res.status).toBe(404);
-		expect(await res.json()).toEqual({ message: 'Cannot GET /kratosjs/api/nope' });
+		expect(await res.json()).toEqual({ message: 'Cannot GET /kratosjs/api/nope', code: 'not_found' });
 	});
 
 	it('does not touch matched routes', async () => {
@@ -46,7 +46,7 @@ describe('panel.notFound()', () => {
 		try {
 			const res = await fetch(`http://127.0.0.1:${other.getPort()}/missing`);
 			expect(res.status).toBe(404);
-			expect(await res.json()).toEqual({ message: 'Cannot GET /missing' });
+			expect(await res.json()).toEqual({ message: 'Cannot GET /missing', code: 'not_found' });
 		} finally {
 			await other.close();
 		}
