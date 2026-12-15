@@ -5,7 +5,7 @@ import { useResourceModal } from '../contexts/ResourceModalContext';
 import { PanelMetadataProvider } from '../contexts/PanelMetadataContext';
 import { PanelProviders } from '../contexts/PanelProviders';
 import { Header } from './layout/Header';
-import { Sidebar, ResourceMetadata } from './layout/Sidebar';
+import { Sidebar } from './layout/Sidebar';
 import { ResourceListPage } from '../pages/ResourceListPage';
 import { PageRenderer } from './pages/PageRenderer';
 import { ResourceModalRenderer } from './ResourceModalRenderer';
@@ -13,36 +13,13 @@ import { ErrorBoundary } from './errors/ErrorBoundary';
 import { Slot } from '../slots/Slot';
 import { PillButton } from './ui/PillButton';
 import { AdminPanelProps } from '../types';
-import { authenticatedFetch } from '../api/authenticatedFetch';
+import { usePanelMetadata } from '../hooks/usePanelMetadata';
 import { useTranslation } from '../i18n/useTranslation';
 import { useLocale } from '../i18n/useLocale';
 import { useModalUrlSync } from '../hooks/useModalUrlSync';
 import { getRouterBasename, withPanelBase, stripPanelBase } from '../utils/panelPath';
 
-export interface PageMetadata {
-	slug: string;
-	label: string;
-	icon?: string;
-	navigationGroup?: string;
-	navigationSort?: number;
-	hidden?: boolean;
-}
-
-interface PanelMetadata {
-	id: string;
-	title?: string;
-	icon?: string;
-	favicon?: string;
-	basePath: string;
-	resources: ResourceMetadata[];
-	pages: PageMetadata[];
-	globalSearchAvailable: boolean;
-	/** Names of custom components registered server-side (informational) */
-	customFields?: string[];
-	customColumns?: string[];
-	customWidgets?: string[];
-	customBlocks?: string[];
-}
+export type { PageMetadata } from './layout/Sidebar';
 
 function AdminPanelContent({ apiBaseUrl, panelId }: { apiBaseUrl: string; panelId?: string }) {
 	const { t } = useTranslation();
@@ -57,9 +34,8 @@ function AdminPanelContent({ apiBaseUrl, panelId }: { apiBaseUrl: string; panelI
 
 	const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
-	const [panelMetadata, setPanelMetadata] = useState<PanelMetadata | null>(null);
-	const [loading, setLoading] = useState(true);
-	const [error, setError] = useState<string | null>(null);
+	// Navigation renders as soon as /meta arrives; badges fill in independently.
+	const { metadata: panelMetadata, loading, error } = usePanelMetadata(apiBaseUrl, panelId, locale);
 
 	// Apply dark mode to document
 	useEffect(() => {
@@ -71,77 +47,6 @@ function AdminPanelContent({ apiBaseUrl, panelId }: { apiBaseUrl: string; panelI
 			localStorage.setItem('darkMode', 'false');
 		}
 	}, [darkMode]);
-
-	// Merge badge maps into panel metadata (resources and pages)
-	const mergeBadgesIntoMeta = (
-		meta: PanelMetadata,
-		badges: {
-			resources?: Record<string, { value: string | number | null; color?: string } | null>;
-			pages?: Record<string, { value: string | number | null; color?: string } | null>;
-		},
-	): PanelMetadata => ({
-		...meta,
-		resources: (meta.resources || []).map(r => {
-			const b = badges.resources?.[r.slug];
-			return { ...r, badge: b?.value ?? null, badgeColor: b?.color };
-		}),
-		pages: (meta.pages || []).map(p => {
-			const b = badges.pages?.[p.slug];
-			return { ...p, badge: b?.value ?? null, badgeColor: b?.color };
-		}),
-	});
-
-	// Fetch panel metadata and badges in parallel, then merge
-	useEffect(() => {
-		const metaUrl = panelId ? `${apiBaseUrl}/meta?panelId=${panelId}` : `${apiBaseUrl}/meta`;
-		const badgesUrl = panelId ? `${apiBaseUrl}/meta/badges?panelId=${panelId}` : `${apiBaseUrl}/meta/badges`;
-
-		const fetchMetadata = async () => {
-			try {
-				const [metaRes, badgesRes] = await Promise.all([
-					authenticatedFetch(metaUrl, { headers: { 'Content-Type': 'application/json' } }, apiBaseUrl),
-					authenticatedFetch(badgesUrl, { headers: { 'Content-Type': 'application/json' } }, apiBaseUrl),
-				]);
-				if (!metaRes.ok) {
-					if (metaRes.status === 401) throw new Error('Unauthorized - Please login again');
-					throw new Error(t('core:error.connect'));
-				}
-				const meta: PanelMetadata = await metaRes.json();
-				const badges = badgesRes.ok ? await badgesRes.json() : { resources: {}, pages: {} };
-				setPanelMetadata(mergeBadgesIntoMeta(meta, badges));
-			} catch (err) {
-				setError(err instanceof Error ? err.message : t('core:error.connect'));
-			} finally {
-				setLoading(false);
-			}
-		};
-
-		fetchMetadata();
-		// `locale` is a dependency so switching language re-fetches /meta (labels,
-		// nav groups) in the new locale; the locale header is sent automatically.
-	}, [apiBaseUrl, panelId, locale]);
-
-	// Subscribe to badge refresh events and refetch badges
-	useEffect(() => {
-		const refreshBadges = async () => {
-			const badgesUrl = panelId ? `${apiBaseUrl}/meta/badges?panelId=${panelId}` : `${apiBaseUrl}/meta/badges`;
-			try {
-				const res = await authenticatedFetch(
-					badgesUrl,
-					{ headers: { 'Content-Type': 'application/json' } },
-					apiBaseUrl,
-				);
-				if (!res.ok) return;
-				const badges = await res.json();
-				setPanelMetadata(prev => (prev ? mergeBadgesIntoMeta(prev, badges) : prev));
-			} catch {
-				// ignore
-			}
-		};
-		const handler = () => refreshBadges();
-		window.addEventListener('kratosjs-refresh-badges', handler);
-		return () => window.removeEventListener('kratosjs-refresh-badges', handler);
-	}, [apiBaseUrl, panelId]);
 
 	if (loading) {
 		return (

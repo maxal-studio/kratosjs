@@ -109,6 +109,8 @@ export { GroupField } from './components/GroupField';
 export { HintDisplay } from './components/utils/HintDisplay';
 export type { HintDisplayProps } from './components/utils/HintDisplay';
 export { ViewFieldWrapper } from './components/utils/ViewFieldWrapper';
+export { SafeHtml, sanitizeHtml } from './components/utils/SafeHtml';
+export type { SafeHtmlProps } from './components/utils/SafeHtml';
 export type { ViewFieldWrapperProps } from './components/utils/ViewFieldWrapper';
 
 // Utilities

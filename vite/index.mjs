@@ -30,24 +30,21 @@ function ssrConfig(options, vite) {
 }
 
 /**
- * Default chunking: pull third-party dependencies out of the app bundle into
- * cacheable vendor chunks. React (and friends) rarely change, so isolating
- * them means an app code change doesn't bust the framework/React bundle.
+ * Default chunking: React (and friends) go to a cacheable `react-vendor` chunk, since
+ * they rarely change. Everything else is left to Rollup on purpose: forcing all of
+ * node_modules (or the whole kratosjs-react package) into one modulepreloaded chunk
+ * would pull the lazily-imported rich editor (tiptap), chart widget (chart.js) and
+ * on-demand Lucide icons back into the initial download.
  *
  * @param {string} id Absolute module id being bundled
  * @returns {string | undefined} Chunk name, or undefined to use Rollup's default
  */
 function splitVendorChunks(id) {
 	const p = id.replace(/\\/g, '/');
-	// The kratosjs framework (resolved either via node_modules or a linked
-	// workspace path) is the bulk of the bundle and changes on its own cadence —
-	// give it a dedicated chunk separate from third-party libs.
-	if (p.includes('@maxal_studio/kratosjs')) return 'kratos';
-	if (!p.includes('/node_modules/')) return undefined;
 	if (/\/node_modules\/(react|react-dom|scheduler|react-hook-form)\//.test(p)) {
 		return 'react-vendor';
 	}
-	return 'vendor';
+	return undefined;
 }
 
 /**

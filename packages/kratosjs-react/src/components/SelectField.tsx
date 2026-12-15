@@ -13,6 +13,37 @@ import { formatSelectLabel } from '../utils/formatValue';
 import { authenticatedFetch } from '../api/authenticatedFetch';
 import { translate } from '../i18n/activeLocale';
 
+const recordId = (record: any): string => String(record?._id ?? record?.id);
+
+/**
+ * Load related records by primary key in ONE list request (not one GET per id).
+ * The server always accepts a primary-key filter on `/:resource/list`.
+ */
+async function fetchRecordsByIds(
+	apiBaseUrl: string,
+	resourceSlug: string,
+	ids: string[],
+	signal?: AbortSignal,
+): Promise<Record<string, any>> {
+	const response = await authenticatedFetch(
+		`${apiBaseUrl}/${resourceSlug}/list`,
+		{
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ filters: { id: ids }, perPage: ids.length }),
+			signal,
+		},
+		apiBaseUrl,
+	);
+	if (!response.ok) throw new Error(`Failed to fetch related records: ${response.status}`);
+	const result = await response.json();
+	const byId: Record<string, any> = {};
+	for (const record of result.data || []) byId[recordId(record)] = record;
+	return byId;
+}
+
+const isAbort = (error: unknown) => error instanceof DOMException && error.name === 'AbortError';
+
 /**
  * Component for rendering SelectField in view mode with relationship data fetching
  */
@@ -109,29 +140,8 @@ function SelectFieldViewMode({
 			setIsLoading(true);
 			try {
 				const resourceSlug = relationship.resource || relationship.name;
-				const apiUrl = apiBaseUrl;
-				const fetchPromises = valueIds.map(async (id: string) => {
-					try {
-						const response = await authenticatedFetch(
-							`${apiUrl}/${resourceSlug}/${id}`,
-							{
-								headers: {},
-							},
-							apiUrl.substring(0, apiUrl.lastIndexOf('/')),
-						);
-						if (response.ok) {
-							const result = await response.json();
-							const record = result.data || result;
-							return { id, record };
-						}
-					} catch (error) {
-						console.error(`Error fetching record ${id}:`, error);
-					}
-					return null;
-				});
-
-				const results = await Promise.all(fetchPromises);
-				const validResults = results.filter((r): r is { id: string; record: any } => r !== null);
+				const records = await fetchRecordsByIds(apiBaseUrl, resourceSlug, valueIds, controller.signal);
+				const validResults = valueIds.filter(id => records[id]).map(id => ({ id, record: records[id] }));
 
 				if (validResults.length === 0) {
 					setDisplayValue(valueIds.join(', '));
@@ -154,15 +164,18 @@ function SelectFieldViewMode({
 
 				setDisplayValue(formatted);
 			} catch (error) {
+				if (isAbort(error)) return;
 				console.error('Error fetching relationship data:', error);
 				// Fallback to showing IDs
 				setDisplayValue(valueIds.join(', '));
 			} finally {
-				setIsLoading(false);
+				if (!controller.signal.aborted) setIsLoading(false);
 			}
 		};
 
+		const controller = new AbortController();
 		fetchRelationshipData();
+		return () => controller.abort();
 	}, [value, isMultiple, relationship, optionLabelFormatter, apiBaseUrl]);
 
 	if (isLoading) {
@@ -175,7 +188,7 @@ function SelectFieldViewMode({
 
 	return (
 		<ViewFieldWrapper label={label}>
-			<span dangerouslySetInnerHTML={{ __html: displayValue || '-' }} />
+			<span>{displayValue || '-'}</span>
 		</ViewFieldWrapper>
 	);
 }
@@ -287,34 +300,46 @@ export function SelectField(props: FieldProps) {
 		return label;
 	};
 
-	// Fetch relationship data when component mounts or search term changes
+	const relationshipSlug = props.relationship ? props.relationship.resource || props.relationship.name : undefined;
+	const titleAttribute = props.relationship?.titleAttribute;
+	const apiBaseUrl: string = (props as any).apiBaseUrl;
+
+	// Selected ids as a stable string key: `currentValue` is a fresh array on every
+	// render, so depending on it directly re-ran the fetch effects in a loop.
+	const selectedIds: string[] = isMultiple
+		? Array.isArray(currentValue)
+			? currentValue
+			: []
+		: currentValue
+			? [currentValue as string]
+			: [];
+	const selectedKey = JSON.stringify(selectedIds);
+	const selectedIdsRef = useRef(selectedIds);
+	selectedIdsRef.current = selectedIds;
+	const individuallyFetchedRef = useRef(individuallyFetchedIds);
+	individuallyFetchedRef.current = individuallyFetchedIds;
+
+	// Load options when the component mounts or the search term changes (debounced while
+	// typing); a newer search aborts the request still in flight.
 	useEffect(() => {
-		if (!hasRelationship || !props.relationship) return;
+		if (!hasRelationship || !relationshipSlug || !titleAttribute) return;
+		const controller = new AbortController();
 
 		const fetchRelationshipData = async () => {
 			setIsLoadingRelationship(true);
 			try {
-				const { resource, titleAttribute } = props.relationship!;
-				const resourceSlug = resource || props.relationship!.name;
-
-				if (!resourceSlug) {
-					throw new Error('Resource slug is required for relationship data fetching');
-				}
-
-				const apiBaseUrl = (props as any).apiBaseUrl;
-				const url = `${apiBaseUrl}/${resourceSlug}/list`;
-
 				const body: any = { perPage: 50 };
 				if (searchTerm) {
 					body.search = searchTerm;
 				}
 
 				const response = await authenticatedFetch(
-					url,
+					`${apiBaseUrl}/${relationshipSlug}/list`,
 					{
 						method: 'POST',
 						headers: { 'Content-Type': 'application/json' },
 						body: JSON.stringify(body),
+						signal: controller.signal,
 					},
 					apiBaseUrl,
 				);
@@ -329,20 +354,13 @@ export function SelectField(props: FieldProps) {
 				const options: Record<string, string> = {};
 				const records: Record<string, any> = {};
 				data.forEach((item: any) => {
-					const id = item._id || item.id;
-					const title = item[titleAttribute] || id;
-					options[id] = title;
+					const id = recordId(item);
+					options[id] = item[titleAttribute] || id;
 					records[id] = item;
 				});
 
 				// Replace with API results so the list reflects current search; preserve labels for selected value(s) so chips still display
-				const valueIds = isMultiple
-					? Array.isArray(currentValue)
-						? currentValue
-						: []
-					: currentValue
-						? [currentValue]
-						: [];
+				const valueIds = selectedIdsRef.current;
 				setRelationshipOptions(prev => {
 					const next = { ...options };
 					valueIds.forEach((id: string) => {
@@ -355,95 +373,76 @@ export function SelectField(props: FieldProps) {
 				setRelationshipRecords(prev => {
 					const next = { ...records };
 					valueIds.forEach((id: string) => {
-						if (individuallyFetchedIds.has(id) && prev[id]) next[id] = prev[id];
+						if (individuallyFetchedRef.current.has(id) && prev[id]) next[id] = prev[id];
 					});
 					return next;
 				});
 			} catch (error) {
+				if (isAbort(error)) return;
 				console.error('Error fetching relationship data:', error);
 				setRelationshipOptions({});
 			} finally {
-				setIsLoadingRelationship(false);
+				if (!controller.signal.aborted) setIsLoadingRelationship(false);
 			}
 		};
 
 		const timeoutId = setTimeout(fetchRelationshipData, searchTerm ? 300 : 0);
-		return () => clearTimeout(timeoutId);
-	}, [hasRelationship, searchTerm, props.relationship, individuallyFetchedIds, currentValue, isMultiple]);
+		return () => {
+			clearTimeout(timeoutId);
+			controller.abort();
+		};
+	}, [hasRelationship, searchTerm, relationshipSlug, titleAttribute, apiBaseUrl]);
 
-	// Fetch related record(s) when editing (if we have a current value but no record data)
+	// Ids already requested by primary key, so a record the server no longer has is
+	// not re-requested every time the record map changes.
+	const requestedIdsRef = useRef<Set<string>>(new Set());
+
+	// Fetch the selected record(s) missing from the loaded options — in one request.
 	useEffect(() => {
-		if (!hasRelationship || !props.relationship || !currentValue) return;
+		if (!hasRelationship || !relationshipSlug || !titleAttribute) return;
 
-		const valueIds = isMultiple ? (Array.isArray(currentValue) ? currentValue : []) : [currentValue as string];
+		const missingIds = selectedIds.filter(
+			(id: string) => !relationshipRecords[id] && !requestedIdsRef.current.has(id),
+		);
+		if (missingIds.length === 0) return;
+		missingIds.forEach(id => requestedIdsRef.current.add(id));
 
-		const missingIds = valueIds.filter((id: string) => !relationshipRecords[id]);
+		const fetchRelatedRecords = async () => {
+			try {
+				const fetched = await fetchRecordsByIds(apiBaseUrl, relationshipSlug, missingIds);
+				const results = missingIds.filter(id => fetched[id]).map(id => ({ id, record: fetched[id] }));
+				if (results.length === 0) return;
 
-		if (missingIds.length > 0) {
-			const fetchRelatedRecords = async () => {
-				try {
-					const { resource, titleAttribute } = props.relationship!;
-					const resourceSlug = resource || props.relationship!.name;
-					const apiBaseUrl = (props as any).apiBaseUrl;
+				const newFormattedLabels: Record<string, string> = {};
+				results.forEach(({ id, record }) => {
+					// Pre-format and cache the label for this individually fetched record
+					newFormattedLabels[id] = formatOptionLabel(id, record[titleAttribute] || id, record);
+				});
 
-					const fetchPromises = missingIds.map(async (id: string) => {
-						try {
-							const response = await authenticatedFetch(
-								`${apiBaseUrl}/${resourceSlug}/${id}`,
-								{
-									headers: {},
-								},
-								apiBaseUrl,
-							);
-							if (response.ok) {
-								const result = await response.json();
-								// Handle new response structure: { data, metadata }
-								const record = result.data || result;
-								return { id, record };
-							}
-						} catch (error) {
-							console.error(`Error fetching record ${id}:`, error);
-						}
-						return null;
-					});
+				setRelationshipOptions(prev => {
+					const next = { ...prev };
+					results.forEach(({ id, record }) => (next[id] = record[titleAttribute] || id));
+					return next;
+				});
+				setRelationshipRecords(prev => {
+					const next = { ...prev };
+					results.forEach(({ id, record }) => (next[id] = record));
+					return next;
+				});
+				// Mark these records as individually fetched and cache their formatted labels
+				setIndividuallyFetchedIds(prev => {
+					const newSet = new Set(prev);
+					results.forEach(({ id }) => newSet.add(id));
+					return newSet;
+				});
+				setFormattedLabels(prev => ({ ...prev, ...newFormattedLabels }));
+			} catch (error) {
+				console.error('Error fetching related records:', error);
+			}
+		};
 
-					const results = await Promise.all(fetchPromises);
-
-					const newOptions = { ...relationshipOptions };
-					const newRecords = { ...relationshipRecords };
-					const newFormattedLabels: Record<string, string> = {};
-
-					results.forEach(result => {
-						if (result) {
-							const { id, record } = result;
-							const title = record[titleAttribute] || id;
-							newOptions[id] = title;
-							newRecords[id] = record;
-							// Pre-format and cache the label for this individually fetched record
-							const formatted = formatOptionLabel(id, title, record);
-							newFormattedLabels[id] = formatted;
-						}
-					});
-
-					setRelationshipOptions(newOptions);
-					setRelationshipRecords(newRecords);
-					// Mark these records as individually fetched and cache their formatted labels
-					setIndividuallyFetchedIds(prev => {
-						const newSet = new Set(prev);
-						results.forEach(result => {
-							if (result) newSet.add(result.id);
-						});
-						return newSet;
-					});
-					setFormattedLabels(prev => ({ ...prev, ...newFormattedLabels }));
-				} catch (error) {
-					console.error('Error fetching related records:', error);
-				}
-			};
-
-			fetchRelatedRecords();
-		}
-	}, [hasRelationship, currentValue, relationshipRecords, props.relationship, isMultiple]);
+		fetchRelatedRecords();
+	}, [hasRelationship, selectedKey, relationshipRecords, relationshipSlug, titleAttribute, apiBaseUrl]);
 
 	// Close dropdown when clicking outside
 	useEffect(() => {
@@ -671,17 +670,12 @@ export function SelectField(props: FieldProps) {
 						{/* Display selected values as chips */}
 						{selectedValues.map((value: string) => {
 							const displayLabel = getDisplayLabel(value);
-							const hasHTML = /<[^>]+>/.test(displayLabel);
 
 							return (
 								<span
 									key={value}
 									className="inline-flex items-center gap-1 px-2 py-1 rounded text-sm font-medium bg-accent-soft dark:bg-accent-soft text-accent">
-									{hasHTML ? (
-										<span dangerouslySetInnerHTML={{ __html: displayLabel }} />
-									) : (
-										<span>{displayLabel}</span>
-									)}
+									<span>{displayLabel}</span>
 									{!props.disabled && (
 										<button
 											type="button"
@@ -756,7 +750,6 @@ export function SelectField(props: FieldProps) {
 							filteredOptions.map(([value, label]) => {
 								const record = relationshipRecords[value];
 								const displayLabel = formatOptionLabel(value, label, record);
-								const hasHTML = /<[^>]+>/.test(displayLabel);
 
 								return (
 									<div
@@ -771,11 +764,7 @@ export function SelectField(props: FieldProps) {
 											selectedValues.includes(value) && 'bg-accent-soft text-accent',
 										)}>
 										<div className="flex items-center justify-between">
-											{hasHTML ? (
-												<span dangerouslySetInnerHTML={{ __html: displayLabel }} />
-											) : (
-												<span>{displayLabel}</span>
-											)}
+											<span>{displayLabel}</span>
 											{selectedValues.includes(value) && <Icon name="Check" size={16} />}
 										</div>
 									</div>

@@ -26,8 +26,8 @@ export interface UseTableDataOptions {
 
 /**
  * Fetches table rows whenever the query parameters (or refreshKey) change.
- * Tolerates StrictMode double-effects: loads are idempotent and stale
- * responses are dropped.
+ * A new query (or unmount) aborts the request still in flight, so only the latest
+ * one reaches the server's response path; StrictMode double-effects stay harmless.
  */
 export function useTableData({ apiClient, queryParams, refreshKey, onLoaded }: UseTableDataOptions): TableDataApi {
 	const [data, setData] = useState<any[]>([]);
@@ -43,11 +43,12 @@ export function useTableData({ apiClient, queryParams, refreshKey, onLoaded }: U
 
 	useEffect(() => {
 		let cancelled = false;
+		const controller = new AbortController();
 
 		const load = async () => {
 			setIsLoading(true);
 			try {
-				const result = await apiClient.fetchData(queryParams);
+				const result = await apiClient.fetchData(queryParams, { signal: controller.signal });
 				if (cancelled) return;
 				setData(result.data);
 				setTotalRecords(result.pagination.total);
@@ -68,6 +69,7 @@ export function useTableData({ apiClient, queryParams, refreshKey, onLoaded }: U
 		load();
 		return () => {
 			cancelled = true;
+			controller.abort();
 		};
 	}, [apiClient, queryParams, refreshKey, reloadCounter]);
 

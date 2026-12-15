@@ -183,6 +183,21 @@ export function TabsField({
 		[tabNodes],
 	);
 
+	// Edit-mode children with the tab's disabled/mode propagated. Memoized so the
+	// (memoized) child FieldRenderers keep identical props while this component
+	// re-renders on every keystroke for the required-field indicators.
+	const editTabFields = useMemo(
+		() =>
+			tabs.map(tab =>
+				(tab.schema || []).map((field: any) => ({
+					...field,
+					disabled: disabled || field.disabled,
+					mode: mode || field.mode,
+				})),
+			),
+		[tabs, disabled, mode],
+	);
+
 	// Find tabs with errors
 	const tabsWithErrors = useMemo(() => {
 		if (!tabs || isViewMode) return new Set<number>();
@@ -360,13 +375,7 @@ export function TabsField({
 					aria-labelledby={`tab-${tabIndex}`}
 					className={activeTab === tabIndex ? '' : 'hidden'}>
 					<div className={fieldLayoutClasses}>
-						{tab.schema?.map((field: any, fieldIndex: number) => {
-							// Propagate disabled state and mode to nested fields
-							const nestedField = {
-								...field,
-								disabled: disabled || field.disabled,
-								mode: mode || field.mode,
-							};
+						{editTabFields[tabIndex]?.map((nestedField: any, fieldIndex: number) => {
 							return (
 								<FieldRenderer
 									key={fieldIndex}

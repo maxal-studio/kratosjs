@@ -28,7 +28,7 @@ function renderRow(registry: Record<string, any>) {
 						visibleColumns={[column]}
 						isSelected={false}
 						hasChanges={false}
-						openActionsRowId={null}
+						isActionsOpen={false}
 						onRowSelect={noop}
 						onCellChange={noop}
 						onRowAction={noop}

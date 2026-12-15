@@ -17,7 +17,8 @@ interface TableRowProps {
 	visibleColumns: any[];
 	isSelected: boolean;
 	hasChanges: boolean;
-	openActionsRowId: any;
+	/** Whether this row's actions dropdown is open */
+	isActionsOpen: boolean;
 	onRowSelect: (rowId: any) => void;
 	onCellChange: (rowId: any, columnName: string, value: any) => void;
 	onRowAction: (actionName: string, rowId: any) => void;
@@ -26,7 +27,11 @@ interface TableRowProps {
 	onToggleActions: (rowId: any) => void;
 }
 
-export function TableRow({
+/**
+ * One table row. Memoized: with stable handlers from the parent, selecting or editing
+ * a row re-renders that row only.
+ */
+export const TableRow = React.memo(function TableRow({
 	schema,
 	row,
 	rowIndex,
@@ -35,7 +40,7 @@ export function TableRow({
 	visibleColumns,
 	isSelected,
 	hasChanges,
-	openActionsRowId,
+	isActionsOpen,
 	onRowSelect,
 	onCellChange,
 	onRowAction,
@@ -111,7 +116,7 @@ export function TableRow({
 			<td
 				className={cn('sticky right-0 px-4 py-3 text-right transition-colors', stickyActionsBg)}
 				style={{
-					zIndex: openActionsRowId === rowId ? 50 : 10,
+					zIndex: isActionsOpen ? 50 : 10,
 				}}>
 				<div className="flex items-center justify-end gap-2">
 					<Slot
@@ -143,7 +148,7 @@ export function TableRow({
 							rowId={rowId}
 							rowIndex={rowIndex}
 							totalRows={totalRows}
-							isOpen={openActionsRowId === rowId}
+							isOpen={isActionsOpen}
 							onToggle={() => onToggleActions(rowId)}
 							onAction={onRowAction}
 						/>
@@ -152,4 +157,4 @@ export function TableRow({
 			</td>
 		</tr>
 	);
-}
+});

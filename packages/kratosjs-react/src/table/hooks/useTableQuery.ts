@@ -2,6 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { SerializedTable } from '@maxal_studio/kratosjs';
 import { QueryParams } from '../../api/tableApi';
 
+/** Delay between the last search keystroke and the list request. */
+export const SEARCH_DEBOUNCE_MS = 300;
+
 export interface TableQueryState {
 	searchQuery: string;
 	sortColumn: string | undefined;
@@ -52,7 +55,9 @@ export function useTableQuery(schema: SerializedTable): TableQueryApi {
 		return defaults;
 	}, [schema.filters]);
 
+	// searchQuery drives the input; debouncedSearch drives the request.
 	const [searchQuery, setSearchQuery] = useState('');
+	const [debouncedSearch, setDebouncedSearch] = useState('');
 	const [sortColumn, setSortColumn] = useState<string | undefined>(schema.defaultSort?.column);
 	const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>(schema.defaultSort?.direction || 'asc');
 	const [filters, setFilters] = useState<Record<string, any>>(initialFilters);
@@ -70,9 +75,17 @@ export function useTableQuery(schema: SerializedTable): TableQueryApi {
 		setQueryBuilders(initialQueryBuilders);
 	}, [initialFilters, initialQueryBuilders]);
 
+	useEffect(() => {
+		if (searchQuery === debouncedSearch) return;
+		const timer = setTimeout(() => {
+			setDebouncedSearch(searchQuery);
+			setCurrentPage(1);
+		}, SEARCH_DEBOUNCE_MS);
+		return () => clearTimeout(timer);
+	}, [searchQuery, debouncedSearch]);
+
 	const handleSearch = (query: string) => {
 		setSearchQuery(query);
-		setCurrentPage(1);
 	};
 
 	const handleSort = (column: string) => {
@@ -143,13 +156,23 @@ export function useTableQuery(schema: SerializedTable): TableQueryApi {
 		return {
 			page: currentPage,
 			perPage,
-			search: searchQuery || undefined,
+			search: debouncedSearch || undefined,
 			sort: sortColumn,
 			sortDirection,
 			filters,
 			queryBuilders: Object.keys(finalQueryBuilders).length > 0 ? finalQueryBuilders : undefined,
 		};
-	}, [queryBuilders, schema.tabs, activeTab, currentPage, perPage, searchQuery, sortColumn, sortDirection, filters]);
+	}, [
+		queryBuilders,
+		schema.tabs,
+		activeTab,
+		currentPage,
+		perPage,
+		debouncedSearch,
+		sortColumn,
+		sortDirection,
+		filters,
+	]);
 
 	return {
 		searchQuery,

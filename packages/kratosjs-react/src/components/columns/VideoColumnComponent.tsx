@@ -4,6 +4,7 @@ import { formatValue } from '../../utils/tableFormatters';
 import { getColumnMediaDimensions } from '../../utils/columnMediaDimensions';
 import { Icon } from '../utils/Icon';
 import { translate } from '../../i18n/activeLocale';
+import { compileSerializedFunction } from '../../runtime/serializedFunctions';
 
 interface VideoPreviewModalProps {
 	isOpen: boolean;
@@ -95,9 +96,8 @@ function resolveThumbnail(column: ColumnProps['column'], record: Record<string, 
 	// Check for thumbnail function (serialized as string)
 	if (column.thumbnailFn) {
 		try {
-			// eslint-disable-next-line no-new-func
-			const thumbnailFn = new Function('return ' + column.thumbnailFn)();
-			const result = thumbnailFn(rawValue, record);
+			const thumbnailFn = compileSerializedFunction(column.thumbnailFn as string);
+			const result = thumbnailFn?.(rawValue, record);
 			if (result) return result;
 		} catch {
 			console.warn('Failed to execute thumbnail function');

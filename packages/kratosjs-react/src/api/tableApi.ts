@@ -1,4 +1,4 @@
-import { apiPost } from './http';
+import { apiPost, type ApiRequestInit } from './http';
 
 /**
  * Query parameters for table API requests
@@ -62,8 +62,8 @@ export class TableApiClient {
 	/**
 	 * Fetch table data with filtering, sorting, and pagination
 	 */
-	async fetchData(params: QueryParams): Promise<QueryResult> {
-		return apiPost<QueryResult>(this.baseUrl + this.fetchPath, params, this.apiBaseUrl);
+	async fetchData(params: QueryParams, init?: ApiRequestInit): Promise<QueryResult> {
+		return apiPost<QueryResult>(this.baseUrl + this.fetchPath, params, this.apiBaseUrl, init);
 	}
 
 	/**

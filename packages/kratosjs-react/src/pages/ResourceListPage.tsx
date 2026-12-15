@@ -3,7 +3,8 @@ import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { SerializedTable } from '@maxal_studio/kratosjs';
 import { TableRenderer } from '../TableRenderer';
-import { authenticatedFetch } from '../api/authenticatedFetch';
+import { fetchSchema } from '../api/schemaCache';
+import { ApiError } from '../api/http';
 import { useResourceModal } from '../contexts/ResourceModalContext';
 import { useTableRefresh } from '../contexts/TableRefreshContext';
 import { PillButton } from '../components/ui/PillButton';
@@ -86,23 +87,15 @@ export function ResourceListPage({ apiBaseUrl, resourceSlug, resourceName, plura
 		const fetchTableSchema = async () => {
 			setError(null);
 			try {
-				const response = await authenticatedFetch(
-					`${apiBaseUrl}/${resourceSlug}/schema/table`,
-					{
-						headers: {
-							'Content-Type': 'application/json',
-						},
-					},
-					apiBaseUrl,
-				);
-				if (!response.ok) {
-					if (response.status === 401) {
-						throw new Error('Unauthorized - Please login again');
+				let data: any;
+				try {
+					data = await fetchSchema(apiBaseUrl, resourceSlug, 'table');
+				} catch (err) {
+					if (err instanceof ApiError && !err.isUnauthorized) {
+						throw new Error(`Failed to fetch table schema: ${err.message}`);
 					}
-					const error = await response.json();
-					throw new Error(`Failed to fetch table schema: ${error.message || response.statusText}`);
+					throw err;
 				}
-				const data = await response.json();
 				setTableSchema(data.schema);
 				setTableSchemaResource(resourceSlug);
 				// Extract canCreate, canEdit, canDelete, and canView from API response

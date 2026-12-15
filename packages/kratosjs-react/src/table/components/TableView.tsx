@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useMemo } from 'react';
+import { useStableCallback } from '../../hooks/useStableCallback';
 import { TableHeader } from '../../components/table/TableHeader';
 import { TableRow } from '../../components/table/TableRow';
 import { Spinner } from '../../components/ui/Spinner';
@@ -40,6 +41,16 @@ export function TableView({ query, embedded = false }: TableViewProps) {
 		onResetRow,
 	} = useTableContext();
 
+	// Rows are memoized: give them stable handlers and one shared schema object so a
+	// selection or edit re-renders only the row it touches.
+	const rowSchema = useMemo(() => ({ ...schema, actions: visibleActions }), [schema, visibleActions]);
+	const handleToggleActions = useStableCallback(onToggleActions);
+	const handleRowSelect = useStableCallback(onRowSelect);
+	const handleCellChange = useStableCallback(onCellChange);
+	const handleRowAction = useStableCallback(onRowAction);
+	const handleSaveRow = useStableCallback(onSaveRow);
+	const handleResetRow = useStableCallback(onResetRow);
+
 	const colSpan = visibleColumns.length + (schema.bulkActions?.length ? 1 : 0) + 1;
 
 	return (
@@ -79,7 +90,7 @@ export function TableView({ query, embedded = false }: TableViewProps) {
 								return (
 									<TableRow
 										key={rowId}
-										schema={{ ...schema, actions: visibleActions }}
+										schema={rowSchema}
 										row={row}
 										rowIndex={rowIndex}
 										totalRows={data.length}
@@ -87,13 +98,13 @@ export function TableView({ query, embedded = false }: TableViewProps) {
 										visibleColumns={visibleColumns}
 										isSelected={selectedRows.has(rowId)}
 										hasChanges={changedRows.has(rowId)}
-										openActionsRowId={openActionsRowId}
-										onRowSelect={onRowSelect}
-										onCellChange={onCellChange}
-										onRowAction={onRowAction}
-										onSaveRow={onSaveRow}
-										onResetRow={onResetRow}
-										onToggleActions={onToggleActions}
+										isActionsOpen={openActionsRowId === rowId}
+										onRowSelect={handleRowSelect}
+										onCellChange={handleCellChange}
+										onRowAction={handleRowAction}
+										onSaveRow={handleSaveRow}
+										onResetRow={handleResetRow}
+										onToggleActions={handleToggleActions}
 									/>
 								);
 							})

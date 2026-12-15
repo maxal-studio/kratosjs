@@ -1,5 +1,6 @@
 import React, { type AnchorHTMLAttributes, type MouseEvent } from 'react';
 import { router } from './router';
+import { navigateTo } from '../utils/browserNavigation';
 
 export interface LinkProps extends Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href'> {
 	href: string;
@@ -57,9 +58,13 @@ export function Link({
 		event.preventDefault();
 		const options = { only, except, preserveScroll, replace };
 		if (method === 'get') {
-			void router.get(href, options);
+			// The click was taken over: if the visit fails (network error, bad answer),
+			// let the browser load the page instead of leaving the click doing nothing.
+			router.get(href, options).catch(() => navigateTo(href));
 		} else {
-			void router.request(method.toUpperCase(), href, { ...options, data });
+			router.request(method.toUpperCase(), href, { ...options, data }).catch(error => {
+				console.error(`[kratosjs] ${method.toUpperCase()} ${href} failed:`, error);
+			});
 		}
 	};
 

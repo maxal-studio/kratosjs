@@ -352,11 +352,9 @@ export function GlobalSearch({ apiBaseUrl, onResultClick }: GlobalSearchProps) {
 																				isSelected
 																					? 'text-accent-fg'
 																					: 'text-fg',
-																			)}
-																			dangerouslySetInnerHTML={{
-																				__html: result.title,
-																			}}
-																		/>
+																			)}>
+																			{result.title}
+																		</div>
 																		<p
 																			className={cn(
 																				'truncate text-xs',

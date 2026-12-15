@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAuth } from './AuthContext';
 import { Loader2 } from 'lucide-react';
 import { LoginPage } from './LoginPage';
 import { translate } from '../i18n/activeLocale';
+import { followLoginRedirect } from './loginRedirect';
 
 interface ProtectedRouteProps {
 	children: React.ReactNode;
@@ -16,8 +17,14 @@ interface ProtectedRouteProps {
  */
 export function ProtectedRoute({ children, apiBaseUrl, fallback }: ProtectedRouteProps) {
 	const { user, loading } = useAuth();
+	// The server's viewAuth sends browsers to `<panel>/login?redirect=<path>`: once
+	// signed in (password, challenge or a refreshed session), go back to that path.
+	const [leaving, setLeaving] = useState(false);
+	useEffect(() => {
+		if (user && followLoginRedirect()) setLeaving(true);
+	}, [user]);
 
-	if (loading) {
+	if (loading || leaving) {
 		return (
 			<div className="min-h-screen bg-base flex items-center justify-center">
 				<div className="text-center">

@@ -5,6 +5,8 @@ import { getColumnMediaDimensions } from '../../utils/columnMediaDimensions';
 import { Icon } from '../utils/Icon';
 import { MediaPreviewModal } from '../utils/MediaPreviewModal';
 import { translate } from '../../i18n/activeLocale';
+import { openInNewTab } from '../../utils/openExternal';
+import { compileSerializedFunction } from '../../runtime/serializedFunctions';
 
 type MediaType = 'image' | 'video' | 'audio' | null;
 
@@ -17,9 +19,8 @@ function resolveMediaType(column: ColumnProps['column'], record: Record<string, 
 	// Check for media type function (serialized as string)
 	if (column.mediaTypeFn) {
 		try {
-			// eslint-disable-next-line no-new-func
-			const mediaTypeFn = new Function('return ' + column.mediaTypeFn)();
-			const result = mediaTypeFn(rawValue, record);
+			const mediaTypeFn = compileSerializedFunction(column.mediaTypeFn as string);
+			const result = mediaTypeFn?.(rawValue, record);
 			if (result === 'image' || result === 'video' || result === 'audio') return result;
 			return 'image';
 		} catch {
@@ -52,9 +53,8 @@ function resolveThumbnail(column: ColumnProps['column'], record: Record<string, 
 	// Check for thumbnail function (serialized as string)
 	if (column.thumbnailFn) {
 		try {
-			// eslint-disable-next-line no-new-func
-			const thumbnailFn = new Function('return ' + column.thumbnailFn)();
-			const result = thumbnailFn(rawValue, record);
+			const thumbnailFn = compileSerializedFunction(column.thumbnailFn as string);
+			const result = thumbnailFn?.(rawValue, record);
 			if (result) return result;
 		} catch {
 			console.warn('Failed to execute thumbnail function');
@@ -144,7 +144,7 @@ export function MediaColumnComponent({ column, record }: ColumnProps) {
 		if (!isClickable || !mediaUrl) return;
 
 		if (column.clickAction === 'link') {
-			window.open(mediaUrl, '_blank');
+			openInNewTab(mediaUrl);
 		} else {
 			setPreviewOpen(true);
 		}

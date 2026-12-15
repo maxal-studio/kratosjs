@@ -3,6 +3,7 @@ import { SerializedColumn } from '@maxal_studio/kratosjs';
 import { cn } from '../../utils/classNames';
 import { formatValue } from '../../utils/tableFormatters';
 import { DeeplinkWrapper } from './DeeplinkWrapper';
+import { SafeHtml } from '../utils/SafeHtml';
 
 export interface ColumnProps {
 	column: SerializedColumn;
@@ -43,7 +44,7 @@ export function TextColumnComponent({ column, record, rowIndex }: ColumnProps) {
 						const itemText = String(item);
 						return (
 							<li key={idx} className="text-fg text-sm">
-								{shouldRenderHtml ? <span dangerouslySetInnerHTML={{ __html: itemText }} /> : itemText}
+								{shouldRenderHtml ? <SafeHtml as="span" html={itemText} /> : itemText}
 							</li>
 						);
 					})}
@@ -63,7 +64,7 @@ export function TextColumnComponent({ column, record, rowIndex }: ColumnProps) {
 						const itemText = String(item);
 						return (
 							<div key={idx} className="text-fg text-sm">
-								{shouldRenderHtml ? <span dangerouslySetInnerHTML={{ __html: itemText }} /> : itemText}
+								{shouldRenderHtml ? <SafeHtml as="span" html={itemText} /> : itemText}
 							</div>
 						);
 					})}
@@ -79,9 +80,7 @@ export function TextColumnComponent({ column, record, rowIndex }: ColumnProps) {
 		// Default: comma-separated
 		const joinedText = items.join(', ');
 		return (
-			<span className="text-fg">
-				{shouldRenderHtml ? <span dangerouslySetInnerHTML={{ __html: joinedText }} /> : joinedText}
-			</span>
+			<span className="text-fg">{shouldRenderHtml ? <SafeHtml as="span" html={joinedText} /> : joinedText}</span>
 		);
 	}
 
@@ -141,7 +140,7 @@ export function TextColumnComponent({ column, record, rowIndex }: ColumnProps) {
 					badgeColor,
 					hasDeeplink && 'hover:opacity-80',
 				)}>
-				{shouldRenderHtml ? <span dangerouslySetInnerHTML={{ __html: textContent }} /> : textContent}
+				{shouldRenderHtml ? <SafeHtml as="span" html={textContent} /> : textContent}
 			</span>
 		);
 
@@ -158,7 +157,7 @@ export function TextColumnComponent({ column, record, rowIndex }: ColumnProps) {
 	}
 
 	// Regular text - render as HTML if stripHtml is false
-	const textElement = shouldRenderHtml ? <span dangerouslySetInnerHTML={{ __html: textContent }} /> : textContent;
+	const textElement = shouldRenderHtml ? <SafeHtml as="span" html={textContent} /> : textContent;
 
 	// Wrap in deeplink if exists
 	if (hasDeeplink) {
@@ -171,7 +170,7 @@ export function TextColumnComponent({ column, record, rowIndex }: ColumnProps) {
 
 	return (
 		<span className={getTextClasses()}>
-			{shouldRenderHtml ? <span dangerouslySetInnerHTML={{ __html: textContent }} /> : textContent}
+			{shouldRenderHtml ? <SafeHtml as="span" html={textContent} /> : textContent}
 		</span>
 	);
 }
