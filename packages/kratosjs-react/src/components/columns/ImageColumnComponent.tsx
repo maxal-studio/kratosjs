@@ -5,6 +5,7 @@ import { getColumnMediaDimensions } from '../../utils/columnMediaDimensions';
 import { Icon } from '../utils/Icon';
 import { DeeplinkWrapper } from './DeeplinkWrapper';
 import { translate } from '../../i18n/activeLocale';
+import { openInNewTab } from '../../utils/openExternal';
 
 interface ImagePreviewModalProps {
 	isOpen: boolean;
@@ -61,24 +62,27 @@ export function ImageColumnComponent({ column, record }: ColumnProps) {
 	// Apply formatter if present (e.g., to extract nested property or prepend URL)
 	const formattedValue = formatValue(rawValue, column, record);
 
-	// Extract URL from new format: { key, storage, url } or use formatted value
+	// Media values ({ key, url, variants }) show their thumbnail variant in the table;
+	// `fullUrls` keeps the original for the preview / open-in-tab click.
+	const thumbOf = (item: any) =>
+		item && typeof item === 'object' ? (item.variants?.thumbnail?.url ?? item.url ?? item) : item;
+	const fullOf = (item: any) => (item && typeof item === 'object' ? (item.url ?? item) : item);
+
 	let imageUrl: string | string[] | null = null;
+	let fullUrls: string | string[] | null = null;
 	if (formattedValue) {
-		if (typeof formattedValue === 'object' && formattedValue !== null) {
-			// New format: { key, storage, url } or array of such objects
-			if (Array.isArray(formattedValue)) {
-				imageUrl = formattedValue.map((item: any) => (typeof item === 'object' && item?.url ? item.url : item));
-			} else if (formattedValue.url) {
-				imageUrl = formattedValue.url;
-			} else {
-				imageUrl = formattedValue;
-			}
+		if (Array.isArray(formattedValue)) {
+			imageUrl = formattedValue.map(thumbOf);
+			fullUrls = formattedValue.map(fullOf);
 		} else {
-			imageUrl = formattedValue;
+			imageUrl = thumbOf(formattedValue);
+			fullUrls = fullOf(formattedValue);
 		}
 	}
 
-	imageUrl = imageUrl || column.defaultImageUrl;
+	if (!imageUrl) {
+		imageUrl = fullUrls = column.defaultImageUrl;
+	}
 
 	if (!imageUrl) {
 		return <span className="text-fg-secondary">{translate('core:file.no_image')}</span>;
@@ -114,7 +118,7 @@ export function ImageColumnComponent({ column, record }: ColumnProps) {
 		if (!column.clickable) return;
 
 		if (column.clickAction === 'link') {
-			window.open(url, '_blank');
+			openInNewTab(url);
 		} else {
 			// Default to preview
 			setPreviewUrl(url);
@@ -126,23 +130,25 @@ export function ImageColumnComponent({ column, record }: ColumnProps) {
 	const isCircular = !!column.circular;
 
 	// Render single image helper
-	const renderImage = (url: string, extraClasses: string = '') => {
+	const renderImage = (url: string, fullUrl: string = url, extraClasses: string = '') => {
 		const interactive = column.clickable || hasDeeplink;
 
 		const imgElement = isCircular ? (
 			<span
 				className={`inline-flex shrink-0 overflow-hidden rounded-full ${interactive ? 'cursor-pointer hover:opacity-80 transition-opacity' : ''} ${extraClasses}`.trim()}
 				style={dimensions}
-				onClick={() => handleImageClick(url)}>
-				<img src={url} alt="" className={getImageClasses(true)} />
+				onClick={() => handleImageClick(fullUrl)}>
+				<img src={url} alt="" loading="lazy" decoding="async" className={getImageClasses(true)} />
 			</span>
 		) : (
 			<img
 				src={url}
 				alt=""
+				loading="lazy"
+				decoding="async"
 				className={`${getImageClasses(false)} ${extraClasses}`.trim()}
 				style={dimensions}
-				onClick={() => handleImageClick(url)}
+				onClick={() => handleImageClick(fullUrl)}
 			/>
 		);
 
@@ -168,7 +174,7 @@ export function ImageColumnComponent({ column, record }: ColumnProps) {
 					<div className="flex -space-x-2">
 						{images.map((url, idx) => (
 							<React.Fragment key={idx}>
-								{renderImage(url, 'ring-2 ring-white dark:ring-gray-800')}
+								{renderImage(url, fullUrls?.[idx], 'ring-2 ring-white dark:ring-gray-800')}
 							</React.Fragment>
 						))}
 						{column.limit && imageUrl.length > column.limit && (
@@ -193,7 +199,7 @@ export function ImageColumnComponent({ column, record }: ColumnProps) {
 			<>
 				<div className="flex gap-2">
 					{images.map((url, idx) => (
-						<React.Fragment key={idx}>{renderImage(url)}</React.Fragment>
+						<React.Fragment key={idx}>{renderImage(url, fullUrls?.[idx])}</React.Fragment>
 					))}
 				</div>
 				<ImagePreviewModal
@@ -208,7 +214,7 @@ export function ImageColumnComponent({ column, record }: ColumnProps) {
 
 	return (
 		<>
-			{renderImage(imageUrl)}
+			{renderImage(imageUrl, fullUrls as string)}
 			<ImagePreviewModal
 				isOpen={previewOpen}
 				onClose={() => setPreviewOpen(false)}

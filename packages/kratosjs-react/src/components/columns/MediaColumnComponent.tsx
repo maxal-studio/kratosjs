@@ -5,6 +5,7 @@ import { getColumnMediaDimensions } from '../../utils/columnMediaDimensions';
 import { Icon } from '../utils/Icon';
 import { MediaPreviewModal } from '../utils/MediaPreviewModal';
 import { translate } from '../../i18n/activeLocale';
+import { openInNewTab } from '../../utils/openExternal';
 
 type MediaType = 'image' | 'video' | 'audio' | null;
 
@@ -144,7 +145,7 @@ export function MediaColumnComponent({ column, record }: ColumnProps) {
 		if (!isClickable || !mediaUrl) return;
 
 		if (column.clickAction === 'link') {
-			window.open(mediaUrl, '_blank');
+			openInNewTab(mediaUrl);
 		} else {
 			setPreviewOpen(true);
 		}
