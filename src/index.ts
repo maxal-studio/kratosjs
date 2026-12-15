@@ -70,6 +70,7 @@ export {
 	verifyCsrfToken,
 	encodeFlash,
 	decodeFlash,
+	describeViewError,
 	VIEW_HEADER,
 	VIEW_VERSION_HEADER,
 	VIEW_ONLY_HEADER,
@@ -96,6 +97,8 @@ export type {
 	ViewShareFn,
 	ViewRenderFn,
 	ViewRenderResult,
+	ViewErrorInfo,
+	ErrorViewHandler,
 } from './views';
 
 // Media Adapters

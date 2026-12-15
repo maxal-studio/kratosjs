@@ -19,8 +19,8 @@ import { adminRoute, viewAuth, csrfProtection } from '@maxal_studio/kratosjs';
 panel.route('get', '/', (req, reply) => reply.view('Home', { title: 'Welcome' }));
 panel.route('get', '/posts/:slug', async (req, reply) => {
 	const post = await panel.getEm().findOne(Post, { slug: req.params.slug });
-	if (!post) return reply.status(404).html('Not found');
-	reply.view('blog/Show', { post });
+	if (!post) throw new NotFoundError('No such post'); // → panel.notFound() (else errorView / plain 404 page)
+	return reply.view('blog/Show', { post });
 });
 ```
 
@@ -43,6 +43,8 @@ middleware. Opt into cross-cutting concerns with exported middleware:
 `registerRoute(...)` is **deprecated** = `route(m, p, adminRoute(panel), ...h)`.
 
 **404 page:** `panel.notFound((req, reply) => reply.view('errors/NotFound', { path: req.path }))` answers every unmatched path (after routes, static files and the admin SPA) with status 404; the API base path keeps the JSON 404 (`{ message: 'Cannot GET /x' }`, the default on every adapter). Ignored on NestJS.
+
+**Error pages:** a `panel.route()` route (handler or middleware) that throws answers a _page_ when the request wants one (browser `Accept: text/html`, or a client-router visit): a 404 `HttpError` → `panel.notFound()` handler; anything else → `panel.errorView('errors/Error')` (props `{ status, message, code? }`) or `panel.errorView((req, reply, { status, message, code, error }) => reply.view(...))`; neither → a plain HTML page (browser) / the JSON error (router, which then hard-loads). Status kept. Message rule = the API's: `HttpError`/`ValidationError` message, else `'Internal server error'` (raw only with `NODE_ENV=development`). JSON stays for API clients, `adminRoute` routes and the router's 422 `{ errors }` bag. So: `throw new NotFoundError()` in view routes instead of `reply.status(404).html(...)`.
 
 ## Client (kratosjs-react `/views` + `/server`)
 

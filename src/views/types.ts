@@ -33,6 +33,36 @@ export interface ViewReplyOptions {
 	status?: number;
 }
 
+/**
+ * What an error page gets about the error thrown by a view route (see
+ * `panel.errorView()`). `message` is safe to show; `error` is the thrown value, for
+ * logging only — never send it to the client.
+ */
+export interface ViewErrorInfo {
+	/** The answer's status: the `HttpError`'s, `400` for a `ValidationError`, else `500`. */
+	status: number;
+	/**
+	 * The `HttpError`/`ValidationError` message; for any other error `'Internal server
+	 * error'` (the raw message only with `NODE_ENV=development`).
+	 */
+	message: string;
+	/** The `HttpError`'s machine-readable `code`, when it has one. */
+	code?: string;
+	/** The thrown value (server-side only). */
+	error: unknown;
+}
+
+/**
+ * Renders the error page for `panel.errorView(handler)`. The status is already set on
+ * `reply`; call `reply.view(...)` (or `reply.html(...)`). Nothing sent → the plain
+ * built-in page.
+ */
+export type ErrorViewHandler = (
+	req: KratosRequest,
+	reply: KratosViewReply,
+	error: ViewErrorInfo,
+) => void | Promise<void>;
+
 /** A terminal route handler (last argument to `panel.route`) — receives the view-capable reply. */
 export type KratosViewHandler = (req: KratosRequest, reply: KratosViewReply) => void | Promise<void>;
 

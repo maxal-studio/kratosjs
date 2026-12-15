@@ -121,6 +121,13 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
   and tokens; csv-export neutralises spreadsheet formulas. See each plugin's CHANGELOG and
   [Official Plugins](https://docs.kratosjs.com/plugins/official).
 
+- **Browsers get HTML error pages from `panel.route()` routes.** A request with `Accept:
+text/html` (a browser navigation) to a route that throws gets an HTML page with the
+  error's status instead of the JSON `{ message }`. Add `panel.errorView('errors/Error')`
+  (and `panel.notFound(...)`) for your own pages. API clients, `adminRoute` routes and
+  client-router validation errors keep JSON. Replace `reply.status(404).html(...)` in view
+  routes with `throw new NotFoundError()`.
+
 ### Security
 
 - **Stored XSS in the admin client.** Modal titles, global-search titles and select labels
@@ -287,6 +294,10 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
   on every adapter (hop count, `true`, addresses/CIDRs, `loopback`/`linklocal`/`uniquelocal`),
   reading `X-Forwarded-For` right to left. Exported helpers: `compileTrustProxy`,
   `resolveClientIp`.
+- **`panel.errorView(component | handler)`.** The error page of view routes: a component
+  gets `{ status, message, code? }`, a handler `(req, reply, { status, message, code, error })`.
+  Types `ViewErrorInfo`, `ErrorViewHandler`; `describeViewError(error)` gives the status and
+  the message a page may show.
 - **`panel.notFound(handler)` (KJS-20).** Answers every unmatched path (after routes, static
   files and the admin SPA) with your handler — e.g. a 404 view — with the status preset to 404. The API base path keeps the JSON 404. Adapter authors: see `ctx.notFound` and
   `remoteAddress` in "Writing an Adapter".
@@ -373,6 +384,12 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
   returned the plain reply), and route middleware receive the view-capable reply their type
   promised. The client router renders a page answered with any status (a `422` or `409`
   _page_ was taken for an error bag or a hard-navigation signal).
+
+- **Errors in view routes answered JSON to browsers.** An error thrown by a `panel.route()`
+  handler or its middleware now answers a page when the request wants one (`Accept:
+text/html`, or a client-router visit), with the error's status: a `404` renders
+  `panel.notFound()`, other errors `panel.errorView()`, and without them a browser gets a
+  plain HTML error page. Unexpected errors show `Internal server error` (the API's rule).
 
 ### Documentation
 

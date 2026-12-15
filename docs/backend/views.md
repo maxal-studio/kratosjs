@@ -18,7 +18,7 @@ activates automatically once the app has the views client present (the `views.ht
 API-only app that never renders a view pays nothing.
 
 ```typescript
-import { Panel } from '@maxal_studio/kratosjs';
+import { Panel, NotFoundError } from '@maxal_studio/kratosjs';
 
 const panel = Panel.make('admin').httpAdapter(new ExpressAdapter()).panelPath('/admin'); // move the admin UI off '/', freeing it for your front end
 
@@ -27,8 +27,8 @@ panel.route('get', '/', (_req, reply) => reply.view('Home', { title: 'Welcome' }
 
 panel.route('get', '/posts/:slug', async (req, reply) => {
 	const post = await panel.getEm().findOne(Post, { slug: req.params.slug });
-	if (!post) return reply.status(404).html('Not found');
-	reply.view('blog/Show', { post });
+	if (!post) throw new NotFoundError('No such post'); // → your 404 page (see "Error pages")
+	return reply.view('blog/Show', { post });
 });
 ```
 
@@ -89,15 +89,34 @@ import { viewAuth } from '@maxal_studio/kratosjs';
 panel.route('get', '/account', viewAuth(panel), (req, reply) => reply.view('Account', { user: req.authUser }));
 ```
 
-## A 404 page for unknown paths
+## Error pages
 
 ```typescript
 panel.notFound((req, reply) => reply.view('errors/NotFound', { path: req.path }));
+panel.errorView('errors/Error'); // props: { status, message, code? }
 ```
 
-Requests that match no route, static file or admin path render the view with status `404`
-(the API base path keeps its JSON 404). See
-[HTTP Adapters → Unknown paths](/backend/http-adapters#unknown-paths-panel-notfound).
+- **`panel.notFound(handler)`** answers requests that match no route, static file or admin
+  path with status `404` (the API base path keeps its JSON 404). See
+  [HTTP Adapters → Unknown paths](/backend/http-adapters#unknown-paths-panel-notfound). A
+  `NotFoundError` (or any `404` `HttpError`) thrown by a view route renders it too.
+- **`panel.errorView(component | handler)`** renders every other error thrown by a
+  `panel.route()` route — its middleware included — with the error's status. A component
+  gets the props `{ status, message, code? }`; a handler gets
+  `(req, reply, { status, message, code, error })` with the status already set, and renders
+  what it likes (`error` is the thrown value, for logging only).
+
+They apply when the request wants a page: a browser navigation (`Accept: text/html`) or a
+client-router visit. The message follows the API's rule: an `HttpError`'s (or
+`ValidationError`'s, `400`) own message; any other error is a `500` showing
+`Internal server error` (the raw message only with `NODE_ENV=development`) and is logged.
+Headers of the error (`Retry-After`) are kept.
+
+Without them, a browser gets a plain HTML error page with the status, and the client router
+gets the JSON error (and then loads the URL as a full page, which shows that page). JSON stays
+the answer for API clients (no `text/html` in `Accept`), `adminRoute(panel)` routes, and a
+`ValidationError` on a client-router request (the `422` `{ errors }` bag `useForm` shows).
+If the error page itself throws, the plain page is sent.
 
 ## Page components
 

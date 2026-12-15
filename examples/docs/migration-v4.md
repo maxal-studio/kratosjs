@@ -65,6 +65,7 @@ npm install @maxal_studio/kratosjs@^4 @maxal_studio/kratosjs-express@^4 @maxal_s
 | read the navigation from `GET /meta` before sign-in                                | read it after sign-in (anonymous `/meta` has the branding only)                   |
 | use a token lifetime other than `s`/`m`/`h`/`d` (or a typo)                        | check it: `'2w'`, `'1y'` and `'90 days'` work, unknown units fail at start        |
 | run several instances                                                              | share sign-in attempt counts with `panel.http({ rateLimitStore })`                |
+| throw from `panel.route()` routes that browsers visit (pages)                      | add `panel.errorView('errors/Error')`: browsers now get an HTML error page        |
 | post view forms with your own `kratosjs_csrf` token                                | use the token the server issues (it is signed now), as a header or `_csrf`        |
 
 ## 3. CORS is off by default
@@ -245,6 +246,19 @@ See [Lifecycle Order](/resources/hooks#lifecycle-order).
   `vi.mock(...)` stand-ins that only existed because the package did not load.
 - Hydration keeps the address bar as the visitor typed it (`#hash` included). Code that wrote
   the visitor's URL back into page props to stop the router from changing the address can go.
+- Errors thrown by view routes (handler or middleware) answer a **page** to a browser or a
+  client-router visit, with the error's status: a `404` renders `panel.notFound()`, other
+  errors `panel.errorView(component | handler)` (new), and without either a plain HTML page.
+  They answered the JSON `{ message }`. Add an error view, and throw `NotFoundError` instead
+  of `reply.status(404).html(...)`:
+
+    ```typescript
+    panel.notFound((req, reply) => reply.view('errors/NotFound', { path: req.path }));
+    panel.errorView('errors/Error'); // props: { status, message, code? }
+    ```
+
+    API clients (no `text/html` in `Accept`) and `adminRoute` routes keep JSON.
+
 - `reply.view()` keeps the status set with `reply.status(code)` before it (it answered `200`).
   If a route set an error status and still wanted `200` for the page, drop the
   `reply.status()` call. The client router now renders a page answered with `4xx`/`5xx`.

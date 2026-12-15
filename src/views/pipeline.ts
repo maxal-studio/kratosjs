@@ -4,6 +4,8 @@ import { composeHandler, localeContextStep, contextRunnerStep } from '../http/pi
 import { handleError } from '../http/errors';
 import { authMiddleware, optionalAuthMiddleware } from '../auth/middleware';
 import { ValidationError } from '../resource/types';
+import { isHttpError } from '../http/HttpError';
+import { acceptsHtml, describeViewError, fallbackErrorHtml } from './errors';
 import type { BufferedRoute, KratosViewReply, ViewReplyOptions } from './types';
 import { FLASH_COOKIE, VIEW_HEADER } from './protocol';
 import { encodeFlash } from './flash';
@@ -95,21 +97,75 @@ function createViewReply(
 }
 
 /**
- * Error handling for the terminal route handler. A ValidationError thrown while
- * serving a client-router request becomes a 422 error bag so `useForm` can render
- * it; everything else falls through to the shared {@link handleError} (e.g. 400 for
- * JSON API routes). A no-JS form flow uses `reply.back({ errors })` explicitly.
+ * Error handling for a `panel.route()` route (its middleware and handler).
+ *
+ * - A `ValidationError` on a client-router request becomes a 422 `{ errors }` bag so
+ *   `useForm` can show it (a no-JS form flow uses `reply.back({ errors })` instead).
+ * - Admin/API routes ({@link adminRoute}) and requests that want neither a page nor
+ *   HTML (an API client) get the API's JSON error from {@link handleError}.
+ * - A page request (a browser navigation asking for `text/html`, or a client-router
+ *   visit) gets a page with the error's status: a 404 renders `panel.notFound()`, other
+ *   errors `panel.errorView()`; without them (or when they fail) a browser gets a plain
+ *   HTML page and the client router the JSON error (it then loads the URL as a page).
+ *   Messages follow the API's rule: only typed errors show theirs ({@link describeViewError}).
  */
-async function handleRouteError(req: KratosRequest, reply: KratosReply, error: unknown): Promise<void> {
+async function handleRouteError(
+	panel: Panel,
+	req: KratosRequest,
+	reply: KratosViewReply,
+	error: unknown,
+	route: { admin: boolean; notFound: boolean },
+): Promise<void> {
 	if (reply.sent) {
 		console.error('[kratosjs] Unhandled route error after response was sent:', error);
 		return;
 	}
-	if (error instanceof ValidationError && isViewRequest(req)) {
+	const isView = isViewRequest(req);
+	if (error instanceof ValidationError && isView) {
 		reply.status(422).json({ errors: errorBag(error), message: error.message });
 		return;
 	}
-	handleError(reply, error);
+	if (route.admin || !(isView || acceptsHtml(req))) {
+		handleError(reply, error);
+		return;
+	}
+
+	const info = describeViewError(error);
+	if (info.status === 404 && !route.notFound && (await panel.renderNotFound(req, reply))) {
+		return;
+	}
+	const errorView = panel.getErrorView();
+	if (isView && !errorView) {
+		handleError(reply, error);
+		return;
+	}
+
+	if (info.status >= 500) {
+		console.error('[kratosjs] Unhandled error:', error);
+	}
+	if (isHttpError(error)) {
+		for (const [name, value] of Object.entries(error.headers ?? {})) reply.header(name, value);
+	}
+	reply.status(info.status);
+	if (errorView) {
+		try {
+			if (typeof errorView === 'string') {
+				const props = { status: info.status, message: info.message, ...(info.code ? { code: info.code } : {}) };
+				await reply.view(errorView, props, { status: info.status });
+			} else {
+				await errorView(req, reply, info);
+			}
+		} catch (renderError) {
+			console.error('[kratosjs] panel.errorView() failed to render:', renderError);
+		}
+		if (reply.sent) return;
+		reply.status(info.status);
+	}
+	if (isView) {
+		reply.json({ message: info.message, ...(info.code ? { code: info.code } : {}) });
+	} else {
+		reply.html(fallbackErrorHtml(info));
+	}
 }
 
 /**
@@ -123,7 +179,7 @@ async function handleRouteError(req: KratosRequest, reply: KratosReply, error: u
 export function composeRoute(
 	panel: Panel,
 	route: BufferedRoute,
-	options: { defaultStatus?: number } = {},
+	options: { defaultStatus?: number; notFound?: boolean } = {},
 ): KratosHandler {
 	const steps: KratosMiddleware[] = [];
 
@@ -156,17 +212,24 @@ export function composeRoute(
 
 	steps.push(contextRunnerStep(panel));
 
+	// Errors from the route's own middleware and handler (inside the request context, so
+	// an error page can render with the locale and `t()`)
+	const errorRoute = { admin: route.admin !== undefined, notFound: options.notFound === true };
+	steps.push(async (req, reply, next) => {
+		try {
+			await next();
+		} catch (error) {
+			await handleRouteError(panel, req, reply as KratosViewReply, error, errorRoute);
+		}
+	});
+
 	// All but the last handler act as middleware; they receive the neutral reply.
 	const userMiddlewares = route.handlers.slice(0, -1) as unknown as KratosMiddleware[];
 	const userHandler = route.handlers[route.handlers.length - 1];
 	steps.push(...userMiddlewares);
 
 	const finalHandler: KratosHandler = async (req, reply) => {
-		try {
-			await userHandler(req, reply as KratosViewReply, async () => {});
-		} catch (error) {
-			await handleRouteError(req, reply, error);
-		}
+		await userHandler(req, reply as KratosViewReply, async () => {});
 	};
 
 	const composed = composeHandler(steps, finalHandler);

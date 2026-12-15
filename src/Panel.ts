@@ -11,6 +11,7 @@ import type {
 	HttpMethod,
 	KratosHandler,
 	KratosMiddleware,
+	KratosReply,
 	KratosRequest,
 	KratosRouteHandler,
 	PublicMetadata,
@@ -36,6 +37,7 @@ import type {
 	ResolvedViewsConfig,
 	ViewsConfig,
 	ViewShareFn,
+	ErrorViewHandler,
 } from './views/types';
 import { ResourceClass } from './BaseResource';
 import { Resource } from './Resource';
@@ -202,6 +204,10 @@ export class Panel {
 	/** Routes registered via route() / registerRoute(), buffered until start() */
 	private _routes: BufferedRoute[] = [];
 	private _notFoundRoute?: BufferedRoute;
+	/** The composed `notFound()` route (built on first use). */
+	private _notFoundHandler?: KratosHandler;
+	/** The error page for view routes (`errorView()`). */
+	private _errorView?: string | ErrorViewHandler;
 	/** Static mounts registered via useStatic(), buffered until start() */
 	private _staticMounts: StaticMount[] = [];
 	/** The final route table, built during start() */
@@ -785,7 +791,53 @@ export class Panel {
 		const fns = handlers.filter(h => typeof h === 'function') as KratosRouteFn[];
 		if (fns.length === 0) throw new Error('[kratosjs] notFound() needs a handler function');
 		this._notFoundRoute = { method: 'GET', path: '/*', handlers: fns, source: 'app' };
+		this._notFoundHandler = undefined;
 		return this;
+	}
+
+	/**
+	 * The error page for errors thrown by `panel.route()` routes when the request wants a
+	 * page (a browser navigation, or a client-router visit). Pass a view component — it
+	 * gets the props `{ status, message, code? }` — or a handler
+	 * `(req, reply, { status, message, code, error }) => reply.view(...)`. The answer keeps
+	 * the error's status. A thrown `404` (`NotFoundError`) renders {@link notFound} first
+	 * when it is set.
+	 *
+	 * `message` follows the API's rule: an `HttpError`'s (or `ValidationError`'s) own
+	 * message, otherwise `'Internal server error'` (the raw message only with
+	 * `NODE_ENV=development`). Without an error view a browser gets a plain HTML error
+	 * page; API routes (`adminRoute`) and requests that don't ask for HTML keep the JSON
+	 * error.
+	 *
+	 * @example
+	 * ```typescript
+	 * panel.errorView('errors/Error');
+	 * panel.route('get', '/posts/:slug', async (req, reply) => {
+	 *   const post = await findPost(req.params.slug);
+	 *   if (!post) throw new NotFoundError('No such post'); // → panel.notFound(), else errors/Error with 404
+	 *   return reply.view('blog/Show', { post });
+	 * });
+	 * ```
+	 */
+	errorView(view: string | ErrorViewHandler | false): this {
+		this._errorView = view === false ? undefined : view;
+		return this;
+	}
+
+	/** The configured error view (see {@link errorView}). */
+	getErrorView(): string | ErrorViewHandler | undefined {
+		return this._errorView;
+	}
+
+	/**
+	 * Answer with the {@link notFound} handler; false (nothing sent) when none is set.
+	 * Used for unmatched paths and for a `404` thrown by a view route. @internal
+	 */
+	async renderNotFound(req: KratosRequest, reply: KratosReply): Promise<boolean> {
+		if (!this._notFoundRoute) return false;
+		this._notFoundHandler ??= composeRoute(this, this._notFoundRoute, { defaultStatus: 404, notFound: true });
+		await this._notFoundHandler(req, reply);
+		return true;
 	}
 
 	/** The adapter's last-resort handler (see {@link notFound}). @internal */
@@ -794,11 +846,10 @@ export class Panel {
 			reply.status(404).json({ message: `Cannot ${req.method} ${req.path}` });
 		};
 		if (!this._notFoundRoute) return apiNotFound;
-		const appNotFound = composeRoute(this, this._notFoundRoute, { defaultStatus: 404 });
 		const basePath = this._basePath;
 		return async (req, reply) => {
 			const underApi = req.path === basePath || req.path.startsWith(`${basePath}/`);
-			await (underApi ? apiNotFound : appNotFound)(req, reply);
+			if (underApi || !(await this.renderNotFound(req, reply))) await apiNotFound(req, reply);
 		};
 	}
 
