@@ -666,9 +666,11 @@ export class MikroOrmAdapter extends DataAdapter {
 	}
 
 	/**
-	 * Resolve relation filter keys (`relation->field`) by querying the related entity
-	 * and replacing the condition with an `$in` on the relation's foreign key.
-	 * This works uniformly for SQL and MongoDB.
+	 * Resolve relation filter keys (`relation->field`, `relation->nested->field`).
+	 * SQL: a condition on the relation (`{ author: { name: value } }`), which MikroORM
+	 * joins into the same query (to-many relations are paginated through a subquery).
+	 * MongoDB (no joins): the related ids are loaded first and the condition becomes an
+	 * `$in` on the relation.
 	 */
 	private async resolveRelationFilters(query: any): Promise<any> {
 		if (!query || typeof query !== 'object' || Object.keys(query).length === 0) {
@@ -676,6 +678,11 @@ export class MikroOrmAdapter extends DataAdapter {
 		}
 
 		const resolved: any = {};
+		const add = (key: string, condition: any) => {
+			// Two filters on one relation both apply
+			if (key in resolved) resolved.$and = [...(resolved.$and ?? []), { [key]: condition }];
+			else resolved[key] = condition;
+		};
 
 		for (const [key, value] of Object.entries(query)) {
 			if (key.includes('->')) {
@@ -697,20 +704,32 @@ export class MikroOrmAdapter extends DataAdapter {
 						console.warn(`Relation "${relationPath}" has no target metadata; cannot resolve "${key}".`);
 						continue;
 					}
-					const targetPk = targetMeta.primaryKeys[0];
 					const targetField = this.mapField(nestedField, targetMeta);
 
+					if (!this.isMongo()) {
+						// { author: { name: value } } / { author: { company: { name: value } } }
+						const condition = targetField
+							.split('.')
+							.reduceRight<any>((inner, part) => ({ [part]: inner }), value);
+						add(relationPath, condition);
+						continue;
+					}
+
+					const targetPk = targetMeta.primaryKeys[0];
 					const matching = await this.em.find(targetMeta.class, { [targetField]: value } as any, {
 						fields: [targetPk] as any,
 					});
 					const ids = matching.map((doc: any) => doc[targetPk]);
-					resolved[relationPath] = { $in: ids };
+					add(relationPath, { $in: ids });
 				} catch (error) {
 					console.warn(`Failed to resolve relation filter for ${key}:`, error);
 				}
 			} else if (key === '$and' || key === '$or') {
 				if (Array.isArray(value)) {
-					resolved[key] = await Promise.all(value.map(condition => this.resolveRelationFilters(condition)));
+					const conditions = await Promise.all(
+						value.map(condition => this.resolveRelationFilters(condition)),
+					);
+					resolved[key] = key === '$and' && resolved.$and ? [...resolved.$and, ...conditions] : conditions;
 				}
 			} else {
 				resolved[key] = value;

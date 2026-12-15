@@ -332,6 +332,13 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
 
 ### Fixed
 
+- **Relation filters (`relation->field`) loaded every matching related id first (F10).** On
+  SQL the condition is now part of the list query (a join; one-to-many and many-to-many
+  relations are paged through a subquery and counted once per record): a filtered list is
+  two queries (rows, count) instead of three, with no id list as long as the related table.
+  Two filters on the same relation both apply (the second replaced the first). MongoDB keeps
+  the id lookup. On SQL, `isNull` on a relation field also matches records with no related
+  record.
 - **Bulk delete, actions and "export selected" loaded records one at a time (F17).** Each
   selected id was a `findById` query, then all were loaded again (10 records: 11 queries).
   A resource without `beforeFindById`/`afterFindById` hooks now loads them in one query and

@@ -563,7 +563,7 @@ export function runAdapterSuite(getCtx: () => SuiteContext): void {
 			expect(count).toBe(2);
 		});
 
-		it('resolves relation filters into $in conditions', async () => {
+		it('resolves relation filters into conditions the ORM can count', async () => {
 			const where = await postAdapter.buildFiltersQuery({ filters: { 'author->name': 'Carol Reef' } });
 			const count = await orm.em.fork().count('Post', where);
 			expect(count).toBe(2);
