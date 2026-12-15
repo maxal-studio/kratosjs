@@ -1135,10 +1135,23 @@ export class Panel {
 		};
 	}
 
+	/** Why {@link getViewService} has no service, for its error. */
+	private inactiveViewsReason(): string {
+		if (!this.isViewsEnabled()) return 'they were turned off with panel.views(false).';
+		if (!this._routeTable) return 'the view service starts with panel.start().';
+		if (process.env.NODE_ENV === 'production') {
+			return (
+				`NODE_ENV=production and there is no views build at ${path.join(process.cwd(), 'dist', 'views')}. ` +
+				'Run "npm run build:views" before starting.'
+			);
+		}
+		return 'the app has no views client (views.html, src/views/entry-server.tsx). Call panel.views() to scaffold it.';
+	}
+
 	/** The Views service (available after start() when views are enabled). */
 	getViewService(): ViewService {
 		if (!this._viewService) {
-			throw new Error('[kratosjs] Views are not enabled. Call panel.views() before rendering a view.');
+			throw new Error(`[kratosjs] Views are not active: ${this.inactiveViewsReason()}`);
 		}
 		return this._viewService;
 	}
@@ -1322,11 +1335,22 @@ export class Panel {
 			const viewsConfig = this.getResolvedViewsConfig();
 			this._viewService = new ViewService(this, viewsConfig, { mode: viewsMode });
 			if (viewsMode === 'production') {
+				// Load the build now: a missing or broken build fails start() before the
+				// adapter binds anything, not the first request
+				await this._viewService.initProd();
 				const assetsMount = `${viewsConfig.assetsBase.replace(/\/+$/, '')}/assets`;
 				this.useStatic(assetsMount, path.join(process.cwd(), 'dist', 'views', 'client', 'assets'));
 			} else {
 				scaffoldViewsClient(process.cwd());
 			}
+		} else if (viewsMode === 'production' && this.isViewsEnabled() && hasViewsClientEntry(process.cwd())) {
+			// The app has views but no build: every reply.view() would fail per request
+			console.warn(
+				`[kratosjs] NODE_ENV=production and this app has views (views.html, src/views/entry-server.tsx) ` +
+					`but no views build at ${path.join(process.cwd(), 'dist', 'views')}: every reply.view() ` +
+					'will fail. Run "npm run build:views" before starting, call panel.views() to make a missing ' +
+					'build fail start(), or panel.views(false) if the app renders no views.',
+			);
 		}
 
 		const cors = this._httpOptions.cors ?? false;
@@ -1371,10 +1395,6 @@ export class Panel {
 			if (viewsNeedDevServer) {
 				this._viewService!.bindDevServer(await this._adminSpa.createDevServer());
 			}
-		}
-
-		if (this._viewService && viewsMode === 'production') {
-			await this._viewService.initProd();
 		}
 
 		await adapter.listen(port, callback);

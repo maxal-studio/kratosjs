@@ -131,7 +131,7 @@ resources, migration, and an SSR blog at `/posts` with pagination + category fil
 ```
 
 Outputs `dist/views/client` (browser bundle + `views.html` + manifest) and
-`dist/views/server/entry-server.js` (SSR). Prod (`NODE_ENV=production`) needs both.
+`dist/views/server/entry-server.js` (SSR). Prod (`NODE_ENV=production`) needs both. `start()` checks it: with `panel.views()` a missing build fails `start()` (before listening); without it, views source present + no build → a startup warning and views stay off (`reply.view()` throws "run build:views"). API-only app with leftover views files → `panel.views(false)`.
 Assets served at `/views/assets` (configurable via `views({ assetsBase })`).
 
 ## Gotchas

@@ -281,6 +281,12 @@ client files and renders through Vite; in production (`NODE_ENV=production`) bot
 outputs must exist. Built assets are served at `/views/assets` (configurable via
 `views({ assetsBase })`).
 
+`start()` checks the build in production: after `panel.views()` a missing (or broken) build
+fails `start()` before the server listens; without that call, an app that has the views
+source (`views.html`, `src/views/entry-server.tsx`) but no build starts with a warning
+(views stay off, so `reply.view()` fails with the same advice). Build the views in your
+deploy step, or call `panel.views(false)` if the app renders none.
+
 ## Plugins
 
 A plugin registers view routes in `register()` and ships page components in its client

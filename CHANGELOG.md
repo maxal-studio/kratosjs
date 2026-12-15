@@ -391,6 +391,12 @@ text/html`, or a client-router visit), with the error's status: a `404` renders
   `panel.notFound()`, other errors `panel.errorView()`, and without them a browser gets a
   plain HTML error page. Unexpected errors show `Internal server error` (the API's rule).
 
+- **A missing views build surfaced only per request.** In production an app with the views
+  source but no `dist/views` build started silently and every `reply.view()` failed with
+  "Call panel.views()". `start()` now warns (and fails, as before, when `panel.views()` was
+  called — now before the server is set up), and the per-request error says to run
+  `build:views`.
+
 ### Documentation
 
 - `docs/resources/hooks.md`: the `beforeDelete` examples read `ctx.input.data`, which delete
