@@ -70,6 +70,7 @@ npm install @maxal_studio/kratosjs@^4 @maxal_studio/kratosjs-express@^4 @maxal_s
 | import `virtual:kratos-client` in `src/views/entry-*.tsx`                              | import `pluginViews` from `virtual:kratos-views` (keeps admin code out of the views bundle)                                            |
 | publish a plugin with Views `pages`                                                    | add `"views": "<pkg>/<entry>"` to its `kratosjs` package.json field                                                                    |
 | post view forms with your own `kratosjs_csrf` token                                    | use the token the server issues (it is signed now), as a header or `_csrf`                                                             |
+| use `adminRoute(panel)` in a panel **without** `auth()` (anonymous admin endpoints)    | pass `adminRoute(panel, { auth: 'optional' })`: the bare form now answers `401`                                                        |
 | register `panel.route()` paths with `*`, `?`, `(…)` or `{…}` (e.g. `/v1/*`)            | use `:name` segments, and `panel.notFound(handler)` for catch-all answers                                                              |
 | read `error` from auth answers (`/auth/login`, 401s) in your own client                | read `message` (and `code`); `error` stays as a copy until 5.0                                                                         |
 | match error answers by their exact body in tests or clients                            | expect a `code` in every error body; see [Errors](/backend/errors)                                                                     |
@@ -171,7 +172,9 @@ If you copied `MediaController` or called `adapter.upload()` yourself, switch to
 - **Errors from other libraries** (an error object with a `status` that is not an
   `HttpError`) answer `500`.
 - **Plugins** whose `register()` throws stop `panel.start()`.
-- **`adminRoute(panel, { auth: 'required' })`** answers `401` when the panel has no `auth()`.
+- **`adminRoute(panel)`** answers `401` (`auth_not_configured`) when the panel has no `auth()`,
+  with or without `{ auth: 'required' }` (3.x let the request through). Use
+  `adminRoute(panel, { auth: 'optional' })` for a route anonymous users may call.
 
 ## 7. Resource hooks: validation comes first
 

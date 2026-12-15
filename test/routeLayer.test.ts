@@ -173,8 +173,13 @@ describe('auth route option (KJS-13)', () => {
 		const bare = Panel.make('site').httpAdapter(other).adminClient(false);
 		bare.route('get', '/private', requireAuth(bare), (_req, reply) => reply.json({ ok: true }));
 		bare.route('get', '/private2', { auth: 'required' }, (_req, reply) => reply.json({ ok: true }));
-		// adminRoute(panel, { auth: 'required' }), asked for explicitly, fails closed too
+		// adminRoute(panel), with or without { auth: 'required' }, fails closed too
 		bare.route('get', '/private3', adminRoute(bare, { auth: 'required' }), (_req, reply) =>
+			reply.json({ ok: true }),
+		);
+		bare.route('get', '/private4', adminRoute(bare), (_req, reply) => reply.json({ ok: true }));
+		// { auth: 'optional' } lets anonymous requests through
+		bare.route('get', '/public5', adminRoute(bare, { auth: 'optional' }), (_req, reply) =>
 			reply.json({ ok: true }),
 		);
 		await bare.start(0);
@@ -182,6 +187,10 @@ describe('auth route option (KJS-13)', () => {
 			expect((await fetch(`http://127.0.0.1:${other.getPort()}/private`)).status).toBe(401);
 			expect((await fetch(`http://127.0.0.1:${other.getPort()}/private2`)).status).toBe(401);
 			expect((await fetch(`http://127.0.0.1:${other.getPort()}/kratosjs/api/private3`)).status).toBe(401);
+			const bareAdmin = await fetch(`http://127.0.0.1:${other.getPort()}/kratosjs/api/private4`);
+			expect(bareAdmin.status).toBe(401);
+			expect(await bareAdmin.json()).toMatchObject({ code: 'auth_not_configured' });
+			expect((await fetch(`http://127.0.0.1:${other.getPort()}/kratosjs/api/public5`)).status).toBe(200);
 		} finally {
 			await bare.stop();
 		}

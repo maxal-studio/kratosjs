@@ -390,6 +390,9 @@ requestIdHeader })`), sent back as `X-Request-Id` and added to error bodies.
 
 ### Fixed
 
+- `adminRoute(panel)` fails closed: without `panel.auth()` it answers `401`
+  (`auth_not_configured`), like `requireAuth`. 3.x let the request through unless
+  `{ auth: 'required' }` was passed. `{ auth: 'optional' }` keeps anonymous access.
 - `viewAuth(panel)` now puts the signed-in user into the request context too
   (`getRequestContext().user`, hooks' `ctx.user`), like `{ auth }` and `requireAuth`. Its
   JSON 401 and `csrfProtection`'s 419 answer in the panel's error shape (`code:

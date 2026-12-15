@@ -39,7 +39,7 @@ describe('view route errors with panel.notFound() and panel.errorView(component)
 			panel.route('post', '/contact', () => {
 				throw new ValidationError('Email is required', 'email');
 			});
-			panel.route('get', '/api-route', adminRoute(panel), () => {
+			panel.route('get', '/api-route', adminRoute(panel, { auth: 'optional' }), () => {
 				throw new ForbiddenError('API says no');
 			});
 		}));

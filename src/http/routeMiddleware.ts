@@ -33,12 +33,10 @@ export function adminRoute(
 	opts?: { auth?: 'required' | 'optional' },
 ): KratosMiddleware & { [ADMIN_ROUTE_MARKER]: AdminRouteConfig } {
 	const marker: KratosMiddleware = async (_req, _reply, next) => next();
-	// `{ auth: 'required' }` asked for explicitly fails closed (401) when the panel has no
-	// auth(); the bare marker keeps v1 parity (auth applies only when configured)
-	(marker as any)[ADMIN_ROUTE_MARKER] = {
-		auth: opts?.auth ?? 'required',
-		...(opts?.auth === 'required' ? { failClosed: true } : {}),
-	};
+	// Required auth fails closed (401 `auth_not_configured`) when the panel has no auth(),
+	// like requireAuth (3.x let requests through)
+	const auth = opts?.auth ?? 'required';
+	(marker as any)[ADMIN_ROUTE_MARKER] = { auth, ...(auth === 'required' ? { failClosed: true } : {}) };
 	return marker as KratosMiddleware & { [ADMIN_ROUTE_MARKER]: AdminRouteConfig };
 }
 

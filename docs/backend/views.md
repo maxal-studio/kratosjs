@@ -78,7 +78,7 @@ Opt into cross-cutting concerns with exported middleware:
 
 | Middleware              | Effect                                                                                                                                                      |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `adminRoute(panel)`     | Prefix the API base path + require auth when `panel.auth()` is configured (`adminRoute(panel, { auth: 'required' })` also answers 401 without it).          |
+| `adminRoute(panel)`     | Prefix the API base path + require a signed-in user (401 without `panel.auth()`); `{ auth: 'optional' }` lets anonymous requests through.                   |
 | `requireAuth(panel)`    | Require auth (JSON 401), no path prefix. Same as `{ auth: 'required' }`.                                                                                    |
 | `optionalAuth(panel)`   | Attach the user when signed in; never block.                                                                                                                |
 | `viewAuth(panel)`       | Protected page: browser → redirect to login (`?redirect=`), XHR → 409.                                                                                      |

@@ -34,7 +34,7 @@ No base-path prefix, no auth. Every handler gets a view-capable reply
 middleware. Opt into cross-cutting concerns with exported middleware:
 
 - **Route options** (an object before the handler): `{ auth: 'required' | 'optional', bodyLimit: '10mb' }` — `panel.route('get', '/me/export', { auth: 'required' }, handler)`. Custom routes are public until you add one of these; `'required'` answers 401 (also when the panel has no `auth()`).
-- `adminRoute(panel)` — makes it an admin/API route: prefixes `basePath` + requires auth when `panel.auth()` is configured (`{ auth: 'required' }` fails closed without it).
+- `adminRoute(panel)` — makes it an admin/API route: prefixes `basePath` + requires a signed-in user (fails closed: `401` without `panel.auth()`; `{ auth: 'optional' }` for anonymous access).
 - The request context (`getRequestContext().user`, forms, hooks) sees the user that `adminRoute`, `{ auth }`, `requireAuth` or `optionalAuth` attached.
 - `requireAuth(panel)` / `optionalAuth(panel)` — auth without prefixing (same as the `auth` option; resolved per request, fail closed).
 - `viewAuth(panel)` — protected page: browser → 302 to `loginPath?redirect=<url>` (`&redirect=` if `loginPath` has a query), view-XHR → 409. Your own login POST sends the user back with `reply.intended('/account')` (303) or `intendedPath(req, fallback)` — reads `redirect` from query or body, same-site paths only (`safeRedirectPath(value)` = the rule: single leading `/`, no `//`, `\`, control chars). Post the login form to `page.url` (keeps the query) or include `redirect` in the body. The admin login follows `?redirect=` itself.

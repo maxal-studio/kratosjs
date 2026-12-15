@@ -188,9 +188,8 @@ TableBlock.make(table).title('Recent Users').subtitle('Last 10 registered users'
 
 For pages that need custom API endpoints, register a route on the panel with the
 `adminRoute(panel)` middleware — it prefixes the panel base path and requires a signed-in
-user when `panel.auth()` is configured (like the panel's own API; without auth both are open,
-and `adminRoute(panel, { auth: 'required' })` answers `401` instead), so the admin client can
-call it. The handler is framework-neutral (runs on any HTTP adapter):
+user (without `panel.auth()` it answers `401`; `adminRoute(panel, { auth: 'optional' })` lets
+anonymous requests through with `req.authUser` unset), so the admin client can call it. The handler is framework-neutral (runs on any HTTP adapter):
 
 ```typescript
 // In your backend index.ts

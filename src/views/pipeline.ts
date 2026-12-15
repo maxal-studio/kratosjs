@@ -235,7 +235,7 @@ export function composeRoute(
 				sendError(reply, error, req, { legacyErrorField: true });
 			});
 		}
-		// Otherwise required auth applies only when auth is configured (v1 registerRoute parity).
+		// Otherwise (no failClosed) required auth applies only when auth is configured.
 	}
 
 	steps.push(contextRunnerStep(panel));
