@@ -174,6 +174,9 @@ text/html` (a browser navigation) to a route that throws gets an HTML page with 
 
 ### Security
 
+- **Repeater rows keep only their declared fields.** A client could store any extra keys (or
+  non-object rows) in a repeater's JSON column. Rows must be objects; undeclared keys are
+  dropped, nested repeaters too, and row fields are type-checked like the form's own.
 - **Stored XSS in the admin client.** Modal titles, global-search titles and select labels
   rendered record values as HTML; rich text, `renderHtml` text and `stripHtml(false)` columns
   rendered unsanitized HTML, and `stripHtml` parsed it in the live document (an

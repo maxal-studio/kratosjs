@@ -149,3 +149,7 @@ The panel builds each at most once per request (and only when the request needs 
 `reply.view()` keeps the status set with `reply.status(code)` before it (`reply.status(404).view('errors/NotFound')`), on the HTML and the JSON (client router) answer; `{ status }` as its 3rd argument wins. The client router renders a page whatever its status, so don't rely on a non-2xx page triggering `useForm`'s `onError` — only a bare `{ errors }` 422 bag does (a `ValidationError` thrown on a client-router request).
 
 A view route that throws answers a browser an HTML page (not the JSON error): `panel.notFound()` for a 404 `HttpError`, `panel.errorView(component | handler)` for the rest, else a plain built-in page — always with the error's status. API clients (no `text/html` in `Accept`) and `adminRoute` routes keep JSON. A test that fetches a view route with `Accept: text/html` and parses JSON must expect HTML now.
+
+## 17. JSON columns in forms: use a Repeater; no dotted field names
+
+There is no JSON field. For a list of objects use `Repeater.make('items').schema([...])` on a `{ type: 'json' }` column: the server keeps only each row's declared fields (nested repeaters too) and answers `400` to anything but a list of objects. A `Textarea` on a JSON column saves a JSON **string**; parse it in `beforeCreate`/`beforeUpdate` if you need an object. Dotted names (`TextInput.make('settings.theme')`) are not saved; use a separate column, or a hook that builds the object from plain fields.

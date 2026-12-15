@@ -3,7 +3,8 @@ import { Head, usePage } from '@maxal_studio/kratosjs-react/views';
 
 /**
  * Default landing page, server-rendered by KratosJs Views.
- * Registered in src/index.ts via `panel.route('get', '/', ...)`. Replace it with
+ * Registered in src/panel/panel.ts via `panel.route('get', '/welcome', ...)`; NestJS's
+ * AppController keeps '/'. Replace it with
  * your own marketing / app pages — this is just proof that SSR works out of the box.
  */
 export default function Home() {

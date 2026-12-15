@@ -147,3 +147,17 @@ Repeater.make('addresses')
 	.hint('Add multiple addresses')
 	.hintIcon('MapPin');
 ```
+
+## Storage
+
+A repeater's value is a list of objects, one per row, saved under the repeater's name: map
+it to a JSON column (`{ type: 'json' }` in MikroORM) or an embedded array (MongoDB).
+
+The server accepts only a list of objects (`400` otherwise) and keeps, in each row, only the
+fields the repeater's schema declares, nested repeaters included. Row fields are type-checked
+like the form's own (a text field must be a string, a select one of its options).
+
+Other ways to edit JSON: there is no JSON field. A `Textarea` on a JSON column saves the text
+itself (a JSON string, not an object), so parse it in a `beforeCreate`/`beforeUpdate` hook if
+you need an object. Field names with dots (`settings.theme`) are not supported in forms: the
+value is not saved.

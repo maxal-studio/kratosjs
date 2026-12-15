@@ -148,6 +148,8 @@ TextInput.make('preview').dehydrated(false); // shown, never saved
 saves a field. Fields a plugin hides or makes read-only for a user (the permissions
 plugin's field permissions) are not saved either, and fields it hides are left out of
 the answer. Values your hooks set (`beforeCreate`, `beforeUpdate`) are always saved.
+A [Repeater](/forms/repeater#storage) saves a list of objects, each row keeping only the
+fields its schema declares.
 
 The server also checks value types (a text field takes a string, a hidden input a
 plain value, never an object) and, for a select or radio with fixed options, that the

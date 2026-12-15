@@ -213,7 +213,9 @@ See [Lifecycle Order](/resources/hooks#lifecycle-order).
   disabled section, group or tab, and fields a plugin hides or makes read-only for the
   user. `.dehydrated()` saves a locked field anyway; `.dehydrated(false)` never saves one.
   Text fields must be strings, hidden inputs plain values, and select/radio values one of
-  their fixed options. See [Forms](/forms/overview#what-the-server-saves).
+  their fixed options. A `Repeater` value must be a list of objects; each row keeps only the
+  fields its schema declares (nested repeaters too), so extra keys a client sends no longer
+  reach the JSON column. See [Forms](/forms/overview#what-the-server-saves).
 - **Update, delete and actions follow your row scoping.** The record must be one the user
   can open (your find hooks) and that your `dataFilter` hook keeps for `'update'` or
   `'delete'` (`403` otherwise; an id the user cannot open is skipped). Media files of

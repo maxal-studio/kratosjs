@@ -5,6 +5,11 @@ import { ValidationEngine } from '../validation/ValidationEngine';
 import { resolveValidationCondition, evaluateFieldState } from '../validation/conditions';
 import { formatValidationMessage } from '../validation/messages';
 
+/** A Repeater row: a plain object (not an array, not null). */
+function isPlainRow(row: unknown): row is Record<string, any> {
+	return typeof row === 'object' && row !== null && !Array.isArray(row);
+}
+
 type FormOperation = 'create' | 'edit' | 'view';
 
 /**
@@ -119,7 +124,33 @@ export class SchemaValidator {
 			}
 		}
 
+		for (const component of (schema.components || []) as SerializedComponent[]) {
+			this.pruneArrayRows(component, filtered);
+		}
+
 		return filtered;
+	}
+
+	/**
+	 * Keep only the declared item fields in the rows of a Repeater (any array-scope
+	 * container), nested ones too, so a client can't store extra keys in a JSON column.
+	 */
+	private static pruneArrayRows(component: SerializedComponent, data: Record<string, any>): void {
+		if (isArrayScope(component)) {
+			const rows = component.name ? data[component.name] : undefined;
+			if (!Array.isArray(rows)) return;
+			const itemFields: string[] = [];
+			for (const child of getChildComponents(component)) collectFieldNames(child, itemFields);
+			data[component.name as string] = rows.map(row => {
+				if (!isPlainRow(row)) return row;
+				const kept: Record<string, any> = {};
+				for (const field of itemFields) if (row[field] !== undefined) kept[field] = row[field];
+				for (const child of getChildComponents(component)) this.pruneArrayRows(child, kept);
+				return kept;
+			});
+			return;
+		}
+		for (const child of getChildComponents(component)) this.pruneArrayRows(child, data);
 	}
 
 	/**
@@ -164,6 +195,21 @@ export class SchemaValidator {
 
 		// Skip null/empty values (handled by required validation)
 		if (value === null || value === '') {
+			return;
+		}
+
+		// A Repeater (any array-scope container) holds a list of rows, each an object whose
+		// fields are checked like the form's own.
+		if (isArrayScope(component)) {
+			if (!Array.isArray(value)) {
+				throw typeError(component, 'validation.type.array');
+			}
+			if (!value.every(isPlainRow)) {
+				throw typeError(component, 'validation.type.array_items');
+			}
+			for (const row of value) {
+				for (const child of getChildComponents(component)) this.validateComponentType(child, row);
+			}
 			return;
 		}
 
