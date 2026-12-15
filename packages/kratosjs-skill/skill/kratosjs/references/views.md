@@ -19,10 +19,12 @@ import { adminRoute, viewAuth, csrfProtection } from '@maxal_studio/kratosjs';
 panel.route('get', '/', (req, reply) => reply.view('Home', { title: 'Welcome' }));
 panel.route('get', '/posts/:slug', async (req, reply) => {
 	const post = await panel.getEm().findOne(Post, { slug: req.params.slug });
-	if (!post) return reply.status(404).html('Not found');
-	reply.view('blog/Show', { post });
+	if (!post) throw new NotFoundError('No such post'); // → panel.notFound() (else errorView / plain 404 page)
+	return reply.view('blog/Show', { post });
 });
 ```
+
+**Status:** `reply.view()` keeps a status set earlier with `reply.status(code)` (handler or route middleware; chaining `reply.status(404).view(...)` works); `{ status }` in the 3rd argument wins; default 200. Applies to HTML and JSON answers; the client router renders a page whatever its status (a 422 _page_ is rendered, a 422 _error bag_ `{ errors }` goes to `useForm`).
 
 ## `panel.route()` — the ONE route primitive (replaces `registerRoute`)
 
@@ -35,13 +37,17 @@ middleware. Opt into cross-cutting concerns with exported middleware:
 - `adminRoute(panel)` — makes it an admin/API route: prefixes `basePath` + requires auth when `panel.auth()` is configured (`{ auth: 'required' }` fails closed without it).
 - The request context (`getRequestContext().user`, forms, hooks) sees the user that `adminRoute`, `{ auth }`, `requireAuth` or `optionalAuth` attached.
 - `requireAuth(panel)` / `optionalAuth(panel)` — auth without prefixing (same as the `auth` option; resolved per request, fail closed).
-- `viewAuth(panel)` — protected page: browser → 302 to `loginPath`, view-XHR → 409.
+- `viewAuth(panel)` — protected page: browser → 302 to `loginPath?redirect=<url>` (`&redirect=` if `loginPath` has a query), view-XHR → 409. Your own login POST sends the user back with `reply.intended('/account')` (303) or `intendedPath(req, fallback)` — reads `redirect` from query or body, same-site paths only (`safeRedirectPath(value)` = the rule: single leading `/`, no `//`, `\`, control chars). Post the login form to `page.url` (keeps the query) or include `redirect` in the body. The admin login follows `?redirect=` itself.
 - `csrfProtection(panel)` — CSRF check on non-GET: the signed `kratosjs_csrf` cookie vs the `X-Kratos-CSRF` header (Views client sends it) or a `_csrf` JSON field. Don't mint your own tokens.
 - `reply.back({ errors }, { fallback })` — redirects to the Referer only when it is on this site, else the fallback ('/').
 
 `registerRoute(...)` is **deprecated** = `route(m, p, adminRoute(panel), ...h)`.
 
 **404 page:** `panel.notFound((req, reply) => reply.view('errors/NotFound', { path: req.path }))` answers every unmatched path (after routes, static files and the admin SPA) with status 404; the API base path keeps the JSON 404 (`{ message: 'Cannot GET /x' }`, the default on every adapter). Ignored on NestJS.
+
+**Error pages:** a `panel.route()` route (handler or middleware) that throws answers a _page_ when the request wants one (browser `Accept: text/html`, or a client-router visit): a 404 `HttpError` → `panel.notFound()` handler; anything else → `panel.errorView('errors/Error')` (props `{ status, message, code? }`) or `panel.errorView((req, reply, { status, message, code, error }) => reply.view(...))`; neither → a plain HTML page (browser) / the JSON error (router, which then hard-loads). Status kept. Message rule = the API's: `HttpError`/`ValidationError` message, else `'Internal server error'` (raw only with `NODE_ENV=development`). JSON stays for API clients, `adminRoute` routes and the router's 422 `{ errors }` bag. So: `throw new NotFoundError()` in view routes instead of `reply.status(404).html(...)`.
+
+**Caching:** every views answer has `Vary: X-Kratos-View` (merged with a `Vary` the route set); `Cache-Control` defaults to `private, no-cache` (HTML — embeds csrf + auth.user) and `no-store` (router JSON). A `Cache-Control` set before `reply.view()` wins — only for pages with nothing personal.
 
 ## Client (kratosjs-react `/views` + `/server`)
 
@@ -71,7 +77,7 @@ export default function Show() {
 - `useForm(initial)` — `data/setData/errors/processing/post(url)`; server 422 errors land in `errors`.
 - `<Head>` — title/meta/link, SSR-serialized + client-synced; the client adopts the server's tags (`data-kratos-head`) by identity (meta name/property/http-equiv/charset/itemprop, link rel[+href]) — never duplicates; `views.html` defaults are overridden then restored.
 - `/views` and `/server` load in plain Node (Vitest `renderToString` works, no `vi.mock`).
-- Shared props (every page): `{ auth: { user }, locale, csrf }` — add more with `panel.viewShare(fn)`.
+- Shared props (every page): `{ auth: { user }, locale, csrf }` — add more with `panel.viewShare(fn)`. `viewShare` fns, public metadata and function props of `reply.view()` resolve **concurrently** (`Promise.all`; later `viewShare` wins on a clash) — no ordering between them, keep them reads.
 - `lazyProp(fn)` (core) — a prop evaluated only when named in a partial reload.
 
 ## Public metadata (SEO)
@@ -93,8 +99,8 @@ A layout wraps every page. Define a component taking `{ children }` and pass it 
 ```tsx
 // entry-server.tsx / entry-client.tsx
 import Layout from './Layout';
-createServerRenderer({ pages, plugins: pluginClients, layout: Layout }); // server
-hydrateViewsApp({ pages, plugins: pluginClients, layout: Layout }); // client
+createServerRenderer({ pages, plugins: pluginViews, layout: Layout }); // server
+hydrateViewsApp({ pages, plugins: pluginViews, layout: Layout }); // client
 ```
 
 Pages then render as `<Layout><Page/></Layout>`. The layout instance PERSISTS across
@@ -104,8 +110,14 @@ Resolution: page static `layout` → entry-file `layout` → unwrapped.
 
 ## Plugins
 
-A plugin registers view routes in `register()` and ships page components in its
-client manifest `pages` (namespaced `pluginName::Key` at render):
+A plugin registers view routes in `register()` and ships page components in a
+**views manifest** `pages` (namespaced `pluginName::Key` at render), declared as
+`"kratosjs": { "client": "<pkg>/client", "views": "<pkg>/views" }` in its package.json.
+The app's views entries import `pluginViews` from **`virtual:kratos-views`** (only
+`kratosjs.views` manifests — no plugin admin code in the public bundle);
+`virtual:kratos-client` / `pluginClients` is for the admin entry only. Pages-only client
+manifest → `views` may point at the same entry. A plugin with pages but no `views` field:
+its pages are missing from `pluginViews` ("Unknown view component ns::Key").
 
 ```typescript
 // client: import definePluginClient from '@maxal_studio/kratosjs-react/plugin' (NOT the
@@ -128,8 +140,8 @@ resources, migration, and an SSR blog at `/posts` with pagination + category fil
 ```
 
 Outputs `dist/views/client` (browser bundle + `views.html` + manifest) and
-`dist/views/server/entry-server.js` (SSR). Prod (`NODE_ENV=production`) needs both.
-Assets served at `/views/assets` (configurable via `views({ assetsBase })`).
+`dist/views/server/entry-server.js` (SSR). Prod (`NODE_ENV=production`) needs both. `start()` checks it: with `panel.views()` a missing build fails `start()` (before listening); without it, views source present + no build → a startup warning and views stay off (`reply.view()` throws "run build:views"). API-only app with leftover views files → `panel.views(false)`.
+Assets served at `/views/assets` (configurable via `views({ assetsBase })`). Prod HTML preloads the page's own chunks + CSS from `.vite/manifest.json` (`modulepreload`); keep `kratosViewsVite({ base })` = `views({ assetsBase })`.
 
 ## Gotchas
 

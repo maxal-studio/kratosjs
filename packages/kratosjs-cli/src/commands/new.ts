@@ -157,6 +157,7 @@ function viewsTokens(views: boolean, appTitle: string): TokenMap {
 			buildDescription: 'compiles the server (tsc) and the admin client (vite build)',
 			dockerDistComment: 'dist/ holds the server and the admin client (dist/admin-client)',
 			viewsViteNote: '',
+			viewsPluginNote: '',
 		};
 	}
 	return {
@@ -195,6 +196,9 @@ function viewsTokens(views: boolean, appTitle: string): TokenMap {
 		buildDescription: 'compiles the server (tsc), the admin client and the views (client + SSR bundle) with vite',
 		dockerDistComment: 'dist/ holds the server, the admin client (dist/admin-client) and the views (dist/views)',
 		viewsViteNote: ' and `kratosViewsVite()`',
+		viewsPluginNote:
+			"\nThe views entries import `virtual:kratos-views` instead: only plugins' Views pages (their\n" +
+			'`kratosjs.views` entry), so no admin code reaches the public site.',
 	};
 }
 

@@ -135,6 +135,30 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
   and tokens; csv-export neutralises spreadsheet formulas. See each plugin's CHANGELOG and
   [Official Plugins](https://docs.kratosjs.com/plugins/official).
 
+- **Browsers get HTML error pages from `panel.route()` routes.** A request with `Accept:
+text/html` (a browser navigation) to a route that throws gets an HTML page with the
+  error's status instead of the JSON `{ message }`. Add `panel.errorView('errors/Error')`
+  (and `panel.notFound(...)`) for your own pages. API clients, `adminRoute` routes and
+  client-router validation errors keep JSON. Replace `reply.status(404).html(...)` in view
+  routes with `throw new NotFoundError()`.
+
+- **Views pages are `Cache-Control: private, no-cache`.** A CDN or proxy no longer keeps
+  them (they embed the visitor's CSRF token and user). For a page with nothing personal, set
+  `reply.header('Cache-Control', 'public, max-age=300')` before `reply.view()`.
+
+- **View props resolve concurrently.** `panel.viewShare()` functions and the function props
+  of `reply.view()` run at the same time. If one relied on another having run first (or two
+  wrote through the same `EntityManager`), compute it inside one function.
+
+- **Views entries should import `virtual:kratos-views`.** In `src/views/entry-client.tsx`
+  and `entry-server.tsx`, replace `import { pluginClients } from 'virtual:kratos-client'`
+  with `import { pluginViews } from 'virtual:kratos-views'` (and `plugins: pluginViews`), and
+  declare the module in `src/vite-env.d.ts` (see the migration guide). Entries that keep
+  `virtual:kratos-client` still work, with every plugin's admin code in the bundle.
+  **Plugins with Views pages** must add `"views": "<package>/<entry>"` to their `kratosjs`
+  package.json field (the CMS plugin: `"views": "@maxal_studio/kratosjs-plugin-cms/client"`),
+  or their pages are missing from `virtual:kratos-views`.
+
 ### Security
 
 - **Stored XSS in the admin client.** Modal titles, global-search titles and select labels
@@ -324,6 +348,14 @@ requestIdHeader })`), sent back as `X-Request-Id` and added to error bodies.
   on every adapter (hop count, `true`, addresses/CIDRs, `loopback`/`linklocal`/`uniquelocal`),
   reading `X-Forwarded-For` right to left. Exported helpers: `compileTrustProxy`,
   `resolveClientIp`.
+- **`panel.errorView(component | handler)`.** The error page of view routes: a component
+  gets `{ status, message, code? }`, a handler `(req, reply, { status, message, code, error })`.
+  Types `ViewErrorInfo`, `ErrorViewHandler`; `describeViewError(error)` gives the status and
+  the message a page may show.
+- **`reply.intended(fallback)`, `intendedPath(req, fallback)`, `safeRedirectPath(value)`.**
+  Send the user back to the page `viewAuth` sent to the login, same-site paths only.
+- **`virtual:kratos-views`** (`pluginViews`) and the `kratosjs.views` package.json field for
+  plugin Views pages; `kratosClientPlugin({ viewsEntries })`.
 - **`panel.notFound(handler)` (KJS-20).** Answers every unmatched path (after routes, static
   files and the admin SPA) with your handler — e.g. a 404 view — with the status preset to 404. The API base path keeps the JSON 404. Adapter authors: see `ctx.notFound` and
   `remoteAddress` in "Writing an Adapter".
@@ -410,6 +442,48 @@ requestIdHeader })`), sent back as `X-Request-Id` and added to error bodies.
   tags carry `data-kratos-head`; the client adopts the tag with the same identity instead of
   adding a twin, and overrides (then restores) a default of the same identity from
   `views.html`.
+
+- **`reply.view()` answered `200` after `reply.status(code)`.** A status set earlier by the
+  handler or a route middleware (`reply.status(404)`, `reply.status(422)`) is now kept on the
+  HTML and the JSON answer, `reply.status(404).view(...)` chains (it threw: `status()`
+  returned the plain reply), and route middleware receive the view-capable reply their type
+  promised. The client router renders a page answered with any status (a `422` or `409`
+  _page_ was taken for an error bag or a hard-navigation signal).
+
+- **Errors in view routes answered JSON to browsers.** An error thrown by a `panel.route()`
+  handler or its middleware now answers a page when the request wants one (`Accept:
+text/html`, or a client-router visit), with the error's status: a `404` renders
+  `panel.notFound()`, other errors `panel.errorView()`, and without them a browser gets a
+  plain HTML error page. Unexpected errors show `Internal server error` (the API's rule).
+
+- **A missing views build surfaced only per request.** In production an app with the views
+  source but no `dist/views` build started silently and every `reply.view()` failed with
+  "Call panel.views()". `start()` now warns (and fails, as before, when `panel.views()` was
+  called — now before the server is set up), and the per-request error says to run
+  `build:views`.
+
+- **`viewAuth`'s `?redirect=` led nowhere.** Nothing on the server read it, so a custom login
+  view could not send the user back safely. `reply.intended(fallback)` and
+  `intendedPath(req, fallback)` read it (query or posted field) and accept only paths on this
+  site. `viewAuth` appends `&redirect=` when `loginPath` already has a query.
+
+- **A cache could serve a view's JSON for its HTML (or the reverse).** Only the JSON answer
+  had `Vary: X-Kratos-View`, and none had `Cache-Control`. Every views answer (HTML, JSON,
+  `409`, the `422` error bag, `viewAuth`'s redirect) now varies on the view header (merged
+  with the route's own `Vary`), the HTML is `private, no-cache` and the JSON `no-store`
+  unless the route set `Cache-Control`.
+
+- **Views performance.** Shared props (`panel.viewShare()`, public metadata) and the
+  function props of `reply.view()` were resolved one after another; they now run
+  concurrently. In production a page's HTML preloads its own chunks and CSS from the Vite
+  manifest (`modulepreload`), so the page no longer waits for the entry script to discover
+  them, and its CSS is in before the first paint.
+
+- **Plugins' admin code was bundled into the public views.** The views entries imported
+  `virtual:kratos-client`, i.e. every plugin's admin manifest (two-factor challenges,
+  permissions and profile pages, fields, slots) only to read the `pages` of some. Views
+  entries now import `virtual:kratos-views`, which bundles only the manifests plugins
+  declare as `kratosjs.views` (scaffolds, the CLI template and the example app are updated).
 
 ### Documentation
 

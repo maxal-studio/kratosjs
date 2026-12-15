@@ -189,6 +189,34 @@ describe('ViewService view protocol (JSON path)', () => {
 		}
 	});
 
+	it('resolves viewShare() functions and page props concurrently (later share wins)', async () => {
+		const events: string[] = [];
+		const step = (name: string, value: Record<string, unknown> | number) => async () => {
+			events.push(`${name}:start`);
+			await new Promise(resolve => setTimeout(resolve, 10));
+			events.push(`${name}:end`);
+			return value;
+		};
+		shareFns.push(step('share1', { who: 'first', a: 1 }) as unknown as ViewShareFn);
+		shareFns.push(step('share2', { who: 'second' }) as unknown as ViewShareFn);
+		try {
+			const service = makeService();
+			const req = makeRequest({ headers: { [VIEW_HEADER]: 'true' } });
+			const { reply, result } = makeReply();
+
+			await service.handleView(req, reply, 'Page', { p1: step('prop1', 1), p2: step('prop2', 2) });
+
+			const starts = events.filter(e => e.endsWith(':start'));
+			expect(starts).toHaveLength(4);
+			// Every function started before the first one finished
+			expect(events.slice(0, 4)).toEqual(starts);
+			const props = JSON.parse(result().body!).props;
+			expect(props).toMatchObject({ who: 'second', a: 1, p1: 1, p2: 2 });
+		} finally {
+			shareFns.splice(0);
+		}
+	});
+
 	it('includes site publicMetadata as a shared prop when configured', async () => {
 		const pmPanel = {
 			resolveLocale: () => 'en',

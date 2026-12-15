@@ -202,20 +202,22 @@ export class Router {
 			// Superseded by a newer visit while waiting (a late answer can still arrive).
 			if (signal.aborted) return;
 
-			// Asset version drifted or auth redirect for an XHR request → hard navigate.
-			if (res.status === 409) {
-				window.location.href = res.headers.get(VIEW_LOCATION_HEADER) ?? url;
-				return;
-			}
-			// Validation errors from a mutating view route.
-			if (res.status === 422) {
-				const body = await res.json().catch(() => ({}));
-				options.onError?.(body.errors ?? {});
-				this.emit('error', body.errors ?? {});
-				return;
-			}
-			// A non-view response (e.g. a redirect landed somewhere without the header) → hard navigate.
+			// A page answer is rendered whatever its status: an error page (`reply.status(404)
+			// .view(...)`, `panel.errorView()`) or a form re-rendered with a 422.
 			if (res.headers.get(VIEW_HEADER) !== 'true') {
+				// Asset version drifted or auth redirect for an XHR request → hard navigate.
+				if (res.status === 409) {
+					window.location.href = res.headers.get(VIEW_LOCATION_HEADER) ?? url;
+					return;
+				}
+				// Validation errors from a mutating view route.
+				if (res.status === 422) {
+					const body = await res.json().catch(() => ({}));
+					options.onError?.(body.errors ?? {});
+					this.emit('error', body.errors ?? {});
+					return;
+				}
+				// A non-view response (e.g. a redirect landed somewhere without the header) → hard navigate.
 				window.location.href = res.url || url;
 				return;
 			}

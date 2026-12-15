@@ -66,8 +66,8 @@ export abstract class Plugin {
 	 * register(panel: Panel): void {
 	 *   panel.route('get', '/posts/:slug', async (req, reply) => {
 	 *     const post = await panel.getEm().findOne(Post, { slug: req.params.slug });
-	 *     if (!post) return reply.status(404).html('Not found');
-	 *     reply.view('blog::Post/Show', { post });
+	 *     if (!post) throw new NotFoundError('No such post'); // the app's 404 page
+	 *     return reply.view('blog::Post/Show', { post });
 	 *   });
 	 * }
 	 * ```

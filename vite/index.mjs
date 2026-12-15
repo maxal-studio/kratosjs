@@ -23,7 +23,10 @@ function ssrConfig(options, vite) {
 	return {
 		noExternal: [
 			/^@maxal_studio\/kratosjs-react/,
-			...discoverClientPackages(process.cwd(), options.client?.clientEntries ?? []),
+			...discoverClientPackages(process.cwd(), [
+				...(options.client?.clientEntries ?? []),
+				...(options.client?.viewsEntries ?? []),
+			]),
 		],
 		...(vite.ssr ?? {}),
 	};

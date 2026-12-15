@@ -45,6 +45,7 @@ import type {
 	ResolvedViewsConfig,
 	ViewsConfig,
 	ViewShareFn,
+	ErrorViewHandler,
 } from './views/types';
 import { ResourceClass } from './BaseResource';
 import { Resource } from './Resource';
@@ -240,6 +241,10 @@ export class Panel {
 	/** Routes registered via route() / registerRoute(), buffered until start() */
 	private _routes: BufferedRoute[] = [];
 	private _notFoundRoute?: BufferedRoute;
+	/** The composed `notFound()` route (built on first use). */
+	private _notFoundHandler?: KratosHandler;
+	/** The error page for view routes (`errorView()`). */
+	private _errorView?: string | ErrorViewHandler;
 	/** Static mounts registered via useStatic(), buffered until start() */
 	private _staticMounts: StaticMount[] = [];
 	/** The final route table, built during start() */
@@ -1015,7 +1020,53 @@ export class Panel {
 		const fns = handlers.filter(h => typeof h === 'function') as KratosRouteFn[];
 		if (fns.length === 0) throw new Error('[kratosjs] notFound() needs a handler function');
 		this._notFoundRoute = { method: 'GET', path: '/*', handlers: fns, source: 'app' };
+		this._notFoundHandler = undefined;
 		return this;
+	}
+
+	/**
+	 * The error page for errors thrown by `panel.route()` routes when the request wants a
+	 * page (a browser navigation, or a client-router visit). Pass a view component — it
+	 * gets the props `{ status, message, code? }` — or a handler
+	 * `(req, reply, { status, message, code, error }) => reply.view(...)`. The answer keeps
+	 * the error's status. A thrown `404` (`NotFoundError`) renders {@link notFound} first
+	 * when it is set.
+	 *
+	 * `message` follows the API's rule: an `HttpError`'s (or `ValidationError`'s) own
+	 * message, otherwise `'Internal server error'` (the raw message only with
+	 * `NODE_ENV=development`). Without an error view a browser gets a plain HTML error
+	 * page; API routes (`adminRoute`) and requests that don't ask for HTML keep the JSON
+	 * error.
+	 *
+	 * @example
+	 * ```typescript
+	 * panel.errorView('errors/Error');
+	 * panel.route('get', '/posts/:slug', async (req, reply) => {
+	 *   const post = await findPost(req.params.slug);
+	 *   if (!post) throw new NotFoundError('No such post'); // → panel.notFound(), else errors/Error with 404
+	 *   return reply.view('blog/Show', { post });
+	 * });
+	 * ```
+	 */
+	errorView(view: string | ErrorViewHandler | false): this {
+		this._errorView = view === false ? undefined : view;
+		return this;
+	}
+
+	/** The configured error view (see {@link errorView}). */
+	getErrorView(): string | ErrorViewHandler | undefined {
+		return this._errorView;
+	}
+
+	/**
+	 * Answer with the {@link notFound} handler; false (nothing sent) when none is set.
+	 * Used for unmatched paths and for a `404` thrown by a view route. @internal
+	 */
+	async renderNotFound(req: KratosRequest, reply: KratosReply): Promise<boolean> {
+		if (!this._notFoundRoute) return false;
+		this._notFoundHandler ??= composeRoute(this, this._notFoundRoute, { defaultStatus: 404, notFound: true });
+		await this._notFoundHandler(req, reply);
+		return true;
 	}
 
 	/** The adapter's last-resort handler (see {@link notFound}). @internal */
@@ -1024,11 +1075,10 @@ export class Panel {
 			sendError(reply, new NotFoundError(`Cannot ${req.method} ${req.path}`), req);
 		};
 		if (!this._notFoundRoute) return withRequestLifecycle(this, apiNotFound);
-		const appNotFound = composeRoute(this, this._notFoundRoute, { defaultStatus: 404 });
 		const basePath = this._basePath;
 		return withRequestLifecycle(this, async (req, reply) => {
 			const underApi = req.path === basePath || req.path.startsWith(`${basePath}/`);
-			await (underApi ? apiNotFound : appNotFound)(req, reply);
+			if (underApi || !(await this.renderNotFound(req, reply))) await apiNotFound(req, reply);
 		});
 	}
 
@@ -1340,10 +1390,23 @@ export class Panel {
 		};
 	}
 
+	/** Why {@link getViewService} has no service, for its error. */
+	private inactiveViewsReason(): string {
+		if (!this.isViewsEnabled()) return 'they were turned off with panel.views(false).';
+		if (!this._routeTable) return 'the view service starts with panel.start().';
+		if (process.env.NODE_ENV === 'production') {
+			return (
+				`NODE_ENV=production and there is no views build at ${path.join(process.cwd(), 'dist', 'views')}. ` +
+				'Run "npm run build:views" before starting.'
+			);
+		}
+		return 'the app has no views client (views.html, src/views/entry-server.tsx). Call panel.views() to scaffold it.';
+	}
+
 	/** The Views service (available after start() when views are enabled). */
 	getViewService(): ViewService {
 		if (!this._viewService) {
-			throw new Error('[kratosjs] Views are not enabled. Call panel.views() before rendering a view.');
+			throw new Error(`[kratosjs] Views are not active: ${this.inactiveViewsReason()}`);
 		}
 		return this._viewService;
 	}
@@ -1548,11 +1611,22 @@ export class Panel {
 			const viewsConfig = this.getResolvedViewsConfig();
 			this._viewService = new ViewService(this, viewsConfig, { mode: viewsMode });
 			if (viewsMode === 'production') {
+				// Load the build now: a missing or broken build fails start() before the
+				// adapter binds anything, not the first request
+				await this._viewService.initProd();
 				const assetsMount = `${viewsConfig.assetsBase.replace(/\/+$/, '')}/assets`;
 				this.useStatic(assetsMount, path.join(process.cwd(), 'dist', 'views', 'client', 'assets'));
 			} else {
 				scaffoldViewsClient(process.cwd());
 			}
+		} else if (viewsMode === 'production' && this.isViewsEnabled() && hasViewsClientEntry(process.cwd())) {
+			// The app has views but no build: every reply.view() would fail per request
+			console.warn(
+				`[kratosjs] NODE_ENV=production and this app has views (views.html, src/views/entry-server.tsx) ` +
+					`but no views build at ${path.join(process.cwd(), 'dist', 'views')}: every reply.view() ` +
+					'will fail. Run "npm run build:views" before starting, call panel.views() to make a missing ' +
+					'build fail start(), or panel.views(false) if the app renders no views.',
+			);
 		}
 
 		const cors = this._httpOptions.cors ?? false;
@@ -1603,10 +1677,6 @@ export class Panel {
 			if (viewsNeedDevServer) {
 				this._viewService!.bindDevServer(await this._adminSpa.createDevServer());
 			}
-		}
-
-		if (this._viewService && viewsMode === 'production') {
-			await this._viewService.initProd();
 		}
 
 		await adapter.listen(port, callback);

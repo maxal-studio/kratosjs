@@ -444,6 +444,12 @@ class NodeReplyDriver implements ReplyDriver {
 		this.res.setHeader(name, value);
 	}
 
+	getHeader(name: string): string | undefined {
+		const value = this.res.getHeader(name);
+		if (value === undefined || value === null) return undefined;
+		return Array.isArray(value) ? value.join(', ') : String(value);
+	}
+
 	appendHeader(name: string, value: string): void {
 		this.res.appendHeader(name, value);
 	}

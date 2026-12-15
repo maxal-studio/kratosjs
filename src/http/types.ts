@@ -157,7 +157,10 @@ export interface CookieOptions {
 export interface KratosReply {
 	/** The status sent (or to be sent): 200 until `status()` or `redirect()` sets another. */
 	readonly statusCode: number;
-	/** A header set with `header()` (case-insensitive), e.g. in an `onResponse` hook. */
+	/**
+	 * A header on the answer (case-insensitive): one set with `header()`, else one the
+	 * framework or its middleware set (when the adapter can read it).
+	 */
 	getHeader(name: string): string | undefined;
 	status(code: number): this;
 	header(name: string, value: string): this;
@@ -366,6 +369,11 @@ export interface ReplyDriver {
 	setHeader(name: string, value: string): void;
 	/** Append without clobbering (multiple Set-Cookie headers) */
 	appendHeader(name: string, value: string): void;
+	/**
+	 * A header already on the native response (set by the framework or its middleware,
+	 * e.g. CORS's `Vary: Origin`), so core can merge instead of overwrite. Optional.
+	 */
+	getHeader?(name: string): string | undefined;
 	/** Terminal: write the body and end the response */
 	sendBody(body: string | Buffer): void;
 	/** The framework-native response object */

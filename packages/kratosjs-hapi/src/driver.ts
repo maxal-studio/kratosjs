@@ -27,6 +27,10 @@ export class HapiReplyDriver implements ReplyDriver {
 		this.status = code;
 	}
 
+	getHeader(name: string): string | undefined {
+		return this.headers.get(name.toLowerCase())?.join(', ');
+	}
+
 	setHeader(name: string, value: string): void {
 		this.headers.set(name.toLowerCase(), [value]);
 	}

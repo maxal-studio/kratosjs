@@ -96,22 +96,25 @@ export default definePluginClient({
 // server — in the Plugin's register(panel):
 panel.route('get', '/posts/:slug', async (req, reply) => {
 	const post = await panel.getEm().findOne(Post, { slug: req.params.slug });
-	if (!post) return reply.view('blog::Post/Show', { post: null }, { status: 404 });
-	reply.view('blog::Post/Show', { post });
+	if (!post) throw new NotFoundError('No such post'); // the app's 404 page
+	return reply.view('blog::Post/Show', { post });
 });
 ```
 
 > **Pages vs admin components.** A plugin's page components go into the app's **views**
-> build, while custom fields/columns/widgets go into the **admin** build. Keep a
-> pages-only plugin's client free of admin imports (`/plugin` + `/views` only) — importing
-> the main `@maxal_studio/kratosjs-react` index pulls the admin bundle into your views
-> build. See the reference implementation in `@maxal_studio/kratosjs-plugin-cms`.
+> build, while custom fields/columns/widgets go into the **admin** build. Keep the pages in
+> their own manifest, free of admin imports (`/plugin` + `/views` only) — importing the main
+> `@maxal_studio/kratosjs-react` index pulls the admin bundle into your views build. See the
+> reference implementation in `@maxal_studio/kratosjs-plugin-cms`.
 
-For this to be auto-discovered by the app's bundler, the plugin's `package.json`
-declares its client entry (the CLI adds this for client plugins — the default):
+For the pages to be auto-discovered by the app's views build, the plugin's `package.json`
+declares a `views` entry (the manifest with `pages`) next to its admin `client` entry. The
+app's views entries import `virtual:kratos-views`, which bundles only `views` manifests, so
+the plugin's admin code stays out of the public site. A pages-only plugin may point both at
+the same module:
 
 ```json
-{ "kratosjs": { "client": "kratosjs-plugin-blog/client" } }
+{ "kratosjs": { "client": "kratosjs-plugin-blog/client", "views": "kratosjs-plugin-blog/views" } }
 ```
 
 The manifest keys (`'star-rating'`, `'card'`, ...) must match:

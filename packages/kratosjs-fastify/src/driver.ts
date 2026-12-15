@@ -21,6 +21,12 @@ export class FastifyReplyDriver implements ReplyDriver {
 		this.reply.header(name, value);
 	}
 
+	getHeader(name: string): string | undefined {
+		const value = this.reply.getHeader(name);
+		if (value === undefined || value === null) return undefined;
+		return Array.isArray(value) ? value.join(', ') : String(value);
+	}
+
 	appendHeader(name: string, value: string): void {
 		// fastify's reply.header() special-cases set-cookie: repeated calls append
 		// instead of overwrite, so no manual merging (that would duplicate values).

@@ -2,12 +2,16 @@ import { withResponseSchemas } from '../http/routeSchema';
 import type { KratosHandler, KratosMiddleware, KratosReply, KratosRequest } from '../http/types';
 import type { Panel } from '../Panel';
 import { composeHandler, localeContextStep, contextRunnerStep } from '../http/pipeline';
-import { handleError } from '../http/errors';
+import { sendError } from '../http/errors';
 import { authMiddleware, optionalAuthMiddleware } from '../auth/middleware';
 import { ValidationError } from '../resource/types';
+import { isHttpError, UnauthorizedError } from '../http/HttpError';
+import { acceptsHtml, describeViewError, fallbackErrorHtml } from './errors';
 import type { BufferedRoute, KratosViewReply, ViewReplyOptions } from './types';
 import { FLASH_COOKIE, VIEW_HEADER } from './protocol';
 import { encodeFlash } from './flash';
+import { intendedPath } from './redirect';
+import { setViewCacheHeaders, type ViewHeadersSet } from './ViewService';
 
 /** True when the request came from the client router (expects a JSON page, not HTML). */
 function isViewRequest(req: KratosRequest): boolean {
@@ -40,8 +44,11 @@ export function backTarget(req: KratosRequest, fallback = '/'): string {
 
 /**
  * Wrap the neutral reply into a {@link KratosViewReply} by delegation, adding
- * `view()` and `back()`. The base reply's methods keep working (they close over
- * the original reply), so `reply.status().json()` and chaining are unaffected.
+ * `view()` and `back()`. Every route step (user middleware included) receives it.
+ *
+ * The chainable methods are overridden to return the view reply, so
+ * `reply.status(404).view(...)` works, and the status set with `reply.status()` is
+ * remembered: `reply.view()` keeps it instead of answering 200.
  */
 function createViewReply(
 	panel: Panel,
@@ -50,11 +57,36 @@ function createViewReply(
 	defaultStatus?: number,
 ): KratosViewReply {
 	const viewReply = Object.create(reply) as KratosViewReply;
+	// The status the route chose (`reply.status()`), else the route's preset (404 for notFound)
+	let status = defaultStatus;
+	// Cache headers the route chose: view() keeps them (see setViewCacheHeaders)
+	const headersSet: ViewHeadersSet = {};
+
+	viewReply.status = (code: number) => {
+		status = code;
+		reply.status(code);
+		return viewReply;
+	};
+	viewReply.header = (name: string, value: string) => {
+		const lower = name.toLowerCase();
+		if (lower === 'cache-control') headersSet.cacheControl = true;
+		if (lower === 'vary') headersSet.vary = value;
+		reply.header(name, value);
+		return viewReply;
+	};
+	viewReply.cookie = (name, value, options) => {
+		reply.cookie(name, value, options);
+		return viewReply;
+	};
+	viewReply.clearCookie = (name, options) => {
+		reply.clearCookie(name, options);
+		return viewReply;
+	};
 
 	viewReply.view = (component: string, props: Record<string, unknown> = {}, options?: ViewReplyOptions) =>
 		panel
 			.getViewService()
-			.handleView(req, reply, component, props, defaultStatus ? { status: defaultStatus, ...options } : options);
+			.handleView(req, reply, component, props, { ...options, status: options?.status ?? status }, headersSet);
 
 	viewReply.back = (data, options) => {
 		const referer = backTarget(req, options?.fallback ?? '/');
@@ -69,25 +101,93 @@ function createViewReply(
 		reply.redirect(referer, 303);
 	};
 
+	viewReply.intended = fallback => {
+		reply.redirect(intendedPath(req, fallback), 303);
+	};
+
 	return viewReply;
 }
 
 /**
- * Error handling for the terminal route handler. A ValidationError thrown while
- * serving a client-router request becomes a 422 error bag so `useForm` can render
- * it; everything else falls through to the shared {@link handleError} (e.g. 400 for
- * JSON API routes). A no-JS form flow uses `reply.back({ errors })` explicitly.
+ * Error handling for a `panel.route()` route (its middleware and handler).
+ *
+ * - A `ValidationError` on a client-router request becomes a 422 `{ errors }` bag so
+ *   `useForm` can show it (a no-JS form flow uses `reply.back({ errors })` instead).
+ * - Admin/API routes ({@link adminRoute}) and requests that want neither a page nor
+ *   HTML (an API client) get the API's JSON error from {@link handleError}.
+ * - A page request (a browser navigation asking for `text/html`, or a client-router
+ *   visit) gets a page with the error's status: a 404 renders `panel.notFound()`, other
+ *   errors `panel.errorView()`; without them (or when they fail) a browser gets a plain
+ *   HTML page and the client router the JSON error (it then loads the URL as a page).
+ *   Messages follow the API's rule: only typed errors show theirs ({@link describeViewError}).
  */
-async function handleRouteError(req: KratosRequest, reply: KratosReply, error: unknown): Promise<void> {
+async function handleRouteError(
+	panel: Panel,
+	req: KratosRequest,
+	reply: KratosViewReply,
+	error: unknown,
+	route: { admin: boolean; notFound: boolean },
+): Promise<void> {
 	if (reply.sent) {
-		console.error('[kratosjs] Unhandled route error after response was sent:', error);
+		req.log.error('Route error after the response was sent', { error, method: req.method, path: req.path });
 		return;
 	}
-	if (error instanceof ValidationError && isViewRequest(req)) {
+	const isView = isViewRequest(req);
+	if (error instanceof ValidationError && isView) {
+		setViewCacheHeaders(reply, 'json');
 		reply.status(422).json({ errors: errorBag(error), message: error.message });
 		return;
 	}
-	handleError(reply, error);
+	if (route.admin || !(isView || acceptsHtml(req))) {
+		sendError(reply, error, req);
+		return;
+	}
+
+	const info = describeViewError(error, req);
+	if (info.status === 404 && !route.notFound && (await panel.renderNotFound(req, reply))) {
+		return;
+	}
+	const errorView = panel.getErrorView();
+	if (isView && !errorView) {
+		sendError(reply, error, req);
+		return;
+	}
+
+	if (info.status >= 500 && !isHttpError(error)) {
+		req.log.error('Unhandled error', { error, method: req.method, path: req.path });
+	}
+	if (isHttpError(error)) {
+		for (const [name, value] of Object.entries(error.headers ?? {})) reply.header(name, value);
+	}
+	reply.status(info.status);
+	if (errorView) {
+		try {
+			if (typeof errorView === 'string') {
+				const props = {
+					status: info.status,
+					message: info.message,
+					...(info.code ? { code: info.code } : {}),
+					...(info.requestId ? { requestId: info.requestId } : {}),
+				};
+				await reply.view(errorView, props, { status: info.status });
+			} else {
+				await errorView(req, reply, info);
+			}
+		} catch (renderError) {
+			req.log.error('panel.errorView() failed to render', { error: renderError });
+		}
+		if (reply.sent) return;
+		reply.status(info.status);
+	}
+	if (isView) {
+		reply.json({
+			message: info.message,
+			...(info.code ? { code: info.code } : {}),
+			...(info.requestId ? { requestId: info.requestId } : {}),
+		});
+	} else {
+		reply.html(fallbackErrorHtml(info));
+	}
 }
 
 /**
@@ -101,7 +201,7 @@ async function handleRouteError(req: KratosRequest, reply: KratosReply, error: u
 export function composeRoute(
 	panel: Panel,
 	route: BufferedRoute,
-	options: { defaultStatus?: number } = {},
+	options: { defaultStatus?: number; notFound?: boolean } = {},
 ): KratosHandler {
 	const steps: KratosMiddleware[] = [];
 
@@ -128,8 +228,11 @@ export function composeRoute(
 			steps.push(authMiddleware(authManager));
 		} else if (route.admin.failClosed) {
 			// `{ auth: 'required' }` asked for explicitly: no auth configured → 401
-			steps.push(async (_req, reply) => {
-				reply.status(401).json({ error: 'Authentication is not configured', code: 'auth_not_configured' });
+			steps.push(async (req, reply) => {
+				const error = new UnauthorizedError('Authentication is not configured', {
+					code: 'auth_not_configured',
+				});
+				sendError(reply, error, req, { legacyErrorField: true });
 			});
 		}
 		// Otherwise required auth applies only when auth is configured (v1 registerRoute parity).
@@ -137,24 +240,41 @@ export function composeRoute(
 
 	steps.push(contextRunnerStep(panel));
 
+	// Errors from the route's own middleware and handler (inside the request context, so
+	// an error page can render with the locale and `t()`)
+	const errorRoute = { admin: route.admin !== undefined, notFound: options.notFound === true };
+	steps.push(async (req, reply, next) => {
+		try {
+			await next();
+		} catch (error) {
+			await handleRouteError(panel, req, reply as KratosViewReply, error, errorRoute);
+		}
+	});
+
 	// All but the last handler act as middleware; they receive the neutral reply.
 	const userMiddlewares = route.handlers.slice(0, -1) as unknown as KratosMiddleware[];
 	const userHandler = route.handlers[route.handlers.length - 1];
 	steps.push(...userMiddlewares);
 
 	const finalHandler: KratosHandler = async (req, reply) => {
-		if (options.defaultStatus) reply.status(options.defaultStatus);
-		const viewReply = createViewReply(panel, req, reply, options.defaultStatus);
+		const viewReply = reply as KratosViewReply;
 		// Declared response schemas: 2xx JSON answers are checked and parsed before they leave
 		const responses = route.options?.schema?.response;
-		const checked = responses ? withResponseSchemas(req, reply, viewReply, responses) : undefined;
-		try {
-			await userHandler(req, checked?.reply ?? viewReply, async () => {});
-			await checked?.settle();
-		} catch (error) {
-			await handleRouteError(req, reply, error);
+		if (!responses) {
+			await userHandler(req, viewReply, async () => {});
+			return;
 		}
+		const checked = withResponseSchemas(req, viewReply, viewReply, responses);
+		await userHandler(req, checked.reply, async () => {});
+		await checked.settle();
 	};
 
-	return composeHandler(steps, finalHandler);
+	const composed = composeHandler(steps, finalHandler);
+	return async (req, reply) => {
+		// One view reply per request, handed to every step: middleware typed as
+		// `KratosRouteFn` gets `view()`/`back()` too, and a status it sets is kept
+		const viewReply = createViewReply(panel, req, reply, options.defaultStatus);
+		if (options.defaultStatus) viewReply.status(options.defaultStatus);
+		await composed(req, viewReply);
+	};
 }

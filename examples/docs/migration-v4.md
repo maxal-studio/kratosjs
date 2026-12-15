@@ -65,6 +65,10 @@ npm install @maxal_studio/kratosjs@^4 @maxal_studio/kratosjs-express@^4 @maxal_s
 | read the navigation from `GET /meta` before sign-in                                    | read it after sign-in (anonymous `/meta` has the branding only)                                                                        |
 | use a token lifetime other than `s`/`m`/`h`/`d` (or a typo)                            | check it: `'2w'`, `'1y'` and `'90 days'` work, unknown units fail at start                                                             |
 | run several instances                                                                  | share sign-in attempt counts with `panel.http({ rateLimitStore })`                                                                     |
+| throw from `panel.route()` routes that browsers visit (pages)                          | add `panel.errorView('errors/Error')`: browsers now get an HTML error page                                                             |
+| cache views pages in a CDN or proxy                                                    | set `Cache-Control` in those routes: views pages default to `private, no-cache`                                                        |
+| import `virtual:kratos-client` in `src/views/entry-*.tsx`                              | import `pluginViews` from `virtual:kratos-views` (keeps admin code out of the views bundle)                                            |
+| publish a plugin with Views `pages`                                                    | add `"views": "<pkg>/<entry>"` to its `kratosjs` package.json field                                                                    |
 | post view forms with your own `kratosjs_csrf` token                                    | use the token the server issues (it is signed now), as a header or `_csrf`                                                             |
 | register `panel.route()` paths with `*`, `?`, `(…)` or `{…}` (e.g. `/v1/*`)            | use `:name` segments, and `panel.notFound(handler)` for catch-all answers                                                              |
 | read `error` from auth answers (`/auth/login`, 401s) in your own client                | read `message` (and `code`); `error` stays as a copy until 5.0                                                                         |
@@ -254,6 +258,56 @@ See [Lifecycle Order](/resources/hooks#lifecycle-order).
   `vi.mock(...)` stand-ins that only existed because the package did not load.
 - Hydration keeps the address bar as the visitor typed it (`#hash` included). Code that wrote
   the visitor's URL back into page props to stop the router from changing the address can go.
+- Errors thrown by view routes (handler or middleware) answer a **page** to a browser or a
+  client-router visit, with the error's status: a `404` renders `panel.notFound()`, other
+  errors `panel.errorView(component | handler)` (new), and without either a plain HTML page.
+  They answered the JSON `{ message }`. Add an error view, and throw `NotFoundError` instead
+  of `reply.status(404).html(...)`:
+
+    ```typescript
+    panel.notFound((req, reply) => reply.view('errors/NotFound', { path: req.path }));
+    panel.errorView('errors/Error'); // props: { status, message, code? }
+    ```
+
+    API clients (no `text/html` in `Accept`) and `adminRoute` routes keep JSON.
+
+- In production, `start()` warns when the app has the views source (`views.html`,
+  `src/views/entry-server.tsx`) but no `dist/views` build. Build the views in your deploy
+  step, or call `panel.views(false)` in an app that renders none.
+- A custom login view can send the user back to the page `viewAuth` protected: finish the
+  login route with `reply.intended('/account')` (or redirect to `intendedPath(req, fallback)`).
+  Replace hand-written reads of `req.query.redirect`: they accepted any URL.
+- Views answers carry `Vary: X-Kratos-View` and `Cache-Control` (`private, no-cache` for
+  HTML, `no-store` for the router's JSON). If a CDN cached your public pages, set
+  `Cache-Control` in those routes before `reply.view()` (it wins over the default).
+- `panel.viewShare()` functions and the function props of `reply.view()` resolve
+  concurrently. Merge props that must run in order into one function.
+- **Plugin pages come from `virtual:kratos-views`.** The views entries bundled every
+  plugin's admin manifest through `virtual:kratos-client`. Switch both entries and declare the
+  module:
+
+    ```tsx
+    // src/views/entry-client.tsx (and entry-server.tsx the same way)
+    import { pluginViews } from 'virtual:kratos-views';
+    hydrateViewsApp({ pages, plugins: pluginViews, layout: Layout });
+    ```
+
+    ```typescript
+    // src/vite-env.d.ts
+    declare module 'virtual:kratos-views' {
+    	import type { KratosPluginClient } from '@maxal_studio/kratosjs-react/plugin';
+    	export const pluginViews: Array<Pick<KratosPluginClient, 'name' | 'pages'>>;
+    }
+    ```
+
+    It holds the manifests plugins declare as `"kratosjs": { "views": "…" }`. A plugin that
+    ships pages but has no `views` field yet: keep `virtual:kratos-client` until it does, or
+    list it as `client: { viewsEntries: ['<pkg>/client'] }` in both `kratosViewsVite()` and
+    `kratosAdminVite()` (development renders views through the admin config).
+
+- `reply.view()` keeps the status set with `reply.status(code)` before it (it answered `200`).
+  If a route set an error status and still wanted `200` for the page, drop the
+  `reply.status()` call. The client router now renders a page answered with `4xx`/`5xx`.
 - `<Head>` no longer duplicates server-rendered tags. If you removed tags from `views.html` to
   avoid duplicates, you can put site-wide defaults back: a page's tag overrides them.
 

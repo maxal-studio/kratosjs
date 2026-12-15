@@ -41,7 +41,7 @@ export function createReply(driver: ReplyDriver): KratosReply {
 		},
 
 		getHeader(name: string) {
-			return headers.get(name.toLowerCase());
+			return headers.get(name.toLowerCase()) ?? driver.getHeader?.(name);
 		},
 
 		status(code: number) {

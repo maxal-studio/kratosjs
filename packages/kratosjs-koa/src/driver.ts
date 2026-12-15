@@ -25,6 +25,10 @@ export class KoaReplyDriver implements ReplyDriver {
 		this.ctx.set(name, value);
 	}
 
+	getHeader(name: string): string | undefined {
+		return this.ctx.response.get(name) || undefined;
+	}
+
 	appendHeader(name: string, value: string): void {
 		this.ctx.append(name, value);
 	}

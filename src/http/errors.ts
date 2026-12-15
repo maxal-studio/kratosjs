@@ -44,7 +44,14 @@ export function sendError(
 	if (options.legacyErrorField && body && typeof body === 'object' && 'message' in body && !('error' in body)) {
 		body = { ...(body as Record<string, unknown>), error: (body as { message: unknown }).message };
 	}
-	answeredErrors.set(reply, error);
+	// Recorded on the reply and the replies it wraps (a view reply wraps the raw one)
+	for (
+		let target: object | null = reply;
+		target && target !== Object.prototype;
+		target = Object.getPrototypeOf(target)
+	) {
+		answeredErrors.set(target, error);
+	}
 	for (const [name, value] of Object.entries(response.headers)) reply.header?.(name, value);
 	reply.status(response.status).json(body);
 }

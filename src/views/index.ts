@@ -4,6 +4,8 @@ export type { ViewRenderFn, ViewRenderResult } from './ViewService';
 export { viewAuth, csrfProtection } from './middleware';
 export { mintCsrfToken, verifyCsrfToken } from './csrf';
 export { encodeFlash, decodeFlash } from './flash';
+export { describeViewError } from './errors';
+export { safeRedirectPath, intendedPath } from './redirect';
 export {
 	lazyProp,
 	isLazyProp,
@@ -35,4 +37,6 @@ export type {
 	ResolvedViewsConfig,
 	ViewShareFn,
 	BufferedRoute,
+	ViewErrorInfo,
+	ErrorViewHandler,
 } from './types';

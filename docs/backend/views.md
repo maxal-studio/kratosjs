@@ -18,7 +18,7 @@ activates automatically once the app has the views client present (the `views.ht
 API-only app that never renders a view pays nothing.
 
 ```typescript
-import { Panel } from '@maxal_studio/kratosjs';
+import { Panel, NotFoundError } from '@maxal_studio/kratosjs';
 
 const panel = Panel.make('admin').httpAdapter(new ExpressAdapter()).panelPath('/admin'); // move the admin UI off '/', freeing it for your front end
 
@@ -27,10 +27,24 @@ panel.route('get', '/', (_req, reply) => reply.view('Home', { title: 'Welcome' }
 
 panel.route('get', '/posts/:slug', async (req, reply) => {
 	const post = await panel.getEm().findOne(Post, { slug: req.params.slug });
-	if (!post) return reply.status(404).html('Not found');
-	reply.view('blog/Show', { post });
+	if (!post) throw new NotFoundError('No such post'); // → your 404 page (see "Error pages")
+	return reply.view('blog/Show', { post });
 });
 ```
+
+### Status codes
+
+`reply.view()` answers `200` unless the route chose another status: set it with
+`reply.status(code)` (in the handler or a route middleware) or pass `{ status }`:
+
+```typescript
+reply.status(422).view('contact/Form', { errors });
+reply.view('errors/Gone', {}, { status: 410 }); // the option wins over reply.status()
+```
+
+The status applies to the first load (HTML) and to client-router visits (JSON) alike. The
+router renders a page whatever its status, so an error page or a form re-rendered with
+`422` shows up like any other page.
 
 Call `panel.views(config)` only to **configure** it (`loginPath`, `assetsBase`, `csrf`,
 `version`) or to **force** activation (auto-scaffolding the client files in development).
@@ -67,7 +81,7 @@ Opt into cross-cutting concerns with exported middleware:
 | `adminRoute(panel)`     | Prefix the API base path + require auth when `panel.auth()` is configured (`adminRoute(panel, { auth: 'required' })` also answers 401 without it).          |
 | `requireAuth(panel)`    | Require auth (JSON 401), no path prefix. Same as `{ auth: 'required' }`.                                                                                    |
 | `optionalAuth(panel)`   | Attach the user when signed in; never block.                                                                                                                |
-| `viewAuth(panel)`       | Protected page: browser → redirect to login, XHR → 409.                                                                                                     |
+| `viewAuth(panel)`       | Protected page: browser → redirect to login (`?redirect=`), XHR → 409.                                                                                      |
 | `csrfProtection(panel)` | CSRF check on non-GET: the signed `kratosjs_csrf` cookie against the `X-Kratos-CSRF` header (the client router sends it) or a `_csrf` field in a JSON body. |
 
 ```typescript
@@ -75,15 +89,58 @@ import { viewAuth } from '@maxal_studio/kratosjs';
 panel.route('get', '/account', viewAuth(panel), (req, reply) => reply.view('Account', { user: req.authUser }));
 ```
 
-## A 404 page for unknown paths
+### Back to the page after signing in
+
+`viewAuth` sends a visitor to `loginPath` with the page they asked for:
+`/login?redirect=%2Faccount`. The admin login page follows it. With your own login view,
+send the user back with `reply.intended(fallback)` (a `303` redirect) or build the URL with
+`intendedPath(req, fallback)`. Both read `redirect` from the query or from a posted
+`redirect` field and accept only a path on this site (no other origin, `//host`, backslashes
+or control characters); anything else goes to `fallback` (default `'/'`).
+
+```typescript
+import { csrfProtection, intendedPath } from '@maxal_studio/kratosjs';
+
+panel.views({ loginPath: '/login' });
+panel.route('get', '/login', (req, reply) => reply.view('auth/Login', { redirect: intendedPath(req, '/account') }));
+panel.route('post', '/login', csrfProtection(panel), async (req, reply) => {
+	// ...check the credentials and set the session cookies...
+	reply.intended('/account');
+});
+```
+
+Post the form to the same URL (`router.post(page.url, data)`, so the query comes along) or
+include the `redirect` value in the body. `safeRedirectPath(value)` checks any other
+"return to" value by the same rule.
+
+## Error pages
 
 ```typescript
 panel.notFound((req, reply) => reply.view('errors/NotFound', { path: req.path }));
+panel.errorView('errors/Error'); // props: { status, message, code? }
 ```
 
-Requests that match no route, static file or admin path render the view with status `404`
-(the API base path keeps its JSON 404). See
-[HTTP Adapters → Unknown paths](/backend/http-adapters#unknown-paths-panel-notfound).
+- **`panel.notFound(handler)`** answers requests that match no route, static file or admin
+  path with status `404` (the API base path keeps its JSON 404). See
+  [HTTP Adapters → Unknown paths](/backend/http-adapters#unknown-paths-panel-notfound). A
+  `NotFoundError` (or any `404` `HttpError`) thrown by a view route renders it too.
+- **`panel.errorView(component | handler)`** renders every other error thrown by a
+  `panel.route()` route — its middleware included — with the error's status. A component
+  gets the props `{ status, message, code? }`; a handler gets
+  `(req, reply, { status, message, code, error })` with the status already set, and renders
+  what it likes (`error` is the thrown value, for logging only).
+
+They apply when the request wants a page: a browser navigation (`Accept: text/html`) or a
+client-router visit. The message follows the API's rule: an `HttpError`'s (or
+`ValidationError`'s, `400`) own message; any other error is a `500` showing
+`Internal server error` (the raw message only with `NODE_ENV=development`) and is logged.
+Headers of the error (`Retry-After`) are kept.
+
+Without them, a browser gets a plain HTML error page with the status, and the client router
+gets the JSON error (and then loads the URL as a full page, which shows that page). JSON stays
+the answer for API clients (no `text/html` in `Accept`), `adminRoute(panel)` routes, and a
+`ValidationError` on a client-router request (the `422` `{ errors }` bag `useForm` shows).
+If the error page itself throws, the plain page is sent.
 
 ## Page components
 
@@ -125,6 +182,10 @@ export default function Show() {
   in `views.html` is overridden while the page is shown, then restored.
 - **Shared props** on every page: `{ auth: { user }, locale, csrf }`. Add more with
   `panel.viewShare(fn)`. Mark a prop as fetch-on-demand with `lazyProp(fn)`.
+- Props are resolved **concurrently**: the `panel.viewShare()` functions, the public
+  metadata and every function prop of `reply.view(component, props)` start together (a
+  later `viewShare()` still wins on a clashing key). Don't make one prop depend on another
+  running first, and keep them to reads.
 
 ## Layouts (shared top menu, footer, chrome)
 
@@ -161,11 +222,11 @@ export default function Layout({ children }: { children: ReactNode }) {
 ```tsx
 // entry-server.tsx
 import Layout from './Layout';
-export const render = createServerRenderer({ pages, plugins: pluginClients, layout: Layout });
+export const render = createServerRenderer({ pages, plugins: pluginViews, layout: Layout });
 
 // entry-client.tsx
 import Layout from './Layout';
-hydrateViewsApp({ pages, plugins: pluginClients, layout: Layout });
+hydrateViewsApp({ pages, plugins: pluginViews, layout: Layout });
 ```
 
 Every page now renders as `<Layout><Page /></Layout>` — no per-page wiring.
@@ -248,16 +309,63 @@ client files and renders through Vite; in production (`NODE_ENV=production`) bot
 outputs must exist. Built assets are served at `/views/assets` (configurable via
 `views({ assetsBase })`).
 
+In production the HTML of a page links its own chunks from the Vite manifest
+(`<link rel="modulepreload">`, plus `<link rel="stylesheet">` for its CSS), so the browser
+fetches them with the HTML instead of after the entry script ran, and the page's CSS is
+there before it paints. Keep `kratosViewsVite({ base })` and `views({ assetsBase })` equal
+(both `/views/` by default).
+
+`start()` checks the build in production: after `panel.views()` a missing (or broken) build
+fails `start()` before the server listens; without that call, an app that has the views
+source (`views.html`, `src/views/entry-server.tsx`) but no build starts with a warning
+(views stay off, so `reply.view()` fails with the same advice). Build the views in your
+deploy step, or call `panel.views(false)` if the app renders none.
+
 ## Plugins
 
-A plugin registers view routes in `register()` and ships page components in its client
-manifest `pages` (namespaced `pluginName::Key`):
+A plugin registers view routes in `register()` and ships its page components in a
+**views manifest** (namespaced `pluginName::Key`), declared in its `package.json` next to the
+admin `client` entry:
+
+```json
+{ "kratosjs": { "client": "kratosjs-plugin-blog/client", "views": "kratosjs-plugin-blog/views" } }
+```
 
 ```typescript
-// client manifest: definePluginClient({ name: 'blog', pages: { 'Post/Show': PostShow } })
+// views entry: export default definePluginClient({ name: 'blog', pages: { 'Post/Show': PostShow } })
 // server register():  panel.route('get', '/posts/:slug', (req, reply) =>
 //                       reply.view('blog::Post/Show', { post }))
 ```
+
+The app's views entries import `pluginViews` from `virtual:kratos-views`, which bundles only
+the `views` manifests; `virtual:kratos-client` (`pluginClients`, every plugin's admin
+manifest) is for the admin entry. So a plugin's admin fields, widgets and slots never reach
+the public site's bundle. A plugin whose client manifest holds only pages can point `views`
+at the same entry. To name entries yourself, pass `client: { viewsEntries: ['pkg/views'] }` to
+both `kratosViewsVite()` and `kratosAdminVite()` (development renders views through the admin
+Vite config).
+
+## Caching
+
+One URL answers HTML (a page load) or JSON (a client-router visit), so every views answer
+carries `Vary: X-Kratos-View`: a cache, or the browser's back button, never serves one for
+the other. The defaults:
+
+| Answer                     | `Cache-Control`     | Why                                                             |
+| -------------------------- | ------------------- | --------------------------------------------------------------- |
+| HTML (first load)          | `private, no-cache` | it carries the visitor's CSRF token and user: no shared caches  |
+| JSON (client-router visit) | `no-store`          | it never replaces the cached HTML that history navigation shows |
+
+A `Cache-Control` the route sets before `reply.view()` wins, and a `Vary` it sets is merged:
+
+```typescript
+panel.route('get', '/pricing', (_req, reply) =>
+	reply.header('Cache-Control', 'public, max-age=300').header('Vary', 'Accept-Language').view('Pricing'),
+);
+```
+
+Only do that for pages that show nothing personal: the HTML embeds the shared props
+(`auth.user`, `csrf`).
 
 ## Redirecting back and CSRF
 
