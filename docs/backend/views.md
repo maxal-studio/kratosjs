@@ -47,7 +47,7 @@ router renders a page whatever its status, so an error page or a form re-rendere
 `422` shows up like any other page.
 
 Call `panel.views(config)` only to **configure** it (`loginPath`, `assetsBase`, `csrf`,
-`version`) or to **force** activation (auto-scaffolding the client files in development).
+`version`, `htmlLang`) or to **force** activation (auto-scaffolding the client files in development).
 Disable it entirely with `panel.views(false)`.
 
 ## `panel.route()` — one route primitive
@@ -366,6 +366,21 @@ panel.route('get', '/pricing', (_req, reply) =>
 
 Only do that for pages that show nothing personal: the HTML embeds the shared props
 (`auth.user`, `csrf`).
+
+## Document language (`<html lang>`)
+
+When the panel has more than one locale (`panel.i18n({ locales: ['en', 'sq'] })`), each page is
+rendered with `<html lang="…" dir="…">` for the request's locale (the same one as the `locale`
+shared prop: `?lang=`, then `Accept-Language`, then the default), and the client router updates
+both on navigation. A single-locale site keeps the `lang` of its `views.html`.
+
+```ts
+panel.views({ htmlLang: false }); // never change the template's lang
+panel.views({ htmlLang: (req, locale) => (req.path.startsWith('/sq') ? 'sq' : 'en') });
+```
+
+The value must be a language tag (`en`, `sq-AL`); anything else keeps the template's. The
+direction comes from `i18n({ directions })` (or the language itself, e.g. `ar` is `rtl`).
 
 ## Redirecting back and CSRF
 

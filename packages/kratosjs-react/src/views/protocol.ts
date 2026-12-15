@@ -22,4 +22,8 @@ export interface ViewPage {
 	props: Record<string, unknown>;
 	url: string;
 	version: string | null;
+	/** The document language the server chose (`views({ htmlLang })`). */
+	lang?: string;
+	/** The document direction for {@link lang}. */
+	dir?: 'ltr' | 'rtl';
 }

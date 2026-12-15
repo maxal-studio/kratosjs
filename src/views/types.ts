@@ -107,7 +107,17 @@ export interface ViewsConfig {
 	csrf?: boolean;
 	/** Asset version override for staleness checks (default: hash of the client manifest). */
 	version?: string | (() => string);
+	/**
+	 * `<html lang>` (and `dir`) for each request. Default: the request's locale when the
+	 * panel has more than one locale (`panel.i18n({ locales })`); a single-locale site keeps
+	 * the template's `lang`. `false` never changes it; a function returns the tag to use
+	 * (or `undefined` to keep the template's).
+	 */
+	htmlLang?: HtmlLangOption;
 }
+
+/** How views set `<html lang>`: see {@link ViewsConfig.htmlLang}. */
+export type HtmlLangOption = boolean | ((req: KratosRequest, locale: string) => string | undefined);
 
 export interface ResolvedViewsConfig {
 	template: string;
@@ -115,6 +125,7 @@ export interface ResolvedViewsConfig {
 	loginPath: string;
 	csrf: boolean;
 	version?: string | (() => string);
+	htmlLang?: HtmlLangOption;
 }
 
 export type ViewShareFn = (req: KratosRequest) => Record<string, unknown> | Promise<Record<string, unknown>>;

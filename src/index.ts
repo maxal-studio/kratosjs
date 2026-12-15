@@ -139,6 +139,7 @@ export type {
 	ViewReplyOptions,
 	AdminRouteConfig,
 	ViewsConfig,
+	HtmlLangOption,
 	ResolvedViewsConfig,
 	ViewShareFn,
 	ViewRenderFn,

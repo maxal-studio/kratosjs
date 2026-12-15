@@ -6,6 +6,7 @@ import type { KratosReply, KratosRequest } from '../http/types';
 import type { Panel } from '../Panel';
 import type { AdminSpaDevServer } from '../http/adminSpa';
 import type { ResolvedViewsConfig, ViewReplyOptions } from './types';
+import { applyHtmlLang, isLanguageTag } from './htmlLang';
 import {
 	csrfCookieName,
 	FLASH_COOKIE,
@@ -220,6 +221,7 @@ export class ViewService {
 			props: mergedProps,
 			url: req.url,
 			version: this.version(),
+			...this.documentLanguage(req, shared.locale),
 		};
 
 		if (isView) {
@@ -271,6 +273,19 @@ export class ViewService {
 		return shared;
 	}
 
+	/** `<html lang>` / `dir` for this request (`views({ htmlLang })`), or nothing. */
+	private documentLanguage(req: KratosRequest, locale: unknown): Pick<ViewPage, 'lang' | 'dir'> {
+		const option = this.config.htmlLang;
+		if (option === false) return {};
+		const current = typeof locale === 'string' ? locale : '';
+		let lang: string | undefined;
+		if (typeof option === 'function') lang = option(req, current);
+		else if (option === true || (this.panel.getLocales?.() ?? []).length > 1) lang = current;
+		if (!isLanguageTag(lang)) return {};
+		const dir = this.panel.getServerI18n?.()?.getDir(lang);
+		return { lang, ...(dir === 'rtl' || dir === 'ltr' ? { dir } : {}) };
+	}
+
 	private async renderHtml(req: KratosRequest, page: ViewPage): Promise<string> {
 		if (this.mode === 'production') {
 			if (!this.prodTemplate || !this.prodServerEntry) {
@@ -295,7 +310,8 @@ export class ViewService {
 		const pageScript = `<script type="application/json" id="${VIEW_PAGE_ELEMENT_ID}">${serializeViewPage(page)}</script>`;
 		// Function replacers: the inserted text is used as is ('$&', "$'" and '$`' in a page's
 		// own content are not replacement patterns)
-		return template
+		const shell = page.lang ? applyHtmlLang(template, page.lang, page.dir) : template;
+		return shell
 			.replace(HEAD_PLACEHOLDER, () => headTags)
 			.replace(APP_PLACEHOLDER, () => appHtml)
 			.replace(PAGE_PLACEHOLDER, () => pageScript);

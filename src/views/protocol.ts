@@ -58,6 +58,10 @@ export interface ViewPage {
 	url: string;
 	/** Short hash of the client asset manifest; `null` in development. */
 	version: string | null;
+	/** The document language (`<html lang>`), when the server sets it (`views({ htmlLang })`). */
+	lang?: string;
+	/** The document direction for {@link lang}. */
+	dir?: 'ltr' | 'rtl';
 }
 
 const LAZY_MARKER = Symbol('kratosjs.lazyProp');

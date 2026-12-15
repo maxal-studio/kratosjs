@@ -255,6 +255,11 @@ export class Router {
 		// Loading the page component can take a while; a newer visit may have started.
 		if (opts.signal?.aborted) return;
 		this.state = { Component, page };
+		if (typeof document !== 'undefined') {
+			// The server sets <html lang>/dir on the first load; keep them in step after that
+			if (page.lang) document.documentElement.lang = page.lang;
+			if (page.dir) document.documentElement.dir = page.dir;
+		}
 		if (typeof window !== 'undefined') {
 			const method = opts.replace ? 'replaceState' : 'pushState';
 			const target = `${page.url}${opts.hash ?? ''}`;

@@ -9,7 +9,7 @@ paths. First visit → SSR HTML; client navigation → JSON page object (no relo
 Views are **enabled by default** — no `.views()` call needed. The machinery activates
 when the app has the views client present (dev: `views.html` + `src/views/*`; prod:
 `dist/views` build), so API-only apps pay nothing. Call `panel.views(config)` only to
-configure (`loginPath`/`assetsBase`/`csrf`/`version`) or force dev scaffolding;
+configure (`loginPath`/`assetsBase`/`csrf`/`version`/`htmlLang`) or force dev scaffolding; `<html lang>`/`dir` follow the request locale automatically when `panel.i18n({ locales })` has more than one locale (`htmlLang: false` keeps the template's, a function `(req, locale) => tag` chooses);
 `panel.views(false)` disables it.
 
 ```typescript

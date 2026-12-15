@@ -1424,6 +1424,7 @@ export class Panel {
 			loginPath: c.loginPath ?? `${panelPrefix}/login`,
 			csrf: c.csrf ?? true,
 			version: c.version,
+			htmlLang: c.htmlLang,
 		};
 	}
 

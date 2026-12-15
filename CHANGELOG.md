@@ -315,6 +315,10 @@ text/html` (a browser navigation) to a route that throws gets an HTML page with 
 
 ### Added
 
+- **`<html lang>` per request in views** (KJS-30): a multilingual panel renders each page with
+  the request locale's `lang` and `dir`, and the client router keeps them in step
+  (`panel.views({ htmlLang })` to turn it off or choose the tag).
+
 - **`mergeHooks(...sets)`** is exported: compose shared resource hooks (an audit trail) with a
   resource's own, every handler kept in order. It now takes any number of sets.
 - Apps scaffolded with `kratosjs new` call `.health()` (`/healthz`, `/readyz`) and

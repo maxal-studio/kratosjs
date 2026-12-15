@@ -87,6 +87,16 @@ describe('views router address handling', () => {
 		expect(headers['X-Kratos-CSRF']).toBe('real-token');
 	});
 
+	it('updates <html lang> and dir when the server sends them (KJS-30)', async () => {
+		router.init(resolver, { Component, page: page('/') });
+		vi.spyOn(globalThis, 'fetch').mockResolvedValue(viewResponse({ ...page('/ar'), lang: 'ar', dir: 'rtl' }));
+		await router.visit('/ar');
+		expect(document.documentElement.lang).toBe('ar');
+		expect(document.documentElement.dir).toBe('rtl');
+		document.documentElement.lang = '';
+		document.documentElement.dir = '';
+	});
+
 	it('survives a malformed #hash', async () => {
 		router.init(resolver, { Component, page: page('/') });
 		vi.spyOn(globalThis, 'fetch').mockResolvedValue(viewResponse(page('/docs')));
