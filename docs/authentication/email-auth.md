@@ -82,11 +82,16 @@ custom-typed keys work as they are). To replace it, pass `getUserById` (returns 
 already-shaped user; `id` is always a string):
 
 ```typescript
-.auth({
-	jwt: { /* ... */ },
+import { primaryKeyWhere } from '@maxal_studio/kratosjs';
+
+panel.auth({
+	jwt: {
+		/* ... */
+	},
 	userEntity: User,
-	getUserById: async (id) => {
-		const user = await panel.getEm().findOne(User, { id }); // numeric key: { id: Number(id) }
+	getUserById: async id => {
+		const em = panel.getEm();
+		const user = await em.findOne(User, primaryKeyWhere(em, User, id)); // any key type
 		return user ? { id: String(user.id), email: user.email, name: user.firstname } : null;
 	},
 });

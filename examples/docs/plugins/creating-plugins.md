@@ -499,7 +499,7 @@ messages from the database never reach the browser.
 ```typescript
 // src/plugins/profile/ProfilePage.ts
 import { Page, FormBlock, TabsBlock } from '@maxal_studio/kratosjs';
-import { FormBuilder, TextInput, FileUpload } from '@maxal_studio/kratosjs';
+import { FormBuilder, TextInput } from '@maxal_studio/kratosjs';
 
 export class ProfilePage extends Page {
 	static slug = 'profile';
@@ -512,7 +512,6 @@ export class ProfilePage extends Page {
 			TextInput.make('name').label('Name'),
 			TextInput.make('surname').label('Surname'),
 			TextInput.make('email').label('Email'),
-			FileUpload.make('profileMediaImage').label('Profile Image'),
 		]);
 
 		const passwordForm = FormBuilder.make().schema([

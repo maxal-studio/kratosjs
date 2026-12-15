@@ -54,13 +54,13 @@ export class TwoFactorPlugin extends Plugin {
 		// so these run only for an authenticated user (req.authUser) — with the
 		// request-scoped ORM context available. (`registerRoute` is the deprecated alias.)
 		panel.route('post', '/auth/2fa/setup', adminRoute(panel), (req, reply) => {
-			/* return secret + QR */
+			/* 409 while 2FA is on; otherwise return a new secret + QR */
 		});
 		panel.route('post', '/auth/2fa/enable', adminRoute(panel), (req, reply) => {
 			/* verify + enable */
 		});
 		panel.route('post', '/auth/2fa/disable', adminRoute(panel), (req, reply) => {
-			/* verify + remove */
+			/* verify a current code, then remove */
 		});
 	}
 }
@@ -71,6 +71,9 @@ Key rules:
 - Register the challenge **after** `panel.auth(...)` (the plugin's `register()` runs during
   `panel.start()`, which is after `auth()`).
 - Never send the secret to the client from `getChallengeData`.
+- Changing or removing an active factor needs proof of that factor (a current code), not just
+  a signed-in session: refuse a new setup while one is active, and require a code to turn it
+  off. Otherwise a stolen session can replace the user's authenticator.
 - Store challenge state on a side entity keyed by user id — the same convention the
   permissions plugin uses for its role relation. Do not patch the host `User` entity.
 

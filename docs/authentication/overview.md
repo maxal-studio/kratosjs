@@ -112,15 +112,27 @@ The frontend automatically handles token refresh when access tokens expire. The 
 
 ## Protected Routes
 
-Use the `attachAuth()` middleware to protect routes:
+Routes added with `panel.route()` are **public** unless you add auth. For an admin API route
+(under the panel's base path, signed-in users only), use `adminRoute(panel)`:
 
 ```typescript
-app.post(panel.getBasePath() + '/custom-endpoint', panel.attachAuth(), async (req, res) => {
-	// req.user is available here
-	const userId = req.user.id;
-	// ...
+import { adminRoute } from '@maxal_studio/kratosjs';
+
+panel.route('post', '/custom-endpoint', adminRoute(panel), async (req, reply) => {
+	const userId = req.authUser!.id; // the signed-in user
+	reply.json({ ok: true });
 });
 ```
+
+For a route outside the base path (a site page, a webhook that also accepts a session), pass
+`{ auth: 'required' }` (401 without a valid token) or `{ auth: 'optional' }` (`req.authUser`
+when signed in):
+
+```typescript
+panel.route('get', '/account', { auth: 'required' }, (req, reply) => reply.view('Account', { user: req.authUser }));
+```
+
+See [`panel.route()`](/backend/views#panel-route-—-one-route-primitive) for every option.
 
 ## Next Steps
 
