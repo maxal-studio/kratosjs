@@ -951,9 +951,17 @@ export class Panel {
 	 * Serve static files from a directory. Buffered and mounted during start().
 	 * @param path - URL path to serve files from
 	 * @param directory - Directory path to serve files from
+	 * @param options - `untrusted`: the folder holds user uploads (nosniff, sandbox CSP);
+	 * `immutable`: every file is named by its content hash (served with a year-long
+	 * immutable `Cache-Control`)
 	 */
-	useStatic(path: string, directory: string, options: { untrusted?: boolean } = {}): this {
-		this._staticMounts.push({ urlPath: path, directory, ...(options.untrusted ? { untrusted: true } : {}) });
+	useStatic(path: string, directory: string, options: { untrusted?: boolean; immutable?: boolean } = {}): this {
+		this._staticMounts.push({
+			urlPath: path,
+			directory,
+			...(options.untrusted ? { untrusted: true } : {}),
+			...(options.immutable ? { immutable: true } : {}),
+		});
 		return this;
 	}
 
@@ -1286,7 +1294,10 @@ export class Panel {
 			this._viewService = new ViewService(this, viewsConfig, { mode: viewsMode });
 			if (viewsMode === 'production') {
 				const assetsMount = `${viewsConfig.assetsBase.replace(/\/+$/, '')}/assets`;
-				this.useStatic(assetsMount, path.join(process.cwd(), 'dist', 'views', 'client', 'assets'));
+				// Vite names every built asset by its content hash
+				this.useStatic(assetsMount, path.join(process.cwd(), 'dist', 'views', 'client', 'assets'), {
+					immutable: true,
+				});
 			} else {
 				scaffoldViewsClient(process.cwd());
 			}

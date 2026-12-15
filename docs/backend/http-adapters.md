@@ -285,6 +285,27 @@ The header is read right to left, so a client cannot choose its address by sendi
 sets Express's `trust proxy` (on an app it created), so raw Express handlers agree; on the
 other frameworks the native request's own `ip` follows that framework's settings.
 
+### Static files: caching and precompression
+
+Every adapter serves static files with the same caching rules:
+
+| File                                                                   | `Cache-Control`                       |
+| ---------------------------------------------------------------------- | ------------------------------------- |
+| admin client assets named by content hash (`assets/index-B1c2D3e4.js`) | `public, max-age=31536000, immutable` |
+| the admin client's HTML (the SPA shell, `index.html`)                  | `no-cache`                            |
+| views client assets, `panel.useStatic(path, dir, { immutable: true })` | `public, max-age=31536000, immutable` |
+| uploads named by a media adapter (`photo-<32 hex>.png`)                | `public, max-age=31536000, immutable` |
+| other files                                                            | the framework's default               |
+
+A new build changes the hashed names and the shell (never cached) names the new ones, so
+browsers fetch only what changed. An upload's name is new for every upload, so its content
+never changes under one name.
+
+When a file has a precompressed sibling (`app.js.br`, `app.js.gz`) and the request accepts
+that encoding, the sibling is sent with `Content-Encoding` and `Vary: Accept-Encoding` (Brotli
+first). Have your build emit them (for example `vite-plugin-compression`) to save the
+compression work and bytes. Upload folders always send files as stored.
+
 ### Unknown paths: `panel.notFound()`
 
 A request that no route, static file or admin SPA path answers gets a JSON

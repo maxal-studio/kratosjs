@@ -8,7 +8,21 @@ export { composeHandler } from './pipeline';
 export { handleError } from './errors';
 export { BodyLimitTable, compileRoutePath, DEFAULT_BODY_LIMIT, DEFAULT_UPLOAD_BODY_LIMIT } from './bodyLimits';
 export { ACCESS_TOKEN_COOKIE, hasAuthCredentials, MISSING_CREDENTIALS } from './credentials';
-export { contentTypeFor, untrustedFileHeaders } from './staticFiles';
+export {
+	contentTypeFor,
+	untrustedFileHeaders,
+	staticContentType,
+	isHashedBuildAsset,
+	isUniqueUploadName,
+	adminFileCacheControl,
+	mountCacheControl,
+	acceptedPrecompressed,
+	precompressedSibling,
+	resolveStaticFile,
+	IMMUTABLE_CACHE_CONTROL,
+	NO_CACHE_CONTROL,
+} from './staticFiles';
+export type { ResolvedStaticFile } from './staticFiles';
 export {
 	HttpError,
 	BadRequestError,

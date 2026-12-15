@@ -3,7 +3,6 @@ import Router from '@koa/router';
 import { bodyParser } from '@koa/bodyparser';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import fs from 'node:fs';
-import path from 'node:path';
 import {
 	KratosHttpAdapter,
 	createReply,
@@ -15,7 +14,10 @@ import {
 	type Panel,
 	type RouteDefinition,
 	type StaticMount,
-	untrustedFileHeaders,
+	adminFileCacheControl,
+	mountCacheControl,
+	resolveStaticFile,
+	NO_CACHE_CONTROL,
 	BodyLimitTable,
 	DEFAULT_BODY_LIMIT,
 	hasAuthCredentials,
@@ -50,24 +52,33 @@ function runConnectMiddleware(mw: ConnectMiddleware, req: IncomingMessage, res: 
 	});
 }
 
-/** Serve a file from rootDir if it exists (guards path traversal). Returns true if served. */
-function serveFileFrom(ctx: Context, rootDir: string, requestPath: string, untrusted = false): boolean {
-	const base = path.resolve(rootDir);
-	const relative = decodeURIComponent(requestPath).replace(/^\/+/, '');
-	const filePath = path.resolve(base, relative);
-	if (filePath !== base && !filePath.startsWith(base + path.sep)) {
+/**
+ * Serve a file from rootDir if it exists (guards path traversal), or its precompressed
+ * `.br`/`.gz` sibling when accepted (never for upload folders), with its `Cache-Control`.
+ * Returns true if served.
+ */
+function serveFileFrom(
+	ctx: Context,
+	rootDir: string,
+	requestPath: string,
+	options: { untrusted?: boolean; cacheControl?: (relativePath: string) => string | undefined } = {},
+): boolean {
+	let relative: string;
+	try {
+		relative = decodeURIComponent(requestPath).replace(/^\/+/, '');
+	} catch {
 		return false;
 	}
-	if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
-		return false;
-	}
-	ctx.type = path.extname(filePath);
-	if (untrusted) {
-		for (const [name, value] of Object.entries(untrustedFileHeaders(filePath))) {
-			ctx.set(name, value);
-		}
-	}
-	ctx.body = fs.readFileSync(filePath);
+	const file = resolveStaticFile(rootDir, relative, {
+		acceptEncoding: ctx.get('accept-encoding'),
+		cacheControl: options.cacheControl?.(relative),
+		// Upload folders: nosniff + a sandbox CSP so a stored file can't run script here
+		untrusted: options.untrusted,
+		precompressed: true,
+	});
+	if (!file) return false;
+	ctx.set(file.headers);
+	ctx.body = fs.readFileSync(file.filePath);
 	return true;
 }
 
@@ -275,7 +286,11 @@ export class KoaAdapter extends KratosHttpAdapter {
 			return next();
 		}
 		if (ctx.path === mount.urlPath || ctx.path.startsWith(`${mount.urlPath}/`)) {
-			if (serveFileFrom(ctx, mount.directory, ctx.path.slice(mount.urlPath.length), mount.untrusted)) {
+			const served = serveFileFrom(ctx, mount.directory, ctx.path.slice(mount.urlPath.length), {
+				untrusted: mount.untrusted,
+				cacheControl: relative => mountCacheControl(mount, relative),
+			});
+			if (served) {
 				return;
 			}
 		}
@@ -300,7 +315,9 @@ export class KoaAdapter extends KratosHttpAdapter {
 		if (
 			(ctx.method === 'GET' || ctx.method === 'HEAD') &&
 			spa.isUnderPanelPath(ctx.path) &&
-			serveFileFrom(ctx, spa.adminDistDir!, spa.assetRelativePath(ctx.path))
+			serveFileFrom(ctx, spa.adminDistDir!, spa.assetRelativePath(ctx.path), {
+				cacheControl: adminFileCacheControl,
+			})
 		) {
 			return;
 		}
@@ -316,6 +333,8 @@ export class KoaAdapter extends KratosHttpAdapter {
 			return next(); // not-found handler (or Koa's 404)
 		}
 		ctx.type = 'html';
+		// The shell names the current hashed assets: always revalidate it
+		if (spa.mode === 'production') ctx.set('Cache-Control', NO_CACHE_CONTROL);
 		ctx.body =
 			spa.mode === 'production'
 				? spa.getIndexHtml()

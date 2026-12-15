@@ -23,6 +23,13 @@ export {
 	composeHandler,
 	contentTypeFor,
 	untrustedFileHeaders,
+	staticContentType,
+	adminFileCacheControl,
+	mountCacheControl,
+	precompressedSibling,
+	resolveStaticFile,
+	IMMUTABLE_CACHE_CONTROL,
+	NO_CACHE_CONTROL,
 	BodyLimitTable,
 	compileRoutePath,
 	DEFAULT_BODY_LIMIT,
@@ -31,6 +38,7 @@ export {
 	hasAuthCredentials,
 	MISSING_CREDENTIALS,
 } from './http';
+export type { ResolvedStaticFile } from './http';
 export { serializeCookie, serializeClearCookie, parseCookieHeader } from './http/cookies';
 export { compileTrustProxy, resolveClientIp } from './http/clientIp';
 export { resolveSecurityHeaders } from './http/securityHeaders';
