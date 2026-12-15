@@ -1,4 +1,5 @@
 import { apiGet, apiPost } from './http';
+import { fetchSchema } from './schemaCache';
 
 /**
  * Typed endpoints for the panel's resource API.
@@ -51,18 +52,18 @@ export function bulkDelete(
 	return apiPost(`${apiBaseUrl}/${slug}/bulk-delete`, { ids }, apiBaseUrl);
 }
 
-/** GET /:slug/schema/form — returns the serialized form schema */
+/** GET /:slug/schema/form (cached per session) — returns the serialized form schema */
 export async function getFormSchema(apiBaseUrl: string, slug: string): Promise<any> {
-	const result = await apiGet<any>(`${apiBaseUrl}/${slug}/schema/form`, apiBaseUrl);
+	const result = await fetchSchema(apiBaseUrl, slug, 'form');
 	return result?.schema || result;
 }
 
 /**
- * GET /:slug/schema/table — returns the serialized table schema with
+ * GET /:slug/schema/table (cached per session) — returns the serialized table schema with
  * the resource capability flags merged in (as TableRenderer expects).
  */
 export async function getTableSchema(apiBaseUrl: string, slug: string): Promise<any> {
-	const result = await apiGet<any>(`${apiBaseUrl}/${slug}/schema/table`, apiBaseUrl);
+	const result = await fetchSchema(apiBaseUrl, slug, 'table');
 	return {
 		...(result?.schema || result),
 		canCreate: result?.canCreate,

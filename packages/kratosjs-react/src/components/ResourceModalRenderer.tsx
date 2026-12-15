@@ -1,7 +1,7 @@
 import React, { useState, useEffect, memo } from 'react';
 import { ViewModal } from './ViewModal';
 import { ResourceFormModal } from './modals/ResourceFormModal';
-import { authenticatedFetch } from '../api/authenticatedFetch';
+import { fetchSchema } from '../api/schemaCache';
 import { SerializedForm } from '@maxal_studio/kratosjs';
 import { ModalState } from '../contexts/ResourceModalContext';
 import { useTableRefresh } from '../contexts/TableRefreshContext';
@@ -29,22 +29,7 @@ const ResourceModalRendererComponent = ({ modal, apiBaseUrl, onClose, onCloseAll
 		const fetchFormSchema = async () => {
 			setLoading(true);
 			try {
-				const response = await authenticatedFetch(
-					`${apiBaseUrl}/${modal.resource}/schema/form`,
-					{
-						method: 'GET',
-						headers: {
-							'Content-Type': 'application/json',
-						},
-					},
-					apiBaseUrl,
-				);
-
-				if (!response.ok) {
-					throw new Error(`Failed to fetch form schema: ${response.status}`);
-				}
-
-				const data = await response.json();
+				const data = await fetchSchema(apiBaseUrl, modal.resource, 'form');
 				// API returns 'schema' not 'formSchema'
 				setFormSchema({
 					...data.schema,

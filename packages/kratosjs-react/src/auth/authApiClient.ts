@@ -1,4 +1,5 @@
 import { AuthUser, AuthProvider, AuthTokens, LoginCredentials, LoginResult } from './types';
+import { clearSchemaCache } from '../api/schemaCache';
 
 /**
  * In-flight refresh requests, keyed by API base URL. Navigating the panel fires many API
@@ -32,6 +33,8 @@ export class AuthApiClient {
 	 * or `challenge` (a verification step like 2FA is required before tokens are issued).
 	 */
 	async login(provider: string, credentials: LoginCredentials): Promise<LoginResult> {
+		// Schemas carry per-user capability flags: never reuse another session's.
+		clearSchemaCache();
 		const response = await fetch(`${this.apiBaseUrl}/auth/login`, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
@@ -119,6 +122,7 @@ export class AuthApiClient {
 	}
 
 	async logout(): Promise<void> {
+		clearSchemaCache();
 		try {
 			await fetch(`${this.apiBaseUrl}/auth/logout`, {
 				method: 'POST',
