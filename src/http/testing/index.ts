@@ -4,3 +4,5 @@
 export { InMemoryHttpAdapter } from './InMemoryHttpAdapter';
 export { runHttpAdapterContractSuite, createStubPanel } from './contractSuite';
 export type { HttpContractSuiteConfig, ContractSuiteTestTools } from './contractSuite';
+export { createTestClient } from './testClient';
+export type { TestClient, TestResponse, TestRequestOptions, TestLoginCredentials } from './testClient';

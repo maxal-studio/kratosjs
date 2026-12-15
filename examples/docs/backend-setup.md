@@ -2,7 +2,12 @@
 title: Backend Setup
 ---
 
-# HTTP Adapter
+# Backend Setup
+
+How the server side of a KratosJs app is put together: the HTTP adapter, where the admin
+panel is served, branding, custom routes, static files and the app layout.
+
+## HTTP Adapter
 
 KratosJs core is **HTTP-framework agnostic**. A small adapter package wires the
 panel to a concrete framework. `kratosjs new` installs one for you
@@ -42,7 +47,7 @@ adminPanel.http({
 });
 ```
 
-# Admin panel path
+## Admin panel path
 
 By default the admin UI is served at the domain root (`/`), and the API lives at its own
 base path (`.path()`, default `/kratosjs/api`). To relocate the UI — e.g. to `/admin`,
@@ -65,7 +70,7 @@ built `index.html`'s asset URLs in production). The React client also picks up i
 basename automatically from a server-injected global. `vite.config.mts` stays a plain
 `export default defineConfig(kratosAdminVite())`.
 
-# Panel branding
+## Panel branding
 
 Configure how your admin panel appears in the browser tab, header, and login screen:
 

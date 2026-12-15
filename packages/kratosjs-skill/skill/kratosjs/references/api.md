@@ -116,3 +116,20 @@ panel
 - `/readyz` answers 503 with `{ status: 'error', checks: { redis: 'error' } }` (failures logged, never sent) and `{ status: 'shutting_down' }` during `stop()`.
 - `panel.stop({ timeoutMs = 10000, closeDatabase })`: new requests get 503 `service_unavailable` + `Retry-After: 5` + `Connection: close`; running ones finish; then the server closes.
 - Behind a load balancer set `keepAliveTimeout` above its idle timeout (else random 502s).
+
+## Testing
+
+```ts
+import { createTestClient, InMemoryHttpAdapter } from '@maxal_studio/kratosjs/testing';
+
+const panel = createPanel().httpAdapter(new InMemoryHttpAdapter()).adminClient(false).views(false).logger(false);
+await panel.start(0); // free port
+const client = createTestClient(panel); // cookie jar + same-origin Origin header
+await client.login({ email: 'admin@example.com', password: 'secret' }); // provider 'email' by default; throws on failure
+const { status, body } = await client.post('/products', { name: 'Desk' }); // path relative to the API base path
+await client.get('/healthz', { root: true }); // your own routes
+await panel.stop({ closeDatabase: true });
+```
+
+- Don't parse `Set-Cookie` or build `Cookie` headers by hand; don't fake the request context — call over HTTP.
+- Error bodies carry a fresh `requestId`: assert with `toMatchObject`, not `toEqual`.

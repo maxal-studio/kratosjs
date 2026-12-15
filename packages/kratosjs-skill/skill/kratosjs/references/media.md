@@ -1,6 +1,6 @@
 # Media
 
-Uploaded files are handled by **media adapters** registered on the panel. A `FileUpload` form field stores a media JSON object (`{ key, bucket, url }`) on the entity; adapters serve the bytes.
+Uploaded files are handled by **media adapters** registered on the panel. A `FileUpload` form field stores a media JSON object (`{ key, bucket }`, plus `variants` for images) on the entity; the URL is computed when the record is read (`panel.resolveMediaUrl`), never stored. Adapters serve the bytes.
 
 ## Local storage
 
@@ -26,7 +26,7 @@ Security (v4):
 - Keys and upload paths that would leave `uploadPath` (`..`, absolute, backslash) are refused with a 400.
 - Stored names are `<clean-base>-<32 hex>.<ext>` (128 random bits) — never predictable.
 - The upload folder is served as **untrusted**: `nosniff`, a sandbox CSP for SVG, HTML/XML/JS as sandboxed downloads. Use `panel.useStatic(path, dir, { untrusted: true })` for your own upload folders. Uploads named by the adapter (`-<32 hex>` suffix) are served `Cache-Control: public, max-age=31536000, immutable`.
-- `visibility: 'private'` (`FileUpload.make('x').visibility('private')` or adapter `defaultVisibility: 'private'`) stores the file in `privateUploadPath` (default `<uploadPath>-private`), key prefixed `~private/`, URL = short-lived signed link `{basePath}/media/file/<bucket>/<token>?expires=&signature=` (`signedUrlExpiration`, default 3600 s). The panel re-signs on every read.
+- `visibility: 'private'` (`FileUpload.make('x').visibility('private')` or adapter `defaultVisibility: 'private'`) stores the file in `privateUploadPath` (default `<uploadPath>-private`), key prefixed `~private/`, URL = short-lived signed link `{basePath}/media/file/<bucket>/<token>?expires=&signature=` (`signedUrlExpiration`, default 3600 s). The panel re-signs on every read. The signing key derives from the JWT secret (a random per-process key when the panel has no auth): with several instances and no shared JWT secret, set `signingSecret` (≥16 chars) on the adapter so every instance accepts the others' links. **Don't use `private` for images embedded in rich text**: the HTML stores the URL, which expires; keep those public.
 
 ## S3
 

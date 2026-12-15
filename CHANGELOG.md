@@ -305,6 +305,10 @@ text/html` (a browser navigation) to a route that throws gets an HTML page with 
 
 ### Added
 
+- **`createTestClient(panel)`** in `@maxal_studio/kratosjs/testing`: a cookie-jar HTTP client
+  for integration tests (`login()`, `get/post/put/patch/delete`, same-origin `Origin` so
+  cookie writes pass the cross-site check). New docs pages: Security (a production checklist)
+  and Testing. The docs sidebar is one tree with collapsible groups and a Production group.
 - Route schemas: `panel.route(method, path, { schema: { params, query, body, response } }, handler)`
   with any Standard Schema library (zod, valibot, arktype). Input is validated before the
   handler (400 `validation_failed` with the issues) and the handler's `req` is typed from it;

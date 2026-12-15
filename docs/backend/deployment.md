@@ -1,5 +1,7 @@
 # Deployment
 
+See also [Security](/backend/security) for the checklist before going live.
+
 What a KratosJs server needs in production, on every HTTP adapter: the proxy in front, health
 checks, a graceful shutdown, logs and server timeouts.
 

@@ -26,7 +26,7 @@ export const Product = new EntitySchema<IProduct>({
 		slug: { type: 'string', unique: true },
 		price: { type: 'float', default: 0 },
 		quantity: { type: 'number', default: 0 },
-		image: { type: 'json', nullable: true }, // media JSON: { key, bucket, url }
+		image: { type: 'json', nullable: true }, // media JSON: { key, bucket } (URL computed on read)
 		brand: { kind: 'm:1', entity: () => Brand, nullable: true },
 		category: { kind: 'm:1', entity: () => Category, nullable: true },
 		createdAt: { type: 'Date', onCreate: () => new Date() },
@@ -57,7 +57,7 @@ A **plugin** doesn't know the host's driver at import time, so build its entitie
 ```ts
 import { EntitySchema, idProps, type DriverKind } from '@maxal_studio/kratosjs';
 
-export function createPostEntity(driver: DriverKind) {
+export function createPostEntity(driver: DriverKind, category: EntitySchema) {
 	return new EntitySchema({
 		name: 'CmsPost',
 		tableName: 'cms_post',
@@ -80,7 +80,7 @@ panel.resources([PostResource, CategoryResource]);
 if (driver === 'sql') panel.registerMigrations([CreateCmsTables]); // Mongo: rely on updateSchema
 ```
 
-Reference implementation: `@maxal_studio/kratosjs-plugin-cms`. For a relation between two
+Published examples of this pattern: `@maxal_studio/kratosjs-plugin-logging` (`src/entities/Log.ts`) and `@maxal_studio/kratosjs-plugin-2fa` (`src/entities/UserTwoFactor.ts`). For a relation between two
 factory-built entities, **pass the built related `EntitySchema` into the other factory**
 and reference it with `entity: () => category` (a plain string entity name does not
 resolve during metadata discovery here).
@@ -101,7 +101,7 @@ parent:   { kind: 'm:1', entity: () => Category, nullable: true },       // self
 
 ## Media fields
 
-Store uploaded files as a `json` column holding `{ key, bucket, url }`. The resource's `FileUpload` input writes this shape; render it via `panel.resolveMediaUrl(record.image)` (see `references/media.md` and `references/cells.md`).
+Store uploaded files as a `json` column holding `{ key, bucket }` (never the URL: it is computed on every read, so a private file gets a fresh signed URL and a moved bucket keeps working). The resource's `FileUpload` input writes this shape; render it via `await panel.resolveMediaUrl(record.image)` (see `references/media.md` and `references/cells.md`).
 
 ## Registering
 

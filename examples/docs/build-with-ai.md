@@ -39,6 +39,15 @@ Useful flags:
 | `--dir <path>` | Copy into an exact directory (skill lands at `<path>/kratosjs`) |
 | `--force`      | Overwrite an existing install                                   |
 
+## Updating the skill
+
+An installed copy does not update itself. After upgrading KratosJS, re-install the matching
+version (the skill's major version follows KratosJS):
+
+```bash
+npx @maxal_studio/kratosjs-skill@latest --force
+```
+
 ## Supported tools
 
 Agent Skills are an **open standard** supported by 40+ tools — Claude Code, Cursor, VS Code / GitHub Copilot, OpenAI Codex, Gemini CLI, opencode, Roo Code, Kiro, Junie, Amp, and more. The same skill folder works everywhere; only the install location differs:

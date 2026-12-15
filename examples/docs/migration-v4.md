@@ -18,6 +18,13 @@ adapters, `-react`, the CLI, the skill). Official plugins move to `4.0.0` too.
 npm install @maxal_studio/kratosjs@^4 @maxal_studio/kratosjs-express@^4 @maxal_studio/kratosjs-react@^4
 ```
 
+If your assistant uses the KratosJS skill, re-install it so it describes 4.0 (an installed copy
+does not update itself):
+
+```bash
+npx @maxal_studio/kratosjs-skill@latest --force
+```
+
 ## 2. Checklist
 
 | You…                                                                                   | Do this                                                                                                                                |

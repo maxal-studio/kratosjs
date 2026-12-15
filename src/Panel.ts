@@ -2754,7 +2754,7 @@ export class Panel {
 	 * const photo = await panel.uploadMedia(buffer, {
 	 *   bucket: 'photos', path: 'receipts', filename: 'receipt.jpg', contentType: 'image/jpeg', user,
 	 * });
-	 * await em.persistAndFlush(em.create(Receipt, { photo: { key: photo.key, bucket: photo.bucket } }));
+	 * await em.persist(em.create(Receipt, { photo: { key: photo.key, bucket: photo.bucket } })).flush();
 	 * ```
 	 */
 	uploadMedia(file: Buffer | Uint8Array, options: UploadMediaOptions = {}): Promise<UploadMediaResult> {

@@ -41,6 +41,17 @@ Where each tool loads the skill from (project scope shown; add `--global` for th
 | VS Code / Copilot                                   | `.github/skills/` | `~/.copilot/skills/` |
 | Gemini CLI                                          | `.gemini/skills/` | `~/.gemini/skills/`  |
 
+## Updating
+
+An installed copy does not update itself. When you upgrade KratosJS (for example 3.x → 4.x),
+re-run the installer with `--force` so your assistant gets the matching version:
+
+```bash
+npx @maxal_studio/kratosjs-skill@latest --force          # same target flags as above
+```
+
+The skill's major version follows KratosJS: skill `4.x` describes `@maxal_studio/kratosjs@^4`.
+
 ## Manual install (no npx)
 
 The skill is just a folder — copy it wherever your tool reads skills from:
@@ -67,5 +78,6 @@ skill/kratosjs/
     ├── tables.md            filters.md    cells.md       hooks.md
     ├── actions.md           widgets.md    pages.md       relations.md
     ├── media.md             auth.md       i18n.md        plugins.md
-    └── gotchas.md
+    ├── views.md             api.md
+    └── gotchas.md        # starts with the 4.0 upgrade checklist
 ```

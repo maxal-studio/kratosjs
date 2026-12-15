@@ -14,7 +14,7 @@ function escapeHtml(s: string): string {
 }
 
 async function mediaBox(panel: Panel, media: any, rounded = false): Promise<string> {
-	const url = media ? panel.resolveMediaUrl(media) : '';
+	const url = media ? await panel.resolveMediaUrl(media) : ''; // async: await it
 	const radius = rounded ? '50%' : '6px';
 	const bg = url ? `background-image:url('${escapeHtml(url)}');background-size:cover;` : 'background:#e5e7eb;';
 	return `<div style="width:36px;height:36px;border-radius:${radius};${bg}flex:0 0 auto;"></div>`;
@@ -63,7 +63,7 @@ TextColumn.make('customerCard')
 ## Rules
 
 - **Always HTML-escape** interpolated data (`escapeHtml`) — cell HTML is rendered raw.
-- **Resolve media through the panel**: `panel.resolveMediaUrl(media)` returns the stored URL (or derives one from the media key). Don't hand-build URLs.
+- **Resolve media through the panel**: `await panel.resolveMediaUrl(media)` (async) returns the stored URL (or derives one from the media key). Don't hand-build URLs.
 - Use **inline styles**, not Tailwind classes — cell HTML isn't processed by the client's Tailwind build.
 - **Project the fields you read.** If the cell reads `row.image`, add `.extraFields(['image'])`; if it reads `row.customer`, add `.populate([{ path: 'customer' }])`. Remember: `extraFields` before `populate` (Gotcha #1).
 - **Name a relation column differently from the relation field** (`customerCard`, not `customer`) so the returned HTML doesn't overwrite the raw `row.customer` object the deeplink `id` needs (Gotcha #2).

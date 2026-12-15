@@ -2,6 +2,24 @@
 
 Non-obvious pitfalls. Read this first when a relation, deeplink, total, or projection misbehaves.
 
+## Upgrading to 4.0 (checklist for a 3.x app)
+
+The full guide is the docs site's "Migrating to v4". The changes agents trip on:
+
+- [ ] Bump every `@maxal_studio/kratosjs*` package and the official plugins to `^4`, MikroORM to `>=7.2.14`, vite to `>=7.3.8`; re-install this skill (`npx @maxal_studio/kratosjs-skill`), an installed copy does not update itself.
+- [ ] Create/update answers are `{ data: record, … }`: replace `body.data.data` with `body.data` (clients and tests).
+- [ ] Validation runs before `beforeCreate`/`beforeUpdate`: move hooks that fill required fields to `beforeValidate`.
+- [ ] A client on another origin needs `panel.http({ cors: { origin: [...], credentials: true } })`; bodies over 1mb need `{ bodyLimit }`; behind a proxy set `trustProxy`.
+- [ ] `throw new Error('… not found')` is now a 500 "Internal server error": throw `NotFoundError`/`ForbiddenError`/`ConflictError`/`BadRequestError`.
+- [ ] Error bodies are `{ message, code, requestId, details? }`: compare with `toMatchObject`, not `toEqual`.
+- [ ] `adminRoute(panel)` without `panel.auth()` answers 401 (use `{ auth: 'optional' }` for anonymous access).
+- [ ] Production needs a JWT secret of 32+ characters; users sign in again once after the upgrade.
+- [ ] File fields posted by your own client need `{ key, receipt }` from the upload answer; deletes need the receipt.
+- [ ] `disabled()`/`readOnly()`/`hidden()` fields are not saved: add `.dehydrated()` or set the value in a hook.
+- [ ] Lists filter and sort only by declared `filters()` / `sortable()` columns, populated relations send only safe fields (`select` them), page size ≤ 100.
+- [ ] The admin bundle builds to `dist/admin-client` (Dockerfiles and deploy scripts).
+- [ ] `POST /:slug/list` no longer returns `widgets`: custom clients call `POST /:slug/widgets`.
+
 ## 0. v2: HTTP adapter is required; handlers are framework-neutral
 
 Since v2 the core has no HTTP framework built in. Every panel needs an adapter or `start()` throws — Express (default), Fastify, Hapi, or Koa, same neutral handler API:
@@ -14,7 +32,7 @@ Panel.make('admin').httpAdapter(new ExpressAdapter());
 
 Since v4 every adapter honours `panel.http({ bodyLimit, uploadBodyLimit, cors })`. Defaults: `bodyLimit: '1mb'` (a bigger body gets a JSON 413), `uploadBodyLimit: '50mb'` (media upload routes), `cors: false` (no CORS headers). Raise one route's limit with `panel.route('post', '/imports', adminRoute(panel), { bodyLimit: '20mb' }, handler)`. A client on another origin needs an allow-list: `cors: { origin: ['https://app.example.com'], credentials: true }`.
 
-Custom routes get `(req: KratosRequest, reply: KratosReply)` — NOT Express `req`/`res`. Use `reply.json/send/html/redirect/redirectTo`, `reply.header(k, v)` (not `res.setHeader`), `req.header('x')` / `req.host` (not `req.get(...)`). New in v2: `getRequestContext()` and server `t()` work inside custom routes. For raw framework access use `getExpressApp(panel)` and register raw routes **before** `start()` (after it, the admin SPA catch-all swallows them). `panel.middleware([...])` takes `(req, reply, next)` where `next()` returns a promise.
+Custom routes get `(req: KratosRequest, reply: KratosReply)` — NOT Express `req`/`res`. Use `reply.json/send/html/redirect/redirectTo`, `reply.header(k, v)` (not `res.setHeader`), `req.header('x')` / `req.host` (not `req.get(...)`). New in v2: `getRequestContext()` and server `t()` work inside custom routes. For raw framework access use `getExpressApp(panel)` and register raw routes **before** `start()`: at `start()` the adapter mounts the panel's 404 handler, so later routes never match (see #12b). Prefer `panel.route()`, which works before or after. `panel.middleware([...])` takes `(req, reply, next)` where `next()` returns a promise.
 
 ## 0b. Relocating the admin UI: `.panelPath()` (backend-only)
 

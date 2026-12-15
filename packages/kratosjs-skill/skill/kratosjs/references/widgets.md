@@ -43,7 +43,7 @@ static widgets(): Widget[] {
 
 ## StatsWidget
 
-`StatsWidget.make(name)` → `.label(text)`, `.icon(lucideName)`, `.color(color)`, `.prefix(text)`, `.suffix(text)`, `.currency(code)`, `.precision(n)`, `.format(fn)`, `.render(async (em, entity) => number)`. The render returns a scalar.
+`StatsWidget.make(name)` → `.label(text)`, `.icon(lucideName)`, `.color(color)`, `.prefix(text)`, `.suffix(text)`, `.currency(code)`, `.precision(n)`, `.format('number' | 'currency' | 'percentage')`, `.render(async (em, entity) => number)`. The render returns a scalar.
 
 ## ChartWidget
 

@@ -127,9 +127,9 @@ its pages are missing from `pluginViews` ("Unknown view component ns::Key").
 // server: panel.route('get', '/posts/:slug', (req, reply) => reply.view('blog::Post/Show', { post }))
 ```
 
-Reference implementation: `@maxal_studio/kratosjs-plugin-cms` (Posts + Categories admin
-resources, migration, and an SSR blog at `/posts` with pagination + category filter and
-`/posts/:slug`).
+A plugin that ships views pages declares them in its `package.json`:
+`"kratosjs": { "views": "<pkg>/<entry>" }` (the entry exports its `pages`), so the app's
+`virtual:kratos-views` picks them up without the plugin's admin code.
 
 ## Build & deploy
 

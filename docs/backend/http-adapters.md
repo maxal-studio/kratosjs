@@ -395,6 +395,8 @@ await panel.start(0); // ephemeral port
 const url = `http://127.0.0.1:${adapter.getPort()}`;
 ```
 
+To sign in and call the API from tests, use `createTestClient(panel)`; see [Testing](/backend/testing).
+
 ## Next steps
 
 - [API Routes](/backend/api-routes) — schemas, typed handlers, rate limits, OpenAPI
