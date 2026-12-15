@@ -8,7 +8,7 @@ regular [plugin](/plugins/overview): install it, add it to `panel.plugins([...])
 | ------------------------------------------------------- | ---------------------------------------------------------- | --------- | ------ |
 | [Permissions](#permissions)                             | Roles, and per-role access to resources, pages and actions | yes       | an ORM |
 | [Two-factor authentication](#two-factor-authentication) | TOTP codes (authenticator apps) at sign-in                 | yes       | an ORM |
-| [Profile](#profile)                                     | A page where users edit their details and password         | yes       | —      |
+| [Profile](#profile)                                     | A page where users edit their details and password         | yes       | an ORM |
 | [Logging](#logging)                                     | An audit log of every operation and media change           | no        | an ORM |
 | [CSV export](#csv-export)                               | An **Export CSV** button on every table                    | no        | —      |
 
@@ -52,7 +52,9 @@ panel
   from `auth({ extendUser: user => ({ role: user.role }) })`.
 - **Super admins** bypass every check: a role whose slug is `admin`, or ids in
   `{ superAdminRoleIds: [...] }` / `PermissionsPlugin.markSuperAdminRole(id)`.
-- Only a super admin can create, edit or delete roles.
+- Only a super admin can open the **Permissions** page, create, edit or delete roles, or set a
+  user's `role`, whatever a role was granted: a role that could do any of these could grant
+  itself anything.
 
 Full guide: the plugin's
 [README](https://www.npmjs.com/package/@maxal_studio/kratosjs-plugin-permissions).
@@ -79,7 +81,8 @@ panel
 ```
 
 - `issuer` (default `'KratosJs'`) is the account label in authenticator apps.
-- Turning 2FA off, or replacing the secret of an active setup, needs a current code.
+- Turning 2FA off needs a current code, and an active setup cannot be replaced until it is
+  turned off, so a stolen session cannot swap in its own authenticator.
 
 Full guide: [Auth Challenge Plugins](/plugins/auth-plugins) and the plugin's
 [README](https://www.npmjs.com/package/@maxal_studio/kratosjs-plugin-2fa).
@@ -88,7 +91,8 @@ Full guide: [Auth Challenge Plugins](/plugins/auth-plugins) and the plugin's
 
 `@maxal_studio/kratosjs-plugin-profile` — a **Profile** page where the signed-in user edits
 their name, email, phone and avatar, and changes their password (the current password is
-required).
+required). The page reads and writes only those fields; the password hash never leaves the
+server.
 
 ```bash
 npm install @maxal_studio/kratosjs-plugin-profile
@@ -100,8 +104,11 @@ import { ProfilePlugin } from '@maxal_studio/kratosjs-plugin-profile';
 panel.plugins([new ProfilePlugin()]); // { userEntity: 'Account' } for another entity name
 ```
 
-Avatars are stored with the panel's [media adapter](/media/overview) through
-`panel.uploadMedia()`.
+Avatars go to the plugin's own `POST /profile/avatar` route (PNG, JPEG, WebP or GIF, at most
+5 MB, checked by content) and are stored with the panel's [media adapter](/media/overview)
+through `req.uploadMedia()`, so the panel's media hooks and upload access check run. The
+profile only accepts an avatar the same user uploaded there, so the plugin needs no global
+media routes.
 
 Full guide: the plugin's
 [README](https://www.npmjs.com/package/@maxal_studio/kratosjs-plugin-profile).
@@ -110,7 +117,8 @@ Full guide: the plugin's
 
 `@maxal_studio/kratosjs-plugin-logging` — records every create, update, delete, list, view,
 custom action and error, plus every media upload and delete (`media.upload`, `media.delete`,
-`media.error`), with the user, and shows them in a **Logs** section. Server-only.
+`media.error`), with the user, and shows them in a **Logs** section. Server-only. Sensitive
+fields (passwords, hashes, secrets, tokens, API keys) are stored as `[redacted]`.
 
 ```bash
 npm install @maxal_studio/kratosjs-plugin-logging
@@ -129,7 +137,9 @@ Full guide: the plugin's
 
 `@maxal_studio/kratosjs-plugin-csv-export` — an **Export CSV** button on every resource
 table. The file has the table's columns (formatted as in the table) for the selected rows,
-or for every row matching the current search and filters (at most 10,000). Server-only, no configuration.
+or for every row matching the current search and filters (at most 10,000). Text that a
+spreadsheet would run as a formula (starting with `=`, `+`, `-`, `@`) is prefixed with `'`.
+Server-only, no configuration.
 
 ```bash
 npm install @maxal_studio/kratosjs-plugin-csv-export

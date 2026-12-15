@@ -344,6 +344,7 @@ export type { SerializedTabsBlock, SerializedTab } from './blocks/TabsBlock';
 
 // Auth
 export * from './auth';
+export { primaryKeyWhere } from './orm/primaryKey';
 
 // Plugins
 export { Plugin } from './plugins/Plugin';

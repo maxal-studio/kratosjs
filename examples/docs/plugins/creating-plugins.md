@@ -189,6 +189,20 @@ register(panel: Panel): void {
 > for factory-built `EntitySchema`s. See `@maxal_studio/kratosjs-plugin-cms` (Post `m:1`
 > Category).
 
+**Finding rows by id.** `req.authUser.id` and route params are strings. Build the filter with
+`primaryKeyWhere(em, entity, id)`: it reads the entity's primary key and converts the id only
+when the key is numeric (bigint keys stay strings, UUIDs and MongoDB ObjectIds work as they
+are). Never `Number(id)`: it turns a UUID into `NaN`.
+
+```typescript
+import { primaryKeyWhere } from '@maxal_studio/kratosjs';
+
+const user = await em.findOne(User, primaryKeyWhere(em, User, req.authUser!.id));
+```
+
+**Passwords.** Use the core `hashPassword()` / `verifyPassword()` (bcryptjs, the same hashes
+the panel's auth reads) instead of adding a bcrypt dependency.
+
 See [Entities & Migrations](./migrations.md) for the full guide — writing SQL migrations, the `boot()` hook, MongoDB notes, and the CMS plugin example.
 
 ## Example 1: Simple Page Plugin
@@ -410,63 +424,77 @@ export class ActivityTrackerPlugin extends Plugin {
 
 ## Example 5: Complete Plugin (Profile Plugin)
 
-Here's a complete example from the KratosJs codebase - the Profile Plugin:
+A trimmed version of `@maxal_studio/kratosjs-plugin-profile`. It shows the rules every plugin
+route that touches users should follow: look the user up with its own key type, answer only
+the fields the page needs, check the current password, and accept only media the same user
+uploaded.
 
 ```typescript
-// src/plugins/profile/profileController.ts
-import { KratosRequest, KratosReply } from '@maxal_studio/kratosjs';
-import { User } from '../../entities/User';
-import bcrypt from 'bcrypt';
+// src/profileController.ts
+import {
+	KratosRequest,
+	KratosReply,
+	primaryKeyWhere,
+	hashPassword,
+	verifyPassword,
+	verifyUploadReceipt,
+} from '@maxal_studio/kratosjs';
 
-export async function updateProfile(req: KratosRequest, reply: KratosReply) Promise<void> {
-	try {
-		const userId = req.authUser?.id;
-		if (!userId) {
-			reply.status(401).json({ error: 'Unauthorized' });
-			return;
-		}
+const FIELDS = ['id', 'firstname', 'lastname', 'email', 'phone', 'profileMediaImage'] as const;
 
-		const { name, surname, email, phone, profileMediaImage } = req.body;
-
-		// Get media helper
-		const formatMediaKey = req.formatMediaKey;
-		if (!formatMediaKey) {
-			reply.status(500).json({ error: 'Media formatting helper not available' });
-			return;
-		}
-
-		// Transform media fields
-		const updateData: any = { name, surname, email, phone };
-		if (profileMediaImage) {
-			updateData.profileMediaImage = await formatMediaKey(profileMediaImage);
-		}
-
-		const em = req.panel?.getEm();
-		const user = await em?.findOne('User', { id: userId });
-		if (user) {
-			em?.assign(user, updateData);
-			await em?.flush();
-		}
-
-		if (!user) {
-			reply.status(404).json({ error: 'User not found' });
-			return;
-		}
-
-		reply.json({
-			success: true,
-			message: 'Profile updated successfully',
-			data: user,
-		});
-	} catch (error: any) {
-		reply.status(500).json({ error: error.message || 'Failed to update profile' });
-	}
+async function currentUser(req: KratosRequest) {
+	const em = req.panel!.getEm();
+	const User = em.getMetadata().get('User').class;
+	// Numeric, bigint, UUID or ObjectId keys: primaryKeyWhere builds the right filter
+	const user: any = await em.findOne(User, primaryKeyWhere(em, User, req.authUser!.id) as any);
+	return { em, user };
 }
 
-export async function changePassword(req: KratosRequest, reply: KratosReply) Promise<void> {
-	// Password change logic...
+/** Never send the whole row: it holds the password hash. */
+function pick(user: any) {
+	return Object.fromEntries(FIELDS.filter(f => user[f] !== undefined).map(f => [f, user[f]]));
+}
+
+export async function updateProfile(req: KratosRequest, reply: KratosReply): Promise<void> {
+	const { em, user } = await currentUser(req);
+	if (!user) return void reply.status(404).json({ error: 'User not found' });
+
+	const { firstname, lastname, email, phone, profileMediaImage: image } = req.body as any;
+	const data: Record<string, unknown> = { firstname, lastname, email, phone };
+
+	if (image === null) {
+		data.profileMediaImage = null;
+	} else if (image && image.key !== user.profileMediaImage?.key) {
+		// A new avatar must come with the receipt of this user's own upload (see below),
+		// otherwise a client could point the profile at any file in the bucket.
+		const ok = verifyUploadReceipt(req.panel!.getMediaSigner(), image.receipt, {
+			userId: req.authUser!.id,
+			bucket: image.bucket,
+			key: image.key,
+		});
+		if (!ok) return void reply.status(400).json({ error: 'Upload the photo again' });
+		data.profileMediaImage = await req.formatMediaKey!(image.key, image.bucket);
+	}
+
+	em.assign(user, data);
+	await em.flush();
+	reply.json({ success: true, data: pick(user) });
+}
+
+export async function changePassword(req: KratosRequest, reply: KratosReply): Promise<void> {
+	const { currentPassword, newPassword } = req.body as any;
+	const { em, user } = await currentUser(req);
+	if (!user || !(await verifyPassword(currentPassword, user.password))) {
+		return void reply.status(400).json({ error: 'Your current password is not correct' });
+	}
+	user.password = await hashPassword(newPassword);
+	await em.flush();
+	reply.json({ success: true });
 }
 ```
+
+Unexpected errors can be left to the panel: it logs them and answers a generic 500, so
+messages from the database never reach the browser.
 
 ```typescript
 // src/plugins/profile/ProfilePage.ts
@@ -542,28 +570,44 @@ export class ProfilePlugin extends Plugin {
 
 ## Using Media Helpers in Plugins
 
-Routes registered via plugins have access to the request's media helper functions:
+Routes registered with `adminRoute(panel)` get the request's media helpers. Store files with
+`req.uploadMedia()`, which runs the same pipeline as the admin upload routes: the media
+lifecycle hooks, the upload access check, key containment and a random file name.
 
 ```typescript
-import { KratosRequest, KratosReply, adminRoute } from '@maxal_studio/kratosjs';
+import { Panel, KratosRequest, KratosReply, adminRoute } from '@maxal_studio/kratosjs';
 
 register(panel: Panel): void {
-  panel.route('post', '/upload-avatar', adminRoute(panel), async (req: KratosRequest, reply: KratosReply) => {
-    const formatMediaKey = req.formatMediaKey;
-    const resolveMediaUrl = req.resolveMediaUrl;
-
-    const { avatarKey } = req.body;
-
-    // Format media key for storage
-    const formatted = await formatMediaKey(avatarKey, 's3-storage');
-
-    // Resolve media URL
-    const url = await resolveMediaUrl(formatted);
-
-    reply.json({ url, key: formatted.key });
-  });
+	panel.route(
+		'post',
+		'/avatar',
+		adminRoute(panel),
+		{ bodyLimit: '8mb' }, // base64 JSON is ~4/3 of the file; the default limit is 1mb
+		async (req: KratosRequest, reply: KratosReply) => {
+			const { file, contentType } = req.body as { file: string; contentType: string };
+			if (!['image/png', 'image/jpeg', 'image/webp'].includes(contentType)) {
+				return void reply.status(400).json({ error: 'Images only' });
+			}
+			// Our own file name: never trust the browser's
+			const stored = await req.uploadMedia!(Buffer.from(file, 'base64'), {
+				path: 'avatars',
+				filename: `avatar.${contentType.split('/')[1]}`,
+				contentType,
+				resourceSlug: 'profile', // what the upload access check sees
+				fieldName: 'avatar',
+			});
+			reply.json(stored); // { key, url, bucket, receipt }
+		},
+	);
 }
 ```
+
+The answer's `receipt` is signed for this user, bucket and key. When a later request saves the
+key on a record, check it with `verifyUploadReceipt(panel.getMediaSigner(), receipt, { userId,
+bucket, key })` (see Example 5). A key taken from the request body without a receipt can name
+any file in the bucket. `req.formatMediaKey(key, bucket?)` builds the stored media value and
+`req.resolveMediaUrl(value)` turns a stored value into a URL. See
+[Uploading from your own routes](/media/overview#uploading-from-your-own-routes).
 
 ## Async Plugin Registration
 

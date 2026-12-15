@@ -27,13 +27,13 @@ Register plugin instances on the panel: `.plugins([new LoggingPlugin(), new CsvE
 
 Official plugins (npm `@maxal_studio/kratosjs-plugin-*`; plugin major = KratosJs major, so `4.x` needs `@maxal_studio/kratosjs@^4`). Reach for these before building the feature yourself — e.g. never hand-roll staff roles or 2FA:
 
-| Package suffix | Class               | What it adds                                                                             | Notes                                                                                                                                                       |
-| -------------- | ------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `permissions`  | `PermissionsPlugin` | Roles (`admin-roles`), per-role CRUD/fields/columns/actions/widgets/pages, nav filtering | patches a `role` m:1 onto the `User` entity (`userEntityName` option); super admin = role slug `admin` or `superAdminRoleIds`; only super admins edit roles |
-| `2fa`          | `TwoFactorPlugin`   | TOTP step at sign-in + Security › 2 Factor Auth page                                     | `issuer` option; uses `registerAuthChallenge`, so `auth({ challengeAttempts })` limits apply                                                                |
-| `profile`      | `ProfilePlugin`     | Profile page: details, avatar, password change (current password required)               | `userEntity` option                                                                                                                                         |
-| `logging`      | `LoggingPlugin`     | Audit log of CRUD, actions, errors, `media.*`                                            | server-only                                                                                                                                                 |
-| `csv-export`   | `CsvExportPlugin`   | Export CSV on every table                                                                | server-only                                                                                                                                                 |
+| Package suffix | Class               | What it adds                                                                             | Notes                                                                                                                                                                       |
+| -------------- | ------------------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `permissions`  | `PermissionsPlugin` | Roles (`admin-roles`), per-role CRUD/fields/columns/actions/widgets/pages, nav filtering | patches a `role` m:1 onto the `User` entity (`userEntityName` option); super admin = role slug `admin` or `superAdminRoleIds`; only super admins edit roles or set a `role` |
+| `2fa`          | `TwoFactorPlugin`   | TOTP step at sign-in + Security › 2 Factor Auth page                                     | `issuer` option; uses `registerAuthChallenge`, so `auth({ challengeAttempts })` limits apply; setup answers 409 while 2FA is on                                             |
+| `profile`      | `ProfilePlugin`     | Profile page: details, avatar, password change (current password required)               | `userEntity` option; avatars via its own `POST /profile/avatar` (`req.uploadMedia`, resourceSlug `profile`)                                                                 |
+| `logging`      | `LoggingPlugin`     | Audit log of CRUD, actions, errors, `media.*`                                            | server-only; passwords/hashes/secrets/tokens stored as `[redacted]`                                                                                                         |
+| `csv-export`   | `CsvExportPlugin`   | Export CSV on every table                                                                | server-only; formula-looking text prefixed with `'`                                                                                                                         |
 
 Docs: `/plugins/official` on the docs site.
 
@@ -71,6 +71,15 @@ A plugin is a class the panel calls during setup. It can:
 - register **translations** (`registerTranslations`).
 
 Keep plugin entities **driver-agnostic**. Declare `@maxal_studio/kratosjs` (and React libs for the client) as **peer dependencies**.
+
+Rules for plugin routes that touch users or files:
+
+- Find rows by id with `primaryKeyWhere(em, entity, id)` (core), never `Number(id)`: ids arrive as strings and may be UUIDs, bigints or ObjectIds.
+- Hash and check passwords with core `hashPassword()` / `verifyPassword()`; don't add `bcrypt`.
+- Answer an allow-list of fields, never the user row (it holds the password hash).
+- Store files with `req.uploadMedia(file, { path, filename, contentType, resourceSlug, fieldName })` (hooks, access check, random name) and accept a key from a later request only with its receipt: `verifyUploadReceipt(panel.getMediaSigner(), receipt, { userId, bucket, key })`.
+- Big JSON bodies need a per-route `{ bodyLimit }` (default 1mb).
+- Let unexpected errors throw: the panel logs them and answers a generic 500. Throw `ForbiddenError`/`NotFoundError`/... for expected ones.
 
 ## Client customizations
 

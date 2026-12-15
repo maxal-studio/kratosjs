@@ -45,6 +45,13 @@ A security and consistency release driven by running KratosJs in production. All
   delete access-check hook (it now decides alone and sees `ctx.receiptValid`).
 - **Error messages:** unexpected errors answer a generic `500`; throw `HttpError` subclasses
   for messages the client should see.
+- **Official plugins:** upgrade every `@maxal_studio/kratosjs-plugin-*` to `4.x` with this
+  release (the `3.x` plugins need KratosJs 3). The 4.0 plugins also close security gaps:
+  permissions lets only super admins manage roles and set a user's `role`; profile answers
+  only profile fields, needs the current password and accepts only the user's own avatar
+  upload; 2fa refuses to replace an active secret; logging redacts passwords, hashes, secrets
+  and tokens; csv-export neutralises spreadsheet formulas. See each plugin's CHANGELOG and
+  [Official Plugins](https://docs.kratosjs.com/plugins/official).
 
 ### Security
 
@@ -122,6 +129,9 @@ A security and consistency release driven by running KratosJs in production. All
   `MediaSigner`, `issueUploadReceipt`, `verifyUploadReceipt`, `untrustedFileHeaders`,
   `contentTypeFor` exports.
 - Upload answers include `bucket` and `receipt`.
+- `primaryKeyWhere(em, entity, id)`: a primary-key filter with the id converted to the key's
+  type (numeric keys only; bigint, UUID and ObjectId keys stay strings), for plugins and apps
+  that look rows up by `req.authUser.id` or a route param.
 
 ### Fixed
 

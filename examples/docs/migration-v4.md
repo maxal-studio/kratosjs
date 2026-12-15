@@ -37,6 +37,7 @@ npm install @maxal_studio/kratosjs@^4 @maxal_studio/kratosjs-express@^4 @maxal_s
 | copy `dist/admin` in a deploy script or Dockerfile                          | copy `dist/admin-client` (the admin bundle's new folder)                          |
 | run behind a proxy or load balancer and read `req.ip`                       | set `panel.http({ trustProxy: 1 })` (or the proxies' addresses)                   |
 | parse `X-Forwarded-For` or answer unknown paths with framework hooks        | use `req.ip` with `trustProxy`, and `panel.notFound(handler)`                     |
+| use the official plugins                                                    | install their `4.x` (see [Official plugins](#_13-official-plugins))               |
 
 ## 3. CORS is off by default
 
@@ -152,3 +153,20 @@ If you set `kratosAdminVite({ outDir })` yourself, keep it out of folders `tsc` 
 - `@maxal_studio/kratosjs-fastify` uses `@fastify/static` 11 and `fastify` ≥ 5.12.9.
 - The framework's release checks run `npm audit --omit=dev`. Run it in your app after
   upgrading too.
+
+## 13. Official plugins
+
+Upgrade every `@maxal_studio/kratosjs-plugin-*` to `4.x` with the framework; the `3.x`
+plugins need KratosJs 3. The 4.0 plugins also close security gaps, and some change behaviour:
+
+| Plugin        | What changes for you                                                                                                                                                                            |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `permissions` | Only super admins open the Permissions page, manage roles and set a user's `role`. Give the staff who manage roles a super-admin role.                                                          |
+| `profile`     | Changing the password needs the current one. Avatars upload to `POST /profile/avatar`: if you restrict uploads, allow `resourceSlug: 'profile'`. The page no longer receives the password hash. |
+| `2fa`         | `POST /auth/2fa/setup` answers `409` while 2FA is on: turn it off (with a code) before setting it up again.                                                                                     |
+| `logging`     | Passwords, hashes, secrets and tokens are stored as `[redacted]`. Older rows may still hold them.                                                                                               |
+| `csv-export`  | Text starting with `=`, `+`, `-` or `@` is written with a leading `'`.                                                                                                                          |
+
+On PostgreSQL or SQLite, start plugins that own tables (permissions, 2fa, logging) with
+`{ migrate: false, updateSchema: true }`: their migrations are written for MySQL and MariaDB.
+See [Official Plugins](/plugins/official).

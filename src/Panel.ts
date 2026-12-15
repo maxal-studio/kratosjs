@@ -20,6 +20,7 @@ import { parseByteSize } from './http/request';
 import { DEFAULT_BODY_LIMIT, DEFAULT_UPLOAD_BODY_LIMIT } from './http/bodyLimits';
 import { ViewService } from './views/ViewService';
 import { composeRoute } from './views/pipeline';
+import { primaryKeyWhere } from './orm/primaryKey';
 import { scaffoldViewsClient, hasViewsClientEntry } from './scaffold/viewsClient';
 import fs from 'fs';
 import { adminRoute, optionalAuth, readAdminRouteMarker, requireAuth } from './http/routeMiddleware';
@@ -118,30 +119,6 @@ function mergeResources(target: I18nResources, source: I18nResources): void {
 			ns[locale] = { ...(ns[locale] ?? {}), ...catalog };
 		}
 	}
-}
-
-/**
- * Build `{ <pk>: value }` for a user id taken from a token. The id is converted to a
- * number only when the entity's primary key is numeric; UUID, string and custom-typed
- * keys (e.g. a BINARY(16) UUID type) receive the string unchanged.
- */
-function primaryKeyWhere(em: EntityManager, entity: unknown, id: string): Record<string, unknown> {
-	const meta = em.getMetadata().find(entity as any);
-	const pk = meta?.primaryKeys?.[0] ?? 'id';
-	const prop: any = meta?.properties?.[pk];
-	const type = String(prop?.runtimeType ?? prop?.type ?? '').toLowerCase();
-	const numeric = [
-		'number',
-		'integer',
-		'int',
-		'smallint',
-		'tinyint',
-		'mediumint',
-		'float',
-		'double',
-		'decimal',
-	].includes(type);
-	return { [pk]: numeric && /^-?\d+$/.test(id) ? Number(id) : id };
 }
 
 /** Options of {@link Panel.http}. */
