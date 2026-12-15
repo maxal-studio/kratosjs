@@ -4,7 +4,7 @@ import { getFilteredCapabilities } from '../access';
 import { MediaHookContext } from '../PanelHooks';
 import { t } from '../../i18n/serverT';
 import { handleError } from '../../http/errors';
-import { issueUploadReceipt, verifyUploadReceipt } from '../../adapters/media/signing';
+import { verifyUploadReceipt } from '../../adapters/media/signing';
 import { LocalMediaAdapter } from '../../adapters/media/LocalMediaAdapter';
 import { contentTypeFor, untrustedFileHeaders } from '../../http/staticFiles';
 import { promises as fsp } from 'fs';
@@ -67,12 +67,11 @@ export class MediaController {
 	 * Expects the file to be sent as base64 in the JSON body
 	 */
 	async handleUpload(req: KratosRequest, reply: KratosReply): Promise<void> {
-		let context: MediaHookContext | undefined;
 		try {
 			const { file, filename, contentType, fieldName, isArray, existingValue, path, visibility, bucket } =
-				req.body;
+				req.body ?? {};
 
-			if (!file) {
+			if (!file || typeof file !== 'string') {
 				reply.status(400).json({
 					message: t('core:media.file_required'),
 				});
@@ -84,78 +83,23 @@ export class MediaController {
 				return;
 			}
 
-			context = {
-				operation: 'upload',
+			// The one upload code path (access-check hook, lifecycle hooks, receipt)
+			const result = await this.panel.uploadMedia(Buffer.from(file, 'base64'), {
 				user: req.authUser,
 				resourceSlug: this.getResourceSlug(req),
 				fieldName,
 				isArray,
 				existingValue,
 				bucket,
-				// The buffer is mutable: a beforeMediaUpload hook may replace it (compress/crop).
-				file: Buffer.from(file, 'base64'),
 				filename,
 				contentType,
 				path,
-			};
-
-			// Plugin authorization hook (the only policy gate for global routes)
-			if (this.panel.hooks.mediaUploadAccessCheck) {
-				const allowed = await this.panel.hooks.mediaUploadAccessCheck(context);
-				if (!allowed) {
-					reply.status(403).json({
-						message: t('core:media.no_permission_upload'),
-					});
-					return;
-				}
-			}
-
-			// Lifecycle: let plugins transform the bytes / options before storage
-			await this.panel.executeMediaHooks('beforeMediaUpload', context);
-
-			// Get media adapter by bucket name (a hook may have rerouted it; else use default)
-			const mediaAdapter = context.bucket
-				? this.panel.media.getAdapter(context.bucket)
-				: this.panel.media.getAdapter() || this.panel.media.getOrCreateDefaultAdapter();
-
-			if (!mediaAdapter) {
-				reply.status(400).json({
-					message: t('core:media.adapter_not_found'),
-				});
-				return;
-			}
-
-			// Upload the (possibly transformed) file using the post-hook options.
-			// `visibility` is a storage option taken straight from the request (not hook-mutable).
-			const uploadResult = await mediaAdapter.upload(context.file as Buffer, {
-				filename: context.filename || 'file',
-				contentType: context.contentType,
-				path: context.path,
-				visibility,
-				metadata: context.metadata,
+				visibility: visibility === 'private' ? 'private' : visibility === 'public' ? 'public' : undefined,
+				checkAccess: true,
 			});
 
-			const bucketName = mediaAdapter.getName();
-			context.result = { key: uploadResult.key, url: uploadResult.url, bucket: bucketName };
-
-			// Lifecycle: let plugins link the stored file to its owner, log, etc.
-			await this.panel.executeMediaHooks('afterMediaUpload', context);
-
-			reply.status(200).json({
-				data: {
-					url: context.result.url,
-					key: context.result.key,
-					bucket: bucketName,
-					receipt: issueUploadReceipt(this.panel.getMediaSigner(), {
-						userId: req.authUser?.id,
-						bucket: bucketName,
-						key: uploadResult.key,
-					}),
-				},
-			});
+			reply.status(200).json({ data: result });
 		} catch (error: any) {
-			await this.runErrorHooks(context, error);
-			console.error('Error uploading media:', error);
 			handleError(reply, error);
 		}
 	}

@@ -43,15 +43,76 @@ const adminPanel = Panel.make('admin').mediaAdapters([
 
 ## Media Helpers
 
-Use the `attachMediaHelpers()` middleware to add media helper functions to requests:
+Every request handled by the panel carries media helpers — no middleware to attach. Use them
+in any `panel.route()` handler:
 
 ```typescript
-app.post(adminPanel.getBasePath() + '/upload', adminPanel.attachMediaHelpers(), async (req, res) => {
-	// req.formatMediaKey is available
-	const mediaKey = await req.formatMediaKey('uploads/file.png');
-	// Returns: { key: 'uploads/file.png', bucket: 'default' }
+import { adminRoute } from '@maxal_studio/kratosjs';
+
+panel.route('post', '/banners', adminRoute(panel), async (req, reply) => {
+	// Turn a storage key into the stored { key, bucket } shape (default bucket when omitted)
+	const image = await req.formatMediaKey(req.body.imageKey, 's3-bucket');
+	// → { key: 'banners/hero-3f9c….png', bucket: 's3-bucket' }
+
+	// Resolve any stored media value to a URL (a signed URL for private files)
+	const url = await req.resolveMediaUrl(image);
+
+	reply.json({ image, url });
 });
 ```
+
+| Helper                                           | What it does                                                                                          |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| `req.uploadMedia(file, options?)`                | Upload for the signed-in user (see [Uploading from your own routes](#uploading-from-your-own-routes)) |
+| `req.formatMediaKey(key, bucket?)`               | `{ key, bucket }` for a key (the default adapter when `bucket` is omitted)                            |
+| `req.resolveMediaUrl(value)`                     | URL of a stored value (`{ key, bucket }`, `{ url }` or a plain string)                                |
+| `req.transformMediaFieldsForStorage(data, form)` | Convert a form's media fields from URLs/keys to `{ key, bucket }` in place                            |
+
+The same functions exist on the panel (`panel.uploadMedia`, `panel.formatMediaKey`,
+`panel.resolveMediaUrl`) for code that runs outside a request, such as jobs and seeders.
+
+## Uploading from your own routes
+
+Use `req.uploadMedia()` (or `panel.uploadMedia()`) instead of calling an adapter directly. It
+runs the **same pipeline** as the admin upload routes: your `beforeMediaUpload` hooks (compress,
+rename, reroute), path containment and a 128-bit random name, `afterMediaUpload` hooks, and
+`onMediaError` hooks on failure.
+
+```typescript
+import { adminRoute, BadRequestError } from '@maxal_studio/kratosjs';
+
+// A photo endpoint for the signed-in user (body: { photo: '<base64>', name: 'receipt.jpg' })
+panel.route('post', '/receipts/photo', adminRoute(panel), { bodyLimit: '15mb' }, async (req, reply) => {
+	if (typeof req.body?.photo !== 'string') throw new BadRequestError('photo is required');
+
+	const photo = await req.uploadMedia(Buffer.from(req.body.photo, 'base64'), {
+		bucket: 'photos', // default: the panel's default adapter
+		path: 'receipts', // a folder inside the bucket (never outside it)
+		filename: req.body.name, // the stored name adds random bits
+		contentType: 'image/jpeg',
+		visibility: 'private', // optional: signed URLs for local files
+	});
+
+	// Store { key, bucket }; `url` is for display, `receipt` lets this user delete it
+	reply.status(201).json({ data: { key: photo.key, bucket: photo.bucket, url: photo.url } });
+});
+```
+
+`panel.uploadMedia(file, options)` takes the same options plus `user` (seen by hooks; binds the
+delete receipt) and returns `{ key, url, bucket, receipt }`.
+
+**The upload access-check hook on programmatic calls.** The hook registered with
+`registerMediaUploadAccessCheckHook` is a policy for uploads that **users** ask for:
+
+- the panel's upload routes and `req.uploadMedia()` run it (`checkAccess: true` by default);
+- `panel.uploadMedia()` does **not** run it unless you pass `checkAccess: true` — your own code
+  (a job, a seeder, a route that already checked access) has decided already.
+
+When the hook answers `false`, a `ForbiddenError` is thrown, which the route answers with `403`.
+Lifecycle hooks (`beforeMediaUpload`, `afterMediaUpload`, `onMediaError`) always run.
+
+Remember the body limit: base64 is about 4/3 of the file size, and routes default to `1mb`
+— give upload routes their own `bodyLimit` as above.
 
 ## Media Upload Endpoint
 
@@ -158,13 +219,14 @@ Your own `panel.useStatic(path, dir, { untrusted: true })` mounts get the same h
 
 ## Resolving Media URLs
 
-Use the `resolveMediaUrl()` helper to resolve media URLs:
+Use `resolveMediaUrl()` to turn a stored media value into a URL:
 
 ```typescript
-const url = await context.resolveMediaUrl({
+const url = await panel.resolveMediaUrl({
 	key: 'uploads/file.png',
-	bucker: 'default',
+	bucket: 'default',
 });
+// In a route handler: await req.resolveMediaUrl(record.image)
 ```
 
 ## File Upload Fields

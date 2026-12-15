@@ -20,7 +20,7 @@ export function buildKratosRequest(init: KratosRequestInit): KratosRequest {
 
 	const cookieHeader = headers['cookie'];
 
-	return {
+	const request: KratosRequest = {
 		method: init.method.toUpperCase(),
 		path,
 		url: init.url,
@@ -46,7 +46,16 @@ export function buildKratosRequest(init: KratosRequestInit): KratosRequest {
 		transformMediaFieldsForStorage: (data, formSchema) => panel.transformMediaFieldsForStorage(data, formSchema),
 		formatMediaKey: (key, bucketName) => panel.formatMediaKey(key, bucketName),
 		resolveMediaUrl: mediaValue => panel.resolveMediaUrl(mediaValue),
+		// On behalf of the signed-in user: the upload access-check hook runs by default
+		uploadMedia: (file, options = {}) =>
+			panel.uploadMedia(file, {
+				user: request.authUser,
+				resourceSlug: request.panelResource?.resourceClass.getSlug(),
+				checkAccess: true,
+				...options,
+			}),
 	};
+	return request;
 }
 
 /**

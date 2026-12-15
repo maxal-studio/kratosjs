@@ -2,6 +2,7 @@
 export { Resource } from './Resource.js';
 export { Panel, DEFAULT_PANEL_FAVICON } from './Panel';
 export type { PanelHttpOptions } from './Panel';
+export type { UploadMediaOptions, UploadMediaResult } from './panel/mediaUpload';
 export type { DriverKind, OrmOptions } from './panel/OrmManager';
 export { idProps } from './orm/idProps';
 export { BaseResource } from './BaseResource.js';

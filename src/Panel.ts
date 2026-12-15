@@ -81,6 +81,8 @@ import { mergeHooks, mergeMediaHooks } from './utils/panelHelpers';
 import { MediaFileInfo } from './utils/mediaHelpers';
 import { OrmManager, OrmOptions, DriverKind } from './panel/OrmManager';
 import { MediaManager } from './panel/MediaManager';
+import { uploadMedia as uploadMediaFile } from './panel/mediaUpload';
+import type { UploadMediaOptions, UploadMediaResult } from './panel/mediaUpload';
 import {
 	PanelHooks,
 	MetadataFilterHook,
@@ -1908,6 +1910,29 @@ export class Panel {
 	 *
 	 * `baseContext` carries the trusted server-side context (user, resourceSlug).
 	 */
+	/**
+	 * Upload a file through the panel's media pipeline — the same code path as the admin
+	 * upload routes: `beforeMediaUpload` hooks (transform/rename/reroute), the adapter
+	 * (path containment, 128-bit random name), `afterMediaUpload` hooks, and
+	 * `onMediaError` hooks on failure.
+	 *
+	 * The upload access-check hook runs only with `checkAccess: true` (your own code is
+	 * trusted; `req.uploadMedia()` sets it for you because a user asked). Store the
+	 * returned `{ key, bucket }` on your record; `url` is for display; `receipt` lets
+	 * `user` delete the file through the media delete route.
+	 *
+	 * @example
+	 * ```typescript
+	 * const photo = await panel.uploadMedia(buffer, {
+	 *   bucket: 'photos', path: 'receipts', filename: 'receipt.jpg', contentType: 'image/jpeg', user,
+	 * });
+	 * await em.persistAndFlush(em.create(Receipt, { photo: { key: photo.key, bucket: photo.bucket } }));
+	 * ```
+	 */
+	uploadMedia(file: Buffer | Uint8Array, options: UploadMediaOptions = {}): Promise<UploadMediaResult> {
+		return uploadMediaFile(this, file, options);
+	}
+
 	async deleteMediaFiles(files: MediaFileInfo[], baseContext: Partial<MediaHookContext> = {}): Promise<void> {
 		for (const file of files) {
 			const ctx: MediaHookContext = { ...baseContext, operation: 'delete', key: file.key, bucket: file.bucket };

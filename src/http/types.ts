@@ -2,6 +2,7 @@ import type { Panel } from '../Panel';
 import type { AuthUser } from '../auth/types';
 import type { RegisteredResource } from '../panel/types';
 import type { SerializedForm } from '../formbuilder/types';
+import type { UploadMediaOptions, UploadMediaResult } from '../panel/mediaUpload';
 
 /**
  * HTTP methods supported by the route table.
@@ -100,6 +101,13 @@ export interface KratosRequest {
 
 	/** Resolve a media value to a URL */
 	resolveMediaUrl(mediaValue: any): Promise<string | undefined>;
+
+	/**
+	 * Upload a file through the panel's media pipeline for the signed-in user
+	 * (`panel.uploadMedia(file, { user: req.authUser, checkAccess: true, ...options })`).
+	 * Returns `{ key, url, bucket, receipt }`.
+	 */
+	uploadMedia(file: Buffer | Uint8Array, options?: UploadMediaOptions): Promise<UploadMediaResult>;
 }
 
 /**

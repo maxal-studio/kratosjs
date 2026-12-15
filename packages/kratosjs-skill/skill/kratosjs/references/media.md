@@ -51,10 +51,32 @@ Register multiple adapters and target one from a `FileUpload` field with `.disk(
 Always resolve a media object through the panel rather than building URLs by hand:
 
 ```ts
-const url = panel.resolveMediaUrl(record.image); // returns stored .url, else derives from key
+const url = await panel.resolveMediaUrl(record.image); // returns stored .url, else derives from key
 ```
 
 This is what identity cells use (`references/cells.md`).
+
+## Uploading from your own code
+
+Never call `adapter.upload()` directly — use the pipeline (hooks, containment, random names, receipts):
+
+```ts
+// In a route, for the signed-in user (runs the upload access-check hook)
+panel.route('post', '/receipts/photo', adminRoute(panel), { bodyLimit: '15mb' }, async (req, reply) => {
+	const photo = await req.uploadMedia(Buffer.from(req.body.photo, 'base64'), {
+		bucket: 'photos',
+		path: 'receipts',
+		filename: req.body.name,
+		contentType: 'image/jpeg',
+	});
+	reply.status(201).json({ data: { key: photo.key, bucket: photo.bucket, url: photo.url } });
+});
+
+// Outside a request (jobs, seeders): access-check hook skipped unless checkAccess: true
+const { key, bucket, url, receipt } = await panel.uploadMedia(buffer, { filename: 'a.png', user });
+```
+
+Store `{ key, bucket }` on the entity. Request helpers on every route: `req.uploadMedia`, `req.formatMediaKey(key, bucket?)`, `req.resolveMediaUrl(value)`, `req.transformMediaFieldsForStorage(data, form)` — there is no `attachMediaHelpers()` (removed in v2).
 
 ## Media routes, receipts and hooks
 

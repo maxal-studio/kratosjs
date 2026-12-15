@@ -72,6 +72,13 @@ replace the panel default) but log a deprecation warning.
   files go to `privateUploadPath` (default `<uploadPath>-private`) and are served through a
   short-lived signed link. In v3 they landed in the public folder.
 
+### Uploading from your own code
+
+If you copied `MediaController` or called `adapter.upload()` yourself, switch to
+`req.uploadMedia(file, options)` (for the signed-in user) or `panel.uploadMedia(file, options)`
+(jobs, seeders). They return `{ key, url, bucket, receipt }` and run your media hooks. See
+[Uploading from your own routes](/media/overview#uploading-from-your-own-routes).
+
 ## 6. Errors
 
 - Unexpected errors answer `500 { "message": "Internal server error" }`; the error is logged.

@@ -54,6 +54,12 @@ A security and consistency release driven by running KratosJs in production. All
 
 ### Added
 
+- **`panel.uploadMedia(file, options)` and `req.uploadMedia(file, options)` (KJS-25).** One
+  programmatic upload API returning `{ key, url, bucket, receipt }`, running the same pipeline
+  as the admin upload routes (lifecycle hooks, containment, random names). The admin upload
+  routes now use it, so there is one code path. The upload access-check hook runs for
+  `req.uploadMedia()` and the routes, and for `panel.uploadMedia()` only with
+  `checkAccess: true`.
 - `HttpError`, `BadRequestError`, `UnauthorizedError`, `ForbiddenError`, `NotFoundError`,
   `ConflictError`, `PayloadTooLargeError`, `isHttpError` — thrown from hooks or routes they
   answer their status and message.
@@ -64,6 +70,18 @@ A security and consistency release driven by running KratosJs in production. All
   `MediaSigner`, `issueUploadReceipt`, `verifyUploadReceipt`, `untrustedFileHeaders`,
   `contentTypeFor` exports.
 - Upload answers include `bucket` and `receipt`.
+
+### Fixed
+
+- **Updating a record deleted its files before validation.** Files removed or replaced in an
+  update form were deleted before the update ran, so a rejected update (validation error,
+  hook) lost the record's current files. They are now deleted only after the update succeeds.
+
+### Documentation
+
+- `docs/media/overview.md` (KJS-24): the "Media Helpers" section described v1's removed
+  `attachMediaHelpers()`; it now shows the request helpers on `panel.route()`, adds
+  "Uploading from your own routes", the receipt rules, and fixes the `bucker` typo.
 
 ### Changed
 

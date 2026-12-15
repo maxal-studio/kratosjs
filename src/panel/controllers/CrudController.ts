@@ -424,14 +424,15 @@ export class CrudController {
 				fileUploadFields,
 			);
 
-			// Delete removed files from bucket (fires media delete lifecycle hooks)
+			// Perform update (validation and hooks may still reject it)
+			const result = await resourceInstance.update(req.params.id, formattedData);
+
+			// Only now remove the replaced/removed files (fires media delete lifecycle hooks):
+			// a rejected update must not lose the record's current files.
 			await this.panel.deleteMediaFiles(filesToDelete, {
 				user: req.authUser,
 				resourceSlug: registered.resourceClass.getSlug(),
 			});
-
-			// Perform update
-			const result = await resourceInstance.update(req.params.id, formattedData);
 
 			// Apply field formatters to result if any fields have formatters
 			const formattedResult = await applyFieldFormatters(result, formBuilder);

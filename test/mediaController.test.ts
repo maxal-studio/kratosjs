@@ -4,6 +4,7 @@ import { MediaController } from '../src/panel/controllers/MediaController';
 import { PanelHooks, MediaHooks, MediaHookContext } from '../src/panel/PanelHooks';
 import { mergeMediaHooks } from '../src/utils/panelHelpers';
 import { MediaSigner, issueUploadReceipt } from '../src/adapters/media/signing';
+import { uploadMedia, type UploadMediaOptions } from '../src/panel/mediaUpload';
 
 /** Minimal response double capturing status + json. */
 function makeRes() {
@@ -53,6 +54,8 @@ function makePanel(adapter = makeAdapter()) {
 				await handler(ctx);
 			}
 		},
+		// The real upload pipeline, run against this double
+		uploadMedia: (file: Buffer, options: UploadMediaOptions) => uploadMedia(panel, file, options),
 	};
 	return { panel, hooks, adapter };
 }
