@@ -368,6 +368,7 @@ export function buildPanelRouteTable(panel: Panel): RouteDefinition[] {
 
 	add('GET', '/:resource/:id', crudController.handleFindById.bind(crudController), resource);
 	add('POST', '/:resource/list', crudController.handleList.bind(crudController), resource);
+	add('POST', '/:resource/widgets', crudController.handleWidgets.bind(crudController), resource);
 	add('POST', '/:resource/export', crudController.handleExport.bind(crudController), resource);
 	add('POST', '/:resource/update/:id', crudController.handleUpdate.bind(crudController), resource);
 	add('POST', '/:resource/bulk-delete', crudController.handleDelete.bind(crudController), resource);

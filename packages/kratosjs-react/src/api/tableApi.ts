@@ -37,7 +37,13 @@ export interface PaginationMeta {
 export interface QueryResult {
 	data: any[];
 	pagination: PaginationMeta;
-	widgets?: Record<string, any>;
+}
+
+/**
+ * Answer of `POST /:resource/widgets`: each widget's data by name (`null` when it failed)
+ */
+export interface WidgetsResult {
+	widgets: Record<string, any>;
 }
 
 /**
@@ -64,6 +70,14 @@ export class TableApiClient {
 	 */
 	async fetchData(params: QueryParams, init?: ApiRequestInit): Promise<QueryResult> {
 		return apiPost<QueryResult>(this.baseUrl + this.fetchPath, params, this.apiBaseUrl, init);
+	}
+
+	/**
+	 * Compute the table's widgets for the list filters in `params` (search, filters, query
+	 * builders); paging and sorting do not change them
+	 */
+	async fetchWidgets(params: QueryParams, init?: ApiRequestInit): Promise<WidgetsResult> {
+		return apiPost<WidgetsResult>(`${this.baseUrl}/widgets`, params, this.apiBaseUrl, init);
 	}
 
 	/**

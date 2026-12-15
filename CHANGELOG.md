@@ -8,6 +8,11 @@ A security and consistency release driven by running KratosJs in production. All
 
 ### Action needed
 
+- **Table widgets have their own request (F1).** `POST /:resource/list` no longer computes or
+  returns `widgets`; `POST /:resource/widgets` (same body) answers `{ widgets: { [name]: data } }`.
+  The admin client asks for widgets only when the search, filters, query builders or tab change
+  (or after a save, delete or action), so paging and sorting no longer rerun every widget. A
+  custom client that read `widgets` from the list answer must call the new route.
 - **The admin page's injected settings are `window.__KRATOS_*`.** The server sets
   `__KRATOS_API_BASE_PATH__`, `__KRATOS_PANEL_PATH__` and `__KRATOS_I18N__` (not `__VALAJS_*`).
   A custom client reading the old globals must read the new ones. The `<!-- VALAJS_* -->`
@@ -254,6 +259,8 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
 
 ### Added
 
+- **`POST /:resource/widgets`** computes a table's widgets for a list query (see Action needed);
+  `{ names: [...] }` narrows it to some widgets, and the React `TableApiClient.fetchWidgets()` calls it.
 - **CLI scaffold for 4.0** (`npx @maxal_studio/kratosjs-cli new`): the panel in `src/panel.ts`
   (`createPanel()`), a generated `.env` with a random `JWT_SECRET` (no fallback secret),
   development-only seeding (production seeds only with `ADMIN_SEED_EMAIL` and

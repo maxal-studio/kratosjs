@@ -14,6 +14,7 @@ import { ResourceFormModal } from '../components/modals/ResourceFormModal';
 import { ActionFormModal } from '../components/ActionFormModal';
 import { useTableQuery } from './hooks/useTableQuery';
 import { useTableData } from './hooks/useTableData';
+import { useTableWidgets } from './hooks/useTableWidgets';
 import { useEditableRows } from './hooks/useEditableRows';
 import { useColumnVisibility } from './hooks/useColumnVisibility';
 import { useTableLayout } from './hooks/useTableLayout';
@@ -105,6 +106,17 @@ export function TableRenderer({
 		onLoaded: rows => editableRef.current(rows),
 	});
 
+	// Widgets load apart from the rows: paging and sorting do not recompute them
+	const hasWidgets =
+		!relatedResourceSlug && schema.widgets && Array.isArray(schema.widgets) && schema.widgets.length > 0;
+	const widgetData = useTableWidgets({
+		apiClient,
+		queryParams: query.queryParams,
+		enabled: Boolean(hasWidgets && isResource),
+		refreshKey,
+		reloadToken: table.reloadCount,
+	});
+
 	const editable = useEditableRows({
 		data: table.data,
 		setData: table.setData,
@@ -184,8 +196,6 @@ export function TableRenderer({
 	);
 
 	const filtersLayout = schema.filtersLayout || 'inline';
-	const hasWidgets =
-		!relatedResourceSlug && schema.widgets && Array.isArray(schema.widgets) && schema.widgets.length > 0;
 
 	const tableContext: TableContextValue = {
 		schema,
@@ -213,7 +223,7 @@ export function TableRenderer({
 				{hasWidgets && (
 					<WidgetRenderer
 						widgets={schema.widgets}
-						widgetData={table.widgetData}
+						widgetData={widgetData}
 						className={cn(layoutState.widgetsExpanded ? 'mb-4' : 'mb-0')}
 						expanded={layoutState.widgetsExpanded}
 						onExpandedChange={layoutState.setWidgetsExpanded}

@@ -177,20 +177,11 @@ export class CrudController {
 
 			const tableSchema = resourceInstance.getTableSchema();
 
-			// Build widgets per request so their t() labels resolve to the active locale.
-			const resourceWidgets = this.panel.buildResourceWidgets(registered);
-
-			// Create table schema with widgets for filtering (same as in handleTableSchema)
-			const tableSchemaWithWidgets = { ...resourceInstance.getTableSchema() };
-			if (resourceWidgets.size > 0) {
-				tableSchemaWithWidgets.widgets = Array.from(resourceWidgets.values()).map(widget => widget.toJSON());
-			}
-
-			// Get filtered table schema (with widgets filtered by permissions)
-			let filteredTableSchema = { ...tableSchemaWithWidgets };
+			// The table this user sees (filters and sorts are checked against it)
+			let filteredTableSchema = tableSchema;
 			if (this.panel.hooks.tableSchemaFilter) {
 				filteredTableSchema = await this.panel.hooks.tableSchemaFilter(
-					filteredTableSchema,
+					{ ...tableSchema },
 					registered.resourceClass.getSlug(),
 					req.authUser,
 				);
@@ -234,47 +225,81 @@ export class CrudController {
 				);
 			}
 
-			// Execute widgets if they exist and are allowed by permissions
-			let widgetData: Record<string, any> | undefined = undefined;
-			if (
-				filteredTableSchema.widgets &&
-				Array.isArray(filteredTableSchema.widgets) &&
-				filteredTableSchema.widgets.length > 0
-			) {
-				const widgetPromises: Array<Promise<{ name: string; data: any }>> = [];
+			// Widgets have their own request (POST /:resource/widgets): paging, sorting and
+			// refreshing the table do not recompute them
+			reply.json(result);
+		} catch (error: any) {
+			handleError(reply, error);
+		}
+	}
 
-				for (const widgetSchema of filteredTableSchema.widgets) {
-					if (widgetSchema.name) {
-						const widget = resourceWidgets.get(widgetSchema.name);
-						if (widget) {
-							widgetPromises.push(
-								widget
-									.execute(this.panel.getEm(), registered.resourceClass.entity)
-									.then(data => ({ name: widgetSchema.name, data }))
-									.catch((error: any) => {
-										console.error(`Error executing widget "${widgetSchema.name}":`, error);
-										return { name: widgetSchema.name, data: null };
-									}),
-							);
-						}
-					}
-				}
+	/**
+	 * Compute the table's widgets for the list query in the body (filters, search, query
+	 * builders, tab): `POST /:resource/widgets` answers `{ widgets: { [name]: data } }`.
+	 * Widgets read the query through `getRequestContext().listParams` (after the
+	 * resource's `beforeList` hooks, as on the list). Only the widgets the user sees after
+	 * `tableSchemaFilter` run; `body.names` narrows them further. A widget that throws
+	 * answers `null`.
+	 */
+	async handleWidgets(req: KratosRequest, reply: KratosReply): Promise<void> {
+		const registered = getPanelResource(req);
 
-				// Execute all widgets in parallel
-				const widgetResults = await Promise.all(widgetPromises);
-
-				// Build widget data object
-				widgetData = {};
-				for (const widgetResult of widgetResults) {
-					widgetData[widgetResult.name] = widgetResult.data;
-				}
+		try {
+			const accessCheck = await checkOperationAccess(this.panel, registered, 'read', req.authUser);
+			if (!accessCheck.allowed) {
+				reply.status(403).json({ message: accessCheck.message });
+				return;
 			}
 
-			// Return result with widget data
-			reply.json({
-				...result,
-				widgets: widgetData && Object.keys(widgetData).length > 0 ? widgetData : undefined,
-			});
+			const resourceWidgets = this.panel.buildResourceWidgets(registered);
+			if (resourceWidgets.size === 0) {
+				reply.json({ widgets: {} });
+				return;
+			}
+
+			const resourceInstance = this.panel.createResourceInstance(registered);
+			const tableSchema = resourceInstance.getTableSchema();
+			let visibleSchema: any = {
+				...tableSchema,
+				widgets: Array.from(resourceWidgets.values()).map(widget => widget.toJSON()),
+			};
+			if (this.panel.hooks.tableSchemaFilter) {
+				visibleSchema = await this.panel.hooks.tableSchemaFilter(
+					visibleSchema,
+					registered.resourceClass.getSlug(),
+					req.authUser,
+				);
+			}
+
+			const requested = Array.isArray(req.body?.names)
+				? new Set((req.body.names as unknown[]).filter((n): n is string => typeof n === 'string'))
+				: undefined;
+			const names = ((visibleSchema.widgets ?? []) as any[])
+				.map(w => w?.name)
+				.filter((name): name is string => typeof name === 'string' && resourceWidgets.has(name))
+				.filter(name => !requested || requested.has(name));
+
+			const widgets: Record<string, any> = {};
+			if (names.length > 0) {
+				// The list query the widgets filter by, as the list would run it
+				await resourceInstance.prepareList(this.buildListParams(req, tableSchema, visibleSchema));
+				const results = await Promise.all(
+					names.map(name =>
+						resourceWidgets
+							.get(name)!
+							.execute(this.panel.getEm(), registered.resourceClass.entity)
+							.catch((error: any) => {
+								console.error(`Error executing widget "${name}":`, error);
+								return null;
+							}),
+					),
+				);
+				names.forEach((name, index) => {
+					widgets[name] = results[index];
+				});
+			}
+
+			reply.json({ widgets });
 		} catch (error: any) {
 			handleError(reply, error);
 		}

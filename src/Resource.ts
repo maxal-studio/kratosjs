@@ -359,6 +359,28 @@ export class Resource {
 	}
 
 	/**
+	 * Settle a list query without listing: the resource's `beforeList` hooks run (they may
+	 * change or refuse the query, as for `list()`), and the result is exposed as the request
+	 * context's `listParams` (with its `databaseAdapter`) for widgets. Used by the widgets
+	 * request, which filters like the list but loads no rows.
+	 * @returns The query as the hooks left it
+	 */
+	async prepareList(params: QueryParams): Promise<QueryParams> {
+		const context = this.buildContext('list', { params });
+
+		return this.runOperation(context, async ctx => {
+			await this.executeHooks('beforeList', ctx);
+			const queryParams = ctx.input.params || params;
+			const requestContext = getRequestContext();
+			if (requestContext) {
+				requestContext.databaseAdapter = this.adapter;
+				requestContext.listParams = queryParams;
+			}
+			return queryParams;
+		});
+	}
+
+	/**
 	 * List related records (for hasMany relations)
 	 * Same flow as list(): hooks run, listParams/databaseAdapter set on context
 	 * @param params - Relation query parameters (parentId, relation, page, perPage, filters, etc.)
