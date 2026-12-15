@@ -390,6 +390,10 @@ requestIdHeader })`), sent back as `X-Request-Id` and added to error bodies.
 
 ### Fixed
 
+- `viewAuth(panel)` now puts the signed-in user into the request context too
+  (`getRequestContext().user`, hooks' `ctx.user`), like `{ auth }` and `requireAuth`. Its
+  JSON 401 and `csrfProtection`'s 419 answer in the panel's error shape (`code:
+'missing_credentials'` / `'csrf_mismatch'`).
 - The body-limit table (Express, Koa) is indexed by method and no longer scanned for `GET`
   and `HEAD` requests.
 - `panel.route(..., { auth })`, `requireAuth` and `optionalAuth` attached the user after the

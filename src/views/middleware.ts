@@ -1,6 +1,9 @@
 import type { KratosMiddleware } from '../http/types';
 import type { Panel } from '../Panel';
 import { optionalAuthMiddleware } from '../auth/middleware';
+import { continueWithUser } from '../http/context';
+import { sendError } from '../http/errors';
+import { HttpError, UnauthorizedError } from '../http/HttpError';
 import { t } from '../i18n/serverT';
 import { CSRF_COOKIE, CSRF_HEADER, VIEW_HEADER, VIEW_LOCATION_HEADER } from './protocol';
 import { verifyCsrfToken } from './csrf';
@@ -33,12 +36,14 @@ export function viewAuth(panel: Panel, opts?: { onAuthFailure?: 'redirect' | 'js
 		}
 
 		if (req.authUser) {
-			await next();
+			// The request context (getRequestContext().user, hooks' ctx.user) sees the user too
+			await continueWithUser(panel, req, next);
 			return;
 		}
 
 		if (onAuthFailure === 'json') {
-			reply.status(401).json({ error: t('core:auth.unauthorized_no_token') });
+			const error = new UnauthorizedError(t('core:auth.unauthorized_no_token'), { code: 'missing_credentials' });
+			sendError(reply, error, req, { legacyErrorField: true });
 			return;
 		}
 
@@ -70,7 +75,8 @@ export function csrfProtection(panel: Panel): KratosMiddleware {
 		const bodyToken = (req.body as { _csrf?: unknown } | undefined)?._csrf;
 		const submitted = req.header(CSRF_HEADER) ?? (typeof bodyToken === 'string' ? bodyToken : undefined);
 		if (!verifyCsrfToken(req.cookies[CSRF_COOKIE], submitted, panel.getCsrfSecret())) {
-			reply.status(419).json({ error: t('core:auth.csrf_mismatch') });
+			const error = new HttpError(419, t('core:auth.csrf_mismatch'), { code: 'csrf_mismatch' });
+			sendError(reply, error, req, { legacyErrorField: true });
 			return;
 		}
 		await next();
