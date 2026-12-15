@@ -88,7 +88,7 @@ export function resolveClientIp(
 }
 
 /** `::ffff:1.2.3.4` → `1.2.3.4`; strips an IPv6 zone and the port of `1.2.3.4:5678`. */
-function normalizeAddress(address: string): string {
+export function normalizeAddress(address: string): string {
 	let value = address.trim();
 	if (value.startsWith('[')) value = value.slice(1, value.indexOf(']')); // [::1]:443
 	const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(value);

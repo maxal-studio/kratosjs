@@ -72,14 +72,9 @@ export class HapiReplyDriver implements ReplyDriver {
  * Build the framework-neutral KratosRequest from a Hapi Request.
  */
 export function toKratosRequest(request: Request, panel: Panel): KratosRequest {
-	// Honor x-forwarded-proto directly (contract behavior, same on every adapter)
-	// instead of Hapi's connection protocol, which ignores the proxy header.
-	const forwardedProto = request.headers['x-forwarded-proto'];
-	const protocol =
-		typeof forwardedProto === 'string' && forwardedProto
-			? forwardedProto.split(',')[0].trim()
-			: request.url.protocol.replace(/:$/, '') || 'http';
-
+	// The connection's own protocol; core applies X-Forwarded-Proto only from a trusted
+	// proxy (panel.http({ trustProxy })), the same on every adapter.
+	const protocol = request.server.info.protocol === 'https' ? 'https' : 'http';
 	const host = request.headers.host;
 
 	return buildKratosRequest({

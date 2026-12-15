@@ -82,6 +82,9 @@ plain keys for files the record already had. Anything else answers `400`:
 - a client can't point a record at another file (another user's upload, a private file) to
   read it through the record's signed URL, or delete it by clearing the field;
 - a bucket sent by the client is ignored: the field's bucket (`FileUpload.disk()`) decides.
+- a field whose `disk()` names no registered adapter is refused (`400 media_adapter_not_found`);
+  the panel also refuses to start when a resource's form or table names one, so a typo shows
+  at boot.
 
 The panel's create, update and relation routes apply this. In your own routes,
 `req.transformMediaFieldsForStorage(data, form)` does the same for the signed-in user; when the

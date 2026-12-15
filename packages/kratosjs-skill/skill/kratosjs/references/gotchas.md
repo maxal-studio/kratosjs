@@ -102,7 +102,11 @@ An Express app created by the panel gets the panel's 404 handler at `start()`, s
 
 ## 13. `req.ip` behind a proxy needs `trustProxy`
 
-Behind a load balancer `req.ip` is the proxy's address until you set `panel.http({ trustProxy: 1 })` (hop count, `true`, or addresses/CIDRs/`loopback`). It applies to every adapter; `X-Forwarded-For` is read right to left, so clients cannot spoof it. Don't parse `X-Forwarded-For` yourself.
+Behind a load balancer `req.ip` is the proxy's address until you set `panel.http({ trustProxy: 1 })` (hop count, `true`, or addresses/CIDRs/`loopback`). It applies to every adapter; `X-Forwarded-For` is read right to left, so clients cannot spoof it. Don't parse `X-Forwarded-For` yourself. `req.protocol`/`req.host` likewise use `X-Forwarded-Proto`/`X-Forwarded-Host` only from a trusted proxy.
+
+## 13b. Security headers, CSRF and sign-in limits are on by default
+
+Every response gets nosniff, `X-Frame-Options: SAMEORIGIN`, `frame-ancestors 'self'`, Referrer-Policy, COOP (HSTS in production) — change with `panel.http({ securityHeaders })` or `false`. Cookie-authenticated writes from another site get `403 cross_site_request`; list other front ends in the CORS allow-list. Sign-ins are limited (429). In tests that post with cookies, send `Origin` = the server, or use `Authorization: Bearer`.
 
 ## 14. User primary keys can be UUIDs
 

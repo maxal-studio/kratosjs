@@ -35,7 +35,8 @@ middleware. Opt into cross-cutting concerns with exported middleware:
 - `adminRoute(panel)` — makes it an admin/API route: prefixes `basePath` + requires auth.
 - `requireAuth(panel)` / `optionalAuth(panel)` — auth without prefixing (same as the `auth` option; resolved per request, fail closed).
 - `viewAuth(panel)` — protected page: browser → 302 to `loginPath`, view-XHR → 409.
-- `csrfProtection(panel)` — CSRF check on non-GET (Views client sends the token).
+- `csrfProtection(panel)` — CSRF check on non-GET: the signed `kratosjs_csrf` cookie vs the `X-Kratos-CSRF` header (Views client sends it) or a `_csrf` JSON field. Don't mint your own tokens.
+- `reply.back({ errors }, { fallback })` — redirects to the Referer only when it is on this site, else the fallback ('/').
 
 `registerRoute(...)` is **deprecated** = `route(m, p, adminRoute(panel), ...h)`.
 

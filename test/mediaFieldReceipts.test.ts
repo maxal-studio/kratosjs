@@ -98,3 +98,51 @@ describe('media field values from requests', () => {
 		).rejects.toMatchObject({ status: 400 });
 	});
 });
+
+describe('a field naming an unknown bucket', () => {
+	const typo = { components: [{ type: 'fileUpload', name: 'photo', bucket: 'pubic' }] } as any;
+
+	it('refuses the value instead of saving it unchecked', async () => {
+		for (const run of [
+			() =>
+				manager().transformFieldsForStorage(
+					{ photo: { key: '~private/payroll.csv', bucket: 'vault' } },
+					typo,
+					check,
+				),
+			() => manager().transformFieldsForUpdate({ photo: 'x.csv' }, { photo: null }, typo, ['photo'], check),
+		]) {
+			await expect(run()).rejects.toMatchObject({ status: 400, code: 'media_adapter_not_found' });
+		}
+	});
+
+	it('fails the panel start, naming the field', async () => {
+		const { BaseResource, FormBuilder, FileUpload, Panel } = await import('../src');
+		const { InMemoryHttpAdapter } = await import('../src/http/testing');
+		const { Author } = await import('./entities.sql');
+		const { SqliteDriver } = await import('@mikro-orm/sqlite');
+		class PhotoResource extends BaseResource {
+			static slug = 'photos';
+			static entity = Author;
+			static form() {
+				return FormBuilder.make().schema([FileUpload.make('photo').disk('pubic')]);
+			}
+		}
+		const panel = Panel.make('typo')
+			.httpAdapter(new InMemoryHttpAdapter())
+			.adminClient(false)
+			.orm(
+				{ driver: SqliteDriver, dbName: ':memory:', entities: [Author] },
+				{ migrate: false, updateSchema: true },
+			);
+		panel.mediaAdapters([fakeAdapter('public')]).resources([PhotoResource as any]);
+		try {
+			await expect(panel.start(0)).rejects.toThrow(/No media adapter is named 'pubic' \(photos\.form\(\)/);
+		} finally {
+			await panel
+				.getOrm()
+				?.close(true)
+				.catch(() => undefined);
+		}
+	});
+});

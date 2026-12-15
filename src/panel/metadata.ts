@@ -1,6 +1,7 @@
 import type { Panel } from '../Panel';
 import { PanelMetadata } from './types';
 import { AuthUser } from '../auth/types';
+import { checkOperationAccess } from './access';
 
 /**
  * Build panel metadata for frontend consumption.
@@ -8,6 +9,21 @@ import { AuthUser } from '../auth/types';
  * The result can be filtered by the registered metadata filter hook.
  */
 export function buildPanelMetadata(panel: Panel, user?: AuthUser): PanelMetadata | Promise<PanelMetadata> {
+	// Before sign-in only the branding the login page shows: the navigation (resource and
+	// page names) is not public
+	if (panel.getAuthManager() && !user) {
+		return {
+			id: panel.getId(),
+			...(panel.getTitle() ? { title: panel.getTitle() } : {}),
+			...(panel.getIcon() ? { icon: panel.getIcon() } : {}),
+			...(panel.getFavicon() ? { favicon: panel.getFavicon() } : {}),
+			basePath: panel.getBasePath(),
+			resources: [],
+			pages: [],
+			globalSearchAvailable: false,
+		};
+	}
+
 	const resources: PanelMetadata['resources'] = [];
 	const pages: PanelMetadata['pages'] = [];
 	let globalSearchAvailable = false;
@@ -112,6 +128,10 @@ export async function buildPanelBadges(
 		if (!registered || typeof registered.resourceClass.getNavigationBadge !== 'function') {
 			return [r.slug, null] as const;
 		}
+		// A badge (often a count) only for resources the user may view
+		if (!(await checkOperationAccess(panel, registered, 'read', user)).allowed) {
+			return [r.slug, null] as const;
+		}
 		const result = await registered.resourceClass.getNavigationBadge!();
 		if (result == null) return [r.slug, null] as const;
 		return [r.slug, { value: result.value, color: result.color }] as const;
@@ -120,6 +140,9 @@ export async function buildPanelBadges(
 	const pagePromises = metadata.pages.map(async p => {
 		const PageClass = panel.getPages().get(p.slug);
 		if (!PageClass || typeof (PageClass as any).getNavigationBadge !== 'function') {
+			return [p.slug, null] as const;
+		}
+		if (panel.hooks.pageAccessCheck && !(await panel.hooks.pageAccessCheck(p.slug, user))) {
 			return [p.slug, null] as const;
 		}
 		const result = await (PageClass as any).getNavigationBadge();

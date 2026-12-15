@@ -141,6 +141,8 @@ panel.http({
 	uploadBodyLimit: '50mb', // the panel's media upload routes (default '50mb', base64 JSON)
 	cors: false, // default: no CORS headers (admin, Views and the dev server are same-origin)
 	trustProxy: 1, // behind one load balancer: req.ip is the client (default: unset)
+	securityHeaders: { frameOptions: 'DENY' }, // default: on (see below); false turns them off
+	rateLimitStore: redisStore(redis), // where sign-in attempt counts live (default: memory; see below)
 });
 
 panel.adminClient(false); // headless / API-only: skip serving the admin SPA
@@ -185,6 +187,77 @@ panel.http({ cors: { origin: ['https://app.example.com'], credentials: true } })
 website make requests with your users' cookies, so the panel warns about it when
 `NODE_ENV=production`.
 
+### Writes from other sites (CSRF)
+
+A write (`POST`, `PUT`, `PATCH`, `DELETE`) that signs in with the auth **cookie** is refused
+with `403 { code: 'cross_site_request' }` when another site made the browser send it. The
+panel reads `Sec-Fetch-Site` (every current browser sends it): `same-origin` passes, anything
+else passes only from an origin in your CORS allow-list. Without that header an `Origin` must
+name this host. Requests with an `Authorization: Bearer` header, reads, and clients that send
+neither header (curl, server-to-server) are not affected. `/auth/refresh` and `/auth/logout`
+follow the same rule.
+
+A separate front end that writes with the cookie must be in the CORS allow-list with
+`credentials: true`; one that sends `Authorization: Bearer` needs nothing.
+
+### Security headers
+
+Every response (API, admin client, Views, static files, 404s) carries:
+
+| Header                       | Default                                             |
+| ---------------------------- | --------------------------------------------------- |
+| `X-Content-Type-Options`     | `nosniff`                                           |
+| `X-Frame-Options`            | `SAMEORIGIN`                                        |
+| `Content-Security-Policy`    | `frame-ancestors 'self'`                            |
+| `Referrer-Policy`            | `strict-origin-when-cross-origin`                   |
+| `Cross-Origin-Opener-Policy` | `same-origin`                                       |
+| `Strict-Transport-Security`  | `max-age=15552000`, only with `NODE_ENV=production` |
+
+A header a route sets itself wins (uploads keep their sandbox policy). Change one, add your own,
+or turn them all off when a proxy or helmet sets them:
+
+```typescript
+panel.http({
+	securityHeaders: {
+		frameOptions: 'DENY',
+		contentSecurityPolicy: "default-src 'self'; frame-ancestors 'none'",
+		hsts: 'max-age=31536000; includeSubDomains',
+		extra: { 'Permissions-Policy': 'camera=()' },
+	},
+});
+panel.http({ securityHeaders: false });
+```
+
+On an app you passed to the adapter (`new ExpressAdapter({ app })`, NestJS) they are sent on the
+panel's routes only; your app's own responses keep your policy.
+
+### Rate-limit store
+
+Failed sign-ins are counted (see [Authentication](/authentication/overview#sign-in-attempt-limits)).
+The counts live in this process by default. Several instances behind a load balancer must share
+them: give the panel a store with `increment`, `get` and `reset`:
+
+````typescript
+import type { RateLimitStore } from '@maxal_studio/kratosjs';
+
+const redisStore = (redis: Redis): RateLimitStore => ({
+	async increment(key, windowMs) {
+		const count = await redis.incr(key);
+		if (count === 1) await redis.pexpire(key, windowMs);
+		const ttl = await redis.pttl(key);
+		return { count, resetAt: Date.now() + Math.max(ttl, 0) };
+	},
+	async get(key) {
+		const [count, ttl] = await Promise.all([redis.get(key), redis.pttl(key)]);
+		return count === null ? null : { count: Number(count), resetAt: Date.now() + Math.max(ttl, 0) };
+	},
+	async reset(key) {
+		await redis.del(key);
+	},
+});
+
+panel.http({ rateLimitStore: redisStore(redis) });
+
 ### Deploying behind a proxy
 
 Behind a load balancer or reverse proxy, the connecting address is the proxy's. Tell the
@@ -195,7 +268,7 @@ every adapter:
 panel.http({ trustProxy: 1 }); // exactly one proxy in front (most PaaS / one load balancer)
 panel.http({ trustProxy: ['10.0.0.0/8', 'loopback'] }); // proxies by address / CIDR
 panel.http({ trustProxy: true }); // every hop (only if no client can reach the app directly)
-```
+````
 
 | Value                                                      | `req.ip` is                                                   |
 | ---------------------------------------------------------- | ------------------------------------------------------------- |
@@ -205,7 +278,10 @@ panel.http({ trustProxy: true }); // every hop (only if no client can reach the 
 | `true`                                                     | the left-most `X-Forwarded-For` address                       |
 
 The header is read right to left, so a client cannot choose its address by sending its own
-`X-Forwarded-For`. Use `req.ip` for rate limits and audit logs. The Express adapter also
+`X-Forwarded-For`. `req.protocol` and `req.host` follow the same rule: `X-Forwarded-Proto` and
+`X-Forwarded-Host` are used only when the connecting address is a trusted proxy. Without
+`trustProxy` they are ignored (in 3.x they were always honoured, so any client could claim
+`https` or another host). Use `req.ip` for rate limits and audit logs. The Express adapter also
 sets Express's `trust proxy` (on an app it created), so raw Express handlers agree; on the
 other frameworks the native request's own `ip` follows that framework's settings.
 

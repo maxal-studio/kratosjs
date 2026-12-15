@@ -284,6 +284,13 @@ export interface AdapterInitContext {
 	cors: CorsOptions;
 
 	/**
+	 * Headers to send with every response (`panel.http({ securityHeaders })`, resolved by
+	 * core): routes, static files, the admin client and 404s. A header a handler or a
+	 * static mount sets itself wins. Optional for adapters written before 4.0.
+	 */
+	securityHeaders?: Record<string, string>;
+
+	/**
 	 * `panel.http({ trustProxy })`, unset by default. Core resolves `KratosRequest.ip`
 	 * from {@link KratosRequestInit.remoteAddress} and `X-Forwarded-For` with it; an
 	 * adapter may also apply it to its framework (Express sets `trust proxy`) so raw

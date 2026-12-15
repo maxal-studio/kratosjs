@@ -42,6 +42,10 @@ class AuthorResource extends BaseResource {
 	static entity = Author;
 	static label = 'Author';
 
+	static async getNavigationBadge() {
+		return { value: 'badge', color: 'info' };
+	}
+
 	static form() {
 		return FormBuilder.make().schema([
 			TextInput.make('name').label('Name'),
@@ -139,11 +143,32 @@ afterAll(async () => {
 const authed = () => ({ Authorization: `Bearer ${decodeURIComponent(accessToken)}` });
 
 describe('Panel on InMemoryHttpAdapter', () => {
-	it('serves /meta with optional auth (no token needed)', async () => {
+	it('serves /meta without a token, but only the branding (navigation needs sign-in)', async () => {
 		const res = await fetch(`${baseUrl}${basePath}/meta`);
 		expect(res.status).toBe(200);
-		const meta = await res.json();
-		expect(meta.resources.some((r: any) => r.slug === 'authors')).toBe(true);
+		const anonymous = await res.json();
+		expect(anonymous.resources).toEqual([]);
+		expect(anonymous.pages).toEqual([]);
+		expect(anonymous.basePath).toBe(basePath);
+
+		const signedIn = await (await fetch(`${baseUrl}${basePath}/meta`, { headers: authed() })).json();
+		expect(signedIn.resources.some((r: any) => r.slug === 'authors')).toBe(true);
+	});
+
+	it('computes no navigation badge before sign-in or for resources the user cannot view', async () => {
+		const anonymous = await (await fetch(`${baseUrl}${basePath}/meta/badges`)).json();
+		expect(anonymous.resources).toEqual({});
+
+		const signedIn = await (await fetch(`${baseUrl}${basePath}/meta/badges`, { headers: authed() })).json();
+		expect(signedIn.resources.authors).toEqual({ value: 'badge', color: 'info' });
+
+		AuthorResource.canView = false;
+		try {
+			const hidden = await (await fetch(`${baseUrl}${basePath}/meta/badges`, { headers: authed() })).json();
+			expect(hidden.resources.authors).toBeNull();
+		} finally {
+			AuthorResource.canView = undefined;
+		}
 	});
 
 	it('requires auth on custom routes when auth is configured (v1 parity)', async () => {
@@ -286,7 +311,7 @@ describe('Panel with a custom panelPath', () => {
 	it('leaves the API path independent and reachable', async () => {
 		const res = await fetch(`${url}/kratosjs/api/meta`);
 		expect(res.status).toBe(200);
-		expect((await res.json()).resources.some((r: any) => r.slug === 'authors')).toBe(true);
+		expect((await res.json()).basePath).toBe('/kratosjs/api');
 	});
 
 	it("leaves the root free (panelPath does not take over '/')", async () => {

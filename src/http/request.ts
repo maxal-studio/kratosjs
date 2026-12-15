@@ -1,6 +1,6 @@
 import type { KratosRequest, KratosRequestInit } from './types';
 import { parseCookieHeader } from './cookies';
-import { resolveClientIp, type TrustProxyFn } from './clientIp';
+import { normalizeAddress, resolveClientIp, type TrustProxyFn } from './clientIp';
 
 /**
  * Build the framework-neutral {@link KratosRequest} from an adapter-supplied init object.
@@ -25,12 +25,11 @@ export function buildKratosRequest(init: KratosRequestInit): KratosRequest {
 		method: init.method.toUpperCase(),
 		path,
 		url: init.url,
-		protocol: init.protocol,
-		host: init.host ?? (typeof headers['host'] === 'string' ? (headers['host'] as string) : undefined),
+		...forwardedOrigin(init, headers),
 		ip: clientIp(init, headers),
 		params: init.params ?? {},
 		query: init.query ?? {},
-		body: init.body,
+		body: stripPrototypeKeys(init.body),
 		headers,
 		cookies: parseCookieHeader(Array.isArray(cookieHeader) ? cookieHeader[0] : cookieHeader),
 		header(name: string): string | undefined {
@@ -59,6 +58,60 @@ export function buildKratosRequest(init: KratosRequestInit): KratosRequest {
 			}),
 	};
 	return request;
+}
+
+/**
+ * `req.protocol` and `req.host`: the connection's own, or `X-Forwarded-Proto` /
+ * `X-Forwarded-Host` when the connecting address is a trusted proxy
+ * (`panel.http({ trustProxy })`). Without a trusted proxy a client could claim any
+ * protocol or host, and links, redirects and cookies built from them would follow.
+ */
+function forwardedOrigin(
+	init: KratosRequestInit,
+	headers: Record<string, string | string[] | undefined>,
+): { protocol: string; host: string | undefined } {
+	const own = {
+		protocol: init.protocol,
+		host: init.host ?? (typeof headers['host'] === 'string' ? (headers['host'] as string) : undefined),
+	};
+	const trust = (init.panel as { getTrustProxyFn?: () => TrustProxyFn | undefined }).getTrustProxyFn?.();
+	const socket = init.remoteAddress ?? init.ip;
+	if (!trust || !socket || !trust(normalizeAddress(socket), 0)) return own;
+
+	const first = (value: string | string[] | undefined) => {
+		const text = Array.isArray(value) ? value[0] : value;
+		const part = text?.split(',')[0]?.trim();
+		return part ? part : undefined;
+	};
+	const proto = first(headers['x-forwarded-proto'])?.toLowerCase();
+	const host = first(headers['x-forwarded-host']);
+	return {
+		protocol: proto === 'https' || proto === 'http' ? proto : own.protocol,
+		host: host && /^[a-z0-9.\-:[\]]+$/i.test(host) ? host : own.host,
+	};
+}
+
+/**
+ * Remove `__proto__` keys, and `prototype` under `constructor`, from a parsed JSON body
+ * (in place). `JSON.parse` keeps them as own keys; a later `Object.assign` or deep merge
+ * of the body would then change `Object.prototype` (prototype pollution). Same on
+ * every adapter.
+ */
+export function stripPrototypeKeys<T>(value: T, depth = 0): T {
+	if (value === null || typeof value !== 'object' || depth > 64) return value;
+	if (Array.isArray(value)) {
+		for (const item of value) stripPrototypeKeys(item, depth + 1);
+		return value;
+	}
+	if (Buffer.isBuffer(value)) return value;
+	const record = value as Record<string, unknown>;
+	if (Object.prototype.hasOwnProperty.call(record, '__proto__')) delete record['__proto__'];
+	const ctor = Object.prototype.hasOwnProperty.call(record, 'constructor') ? record.constructor : undefined;
+	if (ctor && typeof ctor === 'object' && Object.prototype.hasOwnProperty.call(ctor, 'prototype')) {
+		delete (ctor as Record<string, unknown>).prototype;
+	}
+	for (const key of Object.keys(record)) stripPrototypeKeys(record[key], depth + 1);
+	return value;
 }
 
 /** `req.ip`: resolved through trusted proxies when `panel.http({ trustProxy })` is set. */

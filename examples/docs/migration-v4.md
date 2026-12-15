@@ -54,6 +54,18 @@ npm install @maxal_studio/kratosjs@^4 @maxal_studio/kratosjs-express@^4 @maxal_s
 | ask for more than 100 rows per list page                                           | offer the size in `recordsPerPageOptions([...])`                                  |
 | put the relation's foreign key in the related form only for relation create        | remove it: the server sets the foreign key itself                                 |
 | read `ctx.http` in hooks                                                           | read `ctx.request`, `ctx.ip` and `ctx.em`                                         |
+| use a JWT secret shorter than 32 characters (or an example placeholder)            | set a random one (`openssl rand -hex 32`): production refuses to start            |
+| expect users to stay signed in across the upgrade                                  | nothing to do: every user signs in once (tokens now use derived keys)             |
+| sign or verify KratosJS tokens yourself with `jsonwebtoken` and the secret         | use `panel.getAuthManager().generateTokens()` / `getCurrentUser()`                |
+| write with the auth cookie from **another origin**                                 | list that origin in `panel.http({ cors: { origin: [...], credentials: true } })`  |
+| read `req.protocol` / `req.host` behind a proxy                                    | set `panel.http({ trustProxy })`: forwarded headers are ignored without it        |
+| set your own `X-Frame-Options` / CSP via a proxy or helmet                         | keep them, or `panel.http({ securityHeaders: false })` to avoid duplicates        |
+| frame the admin or Views pages from another site                                   | set `securityHeaders: { frameOptions: false, contentSecurityPolicy: ... }`        |
+| pass an OAuth `redirect_uri` to another origin                                     | list it in `auth({ oauthRedirectOrigins: [...] })`                                |
+| read the navigation from `GET /meta` before sign-in                                | read it after sign-in (anonymous `/meta` has the branding only)                   |
+| use a token lifetime other than `s`/`m`/`h`/`d` (or a typo)                        | check it: `'2w'`, `'1y'` and `'90 days'` work, unknown units fail at start        |
+| run several instances                                                              | share sign-in attempt counts with `panel.http({ rateLimitStore })`                |
+| post view forms with your own `kratosjs_csrf` token                                | use the token the server issues (it is signed now), as a header or `_csrf`        |
 
 ## 3. CORS is off by default
 
@@ -205,6 +217,27 @@ See [Lifecycle Order](/resources/hooks#lifecycle-order).
   use `panel.route()`.
 - The `1mb` default also applies to the panel's own create, update and action routes: raise
   `panel.http({ bodyLimit })` if your forms post more.
+
+### Sign-in, sessions and other sites
+
+- **Secrets and tokens.** `auth({ jwt: { secret } })` must be at least 32 characters in
+  production. Tokens are signed with keys derived from the secret (HS256 only), so tokens issued
+  by 3.x stop working: every user signs in once after the upgrade.
+- **Sign-in limits.** 10 failed sign-ins per email and 100 per IP in 15 minutes answer `429`.
+  Change them with `auth({ loginAttempts })`; see
+  [Authentication](/authentication/overview#sign-in-attempt-limits).
+- **`canSignIn`, `revokeSessions`.** Refuse disabled accounts at sign-in, and end every session
+  of a user with a session-version column (`userFields: { sessionVersion: 'tokenVersion' }`).
+- **OAuth.** `redirect_uri` must be a path on this site or an origin in `oauthRedirectOrigins`;
+  the callback runs the sign-in hooks and two-factor; GitHub uses a verified email only.
+- **Writes from other sites** with the auth cookie answer `403 cross_site_request`. A separate
+  front end that uses the cookie must be in the CORS allow-list with `credentials: true`.
+- **Security headers** are sent on every response; see
+  [Security headers](/backend/http-adapters#security-headers).
+- **Forwarded headers.** `X-Forwarded-Proto` and `X-Forwarded-Host` count only from a trusted
+  proxy (`trustProxy`).
+- **`GET /meta` before sign-in** returns the branding only; badges are computed only for
+  resources the user may view.
 
 ## 10. Views (React)
 

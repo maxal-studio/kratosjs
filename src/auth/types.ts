@@ -42,10 +42,16 @@ export interface UserFieldMap {
 	image?: string;
 	/** Role field (relation or scalar). Default: `role`. */
 	role?: string;
+	/**
+	 * Integer column holding the user's session version. When set, refresh tokens carry
+	 * it, and bumping it (`panel.revokeSessions(userId)`, a password change, logout with
+	 * `{ everywhere: true }`) ends every earlier session. No default: off unless named.
+	 */
+	sessionVersion?: string;
 }
 
 /** Resolved field map with every key present (defaults applied). */
-export type ResolvedUserFieldMap = Required<UserFieldMap>;
+export type ResolvedUserFieldMap = Required<Omit<UserFieldMap, 'sessionVersion'>> & { sessionVersion?: string };
 
 /**
  * Context handed to a provider's `bindPanelDefaults()` so it can implement the

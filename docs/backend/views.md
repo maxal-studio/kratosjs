@@ -62,13 +62,13 @@ token is sent and never blocks. Route options combine: `{ auth: 'required', body
 
 Opt into cross-cutting concerns with exported middleware:
 
-| Middleware              | Effect                                                                                                                                             |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `adminRoute(panel)`     | Prefix the API base path + require auth when `panel.auth()` is configured (`adminRoute(panel, { auth: 'required' })` also answers 401 without it). |
-| `requireAuth(panel)`    | Require auth (JSON 401), no path prefix. Same as `{ auth: 'required' }`.                                                                           |
-| `optionalAuth(panel)`   | Attach the user when signed in; never block.                                                                                                       |
-| `viewAuth(panel)`       | Protected page: browser → redirect to login, XHR → 409.                                                                                            |
-| `csrfProtection(panel)` | CSRF check on non-GET (the client sends the token).                                                                                                |
+| Middleware              | Effect                                                                                                                                                      |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `adminRoute(panel)`     | Prefix the API base path + require auth when `panel.auth()` is configured (`adminRoute(panel, { auth: 'required' })` also answers 401 without it).          |
+| `requireAuth(panel)`    | Require auth (JSON 401), no path prefix. Same as `{ auth: 'required' }`.                                                                                    |
+| `optionalAuth(panel)`   | Attach the user when signed in; never block.                                                                                                                |
+| `viewAuth(panel)`       | Protected page: browser → redirect to login, XHR → 409.                                                                                                     |
+| `csrfProtection(panel)` | CSRF check on non-GET: the signed `kratosjs_csrf` cookie against the `X-Kratos-CSRF` header (the client router sends it) or a `_csrf` field in a JSON body. |
 
 ```typescript
 import { viewAuth } from '@maxal_studio/kratosjs';
@@ -258,6 +258,15 @@ manifest `pages` (namespaced `pluginName::Key`):
 // server register():  panel.route('get', '/posts/:slug', (req, reply) =>
 //                       reply.view('blog::Post/Show', { post }))
 ```
+
+## Redirecting back and CSRF
+
+- `reply.back({ errors })` goes to the `Referer` only when it is a page of this site; a
+  Referer on another origin (or none) goes to `'/'`, or `reply.back(data, { fallback: '/contact' })`.
+- The CSRF cookie is signed with a key derived from the JWT secret: a cookie planted from a
+  sibling subdomain can't be paired with a header of the attacker's choosing. It is marked
+  `Secure` in production. A page rendered before the upgrade gets a new token on its next full
+  load.
 
 ## Notes
 

@@ -47,6 +47,8 @@ export {
 	verifyAccessToken,
 	verifyRefreshToken,
 	getTokenExpiration,
+	parseDuration,
+	assertStrongSecret,
 	generateChallengeToken,
 	verifyChallengeToken,
 } from './jwt';

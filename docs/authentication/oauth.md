@@ -69,6 +69,19 @@ findUser: async profile => {
 },
 ```
 
+## Redirects, hooks and two-factor
+
+- `GET /auth/oauth/:provider?redirect_uri=...` accepts a path on this site (`/admin`) or a URL on
+  an origin you list in `auth({ oauthRedirectOrigins: ['https://app.example.com'] })`. Anything
+  else answers `400` (3.x redirected anywhere). Without `redirect_uri` the browser returns to the
+  admin panel path.
+- The callback runs the same pipeline as a password sign-in: `beforeAuthenticate`, your
+  provider, `canSignIn`, `afterAuthenticate`, then login challenges. A user with two-factor gets
+  no session from OAuth alone: the browser returns to the redirect address with
+  `#kratos_challenge=<challenge JSON>` in the URL fragment, and the admin login page continues
+  with the code step (`POST /auth/challenge`).
+- The built-in GitHub provider only uses a verified email.
+
 ## Next Steps
 
 - [Email Auth](./email-auth.md) - Email and password authentication

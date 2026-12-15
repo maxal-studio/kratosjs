@@ -20,12 +20,53 @@ import {
 	verifyAccessToken,
 	verifyRefreshToken,
 	getTokenExpiration,
+	parseDuration,
 	generateChallengeToken,
 	verifyChallengeToken,
 } from './jwt';
 import crypto from 'crypto';
-import { BadRequestError, UnauthorizedError, isHttpError } from '../http/HttpError';
+import {
+	BadRequestError,
+	ForbiddenError,
+	TooManyRequestsError,
+	UnauthorizedError,
+	isHttpError,
+} from '../http/HttpError';
+import {
+	MemoryRateLimitStore,
+	resolveLoginAttemptLimits,
+	type LoginAttemptLimits,
+	type RateLimitStore,
+	type ResolvedLoginAttemptLimits,
+} from '../http/rateLimit';
 import { t } from '../i18n/serverT';
+import { isCrossSiteWrite, trustedOriginsOf } from '../http/crossSite';
+
+/** Options of the AuthManager (set by `panel.auth()`). */
+export interface AuthManagerOptions {
+	challengeAttempts?: ChallengeAttemptLimits;
+	/** Failed password sign-ins allowed per identifier and per IP; `false` turns the limit off. */
+	loginAttempts?: LoginAttemptLimits | false;
+	/** Where login attempt counts live (default: in this process). */
+	rateLimitStore?: RateLimitStore;
+	/**
+	 * Whether a user may sign in (e.g. `entity => entity.active`). Called with the raw
+	 * entity a provider returns, on password and OAuth sign-in.
+	 */
+	canSignIn?: (entity: any) => boolean | Promise<boolean>;
+	/**
+	 * Origins an OAuth `redirect_uri` may point to besides this server (e.g. a separate
+	 * SPA). Same-origin paths (`/admin`) are always allowed.
+	 */
+	oauthRedirectOrigins?: string[];
+	/** Where OAuth sends the browser when no `redirect_uri` was given (default `/`). */
+	defaultRedirect?: string;
+	/** Session versions: read and bump a user's version (see `userFields.sessionVersion`). */
+	sessionVersion?: {
+		get(userId: string): Promise<number | null | undefined>;
+		bump(userId: string): Promise<void>;
+	};
+}
 
 /** Thrown when a login challenge has had too many wrong answers (HTTP 429). */
 export class ChallengeAttemptsExceededError extends Error {
@@ -49,6 +90,7 @@ export function sendAuthError(
 		return;
 	}
 	if (isHttpError(error)) {
+		for (const [name, value] of Object.entries(error.headers ?? {})) (reply as any).header?.(name, value);
 		reply.status(error.status).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
 		return;
 	}
@@ -83,10 +125,29 @@ export class AuthManager {
 	private authMountPath = '/auth';
 	/** Failed-answer counters for login challenges. */
 	private challengeLimiter: ChallengeAttemptLimiter;
+	private options: AuthManagerOptions;
+	private loginLimits: ResolvedLoginAttemptLimits | null;
+	private rateLimitStore: RateLimitStore;
 
-	constructor(jwtConfig: JWTConfig, options: { challengeAttempts?: ChallengeAttemptLimits } = {}) {
+	constructor(jwtConfig: JWTConfig, options: AuthManagerOptions = {}) {
 		this.jwtConfig = jwtConfig;
+		this.options = options;
 		this.challengeLimiter = new ChallengeAttemptLimiter(options.challengeAttempts);
+		this.loginLimits = options.loginAttempts === false ? null : resolveLoginAttemptLimits(options.loginAttempts);
+		this.rateLimitStore = options.rateLimitStore ?? new MemoryRateLimitStore();
+		// A lifetime typo fails here, not as a token and a cookie with different lives
+		parseDuration(jwtConfig.accessTokenExpiry || '15m');
+		parseDuration(jwtConfig.refreshTokenExpiry || '7d');
+	}
+
+	/** Share the panel's rate-limit store (`panel.http({ rateLimitStore })`). */
+	setRateLimitStore(store: RateLimitStore): void {
+		this.rateLimitStore = store;
+	}
+
+	/** Set where OAuth redirects by default (the panel's admin path). */
+	setDefaultRedirect(path: string): void {
+		this.options.defaultRedirect = path;
 	}
 
 	/**
@@ -230,18 +291,70 @@ export class AuthManager {
 	 * Authenticate credentials and shape the raw entity the provider returned into a
 	 * canonical AuthUser via `serializeUser` (which also normalizes the role to its id).
 	 */
-	private async resolveUser(providerName: string, credentials: any): Promise<AuthUser> {
+	private async resolveUser(providerName: string, credentials: any, ctx?: AuthHookContext): Promise<AuthUser> {
 		const provider = this.providers.get(providerName);
 		if (!provider) {
 			throw new BadRequestError(t('core:auth.provider_not_found', { provider: providerName }));
 		}
 
+		// Attempt limits: failed sign-ins are counted per identifier and per client IP
+		const keys = this.loginKeys(credentials, ctx);
+		await this.assertLoginAllowed(keys);
+
 		const entity = await provider.authenticate(credentials);
 		if (!entity) {
+			await this.recordLoginFailure(keys);
 			throw new UnauthorizedError(t('core:auth.invalid_credentials'));
 		}
+		if (keys.identifier) await this.rateLimitStore.reset(keys.identifier);
 
+		await this.assertCanSignIn(entity);
 		return this.serialize(entity);
+	}
+
+	/** Refuse a user the app's `canSignIn` turns away (e.g. a deactivated account). */
+	private async assertCanSignIn(entity: any): Promise<void> {
+		if (this.options.canSignIn && !(await this.options.canSignIn(entity))) {
+			throw new ForbiddenError(t('core:auth.account_disabled'), { code: 'account_disabled' });
+		}
+	}
+
+	/** The rate-limit keys of a sign-in: the identifier (email/username) and the client IP. */
+	private loginKeys(credentials: any, ctx?: AuthHookContext): { identifier?: string; ip?: string } {
+		if (!this.loginLimits) return {};
+		const raw = credentials?.email ?? credentials?.username ?? credentials?.identifier;
+		const identifier =
+			typeof raw === 'string' && raw.trim() !== ''
+				? `login:id:${crypto.createHash('sha256').update(raw.trim().toLowerCase()).digest('base64url')}`
+				: undefined;
+		const ipValue = ctx?.req?.ip;
+		const ip = ipValue ? `login:ip:${ipValue}` : undefined;
+		return { identifier, ip };
+	}
+
+	private async assertLoginAllowed(keys: { identifier?: string; ip?: string }): Promise<void> {
+		if (!this.loginLimits) return;
+		const now = Date.now();
+		for (const [key, max] of [
+			[keys.identifier, this.loginLimits.perIdentifier],
+			[keys.ip, this.loginLimits.perIp],
+		] as const) {
+			if (!key) continue;
+			const entry = await this.rateLimitStore.get(key);
+			if (entry && entry.count >= max) {
+				throw new TooManyRequestsError(t('core:auth.too_many_attempts'), {
+					code: 'too_many_attempts',
+					retryAfter: (entry.resetAt - now) / 1000,
+				});
+			}
+		}
+	}
+
+	private async recordLoginFailure(keys: { identifier?: string; ip?: string }): Promise<void> {
+		if (!this.loginLimits) return;
+		for (const key of [keys.identifier, keys.ip]) {
+			if (key) await this.rateLimitStore.increment(key, this.loginLimits.windowMs);
+		}
 	}
 
 	/**
@@ -250,7 +363,7 @@ export class AuthManager {
 	 */
 	async attemptLogin(providerName: string, credentials: any, ctx: AuthHookContext): Promise<LoginResult> {
 		await this.runHook('beforeAuthenticate', ctx);
-		const user = await this.resolveUser(providerName, credentials);
+		const user = await this.resolveUser(providerName, credentials, ctx);
 		await this.runHook('afterAuthenticate', user, ctx);
 		return this.resolveOrIssue(user, ctx);
 	}
@@ -344,7 +457,7 @@ export class AuthManager {
 	/** Run the issue-tokens hooks and produce an `authenticated` result. */
 	private async issueTokens(user: AuthUser, ctx: AuthHookContext): Promise<LoginResult> {
 		await this.runHook('beforeIssueTokens', user, ctx);
-		const tokens = this.generateTokens(user);
+		const tokens = this.generateTokens(user, await this.sessionClaims(user.id));
 		await this.runHook('afterIssueTokens', user, tokens, ctx);
 		await this.runHook('onLoginSuccess', user, ctx);
 		return { status: 'authenticated', user, tokens };
@@ -353,9 +466,9 @@ export class AuthManager {
 	/**
 	 * Generate access and refresh tokens for a user
 	 */
-	generateTokens(user: AuthUser): AuthTokens {
-		const accessToken = generateAccessToken(user, this.jwtConfig);
-		const refreshToken = generateRefreshToken(user, this.jwtConfig);
+	generateTokens(user: AuthUser, claims: { sv?: number } = {}): AuthTokens {
+		const accessToken = generateAccessToken(user, this.jwtConfig, claims);
+		const refreshToken = generateRefreshToken(user, this.jwtConfig, claims);
 		const expiresIn = getTokenExpiration(this.jwtConfig.accessTokenExpiry || '15m');
 
 		return {
@@ -384,12 +497,67 @@ export class AuthManager {
 			return null;
 		}
 
+		// A session version bumped since (logout everywhere, password change) ends this token
+		const claims = await this.sessionClaims(decoded.userId);
+		if (claims.sv !== undefined && decoded.sv !== claims.sv) {
+			return null;
+		}
+
 		const user = await getUserById(decoded.userId);
 		if (!user) {
 			return null;
 		}
 
-		return this.generateTokens(user);
+		return this.generateTokens(user, claims);
+	}
+
+	/** The `sv` claim for a user when the app keeps session versions. */
+	private async sessionClaims(userId: string): Promise<{ sv?: number }> {
+		if (!this.options.sessionVersion || userId === undefined || userId === null) return {};
+		const version = await this.options.sessionVersion.get(String(userId));
+		return typeof version === 'number' ? { sv: version } : { sv: 0 };
+	}
+
+	/**
+	 * End every session of a user: bumps the user's session version, so refresh tokens
+	 * issued before stop working (access tokens end at their expiry). Needs
+	 * `userFields.sessionVersion` (or a custom `sessionVersion` option).
+	 */
+	async revokeSessions(userId: string): Promise<void> {
+		if (!this.options.sessionVersion) {
+			throw new Error(
+				'[kratosjs] revokeSessions needs a session version: set auth({ userFields: { sessionVersion: "tokenVersion" } })',
+			);
+		}
+		await this.options.sessionVersion.bump(String(userId));
+	}
+
+	/** Whether this panel keeps session versions (sessions can be revoked). */
+	hasSessionVersions(): boolean {
+		return !!this.options.sessionVersion;
+	}
+
+	/**
+	 * Where an OAuth flow may send the browser back to: a same-origin path, or a URL on
+	 * an origin in `oauthRedirectOrigins`. Anything else is refused (open redirect).
+	 */
+	private safeRedirect(value: unknown): string | null {
+		if (typeof value !== 'string' || value === '') return null;
+		// A same-site path: one leading slash (not `//host` or `/\\host`), no control characters
+		const isPath = value.startsWith('/') && value[1] !== '/' && value[1] !== '\\';
+		if (isPath && ![...value].some(ch => ch.charCodeAt(0) < 0x20)) return value;
+		try {
+			const url = new URL(value);
+			if (
+				(url.protocol === 'https:' || url.protocol === 'http:') &&
+				this.options.oauthRedirectOrigins?.includes(url.origin)
+			) {
+				return url.toString();
+			}
+		} catch {
+			// not a URL
+		}
+		return null;
 	}
 
 	/**
@@ -473,7 +641,8 @@ export class AuthManager {
 			method: 'POST',
 			path: '/login',
 			handler: async (req, reply) => {
-				const { provider, ...credentials } = req.body;
+				const body = req.body && typeof req.body === 'object' ? req.body : {};
+				const { provider, ...credentials } = body as Record<string, any>;
 				const ctx: AuthHookContext = { provider, req, credentials, getEm: _getEm };
 				try {
 					if (!provider) {
@@ -495,16 +664,20 @@ export class AuthManager {
 			method: 'POST',
 			path: '/challenge',
 			handler: async (req, reply) => {
-				const { challengeToken, type, payload } = req.body;
+				const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, any>) : {};
+				const { challengeToken, type, payload } = body;
 				// Derive provider from the (verified) challenge token for the hook context.
-				const decoded = verifyChallengeToken(challengeToken, this.jwtConfig.secret);
+				const decoded =
+					typeof challengeToken === 'string'
+						? verifyChallengeToken(challengeToken, this.jwtConfig.secret)
+						: null;
 				const ctx: AuthHookContext = {
 					provider: decoded?.provider ?? 'unknown',
 					req,
 					getEm: _getEm,
 				};
 				try {
-					if (!challengeToken || !type) {
+					if (typeof challengeToken !== 'string' || typeof type !== 'string' || !challengeToken || !type) {
 						reply.status(400).json({ error: t('core:auth.challenge_fields_required') });
 						return;
 					}
@@ -546,10 +719,13 @@ export class AuthManager {
 					let user = tokenUser;
 					if (_getUserById) {
 						const fullUser = await _getUserById(tokenUser.id);
-						if (fullUser) {
-							// `role` (if any) may be a relation reference/entity; expose its id consistently.
-							user = withNormalizedRole(fullUser);
+						if (!fullUser) {
+							// The user is gone or may no longer sign in: the token alone is not enough
+							reply.status(401).json({ error: t('core:auth.invalid_token') });
+							return;
 						}
+						// `role` (if any) may be a relation reference/entity; expose its id consistently.
+						user = withNormalizedRole(fullUser);
 					}
 
 					reply.json({ user });
@@ -570,7 +746,17 @@ export class AuthManager {
 						return;
 					}
 
-					const refreshToken = req.body?.refreshToken || req.cookies['kratosjs_refresh_token'];
+					const bodyToken = (req.body as any)?.refreshToken;
+					// The cookie is not used on a write another site made the browser send
+					if (typeof bodyToken !== 'string' && isCrossSiteWrite(req, trustedOriginsOf(req))) {
+						reply
+							.status(403)
+							.json({ error: t('core:auth.cross_site_request'), code: 'cross_site_request' });
+						return;
+					}
+					const refreshToken =
+						(typeof bodyToken === 'string' ? bodyToken : undefined) ||
+						req.cookies['kratosjs_refresh_token'];
 					if (!refreshToken) {
 						reply.status(400).json({ error: t('core:auth.refresh_token_required') });
 						return;
@@ -597,7 +783,17 @@ export class AuthManager {
 			path: '/logout',
 			handler: async (req, reply) => {
 				const ctx: AuthHookContext = { provider: 'unknown', req, getEm: _getEm };
+				if (!req.header('authorization') && isCrossSiteWrite(req, trustedOriginsOf(req))) {
+					reply.status(403).json({ error: t('core:auth.cross_site_request'), code: 'cross_site_request' });
+					return;
+				}
 				await this.runHook('beforeLogout', ctx);
+				// `{ everywhere: true }` ends every session of the user (needs session versions)
+				if ((req.body as any)?.everywhere === true && this.options.sessionVersion) {
+					const token = this.extractToken(req);
+					const current = token ? await this.getCurrentUser(token) : null;
+					if (current?.id !== undefined) await this.revokeSessions(String(current.id));
+				}
 				this.clearAuthCookies(reply);
 				await this.runHook('afterLogout', ctx);
 				reply.json({ message: t('core:auth.logged_out') });
@@ -626,8 +822,14 @@ export class AuthManager {
 					// Generate state for CSRF protection
 					const state = crypto.randomBytes(32).toString('hex');
 
-					// Get redirect_uri from query params (frontend URL to redirect back to)
-					const redirectUri = (req.query.redirect_uri as string) || null;
+					// redirect_uri: where to send the browser back to (a same-origin path, or an
+					// allowed origin); anything else is refused (open redirect)
+					const requested = req.query.redirect_uri;
+					const redirectUri = requested ? this.safeRedirect(requested) : null;
+					if (requested && !redirectUri) {
+						reply.status(400).json({ error: t('core:auth.invalid_redirect') });
+						return;
+					}
 
 					// Store state and redirect_uri in cookie for verification
 					reply.cookie(`oauth_state_${provider}`, state, {
@@ -705,22 +907,36 @@ export class AuthManager {
 						});
 					}
 
-					// Handle OAuth callback — provider returns the raw entity; shape it the
-					// same way the credentials flow does, via serializeUser.
-					const entity = await authProvider.handleCallback(code as string, state as string);
-					if (!entity) {
-						reply.status(401).json({ error: t('core:auth.oauth_failed') });
+					// The same pipeline as a password sign-in: beforeAuthenticate, the provider,
+					// canSignIn, afterAuthenticate, then challenges (two-factor) or tokens.
+					const ctx: AuthHookContext = { provider, req, getEm: _getEm };
+					const finalRedirectUri = this.safeRedirect(redirectUri) ?? this.options.defaultRedirect ?? '/';
+					let result: LoginResult;
+					try {
+						await this.runHook('beforeAuthenticate', ctx);
+						const entity = await authProvider.handleCallback(code as string, state as string);
+						if (!entity) {
+							throw new UnauthorizedError(t('core:auth.oauth_failed'));
+						}
+						await this.assertCanSignIn(entity);
+						const user = await this.serialize(entity);
+						await this.runHook('afterAuthenticate', user, ctx);
+						result = await this.resolveOrIssue(user, ctx);
+					} catch (error) {
+						await this.runHook('onLoginFailure', error, ctx);
+						throw error;
+					}
+
+					if (result.status === 'challenge') {
+						// No session yet: the login page continues with the challenge, passed in
+						// the URL fragment (never sent to a server or logged)
+						const fragment = encodeURIComponent(JSON.stringify(result.challenge));
+						reply.redirect(`${finalRedirectUri.split('#')[0]}#kratos_challenge=${fragment}`);
 						return;
 					}
-					const user = await this.serialize(entity);
 
-					// Generate tokens
-					const tokens = this.generateTokens(user);
-
-					this.setAuthCookies(reply, tokens);
-
+					this.setAuthCookies(reply, result.tokens);
 					// Redirect to frontend — cookies carry the session, no tokens in URL
-					const finalRedirectUri = redirectUri || `${req.protocol}://${req.host}/`;
 					reply.redirect(finalRedirectUri);
 				} catch (error: any) {
 					sendAuthError(reply, error, 500, 'core:auth.oauth_failed');

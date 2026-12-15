@@ -40,11 +40,9 @@ export class KoaReplyDriver implements ReplyDriver {
  * Build the framework-neutral KratosRequest from a Koa Context.
  */
 export function toKratosRequest(ctx: Context, panel: Panel): KratosRequest {
-	// Honor x-forwarded-proto directly (contract behavior, same on every adapter)
-	// instead of Koa's ctx.protocol, which needs app.proxy to trust the header.
-	const forwardedProto = ctx.headers['x-forwarded-proto'];
-	const protocol =
-		typeof forwardedProto === 'string' && forwardedProto ? forwardedProto.split(',')[0].trim() : ctx.protocol;
+	// The connection's own protocol; core applies X-Forwarded-Proto only from a trusted
+	// proxy (panel.http({ trustProxy })), the same on every adapter.
+	const protocol = (ctx.req.socket as any)?.encrypted ? 'https' : 'http';
 
 	return buildKratosRequest({
 		method: ctx.method,

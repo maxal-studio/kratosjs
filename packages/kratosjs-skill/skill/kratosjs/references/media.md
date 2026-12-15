@@ -44,7 +44,7 @@ new S3MediaAdapter({
 });
 ```
 
-Register multiple adapters and target one from a `FileUpload` field with `.disk('s3')`. Exactly one adapter should be `isDefault: true`.
+Register multiple adapters and target one from a `FileUpload` field with `.disk('s3')`. Exactly one adapter should be `isDefault: true`. The name must match a registered adapter: `start()` fails on a `disk()` no adapter answers to, and saving such a field answers 400.
 
 ## Resolving URLs
 

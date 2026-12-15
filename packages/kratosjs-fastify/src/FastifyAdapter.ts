@@ -70,6 +70,7 @@ export class FastifyAdapter extends KratosHttpAdapter {
 	private staticMountCount = 0;
 	private notFound?: KratosHandler;
 	private notFoundInstalled = false;
+	private securityHeaders: Record<string, string> = {};
 
 	constructor(options: FastifyAdapterOptions = {}) {
 		super();
@@ -93,6 +94,17 @@ export class FastifyAdapter extends KratosHttpAdapter {
 			);
 		}
 		this.defaultBodyLimit = parseByteSize(this.bodyLimitOption ?? ctx.bodyLimit);
+
+		// Security headers on every response of an app we own (routes, static files, the
+		// admin client, 404s); on a shared app only on the panel's routes
+		this.securityHeaders = ctx.securityHeaders ?? {};
+		if (this.ownsApp && Object.keys(this.securityHeaders).length > 0) {
+			const headers = this.securityHeaders;
+			this.app.addHook('onRequest', (_request, reply, done) => {
+				reply.headers(headers);
+				done();
+			});
+		}
 
 		if (this.ownsApp) {
 			// Express-parity JSON parsing: tolerate an empty body instead of 400ing.
@@ -138,6 +150,7 @@ export class FastifyAdapter extends KratosHttpAdapter {
 				: {}),
 			handler: async (request: FastifyRequest, fastifyReply: FastifyReply) => {
 				const kratosRequest = toKratosRequest(request, this.panel);
+				if (!this.ownsApp) fastifyReply.headers(this.securityHeaders);
 				const reply = createReply(new FastifyReplyDriver(fastifyReply));
 				await route.handler(kratosRequest, reply);
 				// A handler that never responded would otherwise hang fastify's

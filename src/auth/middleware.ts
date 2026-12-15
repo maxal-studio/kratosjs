@@ -1,23 +1,27 @@
 import type { KratosMiddleware, KratosRequest } from '../http/types';
 import { AuthManager, sendAuthError } from './AuthManager';
 import { t } from '../i18n/serverT';
+import { isCrossSiteWrite, trustedOriginsOf } from '../http/crossSite';
 
 /**
- * Extract token from request (Authorization header or access-token cookie)
+ * Extract the token from the request (Authorization header or access-token cookie). A
+ * cookie on a write another site made the browser send is not used (CSRF): `crossSite`.
  */
-function extractToken(req: KratosRequest): string | null {
+function extractToken(req: KratosRequest): { token: string | null; crossSite?: boolean } {
 	// Try Authorization header first
 	const authHeader = req.header('authorization');
 	if (authHeader && authHeader.startsWith('Bearer ')) {
-		return authHeader.substring(7);
+		return { token: authHeader.substring(7) };
 	}
 
 	// Try cookie
-	if (req.cookies['kratosjs_access_token']) {
-		return req.cookies['kratosjs_access_token'];
+	const cookie = req.cookies['kratosjs_access_token'];
+	if (cookie) {
+		if (isCrossSiteWrite(req, trustedOriginsOf(req))) return { token: null, crossSite: true };
+		return { token: cookie };
 	}
 
-	return null;
+	return { token: null };
 }
 
 /**
@@ -29,7 +33,11 @@ export function authMiddleware(authManager: AuthManager): KratosMiddleware {
 		// Guard ONLY the token validation: errors thrown downstream (controllers)
 		// must propagate to the pipeline's handleError, not become a 401 here.
 		try {
-			const token = extractToken(req);
+			const { token, crossSite } = extractToken(req);
+			if (crossSite) {
+				reply.status(403).json({ error: t('core:auth.cross_site_request'), code: 'cross_site_request' });
+				return;
+			}
 			if (!token) {
 				reply.status(401).json({ error: t('core:auth.unauthorized_no_token') });
 				return;
@@ -59,7 +67,7 @@ export function optionalAuthMiddleware(authManager?: AuthManager): KratosMiddlew
 	return async (req, _reply, next) => {
 		try {
 			if (authManager) {
-				const token = extractToken(req);
+				const { token } = extractToken(req);
 				if (token) {
 					const user = await authManager.getCurrentUser(token);
 					if (user) {

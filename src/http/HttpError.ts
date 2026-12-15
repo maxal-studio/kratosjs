@@ -19,6 +19,8 @@ export interface HttpErrorOptions {
 	details?: unknown;
 	/** The underlying error, kept for logging (never sent to the client). */
 	cause?: unknown;
+	/** Headers sent with the error answer (e.g. `Retry-After`). */
+	headers?: Record<string, string>;
 }
 
 /**
@@ -33,6 +35,7 @@ export class HttpError extends Error {
 	readonly status: number;
 	readonly code?: string;
 	readonly details?: unknown;
+	readonly headers?: Record<string, string>;
 
 	constructor(status: number, message: string, options: HttpErrorOptions = {}) {
 		super(message);
@@ -40,6 +43,7 @@ export class HttpError extends Error {
 		this.status = status;
 		this.code = options.code;
 		this.details = options.details;
+		this.headers = options.headers;
 		if (options.cause !== undefined) {
 			(this as { cause?: unknown }).cause = options.cause;
 		}
@@ -108,6 +112,37 @@ export class PayloadTooLargeError extends HttpError {
  * errors that happen to carry a `status` (an HTTP client's error for an upstream call)
  * are not: they are unexpected errors, answered with a generic 500.
  */
+/** 429: too many requests. `retryAfter` (seconds) is sent as `Retry-After`. */
+export class TooManyRequestsError extends HttpError {
+	constructor(message = 'Too many requests', options: HttpErrorOptions & { retryAfter?: number } = {}) {
+		const { retryAfter, ...rest } = options;
+		super(429, message, {
+			code: 'too_many_requests',
+			...rest,
+			headers: {
+				...(retryAfter !== undefined ? { 'Retry-After': String(Math.max(1, Math.ceil(retryAfter))) } : {}),
+				...(rest.headers ?? {}),
+			},
+		});
+		this.name = 'TooManyRequestsError';
+	}
+}
+
+/** 503: the service (or a dependency such as the database) is unavailable. */
+export class ServiceUnavailableError extends HttpError {
+	constructor(message = 'Service unavailable', options: HttpErrorOptions & { retryAfter?: number } = {}) {
+		const { retryAfter, ...rest } = options;
+		super(503, message, {
+			...rest,
+			headers: {
+				...(retryAfter !== undefined ? { 'Retry-After': String(Math.max(1, Math.ceil(retryAfter))) } : {}),
+				...(rest.headers ?? {}),
+			},
+		});
+		this.name = 'ServiceUnavailableError';
+	}
+}
+
 export function isHttpError(error: unknown): error is HttpError {
 	if (error instanceof HttpError) return true;
 	if (typeof error !== 'object' || error === null) return false;

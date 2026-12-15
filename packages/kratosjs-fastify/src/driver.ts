@@ -49,11 +49,9 @@ export class FastifyReplyDriver implements ReplyDriver {
  * Build the framework-neutral KratosRequest from a fastify Request.
  */
 export function toKratosRequest(request: FastifyRequest, panel: Panel): KratosRequest {
-	// Honor x-forwarded-proto directly (contract behavior, same on every adapter)
-	// instead of fastify's request.protocol, which ignores it unless trustProxy is set.
-	const forwardedProto = request.headers['x-forwarded-proto'];
-	const protocol =
-		typeof forwardedProto === 'string' && forwardedProto ? forwardedProto.split(',')[0].trim() : request.protocol;
+	// The connection's own protocol; core applies X-Forwarded-Proto only from a trusted
+	// proxy (panel.http({ trustProxy })), the same on every adapter.
+	const protocol = (request.raw.socket as any)?.encrypted ? 'https' : 'http';
 
 	return buildKratosRequest({
 		method: request.method,

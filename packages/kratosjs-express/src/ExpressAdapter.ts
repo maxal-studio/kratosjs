@@ -67,6 +67,17 @@ export class ExpressAdapter extends KratosHttpAdapter {
 		// mount and the SPA fallback. On an app we don't own only when the app asked.
 		this.notFound = ctx.notFound && (this.ownsApp || ctx.customNotFound) ? ctx.notFound : undefined;
 
+		// Security headers on every response of an app we own; on a shared app only on
+		// the panel's routes (the app's own headers policy stays the app's)
+		this.securityHeaders = ctx.securityHeaders ?? {};
+		if (this.ownsApp && Object.keys(this.securityHeaders).length > 0) {
+			const headers = this.securityHeaders;
+			this.app.use((_req: Request, res: Response, next: NextFunction) => {
+				for (const [name, value] of Object.entries(headers)) res.setHeader(name, value);
+				next();
+			});
+		}
+
 		// Raw Express handlers see the same client address as KratosRequest.ip
 		if (ctx.trustProxy !== undefined && this.ownsApp) {
 			this.app.set('trust proxy', ctx.trustProxy);
@@ -108,12 +119,15 @@ export class ExpressAdapter extends KratosHttpAdapter {
 	}
 
 	private notFound?: KratosHandler;
+	private securityHeaders: Record<string, string> = {};
 
 	registerRoute(route: RouteDefinition): void {
 		this.bodyLimits.add(route);
 		const method = route.method.toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete';
 		this.app[method](route.path, async (req: Request, res: Response) => {
 			const kratosRequest = toKratosRequest(req, this.panel);
+			if (!this.ownsApp)
+				for (const [name, value] of Object.entries(this.securityHeaders)) res.setHeader(name, value);
 			const reply = createReply(new ExpressReplyDriver(res));
 			await route.handler(kratosRequest, reply);
 		});

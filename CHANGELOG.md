@@ -8,6 +8,26 @@ A security and consistency release driven by running KratosJs in production. All
 
 ### Action needed
 
+- **Everyone signs in again once.** Tokens are signed with keys derived from the JWT secret
+  (one per token type, HS256 only), so 3.x tokens are refused. In production the secret must be
+  at least 32 characters and not an example placeholder, or `start()` fails.
+- **Cookie writes from other sites are refused (CSRF).** A `POST`/`PUT`/`PATCH`/`DELETE` that
+  authenticates with the auth cookie answers `403 cross_site_request` when `Sec-Fetch-Site` (or
+  `Origin`) says another site sent it. List a separate front end in
+  `panel.http({ cors: { origin: [...], credentials: true } })`; bearer tokens are not affected.
+- **`X-Forwarded-Proto`/`X-Forwarded-Host` need `trustProxy`.** They were honoured from any
+  client; set `panel.http({ trustProxy })` behind a proxy.
+- **Security headers on every response** (nosniff, `X-Frame-Options: SAMEORIGIN`,
+  `frame-ancestors 'self'`, `Referrer-Policy`, `Cross-Origin-Opener-Policy`, HSTS in
+  production). Turn off or change with `panel.http({ securityHeaders })`.
+- **Sign-in attempts are limited** (10 per email, 100 per IP in 15 minutes, `429` with
+  `Retry-After`). `auth({ loginAttempts })` changes or turns it off.
+- **OAuth `redirect_uri`** must be a same-site path or an origin in
+  `auth({ oauthRedirectOrigins })`; the callback runs the sign-in hooks and challenges.
+- **`GET /meta` before sign-in returns only the branding.** Navigation and badges need a user.
+- **Token lifetimes** accept `w`/`y`/long units and fail at start on anything unknown.
+- **A `disk()` naming no media adapter** fails `start()` and answers `400` on save.
+
 - **Locked fields are not saved.** A `disabled()`, `readOnly()` or `hidden()` field (also
   inside a hidden section) is not saved from the form any more; add `.dehydrated()` to keep
   saving it, or set the value in a `before*` hook. Actions must be declared in `table()`,
@@ -95,6 +115,34 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
   [Official Plugins](https://docs.kratosjs.com/plugins/official).
 
 ### Security
+
+- **No sign-in attempt limit.** `/auth/login` answered every guess. Failed sign-ins are now
+  counted per email and per IP (`429` past the limit), in a pluggable store.
+- **Disabled users kept signing in, and sessions could not be ended.** `canSignIn` refuses a
+  user at password and OAuth sign-in; `userFields.sessionVersion` + `panel.revokeSessions()` (or
+  logout with `{ everywhere: true }`) end every refresh token issued before. `/auth/me` answered
+  with the token's user when the lookup returned `null`; it answers `401` now.
+- **OAuth bypassed two-factor and the sign-in hooks, and redirected anywhere.** The callback
+  issued a session directly; it now runs `beforeAuthenticate`, `canSignIn`, `afterAuthenticate`
+  and challenges. `redirect_uri` is limited to this site and `oauthRedirectOrigins`. The GitHub
+  provider used unverified emails.
+- **One key for every token type**, any algorithm the library accepted: an access token was
+  checked only by its `type` claim. Each type now has its own derived key, HS256 only; weak
+  secrets are refused in production.
+- **Cross-site writes with the auth cookie** (CSRF from a sibling subdomain or with
+  `sameSite: 'none'`) are refused; refresh and logout too.
+- **Forwarded headers from any client.** `X-Forwarded-Proto`/`Host` set `req.protocol` and
+  `req.host` (links, redirects) without a trusted proxy.
+- **No security headers** on the admin client, Views and API (clickjacking, MIME sniffing).
+- **`reply.back()` followed any `Referer`** (open redirect). Only same-site Referers now.
+- **Views CSRF tokens were unsigned**, so a cookie planted from a subdomain passed. They are
+  signed now and `Secure` in production.
+- **Prototype keys in JSON bodies.** `__proto__` / `constructor.prototype` keys are dropped (or
+  refused) on every adapter before a handler sees the body.
+- **`/meta` and `/meta/badges` before sign-in** listed every resource and page and computed
+  every navigation badge (often record counts); badges ignored `canView`.
+- **A `disk()` with no adapter** saved the client's raw file value unchecked.
+- **Empty or malformed sign-in bodies** answered `500`; they answer `400`.
 
 - **Fields the form locks could be written.** Create, update and relation create saved every
   field of the form, so a client could set `disabled()`, `readOnly()` and `hidden()` fields
@@ -193,6 +241,14 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
 
 ### Added
 
+- `TooManyRequestsError` (429) and `ServiceUnavailableError` (503) with `retryAfter`, and
+  `headers` on every `HttpError`.
+- `panel.http({ securityHeaders, rateLimitStore })`, `MemoryRateLimitStore` and the
+  `RateLimitStore` interface.
+- `auth({ loginAttempts, canSignIn, oauthRedirectOrigins, userFields: { sessionVersion } })`,
+  `panel.revokeSessions(userId)`, logout `{ everywhere: true }`.
+- `reply.back(data, { fallback })`; `csrfProtection` accepts a `_csrf` JSON field.
+- `parseDuration()` and `assertStrongSecret()` exports.
 - `dehydrated(true | false)` on form fields; `ActionHandlerData` (`user`, `request`, `em` for
   action handlers); `ctx.request`, `ctx.ip`, `ctx.em` and `ctx.output.changes` in resource
   hooks (and `request`, `ip`, `em` on the request context); `Resource.create(data, { assign })`

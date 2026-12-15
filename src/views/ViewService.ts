@@ -22,7 +22,7 @@ import {
 	resolveProps,
 	serializeViewPage,
 } from './protocol';
-import { mintCsrfToken } from './csrf';
+import { isCsrfTokenSigned, mintCsrfToken } from './csrf';
 import { decodeFlash } from './flash';
 
 /** What the SSR entry (`entry-server.tsx`) returns for a page. */
@@ -137,10 +137,17 @@ export class ViewService {
 		const isView = req.header(VIEW_HEADER) === 'true';
 
 		// Mint the CSRF token up front on full loads so it is available in shared props.
+		// A missing or unsigned (planted) cookie is replaced.
 		let csrfToken = req.cookies[CSRF_COOKIE];
-		if (!isView && this.config.csrf && !csrfToken) {
-			csrfToken = mintCsrfToken();
-			reply.cookie(CSRF_COOKIE, csrfToken, { path: '/', sameSite: 'lax' });
+		const secret = !isView && this.config.csrf ? this.panel.getCsrfSecret() : undefined;
+		if (!isView && this.config.csrf && !isCsrfTokenSigned(csrfToken, secret)) {
+			csrfToken = mintCsrfToken(secret);
+			// Readable by the client router (double-submit); Secure in production
+			reply.cookie(CSRF_COOKIE, csrfToken, {
+				path: '/',
+				sameSite: 'lax',
+				secure: process.env.NODE_ENV === 'production',
+			});
 		}
 
 		// Partial-reload filtering only applies when the target component matches.

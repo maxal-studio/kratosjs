@@ -119,6 +119,28 @@ export class MediaManager {
 	/**
 	 * Get or create the default local media adapter (fallback when none registered)
 	 */
+	/**
+	 * The adapter a media field stores in: its `disk()`, else the default. A field naming
+	 * a bucket no adapter has is refused (400): its value is never saved unchecked.
+	 */
+	private fieldAdapter(bucketName?: string): MediaAdapter {
+		if (!bucketName) return this.getOrCreateDefaultAdapter();
+		const adapter = this.getAdapter(bucketName);
+		if (!adapter) {
+			throw new BadRequestError(t('core:media.adapter_not_found'), {
+				code: 'media_adapter_not_found',
+				details: { bucket: bucketName },
+			});
+		}
+		return adapter;
+	}
+
+	/** Buckets that no registered adapter answers to (from `disk()` on forms and columns). */
+	unknownBuckets(buckets: Iterable<string>): string[] {
+		const known = new Set(this.getAdapters().map(adapter => adapter.getName()));
+		return [...new Set(buckets)].filter(bucket => !known.has(bucket));
+	}
+
 	getOrCreateDefaultAdapter(): MediaAdapter {
 		const defaultAdapter = this.getAdapter();
 		if (defaultAdapter) {
@@ -272,9 +294,7 @@ export class MediaManager {
 			}
 
 			const fieldConfig = findFieldConfigByName(fieldName, formSchema.components || []);
-			const bucketName = fieldConfig?.bucket;
-			const mediaAdapter = bucketName ? this.getAdapter(bucketName) : this.getAdapter();
-			if (!mediaAdapter) continue;
+			const mediaAdapter = this.fieldAdapter(fieldConfig?.bucket);
 
 			data[fieldName] = Array.isArray(fieldValue)
 				? await Promise.all(
@@ -325,10 +345,7 @@ export class MediaManager {
 			}
 
 			const fieldConfig = findFieldConfigByName(fieldName, formSchema.components || []);
-			const bucketName = fieldConfig?.bucket;
-			const defaultAdapter = bucketName ? this.getAdapter(bucketName) : this.getAdapter();
-
-			if (!defaultAdapter) continue;
+			const defaultAdapter = this.fieldAdapter(fieldConfig?.bucket);
 
 			const existingValue = existingRecord[fieldName];
 			data[fieldName] = Array.isArray(fieldValue)

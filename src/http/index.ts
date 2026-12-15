@@ -17,6 +17,8 @@ export {
 	NotFoundError,
 	ConflictError,
 	PayloadTooLargeError,
+	TooManyRequestsError,
+	ServiceUnavailableError,
 	isHttpError,
 } from './HttpError';
 export type { ErrorReplyTarget } from './errors';
@@ -37,3 +39,8 @@ export type {
 	AdapterInitContext,
 	ReplyDriver,
 } from './types';
+
+export { resolveSecurityHeaders } from './securityHeaders';
+export type { SecurityHeadersOptions } from './securityHeaders';
+export { MemoryRateLimitStore } from './rateLimit';
+export type { RateLimitStore, RateLimitEntry, LoginAttemptLimits } from './rateLimit';

@@ -15,8 +15,12 @@ export interface KratosViewReply extends KratosReply {
 	 */
 	view(component: string, props?: Record<string, unknown>, options?: ViewReplyOptions): Promise<void>;
 
-	/** 303-redirect back to the Referer (fallback '/'), optionally flashing `{ errors }`. */
-	back(data?: { errors?: Record<string, string> } & Record<string, unknown>): void;
+	/**
+	 * 303-redirect back to the Referer, optionally flashing `{ errors }`. Only a Referer on
+	 * this site is followed; otherwise (or without one) it goes to `options.fallback`
+	 * (default '/').
+	 */
+	back(data?: { errors?: Record<string, string> } & Record<string, unknown>, options?: { fallback?: string }): void;
 }
 
 export interface ViewReplyOptions {

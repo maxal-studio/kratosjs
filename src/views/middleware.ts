@@ -47,18 +47,21 @@ export function viewAuth(panel: Panel, opts?: { onAuthFailure?: 'redirect' | 'js
 }
 
 /**
- * CSRF protection (double-submit cookie) for non-GET routes. Verifies the
- * `kratosjs_csrf` cookie against the `X-Kratos-CSRF` header. Add it to mutating
- * view routes; the Views client router sends the header automatically.
+ * CSRF protection (double-submit cookie) for non-GET routes. Verifies the signed
+ * `kratosjs_csrf` cookie against the `X-Kratos-CSRF` header (or a `_csrf` field in a
+ * JSON body). Add it to mutating view routes; the Views client router sends the header
+ * automatically.
  */
-export function csrfProtection(_panel: Panel): KratosMiddleware {
+export function csrfProtection(panel: Panel): KratosMiddleware {
 	return async (req, reply, next) => {
 		const method = req.method.toUpperCase();
 		if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
 			await next();
 			return;
 		}
-		if (!verifyCsrfToken(req.cookies[CSRF_COOKIE], req.header(CSRF_HEADER))) {
+		const bodyToken = (req.body as { _csrf?: unknown } | undefined)?._csrf;
+		const submitted = req.header(CSRF_HEADER) ?? (typeof bodyToken === 'string' ? bodyToken : undefined);
+		if (!verifyCsrfToken(req.cookies[CSRF_COOKIE], submitted, panel.getCsrfSecret())) {
 			reply.status(419).json({ error: t('core:auth.csrf_mismatch') });
 			return;
 		}

@@ -297,6 +297,8 @@ export function buildPanelRouteTable(panel: Panel): RouteDefinition[] {
 		// Pass the panel base path so the refresh-token cookie is scoped to the real
 		// endpoint (`${basePath}/auth/refresh`), not the bare `/auth/refresh`.
 		const getUserById = (authManager as any)._getUserById;
+		// OAuth without a redirect_uri lands on the admin client
+		authManager.setDefaultRedirect(panel.getPanelPath());
 		const authRoutes = authManager.getRouteDefinitions(getUserById, () => panel.getEm(), basePath);
 		for (const authRoute of authRoutes) {
 			add(authRoute.method, `/auth${authRoute.path}`, authRoute.handler, { auth: 'none' }, 'auth');

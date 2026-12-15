@@ -132,6 +132,9 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 		const queryIndex = url.indexOf('?');
 		const pathname = decodeURIComponent(queryIndex === -1 ? url : url.slice(0, queryIndex));
 
+		// Security headers on every response (a handler's own value wins)
+		for (const [name, value] of Object.entries(this.ctx.securityHeaders ?? {})) res.setHeader(name, value);
+
 		if (this.applyCors(req, res, method)) {
 			return; // preflight handled
 		}
@@ -303,11 +306,8 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 		}
 	}
 
+	/** The connection's own protocol; core applies X-Forwarded-Proto from trusted proxies. */
 	private requestProtocol(req: IncomingMessage): string {
-		const forwarded = req.headers['x-forwarded-proto'];
-		if (typeof forwarded === 'string' && forwarded) {
-			return forwarded.split(',')[0].trim();
-		}
 		return (req.socket as any).encrypted ? 'https' : 'http';
 	}
 

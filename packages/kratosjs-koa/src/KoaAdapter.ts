@@ -121,13 +121,17 @@ export class KoaAdapter extends KratosHttpAdapter {
 		this.notFound = ctx.notFound && (this.ownsApp || ctx.customNotFound) ? ctx.notFound : undefined;
 		this.bodyLimits = new BodyLimitTable(ctx.bodyLimit);
 		this.cors = ctx.cors;
+		this.securityHeaders = ctx.securityHeaders ?? {};
 	}
+
+	private securityHeaders: Record<string, string> = {};
 
 	registerRoute(route: RouteDefinition): void {
 		this.bodyLimits.add(route);
 		const method = route.method.toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete';
 		// @koa/router understands ':param' natively — no path translation needed.
 		this.router[method](route.path, async (ctx: Context) => {
+			if (!this.ownsApp) ctx.set(this.securityHeaders);
 			const reply = createReply(new KoaReplyDriver(ctx));
 			await route.handler(toKratosRequest(ctx, this.panel), reply);
 		});
@@ -157,6 +161,15 @@ export class KoaAdapter extends KratosHttpAdapter {
 
 	/** Wire the middleware stack in order. Called once, from listen(). */
 	private assembleMiddleware(): void {
+		// Security headers on every response of an app we own (routes, static files, the
+		// admin client, 404s); on a shared app only on the panel's routes
+		if (this.ownsApp && Object.keys(this.securityHeaders).length > 0) {
+			const headers = this.securityHeaders;
+			this.app.use(async (ctx, next) => {
+				ctx.set(headers);
+				await next();
+			});
+		}
 		this.app.use((ctx, next) => this.bodyMiddleware(ctx, next));
 		this.app.use((ctx, next) => this.corsMiddleware(ctx, next));
 		this.app.use(this.router.routes());

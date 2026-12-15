@@ -34,11 +34,9 @@ export class ExpressReplyDriver implements ReplyDriver {
  * Build the framework-neutral KratosRequest from an express Request.
  */
 export function toKratosRequest(req: Request, panel: Panel): KratosRequest {
-	// Honor x-forwarded-proto directly (contract behavior, same on every adapter)
-	// instead of express's req.protocol, which ignores it unless 'trust proxy' is set.
-	const forwardedProto = req.headers['x-forwarded-proto'];
-	const protocol =
-		typeof forwardedProto === 'string' && forwardedProto ? forwardedProto.split(',')[0].trim() : req.protocol;
+	// The connection's own protocol; core applies X-Forwarded-Proto only from a trusted
+	// proxy (panel.http({ trustProxy })), the same on every adapter.
+	const protocol = req.socket && (req.socket as any).encrypted ? 'https' : 'http';
 
 	return buildKratosRequest({
 		method: req.method,

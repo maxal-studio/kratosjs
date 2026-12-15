@@ -1,5 +1,9 @@
 import { compileTrustProxy, type TrustProxy, type TrustProxyFn } from './http/clientIp';
 import type { ChallengeAttemptLimits } from './auth/ChallengeAttemptLimiter';
+import nodeCrypto from 'crypto';
+import { assertStrongSecret } from './auth/jwt';
+import { MemoryRateLimitStore, type LoginAttemptLimits, type RateLimitStore } from './http/rateLimit';
+import { resolveSecurityHeaders, type SecurityHeadersOptions } from './http/securityHeaders';
 import path from 'path';
 import { MikroORM, EntityManager } from '@mikro-orm/core';
 import type {
@@ -135,6 +139,17 @@ export interface PanelHttpOptions {
 	 * Default: unset (`req.ip` is the connecting address).
 	 */
 	trustProxy?: TrustProxy;
+	/**
+	 * Where rate-limit counts live (login attempts, route `rateLimit`). Default: in this
+	 * process. Several instances must share one store, e.g. over Redis.
+	 */
+	rateLimitStore?: RateLimitStore;
+	/**
+	 * Security headers on every response: nosniff, `X-Frame-Options: SAMEORIGIN`,
+	 * `frame-ancestors 'self'`, `Referrer-Policy`, `Cross-Origin-Opener-Policy`, and HSTS
+	 * in production. Change any of them, or `false` to send none.
+	 */
+	securityHeaders?: SecurityHeadersOptions | false;
 }
 
 /**
@@ -179,6 +194,8 @@ export class Panel {
 	private _authUserEntity?: unknown;
 	/** JWT secret from auth(); media signing keys are derived from it */
 	private _jwtSecret?: string;
+	private _rateLimitStore: RateLimitStore = new MemoryRateLimitStore();
+	private _csrfSecret?: string;
 	private _mediaSigner?: MediaSigner;
 	private _privateFileSigner?: MediaSigner;
 	private _httpAdapter?: KratosHttpAdapter;
@@ -647,6 +664,10 @@ export class Panel {
 			if (options[key] !== undefined) parseByteSize(options[key]!); // fail fast on a typo
 		}
 		this._httpOptions = { ...this._httpOptions, ...options };
+		if (options.rateLimitStore) {
+			this._rateLimitStore = options.rateLimitStore;
+			this._authManager?.setRateLimitStore(options.rateLimitStore);
+		}
 		if ('trustProxy' in options) {
 			this._trustProxyFn = options.trustProxy === undefined ? undefined : compileTrustProxy(options.trustProxy); // fails fast
 		}
@@ -659,6 +680,36 @@ export class Panel {
 	 */
 	getTrustProxyFn(): TrustProxyFn | undefined {
 		return this._trustProxyFn;
+	}
+
+	/**
+	 * Origins allowed to send cookie-authenticated writes besides this site: the CORS
+	 * allow-list (`panel.http({ cors: { origin: [...], credentials: true } })`). @internal
+	 */
+	getTrustedOrigins(): string[] | '*' {
+		const cors = this._httpOptions.cors;
+		if (!cors || !cors.credentials) return [];
+		if (cors.origin === true) return '*';
+		if (typeof cors.origin === 'string') return [cors.origin];
+		return Array.isArray(cors.origin) ? cors.origin : [];
+	}
+
+	/**
+	 * The key that signs view CSRF tokens: derived from the JWT secret, or random per
+	 * process without auth (tokens are then re-minted after a restart). @internal
+	 */
+	getCsrfSecret(): string {
+		if (!this._csrfSecret) {
+			this._csrfSecret = this._jwtSecret
+				? nodeCrypto.createHmac('sha256', this._jwtSecret).update('kratosjs:csrf').digest('base64url')
+				: nodeCrypto.randomBytes(32).toString('base64url');
+		}
+		return this._csrfSecret!;
+	}
+
+	/** The rate-limit store (`panel.http({ rateLimitStore })`). */
+	getRateLimitStore(): RateLimitStore {
+		return this._rateLimitStore;
 	}
 
 	/** The upload routes' body limit (`panel.http({ uploadBodyLimit })`). @internal */
@@ -1236,6 +1287,7 @@ export class Panel {
 			);
 		}
 
+		this.assertMediaBucketsExist();
 		this.configureLocalPrivateFiles();
 		this._routeTable = this.getRouteTable();
 
@@ -1245,6 +1297,7 @@ export class Panel {
 			panelPath: this._panelPath,
 			bodyLimit: this._httpOptions.bodyLimit ?? DEFAULT_BODY_LIMIT,
 			cors: this._httpOptions.cors ?? false,
+			securityHeaders: resolveSecurityHeaders(this._httpOptions.securityHeaders),
 			trustProxy: this._httpOptions.trustProxy,
 			notFound: this.buildNotFoundHandler(),
 			customNotFound: this._notFoundRoute !== undefined,
@@ -1337,6 +1390,51 @@ export class Panel {
 				}
 			}
 		}
+	}
+
+	/**
+	 * Refuse to start when a resource's form or table names a bucket (`disk()`) that no
+	 * media adapter answers to: saving that field would otherwise fail for every user.
+	 */
+	private assertMediaBucketsExist(): void {
+		const declared: Array<{ bucket: string; where: string }> = [];
+		const walk = (node: unknown, where: string): void => {
+			if (Array.isArray(node)) {
+				for (const item of node) walk(item, where);
+				return;
+			}
+			if (!node || typeof node !== 'object') return;
+			const record = node as Record<string, unknown>;
+			// Components and columns only (an options map like `{ disk: 'Disk' }` has no type)
+			if (typeof record.type === 'string') {
+				for (const key of ['disk', 'bucket']) {
+					if (typeof record[key] === 'string' && record[key])
+						declared.push({ bucket: record[key] as string, where });
+				}
+			}
+			for (const value of Object.values(record)) if (value && typeof value === 'object') walk(value, where);
+		};
+		for (const [slug, registered] of this.getResources()) {
+			const resourceClass = registered.resourceClass as any;
+			for (const builder of ['form', 'table'] as const) {
+				try {
+					const built = resourceClass[builder]?.();
+					walk(typeof built?.toJSON === 'function' ? built.toJSON() : undefined, `${slug}.${builder}()`);
+				} catch {
+					// A builder that needs request data is checked when it runs
+				}
+			}
+		}
+		if (declared.length === 0) return;
+		const unknown = new Set(this.media.unknownBuckets(declared.map(d => d.bucket)));
+		// With no adapter configured the default local adapter ('local') is created on first use
+		if (this.media.getAdapters().length === 0) unknown.delete('local');
+		if (unknown.size === 0) return;
+		const places = declared.filter(d => unknown.has(d.bucket)).map(d => `${d.where} → '${d.bucket}'`);
+		throw new Error(
+			`[kratosjs] No media adapter is named ${[...unknown].map(b => `'${b}'`).join(', ')} (${places.join('; ')}). ` +
+				'Register one with panel.mediaAdapters([...]) or fix the disk() name.',
+		);
 	}
 
 	/** What in this panel needs a database (empty when it can start without one). */
@@ -1538,9 +1636,38 @@ export class Panel {
 		 * are refused with 429. Defaults: 5 per challenge, 10 per user in 15 minutes.
 		 */
 		challengeAttempts?: ChallengeAttemptLimits;
+		/**
+		 * Failed password sign-ins allowed before 429: per email/username (default 10) and
+		 * per client IP (default 100) in 15 minutes. `false` turns the limit off. Counts
+		 * live in the panel's rate-limit store (`panel.http({ rateLimitStore })`).
+		 */
+		loginAttempts?: LoginAttemptLimits | false;
+		/**
+		 * Whether a user may sign in, checked on password and OAuth sign-in with the raw
+		 * entity (e.g. `user => user.active`). A refused user gets 403 `account_disabled`.
+		 */
+		canSignIn?: (user: any) => boolean | Promise<boolean>;
+		/**
+		 * Origins an OAuth `redirect_uri` may point to besides same-origin paths, e.g.
+		 * `['https://app.example.com']`. Anything else is refused.
+		 */
+		oauthRedirectOrigins?: string[];
 	}): this {
-		this._authManager = new AuthManager(config.jwt, { challengeAttempts: config.challengeAttempts });
+		assertStrongSecret(config.jwt?.secret);
+		const fieldsForVersions = config.userFields?.sessionVersion;
+		this._authManager = new AuthManager(config.jwt, {
+			challengeAttempts: config.challengeAttempts,
+			loginAttempts: config.loginAttempts,
+			canSignIn: config.canSignIn,
+			oauthRedirectOrigins: config.oauthRedirectOrigins,
+			rateLimitStore: this._rateLimitStore,
+			sessionVersion:
+				fieldsForVersions && config.userEntity
+					? this._sessionVersionStore(config.userEntity, fieldsForVersions)
+					: undefined,
+		});
 		this._jwtSecret = config.jwt.secret;
+		this._csrfSecret = undefined;
 		this._mediaSigner = undefined;
 		this._privateFileSigner = undefined;
 
@@ -1583,6 +1710,39 @@ export class Panel {
 		return this;
 	}
 
+	/** Read and bump a user's session version in its column (see `userFields.sessionVersion`). */
+	private _sessionVersionStore(userEntity: unknown, field: string) {
+		const where = (em: any, id: string) =>
+			this.getDriverKind() === 'mongo' ? { id } : primaryKeyWhere(em, userEntity, id);
+		return {
+			get: async (id: string): Promise<number | null> => {
+				const em = this.getEm().fork();
+				const user: any = await em.findOne(userEntity as any, where(em, id));
+				if (!user) return null;
+				const value = Number(user[field] ?? 0);
+				return Number.isFinite(value) ? value : 0;
+			},
+			bump: async (id: string): Promise<void> => {
+				const em = this.getEm().fork();
+				const user: any = await em.findOne(userEntity as any, where(em, id));
+				if (!user) return;
+				user[field] = (Number(user[field] ?? 0) || 0) + 1;
+				await em.flush();
+			},
+		};
+	}
+
+	/**
+	 * End every session of a user: refresh tokens issued before stop working, and the
+	 * user signs in again once the access token expires (15 minutes by default). Needs
+	 * `auth({ userFields: { sessionVersion: 'tokenVersion' } })` and that integer column.
+	 * Call it after a password change, a role change, or when an account is disabled.
+	 */
+	async revokeSessions(userId: string | number): Promise<void> {
+		if (!this._authManager) throw new Error('Authentication not configured. Call panel.auth() first.');
+		await this._authManager.revokeSessions(String(userId));
+	}
+
 	/** Apply field-name defaults (email/password/firstname/lastname/profileMediaImage/role). */
 	private _resolveUserFields(fields?: UserFieldMap): ResolvedUserFieldMap {
 		return {
@@ -1592,6 +1752,7 @@ export class Panel {
 			lastname: fields?.lastname ?? 'lastname',
 			image: fields?.image ?? 'profileMediaImage',
 			role: fields?.role ?? 'role',
+			...(fields?.sessionVersion ? { sessionVersion: fields.sessionVersion } : {}),
 		};
 	}
 

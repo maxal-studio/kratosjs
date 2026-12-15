@@ -10,6 +10,7 @@ import { AdminSpaService } from '../adminSpa';
 import { ValidationError } from '../../resource/types';
 import { ConflictError, ForbiddenError, NotFoundError } from '../HttpError';
 import { compileTrustProxy, type TrustProxy } from '../clientIp';
+import { resolveSecurityHeaders } from '../securityHeaders';
 
 /**
  * The test-runner primitives the suite needs, injected by the calling test file.
@@ -411,14 +412,37 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			expect(data.cookies).toEqual({ kratosjs_access_token: 'tok123', other: 'x' });
 		});
 
-		it('honors x-forwarded-proto for protocol', async () => {
+		it('honors X-Forwarded-Proto and X-Forwarded-Host from a trusted proxy', async () => {
 			const res = await fetch(`${baseUrl}/echo/users/1`, {
 				method: 'POST',
-				headers: { 'Content-Type': 'application/json', 'X-Forwarded-Proto': 'https' },
+				headers: {
+					'Content-Type': 'application/json',
+					'X-Forwarded-Proto': 'https',
+					'X-Forwarded-Host': 'admin.example.com',
+				},
 				body: JSON.stringify({}),
 			});
 			const data = await res.json();
 			expect(data.protocol).toBe('https');
+			expect(data.host).toBe('admin.example.com');
+		});
+
+		it('refuses or drops __proto__ and constructor.prototype keys in JSON bodies', async () => {
+			const res = await fetch(`${baseUrl}/echo/users/1`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: '{"a":1,"__proto__":{"polluted":true},"nested":{"constructor":{"prototype":{"polluted":true}}},"list":[{"__proto__":{"x":1}}]}',
+			});
+			// Either refused (Hapi's and Koa's parsers answer 400) or the keys are dropped
+			if (res.status === 400) {
+				expect(({} as any).polluted).toBeUndefined();
+				return;
+			}
+			const data = await res.json();
+			expect(data.body).toEqual({ a: 1, nested: { constructor: {} }, list: [{}] });
+			const merged = Object.assign({}, data.body);
+			expect((merged as any).polluted).toBeUndefined();
+			expect(({} as any).polluted).toBeUndefined();
 		});
 
 		it('registration order wins over pattern specificity (custom routes beat params)', async () => {
@@ -680,6 +704,7 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 				panelPath: '/',
 				bodyLimit: '1mb',
 				cors: false,
+				securityHeaders: resolveSecurityHeaders(undefined, 'production'),
 			});
 
 			adapter.registerRoute({
@@ -692,7 +717,13 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 				method: 'GET',
 				path: '/kratosjs/api/client-ip',
 				source: 'panel',
-				handler: async (req, reply) => reply.json({ ip: req.ip }),
+				handler: async (req, reply) => reply.json({ ip: req.ip, protocol: req.protocol, host: req.host }),
+			});
+			adapter.registerRoute({
+				method: 'GET',
+				path: '/kratosjs/api/framable',
+				source: 'panel',
+				handler: async (_req, reply) => reply.header('X-Frame-Options', 'DENY').json({ ok: true }),
 			});
 
 			const spa = new AdminSpaService(panel, { appRoot, mode: 'production' });
@@ -713,6 +744,30 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			const { ip } = await res.json();
 			expect(ip).not.toBe('203.0.113.7');
 			expect(ip).toMatch(/127\.0\.0\.1|::1/);
+		});
+
+		it('ignores X-Forwarded-Proto and X-Forwarded-Host when trustProxy is unset', async () => {
+			const res = await fetch(`${baseUrl}/kratosjs/api/client-ip`, {
+				headers: { 'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': 'evil.example' },
+			});
+			const { protocol, host } = await res.json();
+			expect(protocol).toBe('http');
+			expect(host).toMatch(/^127\.0\.0\.1:\d+$/);
+		});
+
+		it('sends the security headers on routes, the admin client, assets and 404s', async () => {
+			for (const url of ['/kratosjs/api/meta', '/some/client/route', '/assets/app.js', '/kratosjs/api/nope']) {
+				const res = await fetch(`${baseUrl}${url}`);
+				expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+				expect(res.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+				expect(res.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
+				expect(res.headers.get('strict-transport-security')).toBe('max-age=15552000');
+			}
+		});
+
+		it('lets a route set its own value for a security header', async () => {
+			const res = await fetch(`${baseUrl}/kratosjs/api/framable`);
+			expect(res.headers.get('x-frame-options')).toBe('DENY');
 		});
 
 		it('sends no CORS headers when cors is false (the panel default)', async () => {

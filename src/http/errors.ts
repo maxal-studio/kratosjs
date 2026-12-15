@@ -8,6 +8,7 @@ import { isHttpError } from './HttpError';
  */
 export interface ErrorReplyTarget {
 	status(code: number): { json(payload: unknown): unknown };
+	header?(name: string, value: string): unknown;
 }
 
 /**
@@ -29,6 +30,7 @@ export function handleError(reply: ErrorReplyTarget, error: any): void {
 			...(error.params ? { params: error.params } : {}),
 		});
 	} else if (isHttpError(error)) {
+		for (const [name, value] of Object.entries(error.headers ?? {})) reply.header?.(name, value);
 		// Built from the known fields, never from an error's own toJSON()
 		reply.status(error.status).json({
 			message: String(error.message),

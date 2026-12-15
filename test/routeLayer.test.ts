@@ -1,7 +1,7 @@
 import { SqliteDriver } from '@mikro-orm/sqlite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BaseResource, FormBuilder, TableBuilder, TextColumn, TextInput, Panel } from '../src';
-import { adminRoute, requireAuth, optionalAuth, viewAuth, csrfProtection } from '../src';
+import { adminRoute, requireAuth, optionalAuth, viewAuth, csrfProtection, mintCsrfToken } from '../src';
 import { AuthProvider } from '../src/auth/AuthProvider';
 import type { AuthUser } from '../src';
 import { InMemoryHttpAdapter } from '../src/http/testing';
@@ -226,13 +226,22 @@ describe('csrfProtection', () => {
 	});
 
 	it('accepts when the cookie and header token match', async () => {
-		const token = 'a'.repeat(64);
+		const token = mintCsrfToken(panel.getCsrfSecret());
 		const res = await fetch(`${baseUrl}/submit`, {
 			method: 'POST',
 			headers: { 'X-Kratos-CSRF': token, Cookie: `${CSRF_COOKIE}=${token}` },
 		});
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual({ submitted: true });
+	});
+
+	it('refuses a matching pair that the panel did not sign (cookie planted by a subdomain)', async () => {
+		const token = 'a'.repeat(64);
+		const res = await fetch(`${baseUrl}/submit`, {
+			method: 'POST',
+			headers: { 'X-Kratos-CSRF': token, Cookie: `${CSRF_COOKIE}=${token}` },
+		});
+		expect(res.status).toBe(419);
 	});
 });
 

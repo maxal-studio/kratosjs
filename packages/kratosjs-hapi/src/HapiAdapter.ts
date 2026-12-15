@@ -113,6 +113,7 @@ export class HapiAdapter extends KratosHttpAdapter {
 	async init(ctx: AdapterInitContext): Promise<void> {
 		this.panel = ctx.panel;
 		this.cors = ctx.cors;
+		this.securityHeaders = ctx.securityHeaders ?? {};
 		// The panel's last-resort handler; on a server we don't own only when the app asked.
 		this.notFound = ctx.notFound && (this.ownsServer || ctx.customNotFound) ? ctx.notFound : undefined;
 
@@ -144,6 +145,7 @@ export class HapiAdapter extends KratosHttpAdapter {
 			path: toHapiPath(route.path),
 			options: {
 				cors: false,
+				app: { kratos: true },
 				// GET routes cannot take payload options in Hapi
 				...(route.method === 'GET'
 					? {}
@@ -246,6 +248,7 @@ export class HapiAdapter extends KratosHttpAdapter {
 			const fallback = await this.buildSpaFallback(request, h);
 			if (fallback) {
 				this.applyCors(request, fallback);
+				this.applySecurityHeaders(request, fallback);
 				return fallback.takeover();
 			}
 		}
@@ -258,10 +261,12 @@ export class HapiAdapter extends KratosHttpAdapter {
 			await this.notFound(toKratosRequest(request, this.panel), createReply(driver));
 			const response = driver.toResponse();
 			this.applyCors(request, response as any);
+			this.applySecurityHeaders(request, response as any);
 			return response.takeover();
 		}
 
 		this.applyCors(request, response as any);
+		this.applySecurityHeaders(request, response as any);
 		return h.continue;
 	}
 
@@ -293,6 +298,21 @@ export class HapiAdapter extends KratosHttpAdapter {
 		const dev = await spa.createDevServer();
 		const html = await dev.renderIndexHtml(this.originalPathname(request) + request.url.search);
 		return h.response(html).type('text/html; charset=utf-8').code(200);
+	}
+
+	private securityHeaders: Record<string, string> = {};
+
+	/**
+	 * Security headers: on every response of a server we own; on a shared server only on
+	 * the panel's routes. A header the response already has wins.
+	 */
+	private applySecurityHeaders(request: Request, response: any): void {
+		if (!this.ownsServer && !(request.route?.settings?.app as any)?.kratos) return;
+		const headers = response?.isBoom ? response.output.headers : response?.headers;
+		if (!headers) return;
+		for (const [name, value] of Object.entries(this.securityHeaders)) {
+			if (headers[name] === undefined && headers[name.toLowerCase()] === undefined) headers[name] = value;
+		}
 	}
 
 	private applyCors(request: Request, response: any): void {

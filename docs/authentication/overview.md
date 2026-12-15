@@ -17,7 +17,7 @@ import { User } from './entities/User';
 
 panel.auth({
 	jwt: {
-		secret: process.env.JWT_SECRET || 'your-secret-key',
+		secret: process.env.JWT_SECRET!, // at least 32 random characters: openssl rand -hex 32
 		accessTokenExpiry: '15m',
 		refreshTokenExpiry: '7d',
 	},
@@ -85,9 +85,69 @@ panel.auth({
 
 ## JWT Configuration
 
-- **`secret`**: Secret key for signing JWT tokens
-- **`accessTokenExpiry`**: Expiry time for access tokens (e.g., '1m', '1h', '7d')
-- **`refreshTokenExpiry`**: Expiry time for refresh tokens
+- **`secret`**: the key every token is signed with. Use at least 32 random characters
+  (`openssl rand -hex 32`). With `NODE_ENV=production` the panel refuses to start with a
+  shorter secret or a placeholder from an example; elsewhere it warns. Access, refresh and
+  challenge tokens are signed with separate keys derived from it (HS256 only), so one kind
+  never passes as another.
+- **`accessTokenExpiry`**: lifetime of access tokens (default `'15m'`).
+- **`refreshTokenExpiry`**: lifetime of refresh tokens (default `'7d'`).
+
+Lifetimes are a number of seconds or a string: `'90s'`, `'15m'`, `'12h'`, `'7d'`, `'2w'`,
+`'1y'`, `'90 days'`. An unknown unit fails at start (3.x silently used 15 minutes for the
+cookie while the token kept its own lifetime).
+
+## Sign-in attempt limits
+
+Failed password sign-ins are counted per email (or username) and per client IP. Past the limit,
+`POST /auth/login` answers `429 { code: 'too_many_attempts' }` with a `Retry-After` header,
+even for the right password, until the window ends. A successful sign-in clears the email's
+count.
+
+```typescript
+panel.auth({
+	jwt,
+	userEntity: User,
+	loginAttempts: { perIdentifier: 10, perIp: 100, windowSeconds: 900 }, // the defaults
+	// loginAttempts: false, // off (e.g. a proxy or WAF limits sign-ins)
+});
+```
+
+Set `panel.http({ trustProxy })` behind a load balancer, or every user shares the proxy's IP.
+With several instances, share the counts through a
+[rate-limit store](/backend/http-adapters#rate-limit-store). Two-factor codes have their own
+limit (`challengeAttempts`, see [Extending the Login Flow](/authentication/extending-login)).
+
+## Who may sign in
+
+`canSignIn` runs on every password and OAuth sign-in with the user entity. Return `false` to
+refuse (`403 { code: 'account_disabled' }`):
+
+```typescript
+panel.auth({ jwt, userEntity: User, canSignIn: user => user.active && !user.deletedAt });
+```
+
+`GET /auth/me` answers `401` when the user lookup no longer finds the user (deleted, or your
+`getUserById` returns `null` for a disabled account), instead of echoing the token.
+
+## Ending sessions
+
+Tokens are stateless, so a deleted refresh token cookie is all "sign out" does by default. To
+end every session of a user (after a password change, a role change, or disabling the
+account), give the user an integer session-version column:
+
+```typescript
+@Property({ default: 0 })
+tokenVersion: number = 0;
+
+panel.auth({ jwt, userEntity: User, userFields: { sessionVersion: 'tokenVersion' } });
+
+await panel.revokeSessions(user.id); // refresh tokens issued before stop working
+```
+
+Refresh tokens carry the version; a bumped version makes `/auth/refresh` answer `401`, so the
+user signs in again once the access token expires (15 minutes by default). The admin client can
+end every session of the signed-in user with `POST /auth/logout` and `{ "everywhere": true }`.
 
 ## Authentication Providers
 
@@ -109,6 +169,12 @@ challenge protocol, and the discriminated `LoginResult` shape, and
 ## Token Refresh
 
 The frontend automatically handles token refresh when access tokens expire. The refresh happens transparently using the refresh token stored in cookies.
+
+Cookie-authenticated writes, refresh and logout from **another site** are refused (CSRF); see
+[Writes from other sites](/backend/http-adapters#writes-from-other-sites-csrf). Before sign-in,
+`GET /meta` returns only the panel's branding (title, icon, favicon) for the login page; the
+navigation and the badges need a signed-in user, and a badge is only computed for resources the
+user may view.
 
 ## Protected Routes
 

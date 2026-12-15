@@ -70,6 +70,7 @@ function makeRequest(opts: {
 const shareFns: ViewShareFn[] = [];
 const panelStub = {
 	resolveLocale: () => 'en',
+	getCsrfSecret: () => 'csrf-secret',
 	getViewShareFns: () => shareFns,
 	getPublicMetadata: () => undefined,
 	resolvePublicMetadata: async () => ({}),
@@ -191,6 +192,7 @@ describe('ViewService view protocol (JSON path)', () => {
 	it('includes site publicMetadata as a shared prop when configured', async () => {
 		const pmPanel = {
 			resolveLocale: () => 'en',
+			getCsrfSecret: () => 'csrf-secret',
 			getViewShareFns: () => [],
 			getPublicMetadata: () => ({ title: 'Acme' }),
 			resolvePublicMetadata: async () => ({ title: 'Acme', keywords: 'a,b' }),
@@ -222,5 +224,76 @@ describe('ViewService view protocol (JSON path)', () => {
 		expect(JSON.parse(body!).props.errors).toEqual({ name: 'Required' });
 		// The flash cookie is cleared (an expiring Set-Cookie is emitted).
 		expect(setCookies.some(c => c.startsWith('kratosjs_view_flash='))).toBe(true);
+	});
+});
+
+describe('reply.back() target', () => {
+	const at = (referer?: string) =>
+		buildKratosRequest({
+			method: 'POST',
+			url: '/contact',
+			protocol: 'https',
+			host: 'site.example',
+			headers: referer ? { referer } : {},
+			panel: {} as Panel,
+		});
+
+	it('follows a Referer on this site, keeping path and query', async () => {
+		const { backTarget } = await import('../src/views/pipeline');
+		expect(backTarget(at('https://site.example/contact?step=2'))).toBe('/contact?step=2');
+		expect(backTarget(at('/pricing'))).toBe('/pricing');
+	});
+
+	it('never follows a Referer on another origin', async () => {
+		const { backTarget } = await import('../src/views/pipeline');
+		expect(backTarget(at('https://evil.example/phish'))).toBe('/');
+		expect(backTarget(at('//evil.example/phish'))).toBe('/');
+		expect(backTarget(at('http://site.example/contact'))).toBe('/');
+		expect(backTarget(at('javascript:alert(1)'), '/home')).toBe('/home');
+		expect(backTarget(at())).toBe('/');
+	});
+});
+
+describe('view CSRF tokens', () => {
+	it('signs tokens and refuses a planted (unsigned) pair', async () => {
+		const { mintCsrfToken, verifyCsrfToken, isCsrfTokenSigned } = await import('../src/views/csrf');
+		const secret = 'csrf-secret';
+		const token = mintCsrfToken(secret);
+		expect(isCsrfTokenSigned(token, secret)).toBe(true);
+		expect(verifyCsrfToken(token, token, secret)).toBe(true);
+
+		// An attacker on a sibling subdomain sets the cookie and the header to a value of its choice
+		const planted = 'a'.repeat(64);
+		expect(verifyCsrfToken(planted, planted, secret)).toBe(false);
+		expect(verifyCsrfToken(`${planted}.forged`, `${planted}.forged`, secret)).toBe(false);
+		expect(verifyCsrfToken(token, mintCsrfToken(secret), secret)).toBe(false);
+	});
+
+	it('csrfProtection accepts the header or a _csrf body field', async () => {
+		const { csrfProtection } = await import('../src/views/middleware');
+		const { mintCsrfToken } = await import('../src/views/csrf');
+		const secret = 'csrf-secret';
+		const panel = { getCsrfSecret: () => secret } as unknown as Panel;
+		const token = mintCsrfToken(secret);
+		const run = async (headers: Record<string, string>, body?: unknown) => {
+			const req = buildKratosRequest({
+				method: 'POST',
+				url: '/contact',
+				protocol: 'http',
+				headers: { cookie: `kratosjs_csrf=${token}`, ...headers },
+				body,
+				panel,
+			});
+			const { reply, result } = makeReply();
+			let passed = false;
+			await csrfProtection(panel)(req, reply, async () => {
+				passed = true;
+			});
+			return passed ? 200 : result().status;
+		};
+		expect(await run({ 'x-kratos-csrf': token })).toBe(200);
+		expect(await run({}, { _csrf: token })).toBe(200);
+		expect(await run({})).toBe(419);
+		expect(await run({ 'x-kratos-csrf': 'nope' })).toBe(419);
 	});
 });

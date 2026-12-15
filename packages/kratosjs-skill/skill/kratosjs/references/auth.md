@@ -8,7 +8,7 @@ import { User } from './entities/User';
 
 adminPanel.auth({
 	jwt: {
-		secret: process.env.JWT_SECRET || 'change-me',
+		secret: process.env.JWT_SECRET!, // ≥ 32 random chars; production refuses shorter or placeholders
 		accessTokenExpiry: '15m',
 		refreshTokenExpiry: '7d',
 	},
@@ -37,9 +37,32 @@ extendUser: user => ({ role: user.role, department: user.department }),
 
 The full serialized user is encoded in the JWT. `role` is included only when present (core stays role-free; a permissions plugin adds it).
 
+## Sign-in limits, account checks, ending sessions (v4)
+
+```ts
+panel.auth({
+	jwt: { secret: process.env.JWT_SECRET!, accessTokenExpiry: '15m', refreshTokenExpiry: '2w' },
+	userEntity: User,
+	loginAttempts: { perIdentifier: 10, perIp: 100, windowSeconds: 900 }, // defaults; false = off
+	canSignIn: user => user.active, // refused → 403 account_disabled (password and OAuth)
+	userFields: { sessionVersion: 'tokenVersion' }, // integer column; enables revokeSessions
+	oauthRedirectOrigins: ['https://app.example.com'], // besides same-site paths
+});
+await panel.revokeSessions(user.id); // after a password/role change: refresh tokens die
+```
+
+- Failed sign-ins past the limit answer `429 too_many_attempts` + `Retry-After`. Counts live in `panel.http({ rateLimitStore })` (memory by default; share one, e.g. Redis, across instances). Set `trustProxy` or all users share the proxy IP.
+- Tokens use one derived key per type (access/refresh/challenge), HS256 only. Never sign or verify KratosJS tokens with `jsonwebtoken` + the raw secret: use `panel.getAuthManager().generateTokens(user)` / `getCurrentUser(token)`.
+- Lifetimes: seconds or `'15m'`, `'12h'`, `'7d'`, `'2w'`, `'1y'`; an unknown unit throws at start.
+- `/auth/me` answers 401 when `getUserById` returns null. Logout with `{ everywhere: true }` bumps the session version.
+
 ## OAuth
 
-Add OAuth providers alongside email in the `providers` array. Each provider returns the raw user entity, which flows through the same `serializeUser` / `extendUser`. See the framework's authentication docs for the specific OAuth provider setup (client id/secret, callback URL).
+Add OAuth providers alongside email in the `providers` array. Each provider returns the raw user entity, which flows through the same `serializeUser` / `extendUser`. The callback runs the same pipeline as password sign-in (hooks, `canSignIn`, challenges): with 2FA the browser returns to `redirect_uri#kratos_challenge=<json>` and the login page finishes the code step. `redirect_uri` must be a same-site path or an `oauthRedirectOrigins` entry. GitHub links by verified email only.
+
+## Cookie writes from other sites (CSRF)
+
+A POST/PUT/PATCH/DELETE authenticated by the cookie answers `403 cross_site_request` when `Sec-Fetch-Site`/`Origin` says another site sent it. Same-origin admin/Views are unaffected; a separate front end must be in `panel.http({ cors: { origin: [...], credentials: true } })` or send `Authorization: Bearer`. Before sign-in `GET /meta` has branding only (no navigation).
 
 ## Refresh (important)
 

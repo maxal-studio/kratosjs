@@ -1,0 +1,99 @@
+/**
+ * Rate limiting: a fixed-window counter per key, kept in a pluggable store.
+ *
+ * The default {@link MemoryRateLimitStore} counts in this process, which is right for one
+ * instance. Several instances behind a load balancer must share counts: give the panel a
+ * store backed by Redis (or your database) with `panel.http({ rateLimitStore })`. A store
+ * only needs `increment`, `get` and `reset`; see {@link RateLimitStore}.
+ */
+
+/** One key's count in its current window. */
+export interface RateLimitEntry {
+	/** Hits in the current window. */
+	count: number;
+	/** When the window ends (epoch milliseconds). */
+	resetAt: number;
+}
+
+/** Where rate-limit counts live. Implement it over Redis to share limits between instances. */
+export interface RateLimitStore {
+	/** Add one hit to `key` (starting a window of `windowMs` if none is open) and return its entry. */
+	increment(key: string, windowMs: number): Promise<RateLimitEntry>;
+	/** The key's entry without adding a hit, or null when no window is open. */
+	get(key: string): Promise<RateLimitEntry | null>;
+	/** Forget the key (e.g. after a successful sign-in). */
+	reset(key: string): Promise<void>;
+}
+
+/**
+ * In-process store. Windows expire on read and in a sweep at most once a minute, so
+ * memory stays bounded by the keys seen in the last window.
+ */
+export class MemoryRateLimitStore implements RateLimitStore {
+	private readonly entries = new Map<string, RateLimitEntry>();
+	private nextSweep = 0;
+
+	async increment(key: string, windowMs: number): Promise<RateLimitEntry> {
+		const now = Date.now();
+		this.sweep(now);
+		const current = this.read(key, now);
+		if (current) {
+			current.count += 1;
+			return { ...current };
+		}
+		const entry = { count: 1, resetAt: now + windowMs };
+		this.entries.set(key, entry);
+		return { ...entry };
+	}
+
+	async get(key: string): Promise<RateLimitEntry | null> {
+		const entry = this.read(key, Date.now());
+		return entry ? { ...entry } : null;
+	}
+
+	async reset(key: string): Promise<void> {
+		this.entries.delete(key);
+	}
+
+	private read(key: string, now: number): RateLimitEntry | undefined {
+		const entry = this.entries.get(key);
+		if (entry && entry.resetAt <= now) {
+			this.entries.delete(key);
+			return undefined;
+		}
+		return entry;
+	}
+
+	private sweep(now: number): void {
+		if (now < this.nextSweep) return;
+		this.nextSweep = now + 60_000;
+		for (const [key, entry] of this.entries) if (entry.resetAt <= now) this.entries.delete(key);
+	}
+}
+
+/** Limits for password sign-in, counted on failed attempts. */
+export interface LoginAttemptLimits {
+	/** Failed sign-ins allowed per identifier (email/username) in the window. Default 10. */
+	perIdentifier?: number;
+	/** Failed sign-ins allowed per client IP in the window. Default 100. */
+	perIp?: number;
+	/** Window length in seconds. Default 900 (15 minutes). */
+	windowSeconds?: number;
+}
+
+/** Resolved login limits. */
+export interface ResolvedLoginAttemptLimits {
+	perIdentifier: number;
+	perIp: number;
+	windowMs: number;
+}
+
+export function resolveLoginAttemptLimits(limits: LoginAttemptLimits = {}): ResolvedLoginAttemptLimits {
+	const positive = (value: number | undefined, fallback: number) =>
+		typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback;
+	return {
+		perIdentifier: positive(limits.perIdentifier, 10),
+		perIp: positive(limits.perIp, 100),
+		windowMs: positive(limits.windowSeconds, 900) * 1000,
+	};
+}

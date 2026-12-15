@@ -33,6 +33,10 @@ export {
 } from './http';
 export { serializeCookie, serializeClearCookie, parseCookieHeader } from './http/cookies';
 export { compileTrustProxy, resolveClientIp } from './http/clientIp';
+export { resolveSecurityHeaders } from './http/securityHeaders';
+export type { SecurityHeadersOptions } from './http/securityHeaders';
+export { MemoryRateLimitStore } from './http/rateLimit';
+export type { RateLimitStore, RateLimitEntry, LoginAttemptLimits } from './http/rateLimit';
 export type { TrustProxy, TrustProxyFn } from './http/clientIp';
 export { AdminSpaService, transformAdminIndexHtml } from './http/adminSpa';
 export type { AdminSpaDevServer, ConnectMiddleware } from './http/adminSpa';
@@ -191,6 +195,8 @@ export {
 	NotFoundError,
 	ConflictError,
 	PayloadTooLargeError,
+	TooManyRequestsError,
+	ServiceUnavailableError,
 	isHttpError,
 } from './http/HttpError';
 export type { HttpErrorOptions } from './http/HttpError';

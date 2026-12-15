@@ -135,26 +135,28 @@ export class GitHubAuthProvider extends AuthProvider {
 				avatar_url?: string;
 			};
 
-			// Get user email (may require additional scope)
-			let email = githubUser.email;
-			if (!email) {
-				// Try to get email from emails endpoint
-				const emailsResponse = await fetch('https://api.github.com/user/emails', {
-					headers: {
-						Authorization: `Bearer ${accessToken}`,
-						Accept: 'application/vnd.github.v3+json',
-					},
-				});
-
-				if (emailsResponse.ok) {
-					const emails = (await emailsResponse.json()) as Array<{ email: string; primary?: boolean }>;
-					const primaryEmail = emails.find(e => e.primary);
-					email = primaryEmail?.email || emails[0]?.email;
-				}
+			// Only a verified address: the app finds or links its user by this email, and an
+			// unverified one could be someone else's. The emails endpoint (scope `user:email`)
+			// says which addresses are verified; prefer the primary one.
+			let email: string | undefined;
+			const emailsResponse = await fetch('https://api.github.com/user/emails', {
+				headers: {
+					Authorization: `Bearer ${accessToken}`,
+					Accept: 'application/vnd.github.v3+json',
+				},
+			});
+			if (emailsResponse.ok) {
+				const emails = (await emailsResponse.json()) as Array<{
+					email: string;
+					primary?: boolean;
+					verified?: boolean;
+				}>;
+				const verified = emails.filter(e => e.verified === true);
+				email = (verified.find(e => e.primary) ?? verified[0])?.email;
 			}
 
 			if (!email) {
-				console.error('No email found for GitHub user');
+				console.error('No verified email found for GitHub user');
 				return null;
 			}
 
