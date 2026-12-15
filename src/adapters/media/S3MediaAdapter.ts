@@ -1,3 +1,5 @@
+import { BadRequestError } from '../../http/HttpError';
+import { contentTypeFor, untrustedFileHeaders } from '../../http/staticFiles';
 import {
 	S3Client,
 	PutObjectCommand,
@@ -154,9 +156,14 @@ export class S3MediaAdapter extends MediaAdapter<S3MediaAdapterConfig> {
 			ACL: acl,
 		};
 
-		// Add content type if provided
-		if (options?.contentType) {
-			commandInput.ContentType = options.contentType;
+		// The stored type follows the file's extension, as for local files: a client could
+		// otherwise store HTML with a `.png` name and `text/html` type, served as a page.
+		// HTML, XML, scripts and unknown types download instead of rendering.
+		const contentType = contentTypeFor(key);
+		commandInput.ContentType = contentType;
+		const disposition = untrustedFileHeaders(key)['Content-Disposition'];
+		if (disposition) {
+			commandInput.ContentDisposition = disposition;
 		}
 
 		// Add metadata if provided
@@ -177,17 +184,30 @@ export class S3MediaAdapter extends MediaAdapter<S3MediaAdapterConfig> {
 			url,
 			metadata: {
 				bucket: this.config.bucket,
-				contentType: options?.contentType,
+				contentType,
 				visibility,
 			},
 		};
 	}
 
 	/**
+	 * Only keys under `uploadPath` (where `upload()` puts every file) may be deleted or
+	 * signed: other objects in the bucket (backups, other apps' files) are never reachable
+	 * through the panel, whatever key a record holds.
+	 */
+	private assertOwnKey(key: unknown): asserts key is string {
+		this.assertSafeKey(key);
+		const prefix = this.config.uploadPath.replace(/^\/|\/$/g, '');
+		if (prefix && !key.startsWith(`${prefix}/`)) {
+			throw new BadRequestError('Invalid media key', { code: 'invalid_media_key' });
+		}
+	}
+
+	/**
 	 * Delete a file from S3
 	 */
 	async delete(key: string, _options?: MediaDeleteOptions): Promise<void> {
-		this.assertSafeKey(key);
+		this.assertOwnKey(key);
 		await this.client.send(
 			new DeleteObjectCommand({
 				Bucket: this.config.bucket,
@@ -220,7 +240,8 @@ export class S3MediaAdapter extends MediaAdapter<S3MediaAdapterConfig> {
 			return `https://${this.config.bucket}.s3.${this.config.region}.amazonaws.com/${key}`;
 		}
 
-		// For private files, generate signed URL
+		// For private files, generate signed URL (only for this adapter's own files)
+		this.assertOwnKey(key);
 		const expiresIn = options?.expiresIn || this.config.signedUrlExpiration || 3600;
 		const command = new GetObjectCommand({
 			Bucket: this.config.bucket,

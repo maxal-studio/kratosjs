@@ -27,6 +27,9 @@ export {
 	compileRoutePath,
 	DEFAULT_BODY_LIMIT,
 	DEFAULT_UPLOAD_BODY_LIMIT,
+	ACCESS_TOKEN_COOKIE,
+	hasAuthCredentials,
+	MISSING_CREDENTIALS,
 } from './http';
 export { serializeCookie, serializeClearCookie, parseCookieHeader } from './http/cookies';
 export { compileTrustProxy, resolveClientIp } from './http/clientIp';

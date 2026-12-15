@@ -21,7 +21,9 @@ adminPanel.auth({
 
 ## `userEntity` defaults
 
-Login challenges (2FA codes) are rate-limited by core: 5 wrong answers per challenge token, 10 per user in 15 minutes → `429 { code: 'too_many_attempts' }`. Tune with `auth({ challengeAttempts: { perChallenge, perUser, windowSeconds } })` (in-memory, per process).
+Login challenges (2FA codes) are rate-limited by core: 5 wrong answers per challenge token, 10 per user in 15 minutes → `429 { code: 'too_many_attempts' }`. Tune with `auth({ challengeAttempts: { perChallenge, perUser, windowSeconds } })` (in-memory, per process). Answers are counted before they are checked (parallel guesses can't race the limit) and a correctly answered challenge token can't be reused.
+
+Auth routes answer `{ error, code? }`. Errors thrown from auth hooks/providers keep their message and status **only if they are `HttpError`s** (`throw new ForbiddenError('Account disabled')`); anything else is logged and answered `Sign-in failed` / `Authentication failed`.
 
 With `userEntity` set, `EmailAuthProvider` gets sensible defaults: `validateCredentials` looks the user up and verifies the password (core uses `bcryptjs`; helpers `hashPassword` / `verifyPassword`), and `getUserById` is provided (it queries the entity's primary key; the token's id becomes a number only for numeric keys, so UUID/string/custom-typed keys work — no custom `getUserById` needed). Override any of them by passing your own to the provider or to `.auth()`.
 

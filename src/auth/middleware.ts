@@ -1,5 +1,5 @@
 import type { KratosMiddleware, KratosRequest } from '../http/types';
-import { AuthManager } from './AuthManager';
+import { AuthManager, sendAuthError } from './AuthManager';
 import { t } from '../i18n/serverT';
 
 /**
@@ -43,7 +43,7 @@ export function authMiddleware(authManager: AuthManager): KratosMiddleware {
 
 			req.authUser = user;
 		} catch (error: any) {
-			reply.status(401).json({ error: error.message || 'Authentication failed' });
+			sendAuthError(reply, error, 401, 'core:auth.request_failed');
 			return;
 		}
 

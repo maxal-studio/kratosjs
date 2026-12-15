@@ -9,6 +9,7 @@ import {
 	handleError,
 } from '../../utils/panelHelpers';
 import { checkOperationAccess } from '../access';
+import { TableValidator } from '../../validators/TableValidator';
 import { getPanelResource } from './utils';
 import { t } from '../../i18n/serverT';
 
@@ -45,7 +46,9 @@ export class CrudController {
 			// const formattedData = await applyFieldFormatters(data, formBuilder);
 
 			// Transform media fields to DB format
-			await this.panel.transformMediaFieldsForStorage(formattedData, resourceInstance.getFormSchema());
+			await this.panel.transformMediaFieldsForStorage(formattedData, resourceInstance.getFormSchema(), {
+				user: req.authUser,
+			});
 
 			// Save record
 			const { data: created, message } = await resourceInstance.create(formattedData);
@@ -317,19 +320,6 @@ export class CrudController {
 				return;
 			}
 
-			// Authorize the export action itself (plugins may gate it independently of read access)
-			if (this.panel.hooks.actionAccessCheck) {
-				const allowed = await this.panel.hooks.actionAccessCheck(
-					(req.body.action as string) || 'export',
-					registered.resourceClass.getSlug(),
-					req.authUser,
-				);
-				if (!allowed) {
-					reply.status(403).json({ message: t('core:export.no_permission') });
-					return;
-				}
-			}
-
 			const format = (req.body.format as string) || 'csv';
 			const exporter = this.panel.getExporter(format);
 			if (!exporter) {
@@ -341,11 +331,48 @@ export class CrudController {
 			const tableSchema = resourceInstance.getTableSchema();
 			const authUser = req.authUser;
 
+			// The action the export runs as: one of this table's header or bulk actions that
+			// exports to this format (`exportsTo(format)`), else 'export'. Any other name is
+			// refused: a client could otherwise name an action it holds (e.g. 'edit') to pass
+			// the per-action check of the export.
+			let actionName = 'export';
+			if (typeof req.body.action === 'string' && req.body.action !== '') {
+				const exportActions = [...(tableSchema.headerActions ?? []), ...(tableSchema.bulkActions ?? [])].filter(
+					(a: any) => a?.export === format,
+				);
+				if (!exportActions.some((a: any) => a.name === req.body.action)) {
+					reply.status(403).json({ message: t('core:export.no_permission') });
+					return;
+				}
+				actionName = req.body.action;
+			}
+
+			// Authorize the export action itself (plugins may gate it independently of read access)
+			if (this.panel.hooks.actionAccessCheck) {
+				const allowed = await this.panel.hooks.actionAccessCheck(
+					actionName,
+					registered.resourceClass.getSlug(),
+					req.authUser,
+				);
+				if (!allowed) {
+					reply.status(403).json({ message: t('core:export.no_permission') });
+					return;
+				}
+			}
+
 			// Fetch rows: selected ids, or all rows matching the current query (capped).
 			let rows: any[];
 			const recordIds = req.body.recordIds;
 			if (Array.isArray(recordIds) && recordIds.length > 0) {
-				rows = await registered.adapter.findByIds(recordIds);
+				// Each id must be one the resource would show (its find hooks run, as for the
+				// record view: an app may scope records there); only the table's columns leave
+				const ids = recordIds.slice(0, MAX_EXPORT_ROWS).map(id => String(id));
+				const visible = await Promise.all(
+					ids.map(async id => ((await resourceInstance.findById(id)) ? id : null)),
+				);
+				const allowedIds = visible.filter((id): id is string => id !== null);
+				rows = allowedIds.length > 0 ? await registered.adapter.findByIds(allowedIds) : [];
+				rows = TableValidator.filterColumns(tableSchema, rows);
 			} else {
 				const params = {
 					...this.buildListParams(req, tableSchema),
@@ -423,6 +450,7 @@ export class CrudController {
 				existingRecord,
 				formSchema,
 				fileUploadFields,
+				{ signer: this.panel.getMediaSigner(), user: req.authUser },
 			);
 
 			// Perform update (validation and hooks may still reject it)

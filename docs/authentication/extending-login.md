@@ -65,7 +65,8 @@ panel.registerAuthHook({
 	name: 'login-audit',
 	beforeAuthenticate: async ctx => {
 		// ctx: { provider, req, credentials?, getEm }
-		// throw here to reject the attempt (e.g. rate limit exceeded)
+		// throw here to reject the attempt, with a typed error for a message the user sees:
+		// throw new ForbiddenError('Account disabled')  →  403 { error: 'Account disabled' }
 	},
 	afterAuthenticate: async (user, ctx) => {
 		/* may mutate user */
@@ -78,6 +79,15 @@ panel.registerAuthHook({
 	afterLogout: async ctx => {},
 });
 ```
+
+### Errors the client sees
+
+The auth routes (`/auth/login`, `/auth/challenge`, `/auth/me`, `/auth/refresh`, OAuth) answer
+`{ error, code? }`. A typed error (`ForbiddenError`, `UnauthorizedError`, any `HttpError`)
+thrown by a hook or provider keeps its **message and status**. Any other error is logged and
+answered with a generic message (`Sign-in failed` on login, `Authentication failed`
+elsewhere), so a database error's SQL never reaches the client. Wrong credentials answer
+`401 Invalid credentials`.
 
 ## Challenge providers
 
@@ -111,7 +121,9 @@ Wrong answers are counted so that a known password cannot be paired with a brute
 short code. By default a challenge token is refused after **5** wrong answers (the user
 signs in again), and a user is refused for **15 minutes** after **10** wrong answers across
 tokens. A refused answer gets `429 { error, code: 'too_many_attempts' }`, even when the code
-is right. A correct answer resets the user's counter.
+is right. A correct answer resets the user's counter. An answer is counted **before** it is
+checked, so parallel requests can't slip past the limit, and a challenge token answered
+correctly can't be used again (`429`).
 
 ```typescript
 panel.auth({

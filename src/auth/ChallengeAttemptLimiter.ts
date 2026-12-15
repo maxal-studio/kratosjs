@@ -45,6 +45,18 @@ export class ChallengeAttemptLimiter {
 		);
 	}
 
+	/**
+	 * Check the limits and count this answer in one synchronous step, before it is verified,
+	 * so parallel requests can't all pass the check before any failure is recorded. The
+	 * answer stays counted as a failure unless {@link recordSuccess} follows. Returns false
+	 * (and counts nothing) when the token or the user is blocked, or the token was used.
+	 */
+	reserve(token: string, userKey: string, tokenTtlMs: number, now = Date.now()): boolean {
+		if (this.isBlocked(token, userKey, now)) return false;
+		this.recordFailure(token, userKey, tokenTtlMs, now);
+		return true;
+	}
+
 	/** Record a wrong answer. `tokenTtlMs` keeps the token counter until the token expires. */
 	recordFailure(token: string, userKey: string, tokenTtlMs: number, now = Date.now()): void {
 		this.sweep(now);
@@ -52,9 +64,13 @@ export class ChallengeAttemptLimiter {
 		bump(this.users, userKey, now + this.windowMs, now);
 	}
 
-	/** A correct answer clears the user's counter (the token is consumed by the flow). */
-	recordSuccess(token: string, userKey: string): void {
-		this.tokens.delete(tokenKey(token));
+	/**
+	 * A correct answer clears the user's counter and uses up the token until it expires
+	 * (`tokenTtlMs`): a challenge token can't be answered twice.
+	 */
+	recordSuccess(token: string, userKey: string, tokenTtlMs = this.windowMs, now = Date.now()): void {
+		this.sweep(now);
+		this.tokens.set(tokenKey(token), { count: Number.POSITIVE_INFINITY, expiresAt: now + tokenTtlMs });
 		this.users.delete(userKey);
 	}
 

@@ -62,13 +62,13 @@ token is sent and never blocks. Route options combine: `{ auth: 'required', body
 
 Opt into cross-cutting concerns with exported middleware:
 
-| Middleware              | Effect                                                                   |
-| ----------------------- | ------------------------------------------------------------------------ |
-| `adminRoute(panel)`     | Prefix the API base path + require auth (an admin/API route).            |
-| `requireAuth(panel)`    | Require auth (JSON 401), no path prefix. Same as `{ auth: 'required' }`. |
-| `optionalAuth(panel)`   | Attach the user when signed in; never block.                             |
-| `viewAuth(panel)`       | Protected page: browser → redirect to login, XHR → 409.                  |
-| `csrfProtection(panel)` | CSRF check on non-GET (the client sends the token).                      |
+| Middleware              | Effect                                                                                                                                             |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `adminRoute(panel)`     | Prefix the API base path + require auth when `panel.auth()` is configured (`adminRoute(panel, { auth: 'required' })` also answers 401 without it). |
+| `requireAuth(panel)`    | Require auth (JSON 401), no path prefix. Same as `{ auth: 'required' }`.                                                                           |
+| `optionalAuth(panel)`   | Attach the user when signed in; never block.                                                                                                       |
+| `viewAuth(panel)`       | Protected page: browser → redirect to login, XHR → 409.                                                                                            |
+| `csrfProtection(panel)` | CSRF check on non-GET (the client sends the token).                                                                                                |
 
 ```typescript
 import { viewAuth } from '@maxal_studio/kratosjs';
@@ -113,7 +113,9 @@ export default function Show() {
   site and `#anchors` on the current page are left to the browser; `href="/docs#install"`
   navigates and then scrolls to `#install`.
 - `router.visit / post / reload({ only: ['x'] })` — programmatic navigation and
-  **partial reloads** (refetch only named props).
+  **partial reloads** (refetch only named props). A visit to another origin is a normal page
+  load (GET) or refused (other methods): the router never sends this app's cookies or CSRF
+  token to another site.
 - `useForm(initial)` — form state + submit; the server's validation errors land in
   `form.errors`.
 - `<Head>` — title/meta/link, serialized during SSR and synced on the client. Each tag

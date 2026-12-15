@@ -3,7 +3,8 @@ import type { KratosRequest, KratosReply } from '../../http/types';
 import type { Panel } from '../../Panel';
 import { SerializedRelation } from '../../resource/types';
 import { applyColumnFormatters, applyFieldFormatters } from '../../utils/dataFormatters';
-import { getFilteredCapabilitiesBySlug } from '../access';
+import { checkOperationAccess, getFilteredCapabilitiesBySlug } from '../access';
+import type { RegisteredResource } from '../types';
 import { getPanelResource } from './utils';
 import { t } from '../../i18n/serverT';
 
@@ -12,6 +13,50 @@ import { t } from '../../i18n/serverT';
  */
 export class RelationController {
 	constructor(private panel: Panel) {}
+
+	/**
+	 * The checks the CRUD routes make, for a relation route: the user may view the parent
+	 * resource and this parent record (dataFilter), and may run `operation` on the related
+	 * resource. Returns the parent record, or answers 403/404 and returns null.
+	 */
+	private async authorize(
+		req: KratosRequest,
+		reply: KratosReply,
+		parent: RegisteredResource,
+		parentId: string,
+		related: RegisteredResource,
+		operation: 'read' | 'create',
+	): Promise<Record<string, any> | null> {
+		const parentAccess = await checkOperationAccess(this.panel, parent, 'read', req.authUser);
+		if (!parentAccess.allowed) {
+			reply.status(403).json({ message: parentAccess.message });
+			return null;
+		}
+		const relatedAccess = await checkOperationAccess(this.panel, related, operation, req.authUser);
+		if (!relatedAccess.allowed) {
+			reply.status(403).json({ message: relatedAccess.message });
+			return null;
+		}
+
+		const parentRecord = await this.panel.createResourceInstance(parent).findById(parentId);
+		if (!parentRecord) {
+			reply.status(404).json({ message: t('core:record.not_found') });
+			return null;
+		}
+		if (this.panel.hooks.dataFilter) {
+			const visible = await this.panel.hooks.dataFilter(
+				[parentRecord],
+				parent.resourceClass.getSlug(),
+				'findById',
+				req.authUser,
+			);
+			if (visible.length === 0) {
+				reply.status(403).json({ message: t('core:record.access_denied_view') });
+				return null;
+			}
+		}
+		return parentRecord;
+	}
 
 	/**
 	 * Get relations metadata for a resource
@@ -79,6 +124,8 @@ export class RelationController {
 				reply.status(404).json({ message: t('core:relation.related_not_found') });
 				return;
 			}
+			if (!(await this.authorize(req, reply, registered, id, relatedResource, 'read'))) return;
+
 			const relatedResourceInstance = this.panel.createResourceInstance(relatedResource);
 			const tableSchema = relatedResourceInstance.getTableSchema();
 
@@ -95,6 +142,20 @@ export class RelationController {
 				populate: tableSchema.populate,
 				grouping: tableSchema.grouping,
 			});
+
+			// Same row filter as the related resource's own list
+			if (this.panel.hooks.dataFilter && result.data.length > 0) {
+				const visible = await this.panel.hooks.dataFilter(
+					result.data,
+					relatedResource.resourceClass.getSlug(),
+					'list',
+					req.authUser,
+				);
+				if (visible.length < result.data.length) {
+					result.data = visible;
+					result.pagination = { ...result.pagination, total: visible.length };
+				}
+			}
 
 			// Apply column formatters and media transform (table schema filtering done in Resource.listRelated)
 			if (tableSchema && result.data.length > 0) {
@@ -139,6 +200,9 @@ export class RelationController {
 				return;
 			}
 
+			const parentRecord = await this.authorize(req, reply, registered, id, relatedResource, 'create');
+			if (!parentRecord) return;
+
 			// Apply field formatters if any fields have formatters
 			const formBuilder = relatedResource.resourceClass.form();
 			const formattedRelationData = relationData;
@@ -148,12 +212,15 @@ export class RelationController {
 			await this.panel.transformMediaFieldsForStorage(
 				formattedRelationData,
 				relatedResource.resourceClass.form().toJSON(),
+				{ user: req.authUser },
 			);
 
-			// Add foreign key to the data
+			// The foreign key takes the parent's local key value, with its own type (a
+			// numeric key stays a number; the URL id is always a string)
+			const localKeyValue = parentRecord[relation.localKey || 'id'];
 			const dataWithForeignKey = {
 				...formattedRelationData,
-				[relation.foreignKey]: id,
+				[relation.foreignKey]: localKeyValue ?? id,
 			};
 
 			// Create resource instance

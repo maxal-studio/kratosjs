@@ -12,9 +12,17 @@ let adapter: InMemoryHttpAdapter;
 let baseUrl: string;
 
 beforeAll(async () => {
-	const mgr = new AuthManager(jwtConfig, { challengeAttempts: { perChallenge: 2 } });
+	const mgr = new AuthManager(jwtConfig, { challengeAttempts: { perChallenge: 2, perUser: 100 } });
 	mgr.registerProvider({ getName: () => 'email', authenticate: async () => alice } as any);
-	mgr.registerChallenge({ type: 'otp', isRequired: () => true, verify: (_u, p: any) => p?.code === '424242' });
+	// A slow check, as a real one (database, TOTP library) can be: parallel answers overlap
+	mgr.registerChallenge({
+		type: 'otp',
+		isRequired: () => true,
+		verify: async (_u, p: any) => {
+			await new Promise(r => setTimeout(r, 20));
+			return p?.code === '424242';
+		},
+	});
 
 	adapter = new InMemoryHttpAdapter();
 	adapter.init({ panel: createStubPanel(basePath), basePath, bodyLimit: '1mb', cors: false });
@@ -56,5 +64,26 @@ describe('POST /auth/challenge attempt limit', () => {
 		const blocked = await answer('424242');
 		expect(blocked.status).toBe(429);
 		expect(await blocked.json()).toMatchObject({ code: 'too_many_attempts' });
+	});
+
+	it('counts parallel answers before checking them: at most the limit are checked', async () => {
+		const login = await (await post('/login', { provider: 'email' })).json();
+		const challengeToken = login.challenge.challengeToken;
+		const answers = await Promise.all(
+			Array.from({ length: 10 }, (_, i) =>
+				post('/challenge', { challengeToken, type: 'otp', payload: { code: String(i).padStart(6, '0') } }),
+			),
+		);
+		const statuses = answers.map(r => r.status);
+		expect(statuses.filter(s => s === 401)).toHaveLength(2);
+		expect(statuses.filter(s => s === 429)).toHaveLength(8);
+	});
+
+	it('refuses a challenge token that was already answered correctly', async () => {
+		const login = await (await post('/login', { provider: 'email' })).json();
+		const challengeToken = login.challenge.challengeToken;
+		const answer = () => post('/challenge', { challengeToken, type: 'otp', payload: { code: '424242' } });
+		expect((await answer()).status).toBe(200);
+		expect((await answer()).status).toBe(429);
 	});
 });

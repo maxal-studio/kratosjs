@@ -47,6 +47,7 @@ const en = {
 	'media.file_required': 'File data is required',
 	'media.no_permission_upload': 'You do not have permission to upload this file',
 	'media.adapter_not_found': 'Media adapter not found',
+	'media.invalid_field_value': 'Upload the file again: the file is not one you uploaded',
 	'media.key_required': 'File key is required',
 	'media.no_permission_delete': 'You do not have permission to delete this file',
 	'media.deleted': 'File deleted successfully',
@@ -59,6 +60,8 @@ const en = {
 	'resource.not_found': 'Resource "{slug}" not found',
 
 	// Auth flow.
+	'auth.request_failed': 'Authentication failed',
+	'auth.login_failed': 'Sign-in failed',
 	'auth.invalid_credentials': 'Invalid credentials',
 	'auth.invalid_challenge': 'Invalid challenge',
 	'auth.verification_failed': 'Verification failed',

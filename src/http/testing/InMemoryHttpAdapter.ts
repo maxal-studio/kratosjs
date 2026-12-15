@@ -1,3 +1,4 @@
+import { hasAuthCredentials, MISSING_CREDENTIALS } from '../credentials';
 import http, { IncomingMessage, Server, ServerResponse } from 'node:http';
 import fs from 'fs';
 import path from 'path';
@@ -264,6 +265,12 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 		res: ServerResponse,
 		url: string,
 	): Promise<void> {
+		// Large-body routes that need a user: no credentials, no body read
+		if (matched.route.requiresCredentials && !hasAuthCredentials(req.headers)) {
+			res.writeHead(MISSING_CREDENTIALS.status, { 'content-type': 'application/json' });
+			res.end(JSON.stringify(MISSING_CREDENTIALS.body));
+			return;
+		}
 		const limit = matched.route.bodyLimit ? parseByteSize(matched.route.bodyLimit) : this.bodyLimitBytes;
 		const body = await this.readJsonBody(req, res, limit);
 		if (body === TOO_LARGE) {

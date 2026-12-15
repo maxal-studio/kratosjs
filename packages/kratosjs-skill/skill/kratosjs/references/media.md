@@ -76,11 +76,15 @@ panel.route('post', '/receipts/photo', adminRoute(panel), { bodyLimit: '15mb' },
 const { key, bucket, url, receipt } = await panel.uploadMedia(buffer, { filename: 'a.png', user });
 ```
 
-Store `{ key, bucket }` on the entity. Request helpers on every route: `req.uploadMedia`, `req.formatMediaKey(key, bucket?)`, `req.resolveMediaUrl(value)`, `req.transformMediaFieldsForStorage(data, form)` — there is no `attachMediaHelpers()` (removed in v2).
+Store `{ key, bucket }` on the entity. Request helpers on every route: `req.uploadMedia`, `req.formatMediaKey(key, bucket?)`, `req.resolveMediaUrl(value)`, `req.transformMediaFieldsForStorage(data, form, stored?)` — there is no `attachMediaHelpers()` (removed in v2).
+
+## Saving file fields: receipts
+
+When a record is saved through the panel (create, update, relation create) or through `req.transformMediaFieldsForStorage()`, a file key the record does **not already hold** must arrive as `{ key, receipt }` — the receipt of the **same user's** upload to the **field's bucket** — or the save is **400** (`Upload the file again…`). Keys already stored are kept (pass the stored values as `stored` when your own route edits existing data). A bucket sent by the client is ignored; `FileUpload.disk('name')` decides (since 4.0 it is honoured, so `name` must be a registered adapter). The admin client sends `{ key, bucket, receipt }` itself. Server code — `panel.transformMediaFieldsForStorage(data, form)` with no options, seeders, jobs — is trusted and stores any key.
 
 ## Media routes, receipts and hooks
 
-`POST {basePath}/media/upload|delete` (global) and `{basePath}/:resource/media/upload|delete` (per resource, needs create-or-edit access) all require a signed-in user.
+`POST {basePath}/media/upload|delete` (global) and `{basePath}/:resource/media/upload|delete` (per resource, needs create-or-edit access) all require a signed-in user; a request with no credentials at all gets **401 before its body is read**. On the per-resource route the form field named by `fieldName` decides bucket (`disk()`), folder (`directory()`) and visibility — client values count only on the global route and for custom fields. S3: keys outside the adapter's `uploadPath` are refused, and `Content-Type` comes from the extension.
 
 - Upload answers `{ data: { key, url, bucket, receipt } }`. The **receipt** (HMAC of user + bucket + key, 24 h) is what authorizes deleting that file: `POST .../media/delete { key, bucket, receipt }`. Without a valid receipt a delete is **403** — a user can remove what they just uploaded, never an arbitrary key. The admin client sends it automatically.
 - `panel.registerMediaUploadAccessCheckHook(ctx => boolean)` — unset = any signed-in user may upload.

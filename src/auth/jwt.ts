@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { AuthUser, JWTConfig } from './types';
 import { normalizeRoleId } from './normalizeRole';
@@ -100,7 +101,12 @@ export interface ChallengePayload {
  * Generate a short-lived (5 min) challenge continuation token.
  */
 export function generateChallengeToken(payload: ChallengePayload, config: JWTConfig): string {
-	return jwt.sign({ ...payload, type: 'challenge' }, config.secret, { expiresIn: '5m' });
+	// A random id makes every token unique: attempt counters and the used-token record are
+	// keyed by the token, and two logins in the same second would otherwise share one.
+	return jwt.sign({ ...payload, type: 'challenge' }, config.secret, {
+		expiresIn: '5m',
+		jwtid: crypto.randomBytes(16).toString('base64url'),
+	});
 }
 
 /**

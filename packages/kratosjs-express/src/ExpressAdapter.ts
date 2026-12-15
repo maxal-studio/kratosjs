@@ -12,6 +12,8 @@ import {
 	type StaticMount,
 	untrustedFileHeaders,
 	BodyLimitTable,
+	hasAuthCredentials,
+	MISSING_CREDENTIALS,
 } from '@maxal_studio/kratosjs';
 import { ExpressReplyDriver, toKratosRequest } from './driver.js';
 
@@ -78,7 +80,12 @@ export class ExpressAdapter extends KratosHttpAdapter {
 		// route table (routes may carry their own bodyLimit; the rest get ctx.bodyLimit).
 		this.bodyLimits = new BodyLimitTable(ctx.bodyLimit);
 		this.app.use((req: Request, res: Response, next: NextFunction) => {
-			const limit = this.bodyLimits.limitFor(req.method, req.path);
+			const { limit, requiresCredentials } = this.bodyLimits.match(req.method, req.path);
+			// Large-body routes that need a user: no credentials, no body read
+			if (requiresCredentials && !hasAuthCredentials(req.headers)) {
+				res.status(MISSING_CREDENTIALS.status).json(MISSING_CREDENTIALS.body);
+				return;
+			}
 			let parser = this.jsonParsers.get(limit);
 			if (!parser) {
 				parser = express.json({ limit });

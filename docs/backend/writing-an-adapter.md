@@ -73,6 +73,14 @@ Map one `RouteDefinition` onto the native router:
 Routes are registered in table order and the adapter MUST preserve that order as match
 precedence (first match wins).
 
+When `route.requiresCredentials` is set (an auth-required route with a large `bodyLimit`, such
+as the media upload routes), answer `MISSING_CREDENTIALS` (`401` JSON) **before reading the
+body** when `hasAuthCredentials(headers)` is false (no auth cookie, no `Bearer` header), so an
+anonymous client can't make the server parse a large body. Both are exported from core; the
+token itself is still checked by the composed handler. Express and Koa check it in their
+body-parsing middleware (`BodyLimitTable.match()` returns the flag), Fastify in an `onRequest`
+route hook, Hapi in a route `onPreAuth` extension.
+
 Per request, build the neutral request/reply and invoke the handler:
 
 ```typescript

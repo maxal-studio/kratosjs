@@ -37,6 +37,22 @@ export function CanFormatMoney<TBase extends Constructor>(Base: TBase): TBase & 
 			this._moneyDivideBy = divideBy;
 			const minimum = options.decimals ?? options.minimumFractionDigits;
 			const maximum = options.decimals ?? options.maximumFractionDigits;
+			// Checked here (a clear error at definition) instead of an Intl RangeError on render
+			for (const [name, digits] of [
+				['minimum', minimum],
+				['maximum', maximum],
+			] as const) {
+				if (digits !== undefined && (!Number.isInteger(digits) || digits < 0 || digits > 20)) {
+					throw new Error(
+						`[kratosjs] money(): ${name} fraction digits must be an integer from 0 to 20, got ${digits}`,
+					);
+				}
+			}
+			if (minimum !== undefined && maximum !== undefined && minimum > maximum) {
+				throw new Error(
+					`[kratosjs] money(): minimum fraction digits (${minimum}) exceed the maximum (${maximum})`,
+				);
+			}
 			this._moneyFractionDigits =
 				minimum !== undefined || maximum !== undefined ? { minimum, maximum } : undefined;
 			return this;

@@ -92,9 +92,17 @@ if (record.isLocked) throw new ConflictError('Record is locked', { code: 'record
 
 On text fields `.min(12)` is 12 **characters**; with `.numeric()` or `.integer()` on the same field it compares the **number**; on arrays it counts items. Use `.minLength()`/`.minValue()` to be explicit. `.regex(/…/i)` keeps `i`/`m`/`s`/`u` flags.
 
+## 11b. File fields need upload receipts
+
+A client that saves a record with a **new** file key must send `{ key, receipt }` from the upload answer (same user, field's bucket) — a bare key the record doesn't already hold is **400**. Seeders/jobs using `panel.transformMediaFieldsForStorage(data, form)` (no options) are unaffected. Custom settings routes: `req.transformMediaFieldsForStorage(data, form, storedValues)` so stored keys are kept.
+
 ## 12. Resource API envelope
 
 `POST /:slug` (201) and `POST /:slug/update/:id` answer `{ data: record, message, metadata }`, like `GET /:slug/:id` (`{ data: record, metadata }`). Read `body.data.id` — v3 nested it as `body.data.data`.
+
+## 12b. Raw Express routes go before `start()`; plugins must register cleanly
+
+An Express app created by the panel gets the panel's 404 handler at `start()`, so routes added to `adapter.getNative()` afterwards never match — add them before `start()` or use `panel.route()`. A plugin whose `register()` throws makes `panel.start()` fail (it used to be logged and skipped).
 
 ## 13. `req.ip` behind a proxy needs `trustProxy`
 

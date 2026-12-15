@@ -141,9 +141,9 @@ beforeUpdate: [
 ],
 beforeDelete: [
 	async (ctx: HookContext) => {
-		// Prevent deletion if conditions not met
-		const record = ctx.input.data?.[0];
-		if (record?.isProtected) {
+		// Delete hooks get the ids only (ctx.input.ids): load the records to check them
+		const records = await ctx.adapter.findByIds(ctx.input.ids ?? []);
+		if (records.some(record => record.isProtected)) {
 			throw new ForbiddenError('Cannot delete protected record'); // → 403
 		}
 	},
@@ -320,8 +320,8 @@ import { ConflictError, ForbiddenError, NotFoundError } from '@maxal_studio/krat
 
 beforeDelete: [
 	async (ctx: HookContext) => {
-		const record = ctx.input.data?.[0];
-		if (record?.isLocked) {
+		const records = await ctx.adapter.findByIds(ctx.input.ids ?? []);
+		if (records.some(record => record.isLocked)) {
 			throw new ConflictError('Cannot delete locked record', { code: 'record_locked' });
 		}
 	},

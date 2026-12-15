@@ -80,7 +80,8 @@ TextColumn.make('rate').money('EUR', undefined, { decimals: 4 }); // 5 → €5.
 | `maximumFractionDigits` | At most this many fraction digits (default: currency's)  |
 
 The value is formatted in the browser with `Intl.NumberFormat` in the active locale, in
-table cells and the view modal.
+table cells and the view modal. Digits must be integers from 0 to 20, and the minimum can't
+exceed the maximum: `money()` throws when the column is defined otherwise.
 
 ### Date Format
 

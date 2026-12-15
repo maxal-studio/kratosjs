@@ -165,6 +165,12 @@ panel.route('post', '/imports', adminRoute(panel), { bodyLimit: '20mb' }, async 
 The options object may come anywhere before the handler; `adminRoute(panel)` and other
 middleware keep working.
 
+A route that needs a signed-in user (`adminRoute(panel)` with auth configured, or
+`{ auth: 'required' }`) **and** has its own `bodyLimit` answers `401` to a request that carries
+no credentials (no auth cookie, no `Authorization: Bearer` header) before reading its body:
+anonymous clients can't make the server parse large bodies. The panel's media upload routes
+work the same way.
+
 ### CORS
 
 CORS is **off** by default: the admin client, Views pages and the Vite dev server are served

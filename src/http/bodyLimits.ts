@@ -22,7 +22,7 @@ export function compileRoutePath(routePath: string): RegExp {
  * order the router matches them, so the first matching route decides.
  */
 export class BodyLimitTable {
-	private readonly routes: { method: HttpMethod; regex: RegExp; limit: number }[] = [];
+	private readonly routes: { method: HttpMethod; regex: RegExp; limit: number; requiresCredentials: boolean }[] = [];
 	private readonly defaultBytes: number;
 
 	constructor(defaultLimit: string) {
@@ -30,22 +30,28 @@ export class BodyLimitTable {
 	}
 
 	/** Record a route's limit (routes without `bodyLimit` use the default). */
-	add(route: Pick<RouteDefinition, 'method' | 'path' | 'bodyLimit'>): void {
+	add(route: Pick<RouteDefinition, 'method' | 'path' | 'bodyLimit' | 'requiresCredentials'>): void {
 		this.routes.push({
 			method: route.method,
 			regex: compileRoutePath(route.path),
 			limit: route.bodyLimit ? parseByteSize(route.bodyLimit) : this.defaultBytes,
+			requiresCredentials: route.requiresCredentials === true,
 		});
 	}
 
 	/** The limit, in bytes, for a request. Unmatched requests get the default. */
 	limitFor(method: string, pathname: string): number {
+		return this.match(method, pathname).limit;
+	}
+
+	/** The matched route's limit and whether it needs credentials before its body is read. */
+	match(method: string, pathname: string): { limit: number; requiresCredentials: boolean } {
 		const upper = method.toUpperCase();
 		for (const route of this.routes) {
 			if (route.method === upper && route.regex.test(pathname)) {
-				return route.limit;
+				return { limit: route.limit, requiresCredentials: route.requiresCredentials };
 			}
 		}
-		return this.defaultBytes;
+		return { limit: this.defaultBytes, requiresCredentials: false };
 	}
 }

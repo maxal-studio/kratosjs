@@ -61,15 +61,47 @@ panel.route('post', '/banners', adminRoute(panel), async (req, reply) => {
 });
 ```
 
-| Helper                                           | What it does                                                                                          |
-| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| `req.uploadMedia(file, options?)`                | Upload for the signed-in user (see [Uploading from your own routes](#uploading-from-your-own-routes)) |
-| `req.formatMediaKey(key, bucket?)`               | `{ key, bucket }` for a key (the default adapter when `bucket` is omitted)                            |
-| `req.resolveMediaUrl(value)`                     | URL of a stored value (`{ key, bucket }`, `{ url }` or a plain string)                                |
-| `req.transformMediaFieldsForStorage(data, form)` | Convert a form's media fields from URLs/keys to `{ key, bucket }` in place                            |
+| Helper                                                    | What it does                                                                                                                                      |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `req.uploadMedia(file, options?)`                         | Upload for the signed-in user (see [Uploading from your own routes](#uploading-from-your-own-routes))                                             |
+| `req.formatMediaKey(key, bucket?)`                        | `{ key, bucket }` for a key (the default adapter when `bucket` is omitted)                                                                        |
+| `req.resolveMediaUrl(value)`                              | URL of a stored value (`{ key, bucket }`, `{ url }` or a plain string)                                                                            |
+| `req.transformMediaFieldsForStorage(data, form, stored?)` | Convert a submitted form's file fields to `{ key, bucket }` in place, checking receipts (see [Saving files on records](#saving-files-on-records)) |
 
 The same functions exist on the panel (`panel.uploadMedia`, `panel.formatMediaKey`,
-`panel.resolveMediaUrl`) for code that runs outside a request, such as jobs and seeders.
+`panel.resolveMediaUrl`, `panel.transformMediaFieldsForStorage`) for code that runs outside a
+request, such as jobs and seeders.
+
+## Saving files on records
+
+A file field's value is the file's key. When a form is saved, a key the record **does not
+already hold** is stored only with the **receipt of an upload by the same user** to the field's
+bucket. The admin client sends `{ key, bucket, receipt }` for files uploaded in the form, and
+plain keys for files the record already had. Anything else answers `400`:
+
+- a client can't point a record at another file (another user's upload, a private file) to
+  read it through the record's signed URL, or delete it by clearing the field;
+- a bucket sent by the client is ignored: the field's bucket (`FileUpload.disk()`) decides.
+
+The panel's create, update and relation routes apply this. In your own routes,
+`req.transformMediaFieldsForStorage(data, form)` does the same for the signed-in user; when the
+form saves over stored values (a settings page), pass them as the third argument so their
+keys are kept:
+
+```typescript
+panel.route('post', '/settings', adminRoute(panel), async (req, reply) => {
+	const settings = await loadSettings();
+	const data = { ...req.body };
+	await req.transformMediaFieldsForStorage(data, settingsForm.toJSON(), settings);
+	await saveSettings(data); // data.logo is { key, bucket }
+	reply.json({ data });
+});
+```
+
+Server code (seeders, jobs) calls `panel.transformMediaFieldsForStorage(data, form)` without
+options: it is trusted and stores any key as given. Removing a file from a record deletes it
+after the save (the record's own file, so edit access is enough; your `beforeMediaDelete`
+hooks run and can stop it).
 
 ## Uploading from your own routes
 
@@ -127,6 +159,14 @@ KratosJs provides generic media upload/delete endpoints. They come in a global f
 // POST /kratosjs/api/:resource/media/upload
 // POST /kratosjs/api/:resource/media/delete
 ```
+
+On a resource's upload route, the form field named by `fieldName` decides where the file
+goes: a `FileUpload` field's bucket (`disk()`), folder (`directory()`) and visibility; a
+`RichEditor`'s attachments go to the default bucket. The `bucket`, `path` and `visibility` a
+client sends count only on the global route and for names that are not upload fields of the
+form (custom fields). The upload routes take bodies up to `uploadBodyLimit` (`50mb`), and
+refuse a request with no credentials (no auth cookie, no `Authorization` header) with `401`
+before reading its body.
 
 ## Authorization & Hooks
 
@@ -217,6 +257,11 @@ that is not an image, video, audio, PDF or plain text) are sent as sandboxed dow
 (`Content-Disposition: attachment`), so an uploaded file cannot run script on your domain.
 Your own `panel.useStatic(path, dir, { untrusted: true })` mounts get the same headers.
 
+The S3 adapter stores the same rules as object metadata: the `Content-Type` follows the file's
+extension (never the type the client sent), and active types get
+`Content-Disposition: attachment`. It signs URLs for, and deletes, only keys under its
+`uploadPath`: other objects in the bucket are never reachable through the panel.
+
 ## Resolving Media URLs
 
 Use `resolveMediaUrl()` to turn a stored media value into a URL:
@@ -236,6 +281,9 @@ Use the `FileUpload` field in forms:
 ```typescript
 FileUpload.make('avatar').image().disk('s3-bucket'); // Specify storage adapter
 ```
+
+`disk()` names the media adapter the field uploads to and stores in (before 4.0 it was
+ignored and every file went to the default adapter). The name must be a registered adapter.
 
 ## Next Steps
 

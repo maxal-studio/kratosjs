@@ -69,6 +69,19 @@ describe('views router address handling', () => {
 		await Promise.resolve();
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
+	it('never sends cookies or the CSRF token to another origin', async () => {
+		router.init(resolver, { Component, page: page('/') });
+		document.cookie = 'kratosjs_csrf=secret-token';
+		const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(viewResponse(page('/')));
+		await expect(router.post('https://evil.example/collect', { a: 1 })).rejects.toThrow(/cross-origin/);
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it('survives a malformed #hash', async () => {
+		router.init(resolver, { Component, page: page('/') });
+		vi.spyOn(globalThis, 'fetch').mockResolvedValue(viewResponse(page('/docs')));
+		await expect(router.visit('/docs#%E0%A4%A')).resolves.toBeUndefined();
+	});
 });
 
 describe('<Link> and #anchors', () => {

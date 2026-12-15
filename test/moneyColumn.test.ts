@@ -26,4 +26,12 @@ describe('TextColumn.money', () => {
 	it('rejects a zero divisor', () => {
 		expect(() => TextColumn.make('x').money('USD', 0)).toThrow(/divideBy/);
 	});
+
+	it('rejects fraction digits Intl would refuse when the table renders', () => {
+		expect(() =>
+			TextColumn.make('x').money('USD', 100, { minimumFractionDigits: 4, maximumFractionDigits: 2 }),
+		).toThrow(/exceed the maximum/);
+		expect(() => TextColumn.make('x').money('USD', 100, { decimals: 21 })).toThrow(/0 to 20/);
+		expect(() => TextColumn.make('x').money('USD', 100, { decimals: 1.5 })).toThrow(/0 to 20/);
+	});
 });

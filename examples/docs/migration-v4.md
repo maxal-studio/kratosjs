@@ -20,24 +20,32 @@ npm install @maxal_studio/kratosjs@^4 @maxal_studio/kratosjs-express@^4 @maxal_s
 
 ## 2. Checklist
 
-| You…                                                                        | Do this                                                                           |
-| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| call the API from **another origin** (separate SPA, mobile web view)        | add `panel.http({ cors: { origin: [...], credentials: true } })`                  |
-| accept JSON bodies **over 1mb** on your own routes                          | add `{ bodyLimit: '10mb' }` to those routes, or raise `panel.http({ bodyLimit })` |
-| set `new FastifyAdapter({ bodyLimit })` / `new HapiAdapter({ bodyLimit })`  | move it to `panel.http({ bodyLimit })` (the adapter option is deprecated)         |
-| call `POST …/media/delete` **yourself**                                     | send the `receipt` from the upload answer, or register a delete hook              |
-| serve uploads and rely on HTML/SVG rendering inline                         | nothing to do for images; HTML/XML now download (by design)                       |
-| depend on the raw message of unexpected 500 errors                          | read the server log; set `NODE_ENV=development` to see messages locally           |
-| `throw new Error('… not found')` (or any message for users) in hooks/routes | throw `NotFoundError` / `ForbiddenError` / `ConflictError` / `BadRequestError`    |
-| use `.numeric().min(n)` / `.integer().max(n)` on text inputs                | check `n`: it is now the number's bound, not a character count                    |
-| wrote a custom `getUserById` only because of UUID user ids                  | remove it: the default handles any primary key type                               |
-| read `body.data.data` from create/update answers (clients, tests)           | read `body.data`: `{ data: record, message, metadata }`                           |
-| fill a **required** form field in `beforeCreate` / `beforeUpdate`           | move that hook to `beforeValidate` (validation now runs first)                    |
-| stored money in minor units and formatted it yourself                       | use `.money('USD', 100)` (the divisor now works) and fraction-digit options       |
-| copy `dist/admin` in a deploy script or Dockerfile                          | copy `dist/admin-client` (the admin bundle's new folder)                          |
-| run behind a proxy or load balancer and read `req.ip`                       | set `panel.http({ trustProxy: 1 })` (or the proxies' addresses)                   |
-| parse `X-Forwarded-For` or answer unknown paths with framework hooks        | use `req.ip` with `trustProxy`, and `panel.notFound(handler)`                     |
-| use the official plugins                                                    | install their `4.x` (see [Official plugins](#_13-official-plugins))               |
+| You…                                                                         | Do this                                                                           |
+| ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| call the API from **another origin** (separate SPA, mobile web view)         | add `panel.http({ cors: { origin: [...], credentials: true } })`                  |
+| accept JSON bodies **over 1mb** on your own routes                           | add `{ bodyLimit: '10mb' }` to those routes, or raise `panel.http({ bodyLimit })` |
+| set `new FastifyAdapter({ bodyLimit })` / `new HapiAdapter({ bodyLimit })`   | move it to `panel.http({ bodyLimit })` (the adapter option is deprecated)         |
+| call `POST …/media/delete` **yourself**                                      | send the `receipt` from the upload answer, or register a delete hook              |
+| serve uploads and rely on HTML/SVG rendering inline                          | nothing to do for images; HTML/XML now download (by design)                       |
+| depend on the raw message of unexpected 500 errors                           | read the server log; set `NODE_ENV=development` to see messages locally           |
+| `throw new Error('… not found')` (or any message for users) in hooks/routes  | throw `NotFoundError` / `ForbiddenError` / `ConflictError` / `BadRequestError`    |
+| use `.numeric().min(n)` / `.integer().max(n)` on text inputs                 | check `n`: it is now the number's bound, not a character count                    |
+| wrote a custom `getUserById` only because of UUID user ids                   | remove it: the default handles any primary key type                               |
+| read `body.data.data` from create/update answers (clients, tests)            | read `body.data`: `{ data: record, message, metadata }`                           |
+| fill a **required** form field in `beforeCreate` / `beforeUpdate`            | move that hook to `beforeValidate` (validation now runs first)                    |
+| stored money in minor units and formatted it yourself                        | use `.money('USD', 100)` (the divisor now works) and fraction-digit options       |
+| copy `dist/admin` in a deploy script or Dockerfile                           | copy `dist/admin-client` (the admin bundle's new folder)                          |
+| run behind a proxy or load balancer and read `req.ip`                        | set `panel.http({ trustProxy: 1 })` (or the proxies' addresses)                   |
+| parse `X-Forwarded-For` or answer unknown paths with framework hooks         | use `req.ip` with `trustProxy`, and `panel.notFound(handler)`                     |
+| use the official plugins                                                     | install their `4.x` (see [Official plugins](#_13-official-plugins))               |
+| post **file field keys** from your own client (not the admin client)         | send `{ key, receipt }` from the upload answer for new files                      |
+| call `req.transformMediaFieldsForStorage()` on a form that edits stored data | pass the stored values as the third argument                                      |
+| use `FileUpload.disk('name')`                                                | make sure `name` is a registered media adapter (it is now used)                   |
+| save forms whose JSON exceeds 1mb (pasted base64 images in rich text)        | raise `panel.http({ bodyLimit })`                                                 |
+| show users messages from errors thrown in **auth hooks or providers**        | throw `HttpError` subclasses (`ForbiddenError('Account disabled')`)               |
+| add raw routes to the Express app **after** `panel.start()`                  | add them before `start()`, or use `panel.route()`                                 |
+| name a custom action in `POST /:resource/export`                             | use a header/bulk action of the table with `exportsTo(format)`                    |
+| have a plugin whose `register()` may throw                                   | fix it: `start()` now fails instead of running without the plugin                 |
 
 ## 3. CORS is off by default
 
@@ -80,7 +88,21 @@ replace the panel default) but log a deprecation warning.
   HTML, XML, JavaScript and other active types download instead of rendering.
 - **Private local files.** `visibility: 'private'` is now honoured by `LocalMediaAdapter`:
   files go to `privateUploadPath` (default `<uploadPath>-private`) and are served through a
-  short-lived signed link. In v3 they landed in the public folder.
+  short-lived signed link. In v3 they landed in the public folder. Fields that set
+  `.visibility('private')` now store new files privately, and their URLs expire after an hour:
+  don't use private files for images embedded in rich text (the saved HTML keeps the URL).
+- **File fields need receipts.** When a record is saved, a file key it doesn't already hold
+  must arrive as `{ key, receipt }` from the same user's upload to the field's bucket, or the
+  save answers `400`. The admin client does this; check your own clients. A bucket in the
+  request is ignored: the field's `disk()` decides (and `disk()` is now honoured — it was
+  ignored in v3). See [Saving files on records](/media/overview#saving-files-on-records).
+- **The upload route chooses the destination.** On a resource's upload route the form field
+  decides the bucket, folder and visibility; the client's values count only on the global
+  route and for custom fields.
+- **S3.** Keys outside the adapter's `uploadPath` are refused (signed URLs and deletes), and
+  the stored `Content-Type` follows the file extension.
+- **Anonymous uploads** get `401` before the body is read (no cookie or `Authorization`
+  header); requests with credentials behave as before.
 
 ### Uploading from your own code
 
@@ -102,6 +124,21 @@ If you copied `MediaController` or called `adapter.upload()` yourself, switch to
   `throw new NotFoundError('Order not found')`, and a plain `Error` meant for the user (for
   example "Cannot delete locked record") with the matching typed error, or the user sees
   "Internal server error".
+
+### Auth and access
+
+- **Auth routes** answer generic messages (`Sign-in failed`, `Authentication failed`) for
+  errors that are not `HttpError`s; typed errors keep their message and status.
+- **Challenges** count an answer before checking it, and a correctly answered challenge
+  token can't be reused.
+- **Relation routes and global search** check view/create access and `dataFilter` like the
+  resource routes; global search answers only table columns.
+- **Export** runs as one of the table's export actions (`403` for other action names), and
+  "export selected" exports only records the user may open.
+- **Errors from other libraries** (an error object with a `status` that is not an
+  `HttpError`) answer `500`.
+- **Plugins** whose `register()` throws stop `panel.start()`.
+- **`adminRoute(panel, { auth: 'required' })`** answers `401` when the panel has no `auth()`.
 
 ## 7. Resource hooks: validation comes first
 
@@ -132,6 +169,11 @@ See [Lifecycle Order](/resources/hooks#lifecycle-order).
   that parses `X-Forwarded-For` yourself — `req.ip` is now right on every adapter.
 - New `panel.notFound(handler)` for a 404 page; replace framework-specific not-found hooks.
 - Unknown paths answer a JSON 404 on every adapter (Express used to send an HTML page).
+- An Express app the panel creates installs that 404 when it starts, so raw routes added to
+  `adapter.getNative()` after `panel.start()` are never reached. Add them before `start()`, or
+  use `panel.route()`.
+- The `1mb` default also applies to the panel's own create, update and action routes: raise
+  `panel.http({ bodyLimit })` if your forms post more.
 
 ## 10. Views (React)
 

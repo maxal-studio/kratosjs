@@ -10,6 +10,9 @@ const CONTENT_TYPES: Record<string, string> = {
 	'.svg': 'image/svg+xml',
 	'.ico': 'image/x-icon',
 	'.bmp': 'image/bmp',
+	'.tif': 'image/tiff',
+	'.tiff': 'image/tiff',
+	'.heic': 'image/heic',
 	'.pdf': 'application/pdf',
 	'.mp4': 'video/mp4',
 	'.webm': 'video/webm',
@@ -17,6 +20,9 @@ const CONTENT_TYPES: Record<string, string> = {
 	'.mp3': 'audio/mpeg',
 	'.wav': 'audio/wav',
 	'.ogg': 'audio/ogg',
+	'.m4a': 'audio/mp4',
+	'.aac': 'audio/aac',
+	'.m4v': 'video/mp4',
 	'.txt': 'text/plain; charset=utf-8',
 	'.csv': 'text/csv; charset=utf-8',
 	'.json': 'application/json',
@@ -25,6 +31,11 @@ const CONTENT_TYPES: Record<string, string> = {
 	'.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 	'.xls': 'application/vnd.ms-excel',
 	'.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+	'.ppt': 'application/vnd.ms-powerpoint',
+	'.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+	'.odt': 'application/vnd.oasis.opendocument.text',
+	'.ods': 'application/vnd.oasis.opendocument.spreadsheet',
+	'.rtf': 'application/rtf',
 };
 
 /** Content type for a file name (by extension); `application/octet-stream` when unknown. */

@@ -29,7 +29,12 @@ export function handleError(reply: ErrorReplyTarget, error: any): void {
 			...(error.params ? { params: error.params } : {}),
 		});
 	} else if (isHttpError(error)) {
-		reply.status(error.status).json(error.toJSON());
+		// Built from the known fields, never from an error's own toJSON()
+		reply.status(error.status).json({
+			message: String(error.message),
+			...(error.code !== undefined ? { code: error.code } : {}),
+			...(error.details !== undefined ? { details: error.details } : {}),
+		});
 	} else {
 		// Unexpected errors are logged server-side; the client gets a generic message so
 		// stack details, file paths and SQL never leak. Set NODE_ENV=development to see

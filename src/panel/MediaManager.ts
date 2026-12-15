@@ -1,7 +1,9 @@
 import * as path from 'path';
 import { MediaAdapter } from '../adapters/media/MediaAdapter';
 import { LocalMediaAdapter } from '../adapters/media/LocalMediaAdapter';
-import type { MediaSigner } from '../adapters/media/signing';
+import { verifyUploadReceipt, type MediaSigner } from '../adapters/media/signing';
+import { BadRequestError } from '../http/HttpError';
+import { t } from '../i18n/serverT';
 import { SerializedForm } from '../formbuilder/types';
 import { MediaFileInfo, findExistingMediaByKey } from '../utils/mediaHelpers';
 import { findFieldConfigByName } from '../utils/formHelpers';
@@ -19,6 +21,12 @@ export interface StaticMount {
  * - transforming media fields between frontend (URLs) and storage ({ key, bucket }) formats
  * - deleting files from buckets
  */
+/** Request data is checked against upload receipts signed by `signer` for `user`. */
+export interface MediaFieldCheck {
+	signer: MediaSigner;
+	user?: { id?: string | number | null } | null;
+}
+
 export class MediaManager {
 	private _adapters: Map<string, MediaAdapter> = new Map();
 	private _defaultAdapterName?: string;
@@ -198,9 +206,61 @@ export class MediaManager {
 	}
 
 	/**
-	 * Transform media fields to storage format (create operation)
+	 * One incoming media value (a key string, or `{ key, receipt? }` from the admin client)
+	 * as the `{ key, bucket }` to store.
+	 *
+	 * - A key the record already has keeps its stored bucket.
+	 * - Untrusted input (`check` set: request data): any other key must come with the
+	 *   receipt of an upload by this user to the field's bucket. A bucket sent by the
+	 *   client is ignored. Otherwise a client could point a record at any file in any
+	 *   bucket, read it through the record's signed URL, and delete it by clearing the field.
+	 * - Trusted server code (`check` unset) may store any key, as before.
 	 */
-	async transformFieldsForStorage(data: Record<string, any>, formSchema: SerializedForm): Promise<void> {
+	private async resolveIncomingMedia(
+		item: unknown,
+		fieldName: string,
+		isArray: boolean,
+		adapter: MediaAdapter,
+		existingValue: unknown,
+		check?: MediaFieldCheck,
+	): Promise<{ key: string; bucket: string }> {
+		const key = typeof item === 'string' ? item : (item as { key?: unknown } | null)?.key;
+		if (typeof key !== 'string' || key === '') {
+			throw new BadRequestError(t('core:media.invalid_field_value'));
+		}
+
+		const existing = findExistingMediaByKey(key, existingValue);
+		if (existing) {
+			return { key: existing.key, bucket: existing.bucket };
+		}
+
+		if (check) {
+			const receipt =
+				typeof item === 'object' && item !== null ? (item as { receipt?: unknown }).receipt : undefined;
+			const valid = verifyUploadReceipt(check.signer, receipt, {
+				userId: check.user?.id,
+				bucket: adapter.getName(),
+				key,
+			});
+			if (!valid) {
+				throw new BadRequestError(t('core:media.invalid_field_value'));
+			}
+		}
+
+		return adapter.formatData({ key, url: await adapter.getUrl(key) }, { fieldName, isArray });
+	}
+
+	/**
+	 * Transform media fields to storage format (create operation).
+	 * Pass `check` for request data (see {@link resolveIncomingMedia}), and `existingRecord`
+	 * when saving over stored values: keys it already holds are kept without a receipt.
+	 */
+	async transformFieldsForStorage(
+		data: Record<string, any>,
+		formSchema: SerializedForm,
+		check?: MediaFieldCheck,
+		existingRecord?: Record<string, any> | null,
+	): Promise<void> {
 		const fileUploadFields = getFileUploadFields(formSchema.components || []);
 
 		for (const fieldName of fileUploadFields) {
@@ -214,35 +274,42 @@ export class MediaManager {
 			const fieldConfig = findFieldConfigByName(fieldName, formSchema.components || []);
 			const bucketName = fieldConfig?.bucket;
 			const mediaAdapter = bucketName ? this.getAdapter(bucketName) : this.getAdapter();
+			if (!mediaAdapter) continue;
 
-			if (mediaAdapter) {
-				if (Array.isArray(fieldValue)) {
-					data[fieldName] = await Promise.all(
-						fieldValue.map(async (key: string) => {
-							return mediaAdapter.formatData(
-								{ key, url: await mediaAdapter.getUrl(key) },
-								{ fieldName, isArray: true },
-							);
-						}),
+			data[fieldName] = Array.isArray(fieldValue)
+				? await Promise.all(
+						fieldValue.map(item =>
+							this.resolveIncomingMedia(
+								item,
+								fieldName,
+								true,
+								mediaAdapter,
+								existingRecord?.[fieldName],
+								check,
+							),
+						),
+					)
+				: await this.resolveIncomingMedia(
+						fieldValue,
+						fieldName,
+						false,
+						mediaAdapter,
+						existingRecord?.[fieldName],
+						check,
 					);
-				} else if (typeof fieldValue === 'string') {
-					data[fieldName] = await mediaAdapter.formatData(
-						{ key: fieldValue, url: await mediaAdapter.getUrl(fieldValue) },
-						{ fieldName, isArray: false },
-					);
-				}
-			}
 		}
 	}
 
 	/**
-	 * Transform media fields for update (preserves existing bucket, uses current adapter for new files)
+	 * Transform media fields for update: keys the record already has keep their bucket,
+	 * new ones are checked like on create.
 	 */
 	async transformFieldsForUpdate(
 		data: Record<string, any>,
 		existingRecord: Record<string, any>,
 		formSchema: any,
 		fileUploadFields: string[],
+		check?: MediaFieldCheck,
 	): Promise<void> {
 		for (const fieldName of fileUploadFields) {
 			const fieldValue = data[fieldName];
@@ -264,36 +331,13 @@ export class MediaManager {
 			if (!defaultAdapter) continue;
 
 			const existingValue = existingRecord[fieldName];
-
-			if (Array.isArray(fieldValue)) {
-				data[fieldName] = await Promise.all(
-					fieldValue.map(async (key: string) => {
-						const existingMedia = findExistingMediaByKey(key, existingValue);
-
-						if (existingMedia) {
-							// Preserve existing bucket information
-							return { key: existingMedia.key, bucket: existingMedia.bucket };
-						} else {
-							// New file - use current adapter
-							return defaultAdapter.formatData(
-								{ key, url: await defaultAdapter.getUrl(key) },
-								{ fieldName, isArray: true },
-							);
-						}
-					}),
-				);
-			} else if (typeof fieldValue === 'string') {
-				const existingMedia = findExistingMediaByKey(fieldValue, existingValue);
-
-				if (existingMedia) {
-					data[fieldName] = { key: existingMedia.key, bucket: existingMedia.bucket };
-				} else {
-					data[fieldName] = await defaultAdapter.formatData(
-						{ key: fieldValue, url: await defaultAdapter.getUrl(fieldValue) },
-						{ fieldName, isArray: false },
-					);
-				}
-			}
+			data[fieldName] = Array.isArray(fieldValue)
+				? await Promise.all(
+						fieldValue.map(item =>
+							this.resolveIncomingMedia(item, fieldName, true, defaultAdapter, existingValue, check),
+						),
+					)
+				: await this.resolveIncomingMedia(fieldValue, fieldName, false, defaultAdapter, existingValue, check);
 		}
 	}
 

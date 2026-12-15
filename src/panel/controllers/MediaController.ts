@@ -1,6 +1,7 @@
 import type { KratosRequest, KratosReply } from '../../http/types';
 import type { Panel } from '../../Panel';
 import { getFilteredCapabilities } from '../access';
+import { findFieldConfigByName } from '../../utils/formHelpers';
 import { MediaHookContext } from '../PanelHooks';
 import { t } from '../../i18n/serverT';
 import { handleError } from '../../http/errors';
@@ -37,6 +38,29 @@ export class MediaController {
 	 * Resolve the resource slug for the current request, if this is a per-resource route.
 	 * Global media routes have no `panelResource`, so this returns undefined.
 	 */
+	/**
+	 * Where an upload for `fieldName` on this resource's route goes, from the resource's
+	 * form: a file field's bucket (`disk()`), folder (`directory()`) and visibility; a rich
+	 * editor's attachments go to the default bucket. `null` on global routes and for names
+	 * that are no upload field of the form (custom fields keep sending their own).
+	 */
+	private uploadFieldConfig(
+		req: KratosRequest,
+		fieldName: unknown,
+	): { bucket?: string; path?: string; visibility?: 'public' | 'private' } | null {
+		const registered = req.panelResource;
+		if (!registered || typeof fieldName !== 'string') return null;
+		const schema = this.panel.createResourceInstance(registered).getFormSchema();
+		const field = findFieldConfigByName(fieldName, schema.components || []);
+		if (field?.type === 'fileUpload') {
+			return { bucket: field.bucket, path: field.directory, visibility: field.visibility };
+		}
+		if (field?.type === 'richEditor') {
+			return {};
+		}
+		return null;
+	}
+
 	private getResourceSlug(req: KratosRequest): string | undefined {
 		return req.panelResource?.resourceClass.getSlug();
 	}
@@ -83,6 +107,16 @@ export class MediaController {
 				return;
 			}
 
+			// On a resource's route, the field's own config decides where the file goes;
+			// the client's bucket, folder and visibility count only where no field says
+			const field = this.uploadFieldConfig(req, fieldName);
+			const requested = {
+				bucket,
+				path,
+				visibility: visibility === 'private' ? 'private' : visibility === 'public' ? 'public' : undefined,
+			} as const;
+			const target = field ?? requested;
+
 			// The one upload code path (access-check hook, lifecycle hooks, receipt)
 			const result = await this.panel.uploadMedia(Buffer.from(file, 'base64'), {
 				user: req.authUser,
@@ -90,11 +124,11 @@ export class MediaController {
 				fieldName,
 				isArray,
 				existingValue,
-				bucket,
+				bucket: target.bucket,
 				filename,
 				contentType,
-				path,
-				visibility: visibility === 'private' ? 'private' : visibility === 'public' ? 'public' : undefined,
+				path: target.path,
+				visibility: target.visibility,
 				checkAccess: true,
 			});
 

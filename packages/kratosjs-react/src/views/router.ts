@@ -35,7 +35,26 @@ type Listener = (state: RouterState) => void;
 function readCookie(name: string): string | undefined {
 	if (typeof document === 'undefined') return undefined;
 	const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
-	return match ? decodeURIComponent(match[1]) : undefined;
+	return match ? safeDecode(match[1]) : undefined;
+}
+
+/** decodeURIComponent that keeps the raw text when it is not valid percent-encoding. */
+function safeDecode(value: string): string {
+	try {
+		return decodeURIComponent(value);
+	} catch {
+		return value;
+	}
+}
+
+/** Whether a URL (relative or absolute) points to another origin than the page's. */
+function isCrossOrigin(url: string): boolean {
+	if (typeof window === 'undefined') return false;
+	try {
+		return new URL(url, window.location.href).origin !== window.location.origin;
+	} catch {
+		return false;
+	}
 }
 
 /** pathname + search of the browser's address (without the #hash). */
@@ -141,6 +160,15 @@ export class Router {
 		const hashIndex = requestedUrl.indexOf('#');
 		const url = hashIndex === -1 ? requestedUrl : requestedUrl.slice(0, hashIndex);
 		const hash = hashIndex === -1 ? '' : requestedUrl.slice(hashIndex);
+		// Another site is not a view of this app: never send it this app's cookies or CSRF
+		// token. A GET becomes a normal page load; anything else is refused.
+		if (isCrossOrigin(url)) {
+			if (method === 'GET' || method === 'HEAD') {
+				window.location.href = requestedUrl;
+				return;
+			}
+			throw new Error(`[kratosjs] Refusing a cross-origin ${method} view request to ${url}`);
+		}
 		try {
 			const isGet = method === 'GET' || method === 'HEAD';
 			const headers: Record<string, string> = {
@@ -219,7 +247,7 @@ export class Router {
 		for (const listener of this.listeners) listener(this.state);
 		if (typeof window !== 'undefined' && !opts.preserveScroll) {
 			// After render: scroll to the #anchor if there is one, else to the top
-			const anchor = opts.hash ? document.getElementById(decodeURIComponent(opts.hash.slice(1))) : null;
+			const anchor = opts.hash ? document.getElementById(safeDecode(opts.hash.slice(1))) : null;
 			if (anchor) anchor.scrollIntoView();
 			else window.scrollTo(0, 0);
 		}

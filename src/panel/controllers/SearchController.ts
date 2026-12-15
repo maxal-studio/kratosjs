@@ -1,6 +1,8 @@
 import { handleError } from '../../http/errors';
 import type { KratosRequest, KratosReply } from '../../http/types';
 import type { Panel } from '../../Panel';
+import { TableValidator } from '../../validators/TableValidator';
+import { checkOperationAccess } from '../access';
 
 /**
  * Global search endpoint: searches every resource that defines
@@ -27,6 +29,11 @@ export class SearchController {
 			// Iterate through all registered resources
 			for (const [slug, registered] of this.panel.getResources()) {
 				const ResourceClass = registered.resourceClass;
+
+				// Only resources this user may list, as on the resource's own list route
+				const access = await checkOperationAccess(this.panel, registered, 'read', req.authUser);
+				if (!access.allowed) continue;
+
 				const resourceInstance = this.panel.createResourceInstance(registered);
 
 				// Filter resources that have globallySearchableAttributes defined
@@ -49,34 +56,49 @@ export class SearchController {
 
 				try {
 					// Call adapter's globalSearch with query, searchable fields, and limit (5)
-					const records = await registered.adapter.globalSearch(searchQuery, searchableFields, 5);
-
-					if (records.length === 0) {
+					const rows = await registered.adapter.globalSearch(searchQuery, searchableFields, 5);
+					if (rows.length === 0) {
 						continue;
 					}
+
+					// Answer with the table's columns only (never the whole row: password hashes,
+					// tokens), filtered like the list route. The title and featured image are
+					// computed from the full row, as the resource defines them.
+					const columns = TableValidator.filterColumns(tableSchema, rows);
+					let visible = columns;
+					if (this.panel.hooks.dataFilter) {
+						visible = await this.panel.hooks.dataFilter(columns, slug, 'list', req.authUser);
+					}
+					if (visible.length === 0) {
+						continue;
+					}
+					const idOf = (r: any) => String(r?.id ?? r?._id ?? '');
+					const fullRow = (record: any) => {
+						const i = columns.indexOf(record);
+						return i >= 0 ? rows[i] : (rows.find(r => idOf(r) === idOf(record)) ?? record);
+					};
 
 					// Get form schema for media transformation
 					const formSchema = resourceInstance.getFormSchema();
 
-					// Transform records: media fields, compute titles, extract featured images
 					const transformedResults = await Promise.all(
-						records.map(async (record: any) => {
-							// Transform media fields (featured image)
+						visible.map(async (record: any) => {
+							const full = await this.panel.media.transformFieldsToUrls(
+								fullRow(record),
+								formSchema,
+								'form',
+							);
+							const title = ResourceClass.computeRecordTitle?.(full);
+							const featuredImage = ResourceClass.getRecordFeaturedImage?.(full);
 							const transformedRecord = await this.panel.media.transformFieldsToUrls(
 								record,
 								formSchema,
 								'form',
 							);
 
-							// Compute record titles using computeRecordTitle
-							const title = ResourceClass.computeRecordTitle?.(transformedRecord);
-
-							// Extract featured images using getRecordFeaturedImage
-							const featuredImage = ResourceClass.getRecordFeaturedImage?.(transformedRecord);
-
 							return {
-								_id: record._id,
-								title: title || record._id,
+								_id: record._id ?? record.id,
+								title: title || record._id || record.id,
 								featuredImage: featuredImage,
 								record: transformedRecord,
 							};

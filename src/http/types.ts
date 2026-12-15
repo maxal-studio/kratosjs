@@ -94,8 +94,16 @@ export interface KratosRequest {
 	/** The registered resource for the current route (present on `/:resource/...` routes) */
 	panelResource?: RegisteredResource;
 
-	/** Transform media fields in data to storage format */
-	transformMediaFieldsForStorage(data: Record<string, any>, formSchema: SerializedForm): Promise<void>;
+	/**
+	 * Transform media fields in request data to storage format. A key the client sends must
+	 * come with the receipt of the signed-in user's upload (`{ key, receipt }`), or 400.
+	 * Pass the stored values being saved over as `existing`: keys they hold are kept as they are.
+	 */
+	transformMediaFieldsForStorage(
+		data: Record<string, any>,
+		formSchema: SerializedForm,
+		existing?: Record<string, any> | null,
+	): Promise<void>;
 
 	/** Format a media key with bucket information */
 	formatMediaKey(key: string, bucketName?: string): Promise<{ key: string; bucket: string }>;
@@ -216,6 +224,16 @@ export interface RouteDefinition {
 	 * JSON 413 and never parse it.
 	 */
 	bodyLimit?: string;
+
+	/**
+	 * The route needs a signed-in user and has a large `bodyLimit` (the media upload
+	 * routes, `panel.route(..., { bodyLimit, auth: 'required' })`). Adapters must answer
+	 * {@link import('./credentials').MISSING_CREDENTIALS} (401) before reading the body
+	 * when the request carries no credentials ({@link import('./credentials').hasAuthCredentials}),
+	 * so anonymous clients can't make the server parse large bodies. The token itself is
+	 * still verified by the handler.
+	 */
+	requiresCredentials?: boolean;
 }
 
 /**

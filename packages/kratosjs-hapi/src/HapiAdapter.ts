@@ -16,6 +16,8 @@ import {
 	type RouteDefinition,
 	type StaticMount,
 	untrustedFileHeaders,
+	hasAuthCredentials,
+	MISSING_CREDENTIALS,
 } from '@maxal_studio/kratosjs';
 import { HapiReplyDriver, toKratosRequest } from './driver.js';
 
@@ -150,6 +152,23 @@ export class HapiAdapter extends KratosHttpAdapter {
 								maxBytes: route.bodyLimit ? parseByteSize(route.bodyLimit) : this.defaultBodyLimit,
 							},
 						}),
+				// Large-body routes that need a user: no credentials, no body read (onPreAuth
+				// runs before Hapi reads the payload)
+				...(route.requiresCredentials
+					? {
+							ext: {
+								onPreAuth: {
+									method: (request: Request, h: ResponseToolkit) => {
+										if (hasAuthCredentials(request.headers)) return h.continue;
+										return h
+											.response(MISSING_CREDENTIALS.body)
+											.code(MISSING_CREDENTIALS.status)
+											.takeover();
+									},
+								},
+							},
+						}
+					: {}),
 			},
 			handler: async (request: Request, h: ResponseToolkit) => {
 				const driver = new HapiReplyDriver(h);

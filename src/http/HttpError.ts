@@ -21,7 +21,15 @@ export interface HttpErrorOptions {
 	cause?: unknown;
 }
 
+/**
+ * Brand shared by every copy of this module (two installed versions, dual CJS/ESM loads),
+ * so `isHttpError` recognises them without trusting look-alikes such as an AxiosError,
+ * which also has a numeric `status` and a `toJSON()` (that one includes request headers).
+ */
+const HTTP_ERROR_BRAND = Symbol.for('kratosjs.HttpError');
+
 export class HttpError extends Error {
+	readonly [HTTP_ERROR_BRAND] = true;
 	readonly status: number;
 	readonly code?: string;
 	readonly details?: unknown;
@@ -95,16 +103,19 @@ export class PayloadTooLargeError extends HttpError {
 	}
 }
 
-/** True for any {@link HttpError}, including copies from another module instance. */
+/**
+ * True for any {@link HttpError}, including copies from another module instance. Other
+ * errors that happen to carry a `status` (an HTTP client's error for an upstream call)
+ * are not: they are unexpected errors, answered with a generic 500.
+ */
 export function isHttpError(error: unknown): error is HttpError {
+	if (error instanceof HttpError) return true;
+	if (typeof error !== 'object' || error === null) return false;
+	const status = (error as { status?: unknown }).status;
 	return (
-		error instanceof HttpError ||
-		(typeof error === 'object' &&
-			error !== null &&
-			typeof (error as HttpError).status === 'number' &&
-			(error as Error).name?.endsWith('Error') === true &&
-			typeof (error as HttpError).toJSON === 'function' &&
-			(error as HttpError).status >= 400 &&
-			(error as HttpError).status < 600)
+		(error as Record<symbol, unknown>)[HTTP_ERROR_BRAND] === true &&
+		typeof status === 'number' &&
+		status >= 400 &&
+		status < 600
 	);
 }

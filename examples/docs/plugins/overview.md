@@ -78,7 +78,7 @@ Key `package.json` conventions:
 
 Plugins are registered during panel configuration and activated during `Panel.start()`:
 
-1. `register(panel)` — register entities, resources, pages, routes, migrations. `panel.getDriverKind()` is available here, so plugins can build driver-specific entities and register only the migrations matching the active driver
+1. `register(panel)` — register entities, resources, pages, routes, migrations. `panel.getDriverKind()` is available here, so plugins can build driver-specific entities and register only the migrations matching the active driver. If `register()` throws, `panel.start()` fails with `Plugin "<name>" failed to register: …` (since 4.0; it was only logged, so the panel ran without the plugin — without its permission checks, for example)
 2. MikroORM initializes with all collected entities
 3. Migrations run, then optional schema updates (`updateSchema: true`)
 4. `boot(em, panel)` — optional idempotent seeding hook

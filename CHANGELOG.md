@@ -45,6 +45,40 @@ A security and consistency release driven by running KratosJs in production. All
   delete access-check hook (it now decides alone and sees `ctx.receiptValid`).
 - **Error messages:** unexpected errors answer a generic `500`; throw `HttpError` subclasses
   for messages the client should see.
+- **File fields need the upload's receipt.** On create, update and relation create, a file
+  field key the record does not already hold must come as `{ key, receipt }` from the same
+  user's upload to the field's bucket (`400` otherwise); a bucket sent by the client is
+  ignored. The admin client does this. Clients that post bare keys of fresh uploads must send
+  the `receipt` from the upload answer; your own routes that call
+  `req.transformMediaFieldsForStorage(data, form)` over stored values must pass them as the
+  third argument. Server code calling `panel.transformMediaFieldsForStorage(data, form)` is
+  unchanged.
+- **`FileUpload.disk()` now works.** It was serialized but never used: every file went to the
+  default adapter. Fields with `disk('name')` now upload to and store in that adapter, which
+  must be registered. Remove `disk()` calls that named an adapter you don't register.
+- **The `1mb` default applies to the panel's own routes too** (create, update, actions,
+  relations): a form whose JSON exceeds it (for example rich text with pasted base64 images)
+  answers `413`. Raise `panel.http({ bodyLimit })` if your forms are that large.
+- **Errors from other libraries keep no status.** Only `HttpError`s (recognised by a brand,
+  also across module copies) answer their status. An error that merely has a `status` and a
+  `toJSON()` — an HTTP client's error for an upstream call — is now a `500`, not that status
+  with its JSON (which included request headers).
+- **Auth routes hide unexpected errors.** `/auth/*` answered the raw message of any error
+  thrown by a provider or hook. Now only typed errors keep their message and status; others
+  answer `Sign-in failed` / `Authentication failed`. Throw `ForbiddenError('Account
+disabled')` (or another `HttpError`) from auth hooks for messages users should see.
+- **Plugins that fail to register stop `start()`.** The error was only logged and the panel
+  ran without the plugin (with the permissions plugin, without permission checks).
+- **Local private files.** `FileUpload.visibility('private')` on a `LocalMediaAdapter` field is
+  now honoured: new files go to the private folder (`~private/` keys) and their URLs are
+  signed for an hour. Don't use private visibility for images embedded in rich text, whose
+  saved HTML keeps the URL.
+- **Express apps the panel creates** answer unmatched paths with the panel's 404 from
+  `start()` on, so raw routes added to `adapter.getNative()` after `start()` are never
+  reached: add them before `start()` (or use `panel.route()`).
+- **Export actions.** `POST /:resource/export` accepts as `action` only a header or bulk action
+  of the table that exports to the requested format (`exportsTo(format)`); other names answer
+  `403`.
 - **Official plugins:** upgrade every `@maxal_studio/kratosjs-plugin-*` to `4.x` with this
   release (the `3.x` plugins need KratosJs 3). The 4.0 plugins also close security gaps:
   permissions lets only super admins manage roles and set a user's `role`; profile answers
@@ -59,6 +93,39 @@ A security and consistency release driven by running KratosJs in production. All
   a stolen password plus a brute-forced 6-digit code could sign in. A challenge token is now
   refused after 5 wrong answers and a user after 10 in 15 minutes (`429`), configurable with
   `auth({ challengeAttempts })`.
+- **Record file fields accepted any key.** Create and update stored whatever key (and bucket)
+  the client sent, so a user who could edit a record could point it at another file (a
+  private file, another user's upload), read it through the record's signed URL, and delete
+  it by clearing the field. New keys now need the user's upload receipt for the field's
+  bucket (`MediaFieldCheck`, `transformMediaFieldsForStorage(data, form, { user, existing })`).
+- **S3 keys outside the adapter's folder.** The S3 adapter signed URLs for, and deleted, any
+  key in the bucket; it now refuses keys outside its `uploadPath`. It also stored the client's
+  `Content-Type`, so HTML could be stored under an image name: the type now follows the file
+  extension and active types get `Content-Disposition: attachment`.
+- **Upload destination.** On a resource's upload route the client chose the bucket, folder
+  and visibility. The field's config (`disk()`, `directory()`, `visibility()`) now decides; the
+  client's values count only on the global route and for custom fields.
+- **Large bodies before auth.** The upload routes parsed up to `50mb` before checking the
+  user. Routes that need a user and have a large `bodyLimit` (the upload routes,
+  `panel.route(..., { bodyLimit, auth: 'required' })`) now answer `401` to requests without
+  credentials before reading the body, on every adapter (`RouteDefinition.requiresCredentials`).
+- **Relation routes and global search skipped authorization.** Relation listing and creation
+  ignored resource capabilities and `dataFilter`, and global search searched every resource
+  and answered whole rows (password hashes included). Both now check view (and create) access
+  and `dataFilter`, and global search answers only table columns.
+- **Export by ids and the export action.** Export took its permission check from an action
+  name the client chose (`edit` would do), and "export selected" read rows without the
+  resource's find hooks. The action must now be one of the table's export actions, and each
+  id passes `findById` (hooks) before it is exported.
+- **Challenge limit race and replay.** Parallel answers all passed the attempt check before
+  any failure was recorded, and a correct answer's challenge token could be reused. Answers
+  are now counted before they are checked (`ChallengeAttemptLimiter.reserve()`), a used token
+  is refused, and every challenge token is unique (random `jti`).
+- **`adminRoute(panel, { auth: 'required' })` failed open** without `panel.auth()`; asked for
+  explicitly it now answers `401`, like `{ auth: 'required' }`.
+- **Views router** sent the app's cookies and CSRF token when asked to visit another origin;
+  GET visits there are now plain page loads and other methods are refused. A malformed
+  `#hash` no longer throws.
 - **Controller errors no longer leak.** List, export, action, search, page and relation
   endpoints answered `500` with the raw error message (and turned validation errors from
   hooks into `500`); they now use the shared error handler like create/update.
@@ -129,6 +196,9 @@ A security and consistency release driven by running KratosJs in production. All
   `MediaSigner`, `issueUploadReceipt`, `verifyUploadReceipt`, `untrustedFileHeaders`,
   `contentTypeFor` exports.
 - Upload answers include `bucket` and `receipt`.
+- `hasAuthCredentials(headers)`, `MISSING_CREDENTIALS`, `ACCESS_TOKEN_COOKIE` and
+  `RouteDefinition.requiresCredentials` for adapter authors; `BodyLimitTable.match()`.
+- `req.transformMediaFieldsForStorage(data, form, stored?)` keeps the keys of `stored`.
 - `primaryKeyWhere(em, entity, id)`: a primary-key filter with the id converted to the key's
   type (numeric keys only; bigint, UUID and ObjectId keys stay strings), for plugins and apps
   that look rows up by `req.authUser.id` or a route param.
@@ -149,6 +219,14 @@ A security and consistency release driven by running KratosJs in production. All
   cells and the view modal, and a third argument sets fraction digits
   (`{ decimals, minimumFractionDigits, maximumFractionDigits }`), e.g.
   `.money('USD', 1_000_000, { maximumFractionDigits: 6 })`.
+- **Relation create sent the URL's id as the foreign key** (a string), which numeric foreign
+  keys refused with a `500`. It now uses the parent's `localKey` value.
+- **Global search links** used `_id` only, so SQL results opened nothing; they fall back to `id`.
+- **Rendered views containing `$&`, `` $` `` or `$'`** (user text) spliced parts of the HTML
+  template into the page; the content is now inserted as is.
+- **`money()` with impossible fraction digits** (minimum above maximum, more than 20) threw a
+  `RangeError` while the table rendered; `money()` now throws a clear error when the column
+  is defined.
 - **Updating a record deleted its files before validation.** Files removed or replaced in an
   update form were deleted before the update ran, so a rejected update (validation error,
   hook) lost the record's current files. They are now deleted only after the update succeeds.
@@ -168,6 +246,9 @@ A security and consistency release driven by running KratosJs in production. All
   `views.html`.
 
 ### Documentation
+
+- `docs/resources/hooks.md`: the `beforeDelete` examples read `ctx.input.data`, which delete
+  hooks don't get; they now load the records from `ctx.input.ids`.
 
 - **Official plugins catalogue (KJS-16):** `/plugins/official` lists the published plugins
   (permissions, two-factor, profile, logging, CSV export) with what each does, install,

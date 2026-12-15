@@ -54,6 +54,8 @@ function makePanel(adapter = makeAdapter()) {
 				await handler(ctx);
 			}
 		},
+		// A resource form without upload fields (tests set one when they need it)
+		createResourceInstance: () => ({ getFormSchema: () => ({ components: [] }) }),
 		// The real upload pipeline, run against this double
 		uploadMedia: (file: Buffer, options: UploadMediaOptions) => uploadMedia(panel, file, options),
 	};
@@ -127,6 +129,45 @@ describe('MediaController authorization', () => {
 			await controller.handleUpload(req, res);
 
 			expect(res.statusCode).toBe(200);
+		});
+	});
+
+	describe('upload destination', () => {
+		it("takes a file field's bucket, folder and visibility from the resource form, not the client", async () => {
+			panel.createResourceInstance = () => ({
+				getFormSchema: () => ({
+					components: [
+						{
+							type: 'fileUpload',
+							name: 'photo',
+							bucket: 'vault',
+							directory: 'photos',
+							visibility: 'private',
+						},
+					],
+				}),
+			});
+			const req: any = {
+				body: {
+					file: base64,
+					filename: 'a.png',
+					fieldName: 'photo',
+					bucket: 'other',
+					path: 'x',
+					visibility: 'public',
+				},
+				panelResource: makeResource(),
+				authUser: { id: 'u1' },
+			};
+			const res = makeRes();
+			await controller.handleUpload(req, res);
+			expect(res.statusCode).toBe(200);
+			expect(panel.media.getAdapter).toHaveBeenCalledWith('vault');
+			expect(adapter.upload).toHaveBeenCalledWith(
+				expect.anything(),
+				expect.objectContaining({ path: 'photos', visibility: 'private' }),
+			);
+			expect(res.body.data.bucket).toBe('vault');
 		});
 	});
 

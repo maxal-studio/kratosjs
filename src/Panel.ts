@@ -1187,7 +1187,15 @@ export class Panel {
 					await result;
 				}
 			} catch (error) {
-				console.error(`Error registering plugin ${plugin.getName?.() ?? 'unknown'}:`, error);
+				// Fail closed: a plugin that didn't register (permissions, two-factor, …) must
+				// not leave the panel running without it
+				this._registeringPlugins = false;
+				const name = plugin.getName?.() ?? 'unknown';
+				const failure = new Error(
+					`[kratosjs] Plugin "${name}" failed to register: ${(error as Error)?.message ?? error}`,
+				);
+				(failure as { cause?: unknown }).cause = error;
+				throw failure;
 			}
 		}
 		this._registeringPlugins = false;
@@ -1459,8 +1467,23 @@ export class Panel {
 	 * Transform media fields for bucket (create operation)
 	 * Public method that can be bound and passed to controllers
 	 */
-	async transformMediaFieldsForStorage(data: Record<string, any>, formSchema: SerializedForm): Promise<void> {
-		return this._mediaManager.transformFieldsForStorage(data, formSchema);
+	async transformMediaFieldsForStorage(
+		data: Record<string, any>,
+		formSchema: SerializedForm,
+		options?: {
+			user: { id?: string | number | null } | null | undefined;
+			/** The stored values being saved over: keys they hold are kept without a receipt */
+			existing?: Record<string, any> | null;
+		},
+	): Promise<void> {
+		// With `options` (request data) a new key needs the receipt of this user's upload;
+		// without it (trusted server code: seeders, jobs) any key is stored as given.
+		return this._mediaManager.transformFieldsForStorage(
+			data,
+			formSchema,
+			options ? { signer: this.getMediaSigner(), user: options.user ?? null } : undefined,
+			options?.existing,
+		);
 	}
 
 	// Note: v1's attachMediaHelpers() middleware is gone — media helpers are built
@@ -2098,13 +2121,21 @@ export class Panel {
 		// patterns, preserving v1 precedence). Admin-marked routes are prefixed with
 		// the base path; bare/view routes stay top-level. The SPA catch-all is added
 		// last in serveAdminSpa, so a bare view route at '/' still beats the fallback.
-		const routes: RouteDefinition[] = this._routes.map(route => ({
-			method: route.method,
-			path: route.admin ? `${this._basePath}${route.path}` : route.path,
-			handler: composeRoute(this, route),
-			source: route.source,
-			...(route.options?.bodyLimit ? { bodyLimit: route.options.bodyLimit } : {}),
-		}));
+		const routes: RouteDefinition[] = this._routes.map(route => {
+			// A route that needs a signed-in user and takes large bodies refuses requests
+			// without credentials before their body is read
+			const authRequired =
+				route.options?.auth === 'required' ||
+				(route.admin?.auth === 'required' && (this.getAuthManager() !== undefined || route.admin.failClosed));
+			return {
+				method: route.method,
+				path: route.admin ? `${this._basePath}${route.path}` : route.path,
+				handler: composeRoute(this, route),
+				source: route.source,
+				...(route.options?.bodyLimit ? { bodyLimit: route.options.bodyLimit } : {}),
+				...(route.options?.bodyLimit && authRequired ? { requiresCredentials: true } : {}),
+			};
+		});
 
 		return [...routes, ...buildPanelRouteTable(this)];
 	}

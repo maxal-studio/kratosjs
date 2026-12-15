@@ -7,6 +7,7 @@ export { serializeCookie, serializeClearCookie, parseCookieHeader } from './cook
 export { composeHandler } from './pipeline';
 export { handleError } from './errors';
 export { BodyLimitTable, compileRoutePath, DEFAULT_BODY_LIMIT, DEFAULT_UPLOAD_BODY_LIMIT } from './bodyLimits';
+export { ACCESS_TOKEN_COOKIE, hasAuthCredentials, MISSING_CREDENTIALS } from './credentials';
 export { contentTypeFor, untrustedFileHeaders } from './staticFiles';
 export {
 	HttpError,

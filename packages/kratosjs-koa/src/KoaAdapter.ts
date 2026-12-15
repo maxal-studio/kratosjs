@@ -18,6 +18,8 @@ import {
 	untrustedFileHeaders,
 	BodyLimitTable,
 	DEFAULT_BODY_LIMIT,
+	hasAuthCredentials,
+	MISSING_CREDENTIALS,
 } from '@maxal_studio/kratosjs';
 import { KoaReplyDriver, toKratosRequest } from './driver.js';
 
@@ -183,7 +185,13 @@ export class KoaAdapter extends KratosHttpAdapter {
 
 	/** JSON body parsing with the matched route's limit; body errors answer JSON. */
 	private async bodyMiddleware(ctx: Context, next: Next): Promise<void> {
-		const limit = this.bodyLimits.limitFor(ctx.method, ctx.path);
+		const { limit, requiresCredentials } = this.bodyLimits.match(ctx.method, ctx.path);
+		// Large-body routes that need a user: no credentials, no body read
+		if (requiresCredentials && !hasAuthCredentials(ctx.headers)) {
+			ctx.status = MISSING_CREDENTIALS.status;
+			ctx.body = MISSING_CREDENTIALS.body;
+			return;
+		}
 		let parser = this.bodyParsers.get(limit);
 		if (!parser) {
 			parser = bodyParser({ jsonLimit: limit, encoding: 'utf-8' });

@@ -44,7 +44,9 @@ export function buildKratosRequest(init: KratosRequestInit): KratosRequest {
 		panel,
 		authUser: undefined,
 		panelResource: undefined,
-		transformMediaFieldsForStorage: (data, formSchema) => panel.transformMediaFieldsForStorage(data, formSchema),
+		// Request data: new keys need the receipt of the signed-in user's upload
+		transformMediaFieldsForStorage: (data, formSchema, existing) =>
+			panel.transformMediaFieldsForStorage(data, formSchema, { user: request.authUser, existing }),
 		formatMediaKey: (key, bucketName) => panel.formatMediaKey(key, bucketName),
 		resolveMediaUrl: mediaValue => panel.resolveMediaUrl(mediaValue),
 		// On behalf of the signed-in user: the upload access-check hook runs by default

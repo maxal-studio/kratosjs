@@ -241,10 +241,12 @@ export class ViewService {
 
 	private substitute(template: string, appHtml: string, headTags: string, page: ViewPage): string {
 		const pageScript = `<script type="application/json" id="${VIEW_PAGE_ELEMENT_ID}">${serializeViewPage(page)}</script>`;
+		// Function replacers: the inserted text is used as is ('$&', "$'" and '$`' in a page's
+		// own content are not replacement patterns)
 		return template
-			.replace(HEAD_PLACEHOLDER, headTags)
-			.replace(APP_PLACEHOLDER, appHtml)
-			.replace(PAGE_PLACEHOLDER, pageScript);
+			.replace(HEAD_PLACEHOLDER, () => headTags)
+			.replace(APP_PLACEHOLDER, () => appHtml)
+			.replace(PAGE_PLACEHOLDER, () => pageScript);
 	}
 
 	private computeManifestVersion(clientDir: string): string | null {

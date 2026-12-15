@@ -416,10 +416,15 @@ export function FileUploadField({
 	 */
 	const updateFormValue = useCallback(
 		(fileList: FileItem[]) => {
-			// Get keys from uploaded/existing files
+			// Existing files are sent as their key; files uploaded here carry the upload's
+			// receipt, which the server requires before it stores a new key on the record.
 			const keys = fileList
 				.filter(f => f.key && (f.status === 'uploaded' || f.status === 'existing'))
-				.map(f => f.key!);
+				.map(f =>
+					f.status === 'uploaded' && f.receipt
+						? { key: f.key!, ...(f.bucket ? { bucket: f.bucket } : {}), receipt: f.receipt }
+						: f.key!,
+				);
 
 			// Set main field value - backend will detect deletions automatically
 			// Trigger validation when value changes

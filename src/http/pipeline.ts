@@ -241,6 +241,10 @@ export function buildPanelRouteTable(panel: Panel): RouteDefinition[] {
 			handler: composePanelHandler(panel, handler, options),
 			source,
 			...(bodyLimit ? { bodyLimit } : {}),
+			// Large bodies only from requests that carry credentials (checked before parsing)
+			...(bodyLimit && options.auth === 'required' && panel.getAuthManager()
+				? { requiresCredentials: true }
+				: {}),
 		});
 	};
 	// Files travel as base64 JSON: the upload routes get their own, larger limit

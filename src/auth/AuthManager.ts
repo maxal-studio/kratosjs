@@ -24,11 +24,36 @@ import {
 	verifyChallengeToken,
 } from './jwt';
 import crypto from 'crypto';
+import { BadRequestError, UnauthorizedError, isHttpError } from '../http/HttpError';
 import { t } from '../i18n/serverT';
 
 /** Thrown when a login challenge has had too many wrong answers (HTTP 429). */
 export class ChallengeAttemptsExceededError extends Error {
 	readonly code = 'too_many_attempts';
+}
+
+/**
+ * Answer a failed auth request. Typed errors (core's own, or an `HttpError` a hook or
+ * provider throws, such as `ForbiddenError('Account disabled')`) keep their message and
+ * status. Anything else is logged and answered with a generic message, so driver errors,
+ * SQL and stack details never reach the client.
+ */
+export function sendAuthError(
+	reply: { status(code: number): { json(body: unknown): unknown } },
+	error: unknown,
+	status: number,
+	fallbackKey: string,
+): void {
+	if (error instanceof ChallengeAttemptsExceededError) {
+		reply.status(429).json({ error: error.message, code: 'too_many_attempts' });
+		return;
+	}
+	if (isHttpError(error)) {
+		reply.status(error.status).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
+		return;
+	}
+	console.error('[kratosjs] auth request failed:', error);
+	reply.status(status).json({ error: t(fallbackKey) });
 }
 
 /**
@@ -186,12 +211,12 @@ export class AuthManager {
 	async login(providerName: string, credentials: any): Promise<AuthTokens> {
 		const provider = this.providers.get(providerName);
 		if (!provider) {
-			throw new Error(`Provider '${providerName}' not found`);
+			throw new BadRequestError(t('core:auth.provider_not_found', { provider: providerName }));
 		}
 
 		const entity = await provider.authenticate(credentials);
 		if (!entity) {
-			throw new Error(t('core:auth.invalid_credentials'));
+			throw new UnauthorizedError(t('core:auth.invalid_credentials'));
 		}
 
 		return this.generateTokens(await this.serialize(entity));
@@ -208,12 +233,12 @@ export class AuthManager {
 	private async resolveUser(providerName: string, credentials: any): Promise<AuthUser> {
 		const provider = this.providers.get(providerName);
 		if (!provider) {
-			throw new Error(`Provider '${providerName}' not found`);
+			throw new BadRequestError(t('core:auth.provider_not_found', { provider: providerName }));
 		}
 
 		const entity = await provider.authenticate(credentials);
 		if (!entity) {
-			throw new Error(t('core:auth.invalid_credentials'));
+			throw new UnauthorizedError(t('core:auth.invalid_credentials'));
 		}
 
 		return this.serialize(entity);
@@ -271,29 +296,30 @@ export class AuthManager {
 	): Promise<LoginResult> {
 		const decoded = verifyChallengeToken(challengeToken, this.jwtConfig.secret);
 		if (!decoded || decoded.pending[0] !== type) {
-			throw new Error(t('core:auth.invalid_challenge'));
+			throw new UnauthorizedError(t('core:auth.invalid_challenge'));
 		}
 
-		// Attempt limits: a known password must not make a short code brute-forceable.
+		// Attempt limits: a known password must not make a short code brute-forceable. The
+		// answer is counted before it is checked (parallel requests can't slip past the
+		// limit), and a token answered correctly can't be used again.
 		const userKey = `${decoded.userId}:${type}`;
-		if (this.challengeLimiter.isBlocked(challengeToken, userKey)) {
+		const ttlMs = Math.max(0, (decoded.exp ?? 0) * 1000 - Date.now()) || 5 * 60 * 1000;
+		if (!this.challengeLimiter.reserve(challengeToken, userKey, ttlMs)) {
 			throw new ChallengeAttemptsExceededError(t('core:auth.too_many_attempts'));
 		}
 
 		const rawUser = await getUserById(decoded.userId);
 		const challenge = this.challenges.get(type);
 		if (!rawUser || !challenge) {
-			throw new Error(t('core:auth.invalid_challenge'));
+			throw new UnauthorizedError(t('core:auth.invalid_challenge'));
 		}
 
 		const user: AuthUser = withNormalizedRole(rawUser);
 		const ok = await challenge.verify(user, payload, ctx);
 		if (!ok) {
-			const ttlMs = Math.max(0, (decoded.exp ?? 0) * 1000 - Date.now()) || 5 * 60 * 1000;
-			this.challengeLimiter.recordFailure(challengeToken, userKey, ttlMs);
-			throw new Error(t('core:auth.verification_failed'));
+			throw new UnauthorizedError(t('core:auth.verification_failed'));
 		}
-		this.challengeLimiter.recordSuccess(challengeToken, userKey);
+		this.challengeLimiter.recordSuccess(challengeToken, userKey, ttlMs);
 
 		const remaining = decoded.pending.slice(1);
 		if (remaining.length === 0) {
@@ -437,7 +463,7 @@ export class AuthManager {
 					const providers = this.getProviderButtons();
 					reply.json({ providers });
 				} catch (error: any) {
-					reply.status(500).json({ error: error.message || 'Failed to get providers' });
+					sendAuthError(reply, error, 500, 'core:auth.request_failed');
 				}
 			},
 		});
@@ -459,7 +485,7 @@ export class AuthManager {
 					this.respondWithResult(reply, result);
 				} catch (error: any) {
 					await this.runHook('onLoginFailure', error, ctx);
-					reply.status(401).json({ error: error.message || 'Login failed' });
+					sendAuthError(reply, error, 401, 'core:auth.login_failed');
 				}
 			},
 		});
@@ -491,11 +517,7 @@ export class AuthManager {
 					this.respondWithResult(reply, result);
 				} catch (error: any) {
 					await this.runHook('onLoginFailure', error, ctx);
-					if (error instanceof ChallengeAttemptsExceededError) {
-						reply.status(429).json({ error: error.message, code: 'too_many_attempts' });
-						return;
-					}
-					reply.status(401).json({ error: error.message || 'Challenge verification failed' });
+					sendAuthError(reply, error, 401, 'core:auth.verification_failed');
 				}
 			},
 		});
@@ -532,7 +554,7 @@ export class AuthManager {
 
 					reply.json({ user });
 				} catch (error: any) {
-					reply.status(401).json({ error: error.message || 'Authentication failed' });
+					sendAuthError(reply, error, 401, 'core:auth.request_failed');
 				}
 			},
 		});
@@ -564,7 +586,7 @@ export class AuthManager {
 
 					reply.json({ tokens: { expiresIn: tokens.expiresIn } });
 				} catch (error: any) {
-					reply.status(401).json({ error: error.message || 'Token refresh failed' });
+					sendAuthError(reply, error, 401, 'core:auth.invalid_refresh_token');
 				}
 			},
 		});
@@ -631,7 +653,7 @@ export class AuthManager {
 
 					reply.redirect(authorizationUrl);
 				} catch (error: any) {
-					reply.status(500).json({ error: error.message || 'Failed to initiate OAuth flow' });
+					sendAuthError(reply, error, 500, 'core:auth.oauth_failed');
 				}
 			},
 		});
@@ -701,7 +723,7 @@ export class AuthManager {
 					const finalRedirectUri = redirectUri || `${req.protocol}://${req.host}/`;
 					reply.redirect(finalRedirectUri);
 				} catch (error: any) {
-					reply.status(500).json({ error: error.message || 'OAuth callback failed' });
+					sendAuthError(reply, error, 500, 'core:auth.oauth_failed');
 				}
 			},
 		});

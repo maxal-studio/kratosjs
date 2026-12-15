@@ -281,7 +281,7 @@ TableBuilder.make()
 	.headerActions([Action.make('exportCsv').label('Export').icon('Download').exportsTo('csv')]);
 ```
 
-`exportsTo(format)` marks an action as a file download: clicking it downloads the result of the resource's `/export` endpoint (respecting the current search/filters) instead of running the standard action flow. A matching exporter must be registered for the format via `panel.registerExporter(format, handler)` (see [Global Configuration](/plugins/global-configuration)).
+`exportsTo(format)` marks an action as a file download: clicking it downloads the result of the resource's `/export` endpoint (respecting the current search/filters) instead of running the standard action flow. A matching exporter must be registered for the format via `panel.registerExporter(format, handler)` (see [Global Configuration](/plugins/global-configuration)). The export runs as that action for the action access-check hook (e.g. the permissions plugin): the server accepts only the name of a header or bulk action of this table that exports to the requested format (`403` otherwise). "Export selected" exports only records the user may open (the resource's `findById` hooks run for each id) and only the table's columns.
 
 ### Export Opt-Out
 

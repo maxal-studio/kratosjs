@@ -61,7 +61,7 @@ Register it on the panel: `.resources([ProductResource])`.
 | `excluded`                                        | `boolean`                      | Exclude the resource entirely.                                          |
 | `canCreate` / `canEdit` / `canDelete` / `canView` | `boolean`                      | Toggle the built-in standard actions (all default `true`).              |
 
-> **Note:** the current search config member is `globallySearchableAttributes`, not `searchableColumns`. Per-column search is enabled with `.searchable()` on a `TextColumn` (see `references/tables.md`).
+> **Note:** the current search config member is `globallySearchableAttributes`, not `searchableColumns`. Per-column search is enabled with `.searchable()` on a `TextColumn` (see `references/tables.md`). Global search, relation panels and exports apply the same access as the resource routes (capabilities + `dataFilter`); global search returns only table columns, and `POST /:slug/export` runs as one of the table's `exportsTo(format)` actions.
 
 ## Static builder methods
 

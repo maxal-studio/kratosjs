@@ -137,6 +137,14 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			});
 			adapter.registerRoute({
 				method: 'POST',
+				path: '/limits/signed-in/:id',
+				source: 'panel',
+				bodyLimit: '8mb',
+				requiresCredentials: true,
+				handler: bodySize,
+			});
+			adapter.registerRoute({
+				method: 'POST',
 				path: '/limits/tiny',
 				source: 'app',
 				bodyLimit: '1kb',
@@ -610,6 +618,28 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			expect(res.status).toBe(413);
 			expect(res.headers.get('content-type')).toContain('application/json');
 			expect(typeof (await res.json()).message).toBe('string');
+		});
+
+		it('answers 401 before reading the body on a requiresCredentials route without credentials', async () => {
+			// A small body: with a large unread one some servers close the connection after
+			// answering, which the client may see before the 401 (the body is never parsed)
+			const anonymous = await postJson('/limits/signed-in/1', 1024);
+			expect(anonymous.status).toBe(401);
+			expect((await anonymous.json()).code).toBe('missing_credentials');
+
+			const credentials: Record<string, string>[] = [
+				{ cookie: 'kratosjs_access_token=abc' },
+				{ authorization: 'Bearer abc' },
+			];
+			for (const headers of credentials) {
+				const res = await fetch(`${baseUrl}/limits/signed-in/1`, {
+					method: 'POST',
+					headers: { 'content-type': 'application/json', ...headers },
+					body: JSON.stringify({ file: 'a'.repeat(4 * 1024 * 1024) }),
+				});
+				expect(res.status).toBe(200);
+				expect((await res.json()).size).toBe(4 * 1024 * 1024);
+			}
 		});
 
 		it('answers a JSON 413 above a lowered per-route limit', async () => {

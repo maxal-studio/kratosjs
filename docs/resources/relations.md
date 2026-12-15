@@ -141,6 +141,17 @@ Relations appear in the resource's view page, allowing users to:
 - Edit existing related records
 - Delete related records
 
+## Access
+
+The relation routes make the same checks as the resource routes:
+
+- listing related rows needs **view** access to the parent resource and to the related
+  resource, and the parent record must pass your `dataFilter` hook (else `403`); the rows go
+  through `dataFilter` like the related resource's own list;
+- creating a related row needs view access to the parent (and the parent record) and
+  **create** access to the related resource. The foreign key takes the parent's `localKey`
+  value, with its type (a numeric key stays a number).
+
 ## Complete Example
 
 ```typescript

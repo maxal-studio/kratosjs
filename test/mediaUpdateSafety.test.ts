@@ -79,7 +79,8 @@ describe('media files on update', () => {
 		const photo = await panel.uploadMedia(Buffer.from('img'), { filename: 'a.png' });
 		const filePath = path.join(tmp, photo.key);
 
-		const created = await post(api, { title: 'Summer', photo: photo.key });
+		// A new key is stored only with the receipt of the upload
+		const created = await post(api, { title: 'Summer', photo: { key: photo.key, receipt: photo.receipt } });
 		expect(created.status).toBe(201);
 		const body = await created.json();
 		const recordId = body.data.id;

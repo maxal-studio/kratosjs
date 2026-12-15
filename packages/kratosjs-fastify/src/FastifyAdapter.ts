@@ -14,6 +14,8 @@ import {
 	type RouteDefinition,
 	type StaticMount,
 	untrustedFileHeaders,
+	hasAuthCredentials,
+	MISSING_CREDENTIALS,
 } from '@maxal_studio/kratosjs';
 import { FastifyReplyDriver, toKratosRequest } from './driver.js';
 
@@ -122,6 +124,18 @@ export class FastifyAdapter extends KratosHttpAdapter {
 			method: route.method,
 			url: route.path,
 			bodyLimit: route.bodyLimit ? parseByteSize(route.bodyLimit) : this.defaultBodyLimit,
+			// Large-body routes that need a user: no credentials, no body read (onRequest
+			// runs before fastify parses the body)
+			...(route.requiresCredentials
+				? {
+						onRequest: async (request: FastifyRequest, fastifyReply: FastifyReply) => {
+							if (!hasAuthCredentials(request.headers)) {
+								fastifyReply.code(MISSING_CREDENTIALS.status).send(MISSING_CREDENTIALS.body);
+								return fastifyReply;
+							}
+						},
+					}
+				: {}),
 			handler: async (request: FastifyRequest, fastifyReply: FastifyReply) => {
 				const kratosRequest = toKratosRequest(request, this.panel);
 				const reply = createReply(new FastifyReplyDriver(fastifyReply));

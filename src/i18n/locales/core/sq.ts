@@ -35,6 +35,7 @@ const sq = {
 	'media.file_required': 'Të dhënat e skedarit janë të detyrueshme',
 	'media.no_permission_upload': 'Nuk keni leje për të ngarkuar këtë skedar',
 	'media.adapter_not_found': 'Adaptuesi i medias nuk u gjet',
+	'media.invalid_field_value': 'Ngarkojeni sërish skedarin: ky skedar nuk është ngarkuar nga ju',
 	'media.key_required': 'Çelësi i skedarit është i detyrueshëm',
 	'media.no_permission_delete': 'Nuk keni leje për të fshirë këtë skedar',
 	'media.deleted': 'Skedari u fshi me sukses',
@@ -44,6 +45,8 @@ const sq = {
 
 	'resource.not_found': 'Burimi "{slug}" nuk u gjet',
 
+	'auth.request_failed': 'Vërtetimi dështoi',
+	'auth.login_failed': 'Hyrja dështoi',
 	'auth.invalid_credentials': 'Kredenciale të pavlefshme',
 	'auth.invalid_challenge': 'Sfidë e pavlefshme',
 	'auth.verification_failed': 'Verifikimi dështoi',

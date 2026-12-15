@@ -136,6 +136,13 @@ class BaseFileUpload extends Field {
 			json.storage = this._storage;
 		}
 
+		// The media adapter the field stores in, under the name the client and the
+		// server's media code read (`disk()` was serialized but never used before)
+		const bucket = this._disk ?? this._storage;
+		if (bucket) {
+			json.bucket = bucket;
+		}
+
 		if (this._directory) {
 			json.directory = this._directory;
 		}
