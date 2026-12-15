@@ -57,12 +57,20 @@ export async function apiFetch<T = unknown>(url: string, options: ApiFetchOption
 	return body as T;
 }
 
+/** Extra request options for the convenience helpers (e.g. an AbortSignal). */
+export type ApiRequestInit = Pick<RequestInit, 'signal'>;
+
 /** Convenience JSON POST */
-export function apiPost<T = unknown>(url: string, payload: unknown, apiBaseUrl: string): Promise<T> {
-	return apiFetch<T>(url, { method: 'POST', body: JSON.stringify(payload), apiBaseUrl });
+export function apiPost<T = unknown>(
+	url: string,
+	payload: unknown,
+	apiBaseUrl: string,
+	init: ApiRequestInit = {},
+): Promise<T> {
+	return apiFetch<T>(url, { ...init, method: 'POST', body: JSON.stringify(payload), apiBaseUrl });
 }
 
 /** Convenience JSON GET */
-export function apiGet<T = unknown>(url: string, apiBaseUrl: string): Promise<T> {
-	return apiFetch<T>(url, { apiBaseUrl });
+export function apiGet<T = unknown>(url: string, apiBaseUrl: string, init: ApiRequestInit = {}): Promise<T> {
+	return apiFetch<T>(url, { ...init, apiBaseUrl });
 }

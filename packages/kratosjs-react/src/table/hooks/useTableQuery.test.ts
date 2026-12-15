@@ -1,6 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { useTableQuery } from './useTableQuery';
+import { useTableQuery, SEARCH_DEBOUNCE_MS } from './useTableQuery';
+
+afterEach(() => {
+	vi.useRealTimers();
+});
 
 const makeSchema = (overrides: Record<string, unknown> = {}) =>
 	({
@@ -53,12 +57,33 @@ describe('useTableQuery', () => {
 		expect(result.current.sortDirection).toBe('asc');
 	});
 
-	it('search resets the page', () => {
+	it('search resets the page once the debounced query applies', () => {
+		vi.useFakeTimers();
 		const { result } = renderQuery();
 		act(() => result.current.handlePageChange(2));
 		act(() => result.current.handleSearch('jane'));
 		expect(result.current.searchQuery).toBe('jane');
+		act(() => vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS));
 		expect(result.current.currentPage).toBe(1);
+		expect(result.current.queryParams.search).toBe('jane');
+	});
+
+	it('debounces search: one queryParams change per burst of keystrokes', () => {
+		vi.useFakeTimers();
+		const { result } = renderQuery();
+		const initial = result.current.queryParams;
+		const seen = new Set<unknown>([initial]);
+		for (const q of ['j', 'ja', 'jan', 'jane']) {
+			act(() => result.current.handleSearch(q));
+			act(() => vi.advanceTimersByTime(100));
+			seen.add(result.current.queryParams);
+		}
+		// Still typing: the request payload has not changed yet
+		expect(seen.size).toBe(1);
+		expect(result.current.searchQuery).toBe('jane');
+		act(() => vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS));
+		expect(result.current.queryParams).not.toBe(initial);
+		expect(result.current.queryParams.search).toBe('jane');
 	});
 
 	it('manual filter change clears the active tab', () => {

@@ -25,6 +25,16 @@ describe('TableApiClient', () => {
 		expect(requests[0].body).toEqual({ page: 1, perPage: 25, search: 'jane' });
 	});
 
+	it('passes an AbortSignal through to fetch', async () => {
+		mockFetch([{ match: '/users/list', body: { data: [], pagination: {} } }]);
+		const controller = new AbortController();
+		const client = new TableApiClient(API, LIST_URL, '/list');
+		await client.fetchData({}, { signal: controller.signal });
+
+		const fetchMock = globalThis.fetch as unknown as { mock: { calls: [string, RequestInit][] } };
+		expect(fetchMock.mock.calls[0][1]?.signal).toBe(controller.signal);
+	});
+
 	it('sends credentials:include and no Authorization header on requests', async () => {
 		mockFetch([{ match: '/users/list', body: { data: [], pagination: {} } }]);
 
