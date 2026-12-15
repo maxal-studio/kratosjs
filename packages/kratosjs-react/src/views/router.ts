@@ -82,6 +82,8 @@ export class Router {
 	};
 
 	private popstateHandler?: () => void;
+	/** The visit in flight; a new visit aborts it, so the last click always wins. */
+	private activeVisit?: AbortController;
 
 	/** Initialize with the hydration resolver + the SSR page/component. */
 	init(resolver: PageResolver, initial: RouterState): void {
@@ -169,6 +171,10 @@ export class Router {
 			}
 			throw new Error(`[kratosjs] Refusing a cross-origin ${method} view request to ${url}`);
 		}
+		this.activeVisit?.abort();
+		const visit = new AbortController();
+		this.activeVisit = visit;
+		const { signal } = visit;
 		try {
 			const isGet = method === 'GET' || method === 'HEAD';
 			const headers: Record<string, string> = {
@@ -191,7 +197,10 @@ export class Router {
 				credentials: 'include',
 				headers,
 				body: isGet ? undefined : JSON.stringify(options.data ?? {}),
+				signal,
 			});
+			// Superseded by a newer visit while waiting (a late answer can still arrive).
+			if (signal.aborted) return;
 
 			// Asset version drifted or auth redirect for an XHR request → hard navigate.
 			if (res.status === 409) {
@@ -212,6 +221,7 @@ export class Router {
 			}
 
 			const page = (await res.json()) as ViewPage;
+			if (signal.aborted) return;
 			// Keep the #hash only when the server answered for the URL we asked for
 			// (a redirect lands on another page, where the anchor means nothing).
 			const keepHash = hash && sameUrl(page.url, url);
@@ -219,20 +229,28 @@ export class Router {
 				replace: options.replace ?? !isGet,
 				preserveScroll: options.preserveScroll,
 				hash: keepHash ? hash : '',
+				signal,
 			});
+			if (signal.aborted) return;
 			this.emit('finish');
 		} catch (error) {
+			// A cancelled visit is not a failure: the newer visit reports for both.
+			if (signal.aborted) return;
 			this.emit('error', error);
 			throw error;
+		} finally {
+			if (this.activeVisit === visit) this.activeVisit = undefined;
 		}
 	}
 
 	private async swap(
 		page: ViewPage,
-		opts: { replace?: boolean; preserveScroll?: boolean; hash?: string },
+		opts: { replace?: boolean; preserveScroll?: boolean; hash?: string; signal?: AbortSignal },
 	): Promise<void> {
 		if (!this.resolver) throw new Error('[kratosjs] Router not initialized.');
 		const Component = await this.resolver.resolve(page.component);
+		// Loading the page component can take a while; a newer visit may have started.
+		if (opts.signal?.aborted) return;
 		this.state = { Component, page };
 		if (typeof window !== 'undefined') {
 			const method = opts.replace ? 'replaceState' : 'pushState';
