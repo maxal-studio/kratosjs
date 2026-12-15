@@ -236,6 +236,10 @@ export class SchemaValidator {
 			case 'colorpicker':
 			case 'date-time-picker':
 			case 'datetimepicker':
+				// A number input (`.type('number')` / `.numeric()`) sends a JSON number
+				if (typeof value === 'number' && (component as any).inputType === 'number' && Number.isFinite(value)) {
+					break;
+				}
 				if (typeof value !== 'string') {
 					throw typeError(component, 'validation.type.string');
 				}

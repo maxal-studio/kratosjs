@@ -443,6 +443,9 @@ requestIdHeader })`), sent back as `X-Request-Id` and added to error bodies.
 
 ### Fixed
 
+- **Number inputs refused numbers** (KJS-27). `TextInput.type('number')` / `.numeric()` accept a
+  JSON number again (the admin client sends one); plain text inputs still refuse it.
+
 - The panel's own API answered refusals (a missing record, a refused operation, relation,
   action, page or media request) as `{ message }` only: they now carry `code` and `requestId`
   and go through `formatError`, like every other error.
