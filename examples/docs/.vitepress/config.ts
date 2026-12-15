@@ -157,6 +157,7 @@ const sidebar: DefaultTheme.SidebarMulti = {
 			text: 'Plugins',
 			items: [
 				{ text: 'Overview', link: '/plugins/overview' },
+				{ text: 'Official Plugins', link: '/plugins/official' },
 				{ text: 'Creating Plugins', link: '/plugins/creating-plugins' },
 				{ text: 'Global Configuration', link: '/plugins/global-configuration' },
 				{ text: 'Entities & Migrations', link: '/plugins/migrations' },

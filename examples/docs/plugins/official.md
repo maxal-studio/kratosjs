@@ -1,0 +1,150 @@
+# Official Plugins
+
+These plugins are maintained with KratosJs and published on npm under `@maxal_studio`
+([search npm for `kratosjs`](https://www.npmjs.com/search?q=kratosjs)). Each one is a
+regular [plugin](/plugins/overview): install it, add it to `panel.plugins([...])`, restart.
+
+| Plugin                                                  | What it adds                                               | Client UI | Needs  |
+| ------------------------------------------------------- | ---------------------------------------------------------- | --------- | ------ |
+| [Permissions](#permissions)                             | Roles, and per-role access to resources, pages and actions | yes       | an ORM |
+| [Two-factor authentication](#two-factor-authentication) | TOTP codes (authenticator apps) at sign-in                 | yes       | an ORM |
+| [Profile](#profile)                                     | A page where users edit their details and password         | yes       | —      |
+| [Logging](#logging)                                     | An audit log of every operation and media change           | no        | an ORM |
+| [CSV export](#csv-export)                               | An **Export CSV** button on every table                    | no        | —      |
+
+**Versions.** A plugin's major version follows KratosJs: plugin `4.x` needs
+`@maxal_studio/kratosjs` `^4.0.0`; for KratosJs 3 install the plugin's `3.x`
+(`npm install @maxal_studio/kratosjs-plugin-<name>@3`).
+
+**Client parts load themselves.** A plugin with a client UI declares it in its
+`package.json` (`"kratosjs": { "client": "…/client" }`), and the admin entry's
+`virtual:kratos-client` import bundles it. In an app scaffolded by the CLI there is nothing to
+add to `src/admin/main.tsx`. If your entry lists plugins by hand
+(`mountAdminPanel({ plugins: [...] })`), add the plugin's `/client` export there.
+
+**Plugins with entities** register their tables with the panel: on SQL, their migrations run
+on start (see [Entities & Migrations](/plugins/migrations)). The bundled migrations are written
+for MySQL and MariaDB; on PostgreSQL or SQLite start the panel with
+`{ migrate: false, updateSchema: true }` so the schema generator creates the tables.
+
+## Permissions
+
+`@maxal_studio/kratosjs-plugin-permissions` — role-based access control with a visual
+**Permissions** page. A role grants, per resource, the CRUD operations, the visible form
+fields, table columns, actions and widgets, and, per page, its blocks. The navigation hides
+what a role cannot open, and the API enforces the same rules.
+
+```bash
+npm install @maxal_studio/kratosjs-plugin-permissions
+```
+
+```ts
+import { PermissionsPlugin } from '@maxal_studio/kratosjs-plugin-permissions';
+
+panel
+	.resources([UserResource /* , ... */]) // the user resource before the plugin
+	.plugins([new PermissionsPlugin()]);
+```
+
+- The plugin adds a `role` relation (by id) to the user entity named `User`; pass
+  `{ userEntityName: 'Account' }` for another name. Add a **Role** select to your user form
+  (`SelectInput.make('role').relationship('role', 'name', 'admin-roles')`) and return the role
+  from `auth({ extendUser: user => ({ role: user.role }) })`.
+- **Super admins** bypass every check: a role whose slug is `admin`, or ids in
+  `{ superAdminRoleIds: [...] }` / `PermissionsPlugin.markSuperAdminRole(id)`.
+- Only a super admin can create, edit or delete roles.
+
+Full guide: the plugin's
+[README](https://www.npmjs.com/package/@maxal_studio/kratosjs-plugin-permissions).
+
+## Two-factor authentication
+
+`@maxal_studio/kratosjs-plugin-2fa` — adds a 6-digit code step to sign-in for users who turned
+it on, and a **Security › 2 Factor Auth** page where each user enables, checks or disables
+their authenticator app. Built on [auth challenges](/plugins/auth-plugins), so the attempt
+limits of `panel.auth({ challengeAttempts })` apply.
+
+```bash
+npm install @maxal_studio/kratosjs-plugin-2fa
+```
+
+```ts
+import { TwoFactorPlugin } from '@maxal_studio/kratosjs-plugin-2fa';
+
+panel
+	.auth({
+		/* ... */
+	})
+	.plugins([new TwoFactorPlugin({ issuer: 'My App' })]);
+```
+
+- `issuer` (default `'KratosJs'`) is the account label in authenticator apps.
+- Turning 2FA off, or replacing the secret of an active setup, needs a current code.
+
+Full guide: [Auth Challenge Plugins](/plugins/auth-plugins) and the plugin's
+[README](https://www.npmjs.com/package/@maxal_studio/kratosjs-plugin-2fa).
+
+## Profile
+
+`@maxal_studio/kratosjs-plugin-profile` — a **Profile** page where the signed-in user edits
+their name, email, phone and avatar, and changes their password (the current password is
+required).
+
+```bash
+npm install @maxal_studio/kratosjs-plugin-profile
+```
+
+```ts
+import { ProfilePlugin } from '@maxal_studio/kratosjs-plugin-profile';
+
+panel.plugins([new ProfilePlugin()]); // { userEntity: 'Account' } for another entity name
+```
+
+Avatars are stored with the panel's [media adapter](/media/overview) through
+`panel.uploadMedia()`.
+
+Full guide: the plugin's
+[README](https://www.npmjs.com/package/@maxal_studio/kratosjs-plugin-profile).
+
+## Logging
+
+`@maxal_studio/kratosjs-plugin-logging` — records every create, update, delete, list, view,
+custom action and error, plus every media upload and delete (`media.upload`, `media.delete`,
+`media.error`), with the user, and shows them in a **Logs** section. Server-only.
+
+```bash
+npm install @maxal_studio/kratosjs-plugin-logging
+```
+
+```ts
+import { LoggingPlugin } from '@maxal_studio/kratosjs-plugin-logging';
+
+panel.resources([UserResource /* , ... */]).plugins([new LoggingPlugin()]);
+```
+
+Full guide: the plugin's
+[README](https://www.npmjs.com/package/@maxal_studio/kratosjs-plugin-logging).
+
+## CSV export
+
+`@maxal_studio/kratosjs-plugin-csv-export` — an **Export CSV** button on every resource
+table. The file has the table's columns (formatted as in the table) for the selected rows,
+or for every row matching the current search and filters (at most 10,000). Server-only, no configuration.
+
+```bash
+npm install @maxal_studio/kratosjs-plugin-csv-export
+```
+
+```ts
+import { CsvExportPlugin } from '@maxal_studio/kratosjs-plugin-csv-export';
+
+panel.plugins([new CsvExportPlugin()]);
+```
+
+Full guide: the plugin's
+[README](https://www.npmjs.com/package/@maxal_studio/kratosjs-plugin-csv-export).
+
+## Writing your own
+
+See [Creating Plugins](/plugins/creating-plugins), or scaffold one with
+`npx @maxal_studio/kratosjs-cli plugin my-plugin`.

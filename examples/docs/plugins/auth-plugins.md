@@ -14,7 +14,8 @@ authentication — using only the public extension surface. It needs two halves:
 
 Core knows nothing about the specific challenge — see
 [Extending the Login Flow](/authentication/extending-login) for the mechanism. The worked
-example below is the bundled `@maxal_studio/kratosjs-plugin-2fa`.
+example below is `@maxal_studio/kratosjs-plugin-2fa`, a published plugin you can install as
+is (see [Official Plugins](/plugins/official#two-factor-authentication)).
 
 ## Server: register the challenge
 

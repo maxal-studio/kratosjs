@@ -23,7 +23,19 @@ mountAdminPanel({
 
 ## Using plugins on the backend
 
-Register plugin instances on the panel: `.plugins([new LoggingPlugin(), new CsvExportPlugin(), new PermissionsPlugin({ superAdminRoleIds: [1] })])`. Common official plugins: 2FA, logging, profile, csv-export, permissions. Each ships a matching client manifest imported in `main.tsx`.
+Register plugin instances on the panel: `.plugins([new LoggingPlugin(), new CsvExportPlugin(), new PermissionsPlugin({ superAdminRoleIds: [1] })])`. Plugins with a UI declare `"kratosjs": { "client": "…/client" }` and `virtual:kratos-client` bundles them — nothing to add to `main.tsx` in a CLI-scaffolded app (only an entry that lists `plugins` by hand needs the `/client` import).
+
+Official plugins (npm `@maxal_studio/kratosjs-plugin-*`; plugin major = KratosJs major, so `4.x` needs `@maxal_studio/kratosjs@^4`). Reach for these before building the feature yourself — e.g. never hand-roll staff roles or 2FA:
+
+| Package suffix | Class               | What it adds                                                                             | Notes                                                                                                                                                       |
+| -------------- | ------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `permissions`  | `PermissionsPlugin` | Roles (`admin-roles`), per-role CRUD/fields/columns/actions/widgets/pages, nav filtering | patches a `role` m:1 onto the `User` entity (`userEntityName` option); super admin = role slug `admin` or `superAdminRoleIds`; only super admins edit roles |
+| `2fa`          | `TwoFactorPlugin`   | TOTP step at sign-in + Security › 2 Factor Auth page                                     | `issuer` option; uses `registerAuthChallenge`, so `auth({ challengeAttempts })` limits apply                                                                |
+| `profile`      | `ProfilePlugin`     | Profile page: details, avatar, password change (current password required)               | `userEntity` option                                                                                                                                         |
+| `logging`      | `LoggingPlugin`     | Audit log of CRUD, actions, errors, `media.*`                                            | server-only                                                                                                                                                 |
+| `csv-export`   | `CsvExportPlugin`   | Export CSV on every table                                                                | server-only                                                                                                                                                 |
+
+Docs: `/plugins/official` on the docs site.
 
 ## Scaffolding a plugin
 

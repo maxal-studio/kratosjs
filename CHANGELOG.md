@@ -154,6 +154,10 @@ A security and consistency release driven by running KratosJs in production. All
 
 ### Documentation
 
+- **Official plugins catalogue (KJS-16):** `/plugins/official` lists the published plugins
+  (permissions, two-factor, profile, logging, CSV export) with what each does, install,
+  configuration and the KratosJs version it needs.
+
 - `docs/media/overview.md` (KJS-24): the "Media Helpers" section described v1's removed
   `attachMediaHelpers()`; it now shows the request helpers on `panel.route()`, adds
   "Uploading from your own routes", the receipt rules, and fixes the `bucker` typo.

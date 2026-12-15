@@ -2,6 +2,11 @@
 
 Plugins are a powerful way to extend KratosJs Panel functionality. They are standalone npm packages that encapsulate related features (entities, migrations, resources, pages, routes, hooks, and React components) into reusable, installable modules.
 
+::: tip Ready-made plugins
+Roles and permissions, two-factor sign-in, user profiles, audit logs and CSV export are
+published as [official plugins](./official.md).
+:::
+
 ## Quick Start
 
 Scaffold a new plugin with the CLI (server + React client by default; add
