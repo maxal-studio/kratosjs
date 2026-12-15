@@ -37,6 +37,7 @@ const Ticket = new EntitySchema<any>({
 		priority: { type: 'string', nullable: true },
 		ref: { type: 'string', nullable: true },
 		parentId: { type: 'number', nullable: true },
+		amount: { type: 'string', nullable: true },
 	} as any,
 });
 
@@ -73,6 +74,8 @@ class TicketResource extends BaseResource {
 			TextInput.make('tenant').hidden().dehydrated(),
 			SelectInput.make('priority').options({ low: 'Low', high: 'High' }),
 			HiddenInput.make('ref'),
+			// Locked once the (read-only) status is approved
+			TextInput.make('amount').disabled((ctx: any) => ctx.get('status') === 'approved'),
 		]);
 	}
 	static table() {
@@ -205,6 +208,21 @@ describe('fields the form does not let the client set', () => {
 		expect(row.salary).toBeNull();
 		expect(row.secret).toBeNull();
 		expect(row.tenant).toBe('a');
+	});
+
+	it('a locked field cannot unlock another one (conditions read the stored value of locked fields)', async () => {
+		const id = await createTicket({ title: 'Locked', amount: '10', tenant: 'a' });
+		const em = panel.getEm().fork();
+		await em.nativeUpdate(Ticket, { id }, { status: 'approved' });
+
+		await post(`${api}/tickets/update/${id}`, { amount: '999' });
+		expect((await stored(id)).amount).toBe('10');
+
+		// status is disabled, so its submitted value must not re-open amount
+		await post(`${api}/tickets/update/${id}`, { status: 'draft', amount: '999' });
+		const row = await stored(id);
+		expect(row.status).toBe('approved');
+		expect(row.amount).toBe('10');
 	});
 
 	it('evaluates conditional locks per operation (editable on create, locked on edit)', async () => {

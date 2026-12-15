@@ -342,8 +342,7 @@ adminPanel.auth({
 });
 
 await adminPanel.start(PORT, async () => {
-	await seedAdminUser(adminPanel);
-	console.log('🔐 Login: admin@example.com / password');
+	await seedAdminUser(adminPanel); // from ADMIN_SEED_EMAIL / ADMIN_SEED_PASSWORD; no built-in password
 });
 ```
 

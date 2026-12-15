@@ -2,27 +2,27 @@ import { hashPassword, type Panel } from '@maxal_studio/kratosjs';
 import { User } from './entities/User';
 
 const DEV_EMAIL = 'admin@example.com';
-const DEV_PASSWORD = 'password';
 
 export interface AdminSeed {
 	email: string;
 	password: string;
-	/** True when the development defaults are used (no ADMIN_SEED_* variable set). */
-	defaults: boolean;
 }
 
 /**
- * The admin account to seed, from ADMIN_SEED_EMAIL / ADMIN_SEED_PASSWORD. Outside
- * production they default to admin@example.com / password. In production nothing is
- * seeded unless both are set (set them for the first deploy, then remove them).
+ * The admin account to seed, from ADMIN_SEED_EMAIL / ADMIN_SEED_PASSWORD (`kratosjs new`
+ * wrote a random password to .env). There is no built-in password: without
+ * ADMIN_SEED_PASSWORD nothing is seeded, so a server started without NODE_ENV=production
+ * never gets a known login. Outside production the email defaults to admin@example.com;
+ * in production both must be set (set them for the first deploy, then remove them).
  */
 export function adminSeedCredentials(): AdminSeed | null {
 	const email = process.env.ADMIN_SEED_EMAIL?.trim();
 	const password = process.env.ADMIN_SEED_PASSWORD;
+	if (!password) return null;
 	if (process.env.NODE_ENV === 'production') {
-		return email && password ? { email, password, defaults: false } : null;
+		return email ? { email, password } : null;
 	}
-	return { email: email || DEV_EMAIL, password: password || DEV_PASSWORD, defaults: !email && !password };
+	return { email: email || DEV_EMAIL, password };
 }
 
 /**

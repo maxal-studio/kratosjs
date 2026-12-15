@@ -78,9 +78,13 @@ export class SearchController {
 			if (!access.allowed) return null;
 
 			const resourceInstance = this.panel.createResourceInstance(registered);
-			const tableSchema = resourceInstance.getTableSchema();
+			let tableSchema = resourceInstance.getTableSchema();
+			// The columns this user sees (a plugin may hide some)
+			if (this.panel.hooks.tableSchemaFilter) {
+				tableSchema = await this.panel.hooks.tableSchemaFilter({ ...tableSchema }, slug, req.authUser);
+			}
 			const tableColumnNames = (tableSchema.columns ?? []).map((col: any) => col.name);
-			// Only fields the table shows may be searched
+			// Only fields the user's table shows may be searched
 			const searchFields = ResourceClass.getGloballySearchableAttributes().filter(field =>
 				tableColumnNames.includes(field),
 			);

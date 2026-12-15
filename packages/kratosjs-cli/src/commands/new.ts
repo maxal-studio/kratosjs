@@ -344,6 +344,7 @@ export async function runNew(nameArg: string | undefined, options: NewCommandOpt
 		driverLabel: driver.label,
 		envVars: driver.envVars,
 		jwtSecret: '',
+		adminSeed: '# ADMIN_SEED_EMAIL="admin@example.com"\n# ADMIN_SEED_PASSWORD=""',
 		adapterLabel: adapter.label,
 		adapterName: adapter.label.replace(/ \(default\)$/, ''),
 		adapterImport: adapter.adapterImport,
@@ -380,11 +381,21 @@ export async function runNew(nameArg: string | undefined, options: NewCommandOpt
 		{ overwrite: options.force, skip: relative => leftOut.has(relative) },
 	);
 
-	// .env (gitignored) gets a random JWT secret; an existing .env is never touched
+	// .env (gitignored) gets a random JWT secret and admin password; an existing .env is
+	// never touched
+	let adminPassword: string | undefined;
 	const envPath = path.join(targetDir, '.env');
 	if (!fs.existsSync(envPath)) {
 		const envExample = fs.readFileSync(templatePath('app', '.env.example.tmpl'), 'utf-8');
-		fs.writeFileSync(envPath, replaceTokens(envExample, { ...tokens, jwtSecret: randomBytes(32).toString('hex') }));
+		adminPassword = randomBytes(12).toString('base64url');
+		fs.writeFileSync(
+			envPath,
+			replaceTokens(envExample, {
+				...tokens,
+				jwtSecret: randomBytes(32).toString('hex'),
+				adminSeed: `ADMIN_SEED_EMAIL="admin@example.com"\nADMIN_SEED_PASSWORD="${adminPassword}"`,
+			}),
+		);
 		result.created.push('.env');
 	}
 
@@ -429,10 +440,10 @@ export async function runNew(nameArg: string | undefined, options: NewCommandOpt
 		}
 	}
 
-	printNextSteps(inPlace ? null : appName, install, built);
+	printNextSteps(inPlace ? null : appName, install, built, adminPassword);
 }
 
-function printNextSteps(appDir: string | null, installed: boolean, built: boolean): void {
+function printNextSteps(appDir: string | null, installed: boolean, built: boolean, adminPassword?: string): void {
 	const steps = [
 		...(appDir ? [`cd ${appDir}`] : []),
 		'edit .env   ' + pc.dim('# database settings (JWT_SECRET is already set)'),
@@ -448,6 +459,11 @@ function printNextSteps(appDir: string | null, installed: boolean, built: boolea
 		console.log(`  ${pc.bold(step)}`);
 	}
 	console.log('');
-	console.log(pc.dim('Login with admin@example.com / password once the server is running (development only).'));
+	console.log(
+		adminPassword
+			? `Sign in with ${pc.bold('admin@example.com')} / ${pc.bold(adminPassword)} once the server is running` +
+					pc.dim(' (ADMIN_SEED_PASSWORD in .env)')
+			: pc.dim('Sign in with ADMIN_SEED_EMAIL / ADMIN_SEED_PASSWORD from .env once the server is running.'),
+	);
 	console.log('');
 }

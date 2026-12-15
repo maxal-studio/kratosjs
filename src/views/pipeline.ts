@@ -36,6 +36,8 @@ export function backTarget(req: KratosRequest, fallback = '/'): string {
 		const base = `${req.protocol || 'http'}://${req.host || 'localhost'}`;
 		const url = new URL(referer, base);
 		if (url.origin !== new URL(base).origin) return fallback;
+		// A same-origin path that normalised to `//host` would leave the site
+		if (url.pathname.startsWith('//') || url.pathname.startsWith('/\\')) return fallback;
 		return `${url.pathname}${url.search}` || fallback;
 	} catch {
 		return fallback;

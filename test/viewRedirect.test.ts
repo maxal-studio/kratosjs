@@ -18,6 +18,10 @@ describe('safeRedirectPath()', () => {
 			'//evil.example/x',
 			'/\\evil.example',
 			'/\t/evil.example',
+			// dot segments that normalise to //evil.example
+			'/.//evil.example',
+			'/x/..//evil.example',
+			'/%2e%2e//evil.example',
 			'javascript:alert(1)',
 			'account',
 			'',

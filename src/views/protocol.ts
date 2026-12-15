@@ -28,6 +28,17 @@ export const VIEW_LOCATION_HEADER = 'X-Kratos-Location';
 
 /** Non-httpOnly cookie holding the CSRF token (readable by the client router). */
 export const CSRF_COOKIE = 'kratosjs_csrf';
+/**
+ * The CSRF cookie's name in production: the `__Host-` prefix makes browsers refuse it
+ * from a sibling subdomain (it must be `Secure`, `Path=/`, without `Domain`), so a token
+ * can't be planted ("cookie tossing").
+ */
+export const CSRF_COOKIE_SECURE = '__Host-kratosjs_csrf';
+
+/** The CSRF cookie name in use: {@link CSRF_COOKIE_SECURE} in production. */
+export function csrfCookieName(): string {
+	return process.env.NODE_ENV === 'production' ? CSRF_COOKIE_SECURE : CSRF_COOKIE;
+}
 /** Short-lived httpOnly cookie carrying `{ errors, ... }` across a `back()` redirect. */
 export const FLASH_COOKIE = 'kratosjs_view_flash';
 

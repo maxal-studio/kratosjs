@@ -140,6 +140,46 @@ describe('login attempt limits', () => {
 		expect(res.status).toBe(200);
 	});
 
+	it('counts an attempt before the password check, so parallel guesses stop at the limit', async () => {
+		const r = await start({ loginAttempts: { perIdentifier: 5, perIp: 1000 } });
+		let checked = 0;
+		r.manager.registerProvider({
+			getName: () => 'slow',
+			authenticate: async () => {
+				checked++;
+				await new Promise(resolve => setTimeout(resolve, 20));
+				return null;
+			},
+		} as any);
+		try {
+			const statuses = await Promise.all(
+				Array.from({ length: 30 }, () =>
+					post(r, '/login', { provider: 'slow', email: 'dave@example.com', password: 'x' }),
+				),
+			).then(all => all.map(res => res.status));
+			expect(checked).toBeLessThanOrEqual(5);
+			expect(statuses.filter(s => s === 429).length).toBeGreaterThanOrEqual(25);
+		} finally {
+			await r.adapter.close();
+		}
+	});
+
+	it('successful sign-ins do not use up the per-IP limit', async () => {
+		const r = await start({ loginAttempts: { perIdentifier: 10, perIp: 3 } });
+		try {
+			for (let i = 0; i < 6; i++) {
+				const res = await post(r, '/login', {
+					provider: 'email',
+					email: 'alice@example.com',
+					password: PASSWORD,
+				});
+				expect(res.status).toBe(200);
+			}
+		} finally {
+			await r.adapter.close();
+		}
+	});
+
 	it('a successful sign-in clears the identifier count', async () => {
 		const r = await start({ loginAttempts: { perIdentifier: 2, perIp: 100 } });
 		try {

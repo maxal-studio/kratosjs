@@ -66,6 +66,23 @@ describe('request lifecycle: ids, logger, panel.use(), onResponse, stop(), healt
 		expect((await malformed.json()).id).toMatch(UUID);
 	});
 
+	it('with trustProxy, takes X-Request-Id only from a trusted proxy', async () => {
+		const idFrom = async (trustProxy: any) => {
+			await start(p => {
+				p.http({ trustProxy });
+				p.route('get', '/id', (req, reply) => reply.json({ id: req.id }));
+			});
+			const res = await fetch(`${baseUrl}/id`, { headers: { 'X-Request-Id': 'from-client' } });
+			const { id } = await res.json();
+			await panel?.stop();
+			panel = undefined;
+			return id;
+		};
+		expect(await idFrom('loopback')).toBe('from-client'); // the test client connects from loopback
+		expect(await idFrom('10.0.0.0/8')).toMatch(UUID); // not a trusted proxy
+		expect(await idFrom(false)).toMatch(UUID);
+	});
+
 	it('logs through panel.logger(): req.log carries the request id, unexpected errors are logged', async () => {
 		const lines: Line[] = [];
 		await start(p => {

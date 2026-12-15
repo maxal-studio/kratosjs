@@ -303,16 +303,17 @@ export class AuthManager {
 			throw new BadRequestError(t('core:auth.provider_not_found', { provider: providerName }));
 		}
 
-		// Attempt limits: failed sign-ins are counted per identifier and per client IP
+		// Attempt limits, per identifier and per client IP. The attempt is counted before
+		// the password check, so parallel requests can't all be checked; a success takes
+		// its count back.
 		const keys = this.loginKeys(credentials, ctx);
-		await this.assertLoginAllowed(keys);
+		await this.reserveLoginAttempt(keys);
 
 		const entity = await provider.authenticate(credentials);
 		if (!entity) {
-			await this.recordLoginFailure(keys);
 			throw new UnauthorizedError(t('core:auth.invalid_credentials'));
 		}
-		if (keys.identifier) await this.rateLimitStore.reset(keys.identifier);
+		await this.releaseLoginAttempt(keys);
 
 		await this.assertCanSignIn(entity);
 		return this.serialize(entity);
@@ -338,7 +339,8 @@ export class AuthManager {
 		return { identifier, ip };
 	}
 
-	private async assertLoginAllowed(keys: { identifier?: string; ip?: string }): Promise<void> {
+	/** Count a sign-in attempt; 429 once a key is over its limit (this attempt included). */
+	private async reserveLoginAttempt(keys: { identifier?: string; ip?: string }): Promise<void> {
 		if (!this.loginLimits) return;
 		const now = Date.now();
 		for (const [key, max] of [
@@ -346,8 +348,8 @@ export class AuthManager {
 			[keys.ip, this.loginLimits.perIp],
 		] as const) {
 			if (!key) continue;
-			const entry = await this.rateLimitStore.get(key);
-			if (entry && entry.count >= max) {
+			const entry = await this.rateLimitStore.increment(key, this.loginLimits.windowMs);
+			if (entry.count > max) {
 				throw new TooManyRequestsError(t('core:auth.too_many_attempts'), {
 					code: 'too_many_attempts',
 					retryAfter: (entry.resetAt - now) / 1000,
@@ -356,11 +358,11 @@ export class AuthManager {
 		}
 	}
 
-	private async recordLoginFailure(keys: { identifier?: string; ip?: string }): Promise<void> {
+	/** A sign-in succeeded: clear its identifier's count and take back its IP hit. */
+	private async releaseLoginAttempt(keys: { identifier?: string; ip?: string }): Promise<void> {
 		if (!this.loginLimits) return;
-		for (const key of [keys.identifier, keys.ip]) {
-			if (key) await this.rateLimitStore.increment(key, this.loginLimits.windowMs);
-		}
+		if (keys.identifier) await this.rateLimitStore.reset(keys.identifier);
+		if (keys.ip) await this.rateLimitStore.decrement?.(keys.ip);
 	}
 
 	/**
@@ -788,9 +790,7 @@ export class AuthManager {
 					const bodyToken = (req.body as any)?.refreshToken;
 					// The cookie is not used on a write another site made the browser send
 					if (typeof bodyToken !== 'string' && isCrossSiteWrite(req, trustedOriginsOf(req))) {
-						reply
-							.status(403)
-							.json({ error: t('core:auth.cross_site_request'), code: 'cross_site_request' });
+						authFailure(reply, req, 403, t('core:auth.cross_site_request'), 'cross_site_request');
 						return;
 					}
 					const refreshToken =

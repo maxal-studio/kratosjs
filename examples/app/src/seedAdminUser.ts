@@ -8,6 +8,8 @@ const DEFAULT_ADMIN_PASSWORD = 'password';
  * Ensure a default admin user exists for local development login.
  */
 export async function seedAdminUser(panel: Panel): Promise<void> {
+	// Demo login only: never create a known password in production
+	if (process.env.NODE_ENV === 'production') return;
 	const em = panel.getOrm().em.fork();
 	const existing = await em.findOne(User, { email: DEFAULT_ADMIN_EMAIL });
 

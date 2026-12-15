@@ -23,6 +23,11 @@ export interface RateLimitStore {
 	get(key: string): Promise<RateLimitEntry | null>;
 	/** Forget the key (e.g. after a successful sign-in). */
 	reset(key: string): Promise<void>;
+	/**
+	 * Take back one hit (a counted sign-in that succeeded). Optional: without it, a
+	 * successful sign-in keeps counting toward its IP's limit until the window ends.
+	 */
+	decrement?(key: string): Promise<void>;
 }
 
 /**
@@ -53,6 +58,13 @@ export class MemoryRateLimitStore implements RateLimitStore {
 
 	async reset(key: string): Promise<void> {
 		this.entries.delete(key);
+	}
+
+	async decrement(key: string): Promise<void> {
+		const entry = this.read(key, Date.now());
+		if (!entry) return;
+		entry.count -= 1;
+		if (entry.count <= 0) this.entries.delete(key);
 	}
 
 	private read(key: string, now: number): RateLimitEntry | undefined {

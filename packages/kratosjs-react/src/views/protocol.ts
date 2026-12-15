@@ -12,6 +12,8 @@ export const VIEW_COMPONENT_HEADER = 'X-Kratos-View-Component';
 export const VIEW_LOCATION_HEADER = 'X-Kratos-Location';
 export const CSRF_HEADER = 'X-Kratos-CSRF';
 export const CSRF_COOKIE = 'kratosjs_csrf';
+/** The CSRF cookie in production (`__Host-` prefix: a sibling subdomain can't set it). */
+export const CSRF_COOKIE_SECURE = '__Host-kratosjs_csrf';
 export const VIEW_PAGE_ELEMENT_ID = '__KRATOS_VIEW_PAGE__';
 
 /** The page object embedded in SSR HTML and returned as JSON on view requests. */

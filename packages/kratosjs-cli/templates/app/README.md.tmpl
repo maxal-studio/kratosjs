@@ -25,9 +25,10 @@ npm run dev
 
 The admin panel is at `http://localhost:3000/admin`{{landingPageNote}}.
 
-In development an admin user is seeded on first boot: **`admin@example.com`** / **`password`**,
-or `ADMIN_SEED_EMAIL` / `ADMIN_SEED_PASSWORD` from `.env`. Production seeds nothing unless
-both variables are set.
+An admin user is seeded on first boot from `ADMIN_SEED_EMAIL` / `ADMIN_SEED_PASSWORD` in
+`.env`: `kratosjs new` set the email to `admin@example.com` and the password to a random
+value it printed. There is no built-in password: without `ADMIN_SEED_PASSWORD` nothing is
+seeded. In production set both for the first deploy, then remove them.
 
 ## Project structure
 

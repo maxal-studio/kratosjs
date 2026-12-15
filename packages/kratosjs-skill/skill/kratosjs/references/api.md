@@ -85,7 +85,7 @@ throw new HttpError(402, 'Upgrade', { code: 'plan_required', headers: { 'X-Plan'
 
 ## Request ids and logs
 
-- `req.id`: a UUID, or the incoming `X-Request-Id` when trusted (`trustProxy` set, or `panel.http({ requestIdHeader: 'x-correlation-id' })`; `false` = always generate). Sent back as `X-Request-Id`, added to error bodies.
+- `req.id`: a UUID, or the incoming `X-Request-Id` when trusted (`trustProxy` set and the connection is from a trusted proxy, or `panel.http({ requestIdHeader: 'x-correlation-id' })`; `false` = always generate). Sent back as `X-Request-Id`, added to error bodies.
 - `req.log.info(msg, fields)`: the panel logger with `requestId` on every line.
 - `panel.logger({ debug, info, warn, error, child? })`, signature `(message, fields?)`; pino: `info: (m, f) => log.info(f ?? {}, m)`. `panel.logger(false)` silences. Default: console.
 - `panel.http({ accessLog: true })`: one `info` line per request (method, path without query, status, durationMs, requestId, userId).

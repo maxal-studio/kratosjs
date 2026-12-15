@@ -14,8 +14,8 @@ async function main(): Promise<void> {
 	console.log(`🚀 {{appTitle}} running on http://localhost:${PORT}`);
 {{startupLog}}	console.log(`📊 Admin Panel: http://localhost:${PORT}${panel.getPanelPath()}`);
 	const seed = adminSeedCredentials();
-	if (seed?.defaults) {
-		console.log(`🔐 Login: ${seed.email} / ${seed.password}`);
+	if (seed && process.env.NODE_ENV !== 'production') {
+		console.log(`🔐 Login: ${seed.email} (password: ADMIN_SEED_PASSWORD in .env)`);
 	}
 }
 

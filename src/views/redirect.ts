@@ -18,6 +18,8 @@ export function safeRedirectPath(value: unknown): string | null {
 	try {
 		const url = new URL(value, SAME_ORIGIN);
 		if (url.origin !== SAME_ORIGIN) return null;
+		// Dot segments collapse (`/.//evil.example` -> `//evil.example`): check the result too
+		if (url.pathname.startsWith('//') || url.pathname.startsWith('/\\')) return null;
 		return url.pathname + url.search + url.hash;
 	} catch {
 		return null;

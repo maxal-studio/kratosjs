@@ -172,7 +172,8 @@ export interface PanelHttpOptions {
 	formatError?: ErrorFormatter;
 	/**
 	 * The header an incoming request id is read from (`req.id`, echoed as `X-Request-Id`).
-	 * Default: `x-request-id` when `trustProxy` is set (your proxy assigns ids), otherwise
+	 * Default: `x-request-id` when `trustProxy` is set, read only from a trusted proxy's
+	 * connection (your proxy assigns ids); a named header is read from any client. Otherwise
 	 * none (every request gets a random UUID). `false`: always generate.
 	 */
 	requestIdHeader?: string | false;
@@ -567,6 +568,11 @@ export class Panel {
 		return this;
 	}
 
+	/** The default searchable fields (`searchableFields()`). @internal */
+	getDefaultSearchableFields(): string[] {
+		return this._defaultSearchableFields ?? [];
+	}
+
 	/**
 	 * Set the middleware of the panel's own API routes (replaces earlier calls). Middleware
 	 * receives framework-neutral (req, reply, next) and runs on every adapter — respond via
@@ -704,7 +710,16 @@ export class Panel {
 		const header = this._httpOptions.requestIdHeader;
 		if (header === false) return undefined;
 		if (typeof header === 'string') return header.toLowerCase();
-		return this._httpOptions.trustProxy !== undefined ? 'x-request-id' : undefined;
+		const trust = this._httpOptions.trustProxy;
+		return trust !== undefined && trust !== false && trust !== 0 ? 'x-request-id' : undefined;
+	}
+
+	/**
+	 * Whether the request id header is read only from a trusted proxy: true for the
+	 * default (`trustProxy` set), false when the app named `requestIdHeader`. @internal
+	 */
+	requestIdFromTrustedProxyOnly(): boolean {
+		return typeof this._httpOptions.requestIdHeader !== 'string';
 	}
 
 	/**
@@ -2133,6 +2148,9 @@ export class Panel {
 		/**
 		 * Whether a user may sign in, checked on password and OAuth sign-in with the raw
 		 * entity (e.g. `user => user.active`). A refused user gets 403 `account_disabled`.
+		 * With `userEntity` (the default user lookup) it is also checked on `/auth/refresh`
+		 * and `/auth/me`, so deactivating a user ends their session once the access token
+		 * expires. A custom `getUserById` should return `null` for such a user itself.
 		 */
 		canSignIn?: (user: any) => boolean | Promise<boolean>;
 		/**
@@ -2191,7 +2209,9 @@ export class Panel {
 		// getUserById (explicit, or a default backed by the user entity) for refresh / me.
 		const getUserById =
 			config.getUserById ??
-			(config.userEntity ? this._defaultGetUserById(config.userEntity, serializeUser, serializeCtx) : undefined);
+			(config.userEntity
+				? this._defaultGetUserById(config.userEntity, serializeUser, serializeCtx, config.canSignIn)
+				: undefined);
 
 		this._authManager.setUserShaping({ serializeUser, serializeCtx, getUserById });
 
@@ -2266,12 +2286,17 @@ export class Panel {
 		userEntity: unknown,
 		serializeUser: SerializeUser,
 		serializeCtx: SerializeUserContext,
+		canSignIn?: (user: any) => boolean | Promise<boolean>,
 	): (id: string) => Promise<AuthUser | null> {
 		return async (id: string): Promise<AuthUser | null> => {
 			const em = this.getEm();
 			const where = this.getDriverKind() === 'mongo' ? { id } : primaryKeyWhere(em, userEntity, id);
 			const user: any = await em.findOne(userEntity as any, where);
 			if (!user) {
+				return null;
+			}
+			// A user canSignIn now refuses (deactivated) loses /auth/refresh and /auth/me too
+			if (canSignIn && !(await canSignIn(user))) {
 				return null;
 			}
 			return serializeUser(user, serializeCtx);

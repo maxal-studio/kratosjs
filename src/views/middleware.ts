@@ -5,7 +5,7 @@ import { continueWithUser } from '../http/context';
 import { sendError } from '../http/errors';
 import { HttpError, UnauthorizedError } from '../http/HttpError';
 import { t } from '../i18n/serverT';
-import { CSRF_COOKIE, CSRF_HEADER, VIEW_HEADER, VIEW_LOCATION_HEADER } from './protocol';
+import { CSRF_HEADER, VIEW_HEADER, VIEW_LOCATION_HEADER, csrfCookieName } from './protocol';
 import { verifyCsrfToken } from './csrf';
 import { withRedirectParam } from './redirect';
 import { setViewCacheHeaders } from './ViewService';
@@ -74,7 +74,7 @@ export function csrfProtection(panel: Panel): KratosMiddleware {
 		}
 		const bodyToken = (req.body as { _csrf?: unknown } | undefined)?._csrf;
 		const submitted = req.header(CSRF_HEADER) ?? (typeof bodyToken === 'string' ? bodyToken : undefined);
-		if (!verifyCsrfToken(req.cookies[CSRF_COOKIE], submitted, panel.getCsrfSecret())) {
+		if (!verifyCsrfToken(req.cookies[csrfCookieName()], submitted, panel.getCsrfSecret())) {
 			const error = new HttpError(419, t('core:auth.csrf_mismatch'), { code: 'csrf_mismatch' });
 			sendError(reply, error, req, { legacyErrorField: true });
 			return;

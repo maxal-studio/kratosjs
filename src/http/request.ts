@@ -8,11 +8,22 @@ import { childLogger, getLogger, type KratosLogger } from './logger';
 const REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 
 function requestIdOf(
-	panel: { getRequestIdHeader?(): string | undefined } | undefined,
+	panel:
+		| {
+				getRequestIdHeader?(): string | undefined;
+				requestIdFromTrustedProxyOnly?(): boolean;
+				getTrustProxyFn?(): TrustProxyFn | undefined;
+		  }
+		| undefined,
 	headers: Record<string, string | string[] | undefined>,
+	remoteAddress: string | undefined,
 ): string {
 	const header = panel?.getRequestIdHeader?.();
-	if (header) {
+	// The default header (trustProxy set) counts only when a trusted proxy connected
+	const fromProxy = panel?.requestIdFromTrustedProxyOnly?.() ?? false;
+	const trust = fromProxy ? panel?.getTrustProxyFn?.() : undefined;
+	const trusted = !fromProxy || (!!trust && !!remoteAddress && trust(normalizeAddress(remoteAddress), 0));
+	if (header && trusted) {
 		const value = headers[header];
 		const id = Array.isArray(value) ? value[0] : value;
 		if (id && REQUEST_ID.test(id)) return id;
@@ -59,7 +70,7 @@ export function buildKratosRequest(init: KratosRequestInit): KratosRequest {
 			return value;
 		},
 		raw: init.raw,
-		id: requestIdOf(panel, headers),
+		id: requestIdOf(panel, headers, init.remoteAddress ?? init.ip),
 		// Built on first use: most requests never log
 		get log(): KratosLogger {
 			log ??= childLogger(panel?.getLogger?.() ?? getLogger(), { requestId: request.id });

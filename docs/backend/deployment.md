@@ -108,12 +108,12 @@ panel.route('post', '/v1/orders', { auth: 'required' }, async (req, reply) => {
 Every request has an id, `req.id`. It is sent back as `X-Request-Id`, added to error bodies
 (`requestId`) and to every `req.log` line, so a user's error report leads to the logs.
 
-| Setting                               | `req.id`                                                |
-| ------------------------------------- | ------------------------------------------------------- |
-| default                               | a random UUID                                           |
-| `trustProxy` set                      | the incoming `X-Request-Id` (your proxy's), else a UUID |
-| `requestIdHeader: 'x-correlation-id'` | that header, else a UUID                                |
-| `requestIdHeader: false`              | always a UUID                                           |
+| Setting                               | `req.id`                                                                |
+| ------------------------------------- | ----------------------------------------------------------------------- |
+| default                               | a random UUID                                                           |
+| `trustProxy` set (not `false`)        | the incoming `X-Request-Id` when a trusted proxy connected, else a UUID |
+| `requestIdHeader: 'x-correlation-id'` | that header from any client, else a UUID                                |
+| `requestIdHeader: false`              | always a UUID                                                           |
 
 An incoming id is used only when it is 1 to 128 letters, digits, `.`, `_`, `:` or `-`.
 

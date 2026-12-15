@@ -36,6 +36,14 @@ describe('resolveClientIp', () => {
 		expect(resolveClientIp(undefined, '203.0.113.7', compileTrustProxy(true))).toBeUndefined();
 	});
 
+	it('stops at a forwarded value that is not an IP address', () => {
+		const all = compileTrustProxy(true);
+		const junk = 'x'.repeat(100);
+		expect(resolveClientIp('10.0.0.1', `${junk}, 203.0.113.9`, all)).toBe('203.0.113.9');
+		expect(resolveClientIp('10.0.0.1', junk, all)).toBe('10.0.0.1');
+		expect(resolveClientIp('10.0.0.1', '203.0.113.9, <script>', compileTrustProxy(1))).toBe('10.0.0.1');
+	});
+
 	it('rejects invalid settings early', () => {
 		expect(() => compileTrustProxy('not-an-ip')).toThrow(/not an IP/);
 		expect(() => compileTrustProxy('10.0.0.0/40')).toThrow(/prefix/);

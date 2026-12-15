@@ -2,6 +2,7 @@ import type { PageComponent, PageResolver } from './pageResolver';
 import type { ViewPage } from './protocol';
 import {
 	CSRF_COOKIE,
+	CSRF_COOKIE_SECURE,
 	CSRF_HEADER,
 	VIEW_COMPONENT_HEADER,
 	VIEW_HEADER,
@@ -188,7 +189,7 @@ export class Router {
 			if (options.except?.length) headers[VIEW_EXCEPT_HEADER] = options.except.join(',');
 			if (!isGet) {
 				headers['Content-Type'] = 'application/json';
-				const csrf = readCookie(CSRF_COOKIE);
+				const csrf = readCookie(CSRF_COOKIE_SECURE) ?? readCookie(CSRF_COOKIE);
 				if (csrf) headers[CSRF_HEADER] = csrf;
 			}
 

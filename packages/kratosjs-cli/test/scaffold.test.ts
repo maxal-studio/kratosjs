@@ -97,14 +97,20 @@ describe('secrets and the seeded admin', () => {
 		expect(read('.env')).toBe('JWT_SECRET="mine"\n');
 	});
 
-	it('seeds from ADMIN_SEED_EMAIL / ADMIN_SEED_PASSWORD, with defaults outside production only', async () => {
+	it('seeds from ADMIN_SEED_EMAIL / ADMIN_SEED_PASSWORD, never a built-in password', async () => {
 		await scaffold();
 		const seed = read('src', 'seedAdminUser.ts');
 		expect(seed).toContain('process.env.ADMIN_SEED_EMAIL');
 		expect(seed).toContain('process.env.ADMIN_SEED_PASSWORD');
 		expect(seed).toMatch(/process\.env\.NODE_ENV === 'production'/);
-		expect(read('src', 'index.ts')).not.toContain("'🔐 Login: admin@example.com / password'");
+		// A deploy that forgets NODE_ENV=production must not get a known password
+		expect(seed).not.toMatch(/['"]password['"]/);
+		expect(read('src', 'index.ts')).not.toContain('seed.password');
 		expect(read('.env.example')).toContain('ADMIN_SEED_EMAIL');
+		// .env gets a random admin password, different per app
+		const password = read('.env').match(/^ADMIN_SEED_PASSWORD="([^"]*)"$/m)?.[1];
+		expect(password).toMatch(/^[A-Za-z0-9_-]{16,}$/);
+		expect(read('.env').match(/^ADMIN_SEED_EMAIL="([^"]*)"$/m)?.[1]).toBe('admin@example.com');
 	});
 });
 

@@ -343,8 +343,9 @@ export class Resource {
 		if (!this.hasFindHooks()) {
 			const rows = await this.adapter.findByIds(ids);
 			const fullRecords = new Map<string, any>();
+			const pk = this.adapter.getPrimaryKeyName?.() ?? 'id';
 			for (const row of rows) {
-				const id = String(row?.id ?? row?._id);
+				const id = String(row?.[pk] ?? row?.id ?? row?._id);
 				fullRecords.set(id, row);
 				records.set(
 					id,
@@ -518,7 +519,9 @@ export class Resource {
 			'action',
 			{
 				data: records,
-				ids: records.map(r => String(r?.id ?? r?._id ?? '')).filter(Boolean),
+				ids: records
+					.map(r => String(r?.[this.adapter.getPrimaryKeyName?.() ?? 'id'] ?? r?.id ?? r?._id ?? ''))
+					.filter(Boolean),
 			},
 			{ action: { name, formData: handlerData.formData } },
 		);

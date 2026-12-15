@@ -14,6 +14,8 @@ export function safeRedirectPath(search: string): string | null {
 	try {
 		const url = new URL(target, window.location.origin);
 		if (url.origin !== window.location.origin) return null;
+		// Dot segments collapse (`/.//evil.com` -> `//evil.com`): check the result too
+		if (url.pathname.startsWith('//') || url.pathname.startsWith('/\\')) return null;
 		return url.pathname + url.search + url.hash;
 	} catch {
 		return null;

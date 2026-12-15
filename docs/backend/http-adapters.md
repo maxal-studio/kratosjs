@@ -240,9 +240,11 @@ panel's routes only; your app's own responses keep your policy.
 
 Failed sign-ins are counted (see [Authentication](/authentication/overview#sign-in-attempt-limits)).
 The counts live in this process by default. Several instances behind a load balancer must share
-them: give the panel a store with `increment`, `get` and `reset`:
+them: give the panel a store with `increment`, `get`, `reset` and, optionally, `decrement`
+(a sign-in is counted before the password check and a successful one is taken back; without
+`decrement` it keeps counting toward its IP's limit until the window ends):
 
-````typescript
+```typescript
 import type { RateLimitStore } from '@maxal_studio/kratosjs';
 
 const redisStore = (redis: Redis): RateLimitStore => ({
@@ -259,9 +261,13 @@ const redisStore = (redis: Redis): RateLimitStore => ({
 	async reset(key) {
 		await redis.del(key);
 	},
+	async decrement(key) {
+		await redis.decr(key);
+	},
 });
 
 panel.http({ rateLimitStore: redisStore(redis) });
+```
 
 ### Deploying behind a proxy
 
@@ -273,7 +279,7 @@ every adapter:
 panel.http({ trustProxy: 1 }); // exactly one proxy in front (most PaaS / one load balancer)
 panel.http({ trustProxy: ['10.0.0.0/8', 'loopback'] }); // proxies by address / CIDR
 panel.http({ trustProxy: true }); // every hop (only if no client can reach the app directly)
-````
+```
 
 | Value                                                      | `req.ip` is                                                   |
 | ---------------------------------------------------------- | ------------------------------------------------------------- |

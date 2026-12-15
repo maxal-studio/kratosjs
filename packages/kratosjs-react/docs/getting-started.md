@@ -34,9 +34,10 @@ cd my-app
 npm run dev   # .env was written with a random JWT_SECRET; adjust the database settings first
 ```
 
-Open the printed URL and sign in with **admin@example.com** / **password**, seeded on first
-boot in development (or `ADMIN_SEED_EMAIL` / `ADMIN_SEED_PASSWORD` from `.env`). Production
-seeds nothing unless both variables are set, and refuses to start without a `JWT_SECRET` of
+Open the printed URL and sign in with **admin@example.com** and the password `kratosjs new`
+printed (`ADMIN_SEED_PASSWORD` in `.env`), seeded on first boot. There is no built-in password:
+without `ADMIN_SEED_PASSWORD` nothing is seeded. Production seeds nothing unless both
+`ADMIN_SEED_EMAIL` and `ADMIN_SEED_PASSWORD` are set, and refuses to start without a `JWT_SECRET` of
 at least 32 characters.
 
 ::: tip Build with AI

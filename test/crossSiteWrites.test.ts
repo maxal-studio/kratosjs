@@ -131,7 +131,14 @@ describe('cookie-authenticated writes', () => {
 			'sec-fetch-site': 'cross-site',
 			origin: 'https://evil.example',
 		};
-		expect((await write('/auth/refresh', headers)).status).toBe(403);
+		const refused = await write('/auth/refresh', headers);
+		expect(refused.status).toBe(403);
+		// The panel's error shape, like every other answer
+		expect(await refused.json()).toMatchObject({
+			code: 'cross_site_request',
+			message: expect.any(String),
+			requestId: expect.any(String),
+		});
 		expect((await write('/auth/logout', headers)).status).toBe(403);
 		expect((await write('/auth/refresh', { ...headers, 'sec-fetch-site': 'same-origin', origin })).status).toBe(
 			200,

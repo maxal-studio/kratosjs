@@ -76,13 +76,13 @@ token is sent and never blocks. Route options combine: `{ auth: 'required', body
 
 Opt into cross-cutting concerns with exported middleware:
 
-| Middleware              | Effect                                                                                                                                                      |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `adminRoute(panel)`     | Prefix the API base path + require a signed-in user (401 without `panel.auth()`); `{ auth: 'optional' }` lets anonymous requests through.                   |
-| `requireAuth(panel)`    | Require auth (JSON 401), no path prefix. Same as `{ auth: 'required' }`.                                                                                    |
-| `optionalAuth(panel)`   | Attach the user when signed in; never block.                                                                                                                |
-| `viewAuth(panel)`       | Protected page: browser → redirect to login (`?redirect=`), XHR → 409.                                                                                      |
-| `csrfProtection(panel)` | CSRF check on non-GET: the signed `kratosjs_csrf` cookie against the `X-Kratos-CSRF` header (the client router sends it) or a `_csrf` field in a JSON body. |
+| Middleware              | Effect                                                                                                                                                                                             |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `adminRoute(panel)`     | Prefix the API base path + require a signed-in user (401 without `panel.auth()`); `{ auth: 'optional' }` lets anonymous requests through.                                                          |
+| `requireAuth(panel)`    | Require auth (JSON 401), no path prefix. Same as `{ auth: 'required' }`.                                                                                                                           |
+| `optionalAuth(panel)`   | Attach the user when signed in; never block.                                                                                                                                                       |
+| `viewAuth(panel)`       | Protected page: browser → redirect to login (`?redirect=`), XHR → 409.                                                                                                                             |
+| `csrfProtection(panel)` | CSRF check on non-GET: the signed `kratosjs_csrf` cookie (`__Host-kratosjs_csrf` in production) against the `X-Kratos-CSRF` header (the client router sends it) or a `_csrf` field in a JSON body. |
 
 ```typescript
 import { viewAuth } from '@maxal_studio/kratosjs';
@@ -371,10 +371,13 @@ Only do that for pages that show nothing personal: the HTML embeds the shared pr
 
 - `reply.back({ errors })` goes to the `Referer` only when it is a page of this site; a
   Referer on another origin (or none) goes to `'/'`, or `reply.back(data, { fallback: '/contact' })`.
-- The CSRF cookie is signed with a key derived from the JWT secret: a cookie planted from a
-  sibling subdomain can't be paired with a header of the attacker's choosing. It is marked
-  `Secure` in production. A page rendered before the upgrade gets a new token on its next full
-  load.
+- The CSRF cookie is signed with a key derived from the JWT secret, so a made-up token is
+  refused. In production it is named `__Host-kratosjs_csrf`: browsers accept that cookie only
+  from this exact host over HTTPS (`Secure`, `Path=/`, no `Domain`), so a sibling subdomain
+  can't plant one (not even a real token it fetched from the site). Outside production it is
+  `kratosjs_csrf`. Serve production over HTTPS (behind a TLS proxy is fine), or the browser
+  drops the cookie and every view form answers `419`. A page rendered before the upgrade gets a
+  new token on its next full load.
 
 ## Notes
 

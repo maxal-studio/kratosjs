@@ -7,7 +7,7 @@ import type { Panel } from '../Panel';
 import type { AdminSpaDevServer } from '../http/adminSpa';
 import type { ResolvedViewsConfig, ViewReplyOptions } from './types';
 import {
-	CSRF_COOKIE,
+	csrfCookieName,
 	FLASH_COOKIE,
 	VIEW_COMPONENT_HEADER,
 	VIEW_EXCEPT_HEADER,
@@ -177,12 +177,13 @@ export class ViewService {
 
 		// Mint the CSRF token up front on full loads so it is available in shared props.
 		// A missing or unsigned (planted) cookie is replaced.
-		let csrfToken = req.cookies[CSRF_COOKIE];
+		const csrfCookie = csrfCookieName();
+		let csrfToken = req.cookies[csrfCookie];
 		const secret = !isView && this.config.csrf ? this.panel.getCsrfSecret() : undefined;
 		if (!isView && this.config.csrf && !isCsrfTokenSigned(csrfToken, secret)) {
 			csrfToken = mintCsrfToken(secret);
 			// Readable by the client router (double-submit); Secure in production
-			reply.cookie(CSRF_COOKIE, csrfToken, {
+			reply.cookie(csrfCookie, csrfToken, {
 				path: '/',
 				sameSite: 'lax',
 				secure: process.env.NODE_ENV === 'production',
@@ -255,7 +256,7 @@ export class ViewService {
 			}),
 		};
 		if (this.config.csrf) {
-			shared.csrf = csrfToken ?? req.cookies[CSRF_COOKIE] ?? null;
+			shared.csrf = csrfToken ?? req.cookies[csrfCookieName()] ?? null;
 		}
 		// Site-wide public metadata (SEO) — available to every view component as
 		// `usePage().props.publicMetadata` when `panel.publicMetadata(...)` is set — and the

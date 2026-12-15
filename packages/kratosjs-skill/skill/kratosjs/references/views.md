@@ -38,7 +38,7 @@ middleware. Opt into cross-cutting concerns with exported middleware:
 - The request context (`getRequestContext().user`, forms, hooks) sees the user that `adminRoute`, `{ auth }`, `requireAuth` or `optionalAuth` attached.
 - `requireAuth(panel)` / `optionalAuth(panel)` — auth without prefixing (same as the `auth` option; resolved per request, fail closed).
 - `viewAuth(panel)` — protected page: browser → 302 to `loginPath?redirect=<url>` (`&redirect=` if `loginPath` has a query), view-XHR → 409. Your own login POST sends the user back with `reply.intended('/account')` (303) or `intendedPath(req, fallback)` — reads `redirect` from query or body, same-site paths only (`safeRedirectPath(value)` = the rule: single leading `/`, no `//`, `\`, control chars). Post the login form to `page.url` (keeps the query) or include `redirect` in the body. The admin login follows `?redirect=` itself.
-- `csrfProtection(panel)` — CSRF check on non-GET: the signed `kratosjs_csrf` cookie vs the `X-Kratos-CSRF` header (Views client sends it) or a `_csrf` JSON field. Don't mint your own tokens.
+- `csrfProtection(panel)` — CSRF check on non-GET: the signed `kratosjs_csrf` cookie (`__Host-kratosjs_csrf` in production: HTTPS only, a subdomain can't plant it) vs the `X-Kratos-CSRF` header (Views client sends it) or a `_csrf` JSON field. Don't mint your own tokens.
 - `reply.back({ errors }, { fallback })` — redirects to the Referer only when it is on this site, else the fallback ('/').
 
 `registerRoute(...)` is **deprecated** = `route(m, p, adminRoute(panel), ...h)`.

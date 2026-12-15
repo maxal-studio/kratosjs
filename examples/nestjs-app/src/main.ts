@@ -28,7 +28,7 @@ async function bootstrap() {
 	console.log(`🖥️   SSR page (Views): http://localhost:${PORT}/welcome`);
 	console.log(`🛠️   KratosJs panel:   http://localhost:${PORT}/admin`);
 	console.log(`🔌  Panel API:        http://localhost:${PORT}${panel.getBasePath()}`);
-	console.log('🔐  Login:            admin@example.com / password\n');
+	if (process.env.NODE_ENV !== 'production') console.log('🔐  Login:            admin@example.com / password\n');
 }
 
 bootstrap().catch(error => {

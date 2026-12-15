@@ -83,6 +83,9 @@ export function resolveClientIp(
 	const chain = [socket, ...forwarded.map(normalizeAddress)];
 	for (let hop = 0; hop < chain.length - 1; hop++) {
 		if (!trust(chain[hop], hop)) return chain[hop];
+		// A forwarded value that is not an IP address (sent by a client, passed on by the
+		// proxy) ends the walk: the last real address is the answer.
+		if (net.isIP(chain[hop + 1]) === 0) return chain[hop];
 	}
 	return chain[chain.length - 1];
 }

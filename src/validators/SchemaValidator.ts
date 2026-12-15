@@ -88,9 +88,10 @@ export class SchemaValidator {
 		operation: 'create' | 'edit',
 		existing?: Record<string, any>,
 	): void {
-		const state = { ...(existing ?? {}), ...data };
-		const ctx = { data: state, operation };
-		const isLocked = (component: SerializedComponent): boolean => {
+		const isLocked = (
+			component: SerializedComponent,
+			ctx: { data: Record<string, any>; operation: 'create' | 'edit' },
+		) => {
 			const c = component as any;
 			return (
 				evaluateFieldState(c.hiddenFn ?? c.hidden, ctx) ||
@@ -98,17 +99,27 @@ export class SchemaValidator {
 				evaluateFieldState(c.readOnlyFn ?? c.readOnly, ctx)
 			);
 		};
-		const visit = (component: SerializedComponent, parentLocked: boolean): void => {
-			const c = component as any;
-			const locked = parentLocked || isLocked(component);
-			if (component.name && !isLayout(component)) {
-				const keep = c.dehydrated === true || (c.dehydrated !== false && !locked);
-				if (!keep) delete data[component.name];
-				if (isArrayScope(component)) return; // item fields belong to the array's own scope
-			}
-			for (const child of getChildComponents(component)) visit(child, locked);
-		};
-		for (const component of (schema.components || []) as SerializedComponent[]) visit(component, false);
+		// Conditions read the submitted values over the stored record, but a value that is
+		// dropped must not decide another field's lock (`status` read-only, `amount` locked
+		// when status is approved: sending a status must not reopen amount). Drop, then
+		// re-evaluate against what is left, until nothing more is dropped.
+		for (;;) {
+			const ctx = { data: { ...(existing ?? {}), ...data }, operation };
+			const drop: string[] = [];
+			const visit = (component: SerializedComponent, parentLocked: boolean): void => {
+				const c = component as any;
+				const locked = parentLocked || isLocked(component, ctx);
+				if (component.name && !isLayout(component)) {
+					const keep = c.dehydrated === true || (c.dehydrated !== false && !locked);
+					if (!keep && component.name in data) drop.push(component.name);
+					if (isArrayScope(component)) return; // item fields belong to the array's own scope
+				}
+				for (const child of getChildComponents(component)) visit(child, locked);
+			};
+			for (const component of (schema.components || []) as SerializedComponent[]) visit(component, false);
+			if (drop.length === 0) return;
+			for (const name of drop) delete data[name];
+		}
 	}
 
 	/**

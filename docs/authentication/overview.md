@@ -101,8 +101,9 @@ cookie while the token kept its own lifetime).
 
 Failed password sign-ins are counted per email (or username) and per client IP. Past the limit,
 `POST /auth/login` answers `429 { code: 'too_many_attempts' }` with a `Retry-After` header,
-even for the right password, until the window ends. A successful sign-in clears the email's
-count.
+even for the right password, until the window ends. Each attempt is counted before the
+password is checked, so parallel requests can't get more guesses than the limit; a successful
+sign-in clears the email's count and takes back its IP's.
 
 ```typescript
 panel.auth({
@@ -127,8 +128,14 @@ refuse (`403 { code: 'account_disabled' }`):
 panel.auth({ jwt, userEntity: User, canSignIn: user => user.active && !user.deletedAt });
 ```
 
-`GET /auth/me` answers `401` when the user lookup no longer finds the user (deleted, or your
-`getUserById` returns `null` for a disabled account), instead of echoing the token.
+With `userEntity` (the default user lookup), `canSignIn` also runs on `POST /auth/refresh`
+and `GET /auth/me`: once you deactivate a user, their session ends when the current access
+token expires (15 minutes by default), with no session-version column needed. To end it at
+once, also call `panel.revokeSessions(userId)` (see below).
+
+`GET /auth/me` and `/auth/refresh` answer `401` when the user lookup no longer finds the user
+(deleted, refused by `canSignIn`, or your own `getUserById` returns `null`), instead of
+echoing the token. A custom `getUserById` should return `null` for a disabled account itself.
 
 ## Ending sessions
 

@@ -27,6 +27,11 @@ export abstract class DataAdapter {
 	 */
 	abstract findByIds(ids: any[]): Promise<any[]>;
 
+	/** The primary key's property name in the records this adapter returns. Default `id`. */
+	getPrimaryKeyName(): string {
+		return 'id';
+	}
+
 	/**
 	 * Update a single record
 	 * @param id - The record ID

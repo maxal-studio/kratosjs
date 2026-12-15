@@ -20,6 +20,39 @@ import { t } from '../../i18n/serverT';
 import { getRequestContext } from '../../RequestContextStorage';
 import { getLogger } from '../../http/logger';
 
+/** The searchable fields of a table's columns (`searchUsing` columns, else the name). */
+function searchFieldsOf(schema: any): string[] {
+	const fields: string[] = [];
+	for (const col of (schema?.columns ?? []) as any[]) {
+		if (col.searchable !== true) continue;
+		if (Array.isArray(col.searchColumns) && col.searchColumns.length > 0) fields.push(...col.searchColumns);
+		else fields.push(col.name);
+	}
+	return [...new Set(fields)];
+}
+
+/**
+ * `{ searchFields }` without the fields of columns the user's table hides, or nothing
+ * when no column is hidden (the adapter's own searchable fields apply).
+ */
+function hiddenColumnSearchFields(
+	tableSchema: any,
+	visibleSchema: any,
+	defaults: string[],
+): { searchFields?: string[] } {
+	if (visibleSchema === tableSchema) return {};
+	const visible = new Set(((visibleSchema?.columns ?? []) as any[]).map(col => col.name));
+	const removed = new Set<string>();
+	for (const col of (tableSchema?.columns ?? []) as any[]) {
+		if (visible.has(col.name)) continue;
+		removed.add(col.name);
+		for (const field of col.searchColumns ?? []) removed.add(field);
+	}
+	if (removed.size === 0) return {};
+	const base = searchFieldsOf(tableSchema);
+	return { searchFields: (base.length > 0 ? base : defaults).filter(field => !removed.has(field)) };
+}
+
 /**
  * CRUD + custom action endpoints for resources:
  * create, findById, list, update, bulk-delete, and POST /:resource/actions.
@@ -325,6 +358,8 @@ export class CrudController {
 			page: query.page,
 			perPage: query.perPage,
 			search: query.search,
+			// A column a plugin hides from this user is not searched either
+			...hiddenColumnSearchFields(tableSchema, visibleSchema, this.panel.getDefaultSearchableFields()),
 			sort: query.sort,
 			sortDirection: query.sortDirection,
 			filters: query.filters,
@@ -397,6 +432,15 @@ export class CrudController {
 				}
 			}
 
+			// The columns this user sees (a plugin may hide some): the only ones exported
+			const visibleSchema = this.panel.hooks.tableSchemaFilter
+				? await this.panel.hooks.tableSchemaFilter(
+						{ ...tableSchema },
+						registered.resourceClass.getSlug(),
+						authUser,
+					)
+				: tableSchema;
+
 			// Fetch rows: selected ids, or all rows matching the current query (capped).
 			let rows: any[];
 			const recordIds = req.body.recordIds;
@@ -412,15 +456,8 @@ export class CrudController {
 					: allowedIds.length > 0
 						? await registered.adapter.findByIds(allowedIds)
 						: [];
-				rows = TableValidator.filterColumns(tableSchema, rows);
+				rows = TableValidator.filterColumns(visibleSchema, rows);
 			} else {
-				const visibleSchema = this.panel.hooks.tableSchemaFilter
-					? await this.panel.hooks.tableSchemaFilter(
-							{ ...tableSchema },
-							registered.resourceClass.getSlug(),
-							authUser,
-						)
-					: tableSchema;
 				const params = {
 					...this.buildListParams(req, tableSchema, visibleSchema),
 					page: 1,
@@ -442,7 +479,10 @@ export class CrudController {
 				);
 			}
 
-			const { content, contentType, filename } = exporter(rows, tableSchema.columns, {
+			// Only the visible columns leave (formatters above may read other fields)
+			rows = TableValidator.filterColumns(visibleSchema, rows);
+
+			const { content, contentType, filename } = exporter(rows, visibleSchema.columns, {
 				resourceSlug: registered.resourceClass.getSlug(),
 				resourceLabel: registered.resourceClass.label,
 			});

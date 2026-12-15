@@ -26,8 +26,9 @@ The generated app is **full-stack** out of the box:
 - Plugins are **auto-wired** on the client via `virtual:kratos-client` — you never edit
   `src/admin/main.tsx` to add one.
 - The panel is defined in `src/panel.ts` (`createPanel()`); `src/index.ts` starts it and
-  seeds an admin user (`admin@example.com` / `password` in development, or
-  `ADMIN_SEED_EMAIL` / `ADMIN_SEED_PASSWORD`; production seeds nothing unless both are set).
+  seeds an admin user from `ADMIN_SEED_EMAIL` / `ADMIN_SEED_PASSWORD` in `.env` (`kratosjs new`
+  writes `admin@example.com` and a random password, and prints it). There is no built-in
+  password; production seeds nothing unless both are set.
 - `JWT_SECRET` is required in production (at least 32 characters).
 - SQL databases get versioned migrations: `src/mikro-orm.config.ts` is shared with the
   MikroORM CLI (`npm run migration:create`, `migration:up`, `migration:down`), and the

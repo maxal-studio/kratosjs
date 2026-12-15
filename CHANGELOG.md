@@ -182,11 +182,16 @@ text/html` (a browser navigation) to a route that throws gets an HTML page with 
   rendered unsanitized HTML, and `stripHtml` parsed it in the live document (an
   `<img onerror>` ran). They render as text or through DOMPurify (`SafeHtml`,
   `sanitizeHtml`); image and media links open only http(s) URLs.
-- **Login `?redirect=`** accepted other origins and `javascript:`; only same-site paths now.
-- **No sign-in attempt limit.** `/auth/login` answered every guess. Failed sign-ins are now
-  counted per email and per IP (`429` past the limit), in a pluggable store.
+- **Login `?redirect=`** accepted other origins and `javascript:`; only same-site paths now,
+  checked after normalisation (`/.//evil.example` collapses to `//evil.example`), in the
+  admin client, `intendedPath()`/`reply.intended()` and `reply.back()`.
+- **No sign-in attempt limit.** `/auth/login` answered every guess. Sign-ins are now counted
+  per email and per IP (`429` past the limit) before the password is checked, so parallel
+  requests get no more guesses than the limit; a success clears the email's count and takes
+  back its IP's (`RateLimitStore.decrement`, optional). Counts live in a pluggable store.
 - **Disabled users kept signing in, and sessions could not be ended.** `canSignIn` refuses a
-  user at password and OAuth sign-in; `userFields.sessionVersion` + `panel.revokeSessions()` (or
+  user at password and OAuth sign-in and, with `userEntity` (the default user lookup), on
+  `/auth/refresh` and `/auth/me`, so a deactivated user's session ends with its access token; `userFields.sessionVersion` + `panel.revokeSessions()` (or
   logout with `{ everywhere: true }`) end every refresh token issued before. `/auth/me` answered
   with the token's user when the lookup returned `null`; it answers `401` now.
 - **OAuth bypassed two-factor and the sign-in hooks, and redirected anywhere.** The callback
@@ -203,7 +208,9 @@ text/html` (a browser navigation) to a route that throws gets an HTML page with 
 - **No security headers** on the admin client, Views and API (clickjacking, MIME sniffing).
 - **`reply.back()` followed any `Referer`** (open redirect). Only same-site Referers now.
 - **Views CSRF tokens were unsigned**, so a cookie planted from a subdomain passed. They are
-  signed now and `Secure` in production.
+  signed now, and in production the cookie is `__Host-kratosjs_csrf` (`Secure`, host-only),
+  which a sibling subdomain can't set at all — signing alone did not stop a subdomain from
+  planting a real token it fetched from the site.
 - **Prototype keys in JSON bodies.** `__proto__` / `constructor.prototype` keys are dropped (or
   refused) on every adapter before a handler sees the body.
 - **`/meta` and `/meta/badges` before sign-in** listed every resource and page and computed
@@ -361,8 +368,10 @@ requestIdHeader })`), sent back as `X-Request-Id` and added to error bodies.
   `{ names: [...] }` narrows it to some widgets, and the React `TableApiClient.fetchWidgets()` calls it.
 - **CLI scaffold for 4.0** (`npx @maxal_studio/kratosjs-cli new`): the panel in `src/panel.ts`
   (`createPanel()`), a generated `.env` with a random `JWT_SECRET` (no fallback secret),
-  development-only seeding (production seeds only with `ADMIN_SEED_EMAIL` and
-  `ADMIN_SEED_PASSWORD`), MikroORM migrations shared with the MikroORM CLI, a Vitest API
+  admin seeding from `ADMIN_SEED_EMAIL` / `ADMIN_SEED_PASSWORD` only (`new` writes
+  `admin@example.com` and a random password to `.env` and prints it; there is no built-in
+  `password` default, so a server started without `NODE_ENV=production` never gets a known
+  login), MikroORM migrations shared with the MikroORM CLI, a Vitest API
   test, typescript-eslint, a two-stage `Dockerfile`, and the flags `--id uuid` and
   `--no-views`. `kratosjs make resource <Name>` writes an entity and a resource.
 - `authManager.renewSession(reply, user)`: after `revokeSessions`, keep the current browser

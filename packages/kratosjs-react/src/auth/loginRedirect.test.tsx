@@ -26,6 +26,9 @@ describe('safeRedirectPath', () => {
 		'?redirect=views%2Fdashboard',
 		'?redirect=%2F%09%2Fevil.com',
 		'?redirect=%2Fa%5Cb',
+		'?redirect=%2F.%2F%2Fevil.com',
+		'?redirect=%2Fx%2F..%2F%2Fevil.com',
+		'?redirect=%2F%252e%252e%2F%2Fevil.com',
 	])('rejects %s', search => {
 		expect(safeRedirectPath(search)).toBeNull();
 	});

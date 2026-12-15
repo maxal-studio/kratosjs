@@ -278,6 +278,8 @@ describe('reply.back() target', () => {
 		expect(backTarget(at('//evil.example/phish'))).toBe('/');
 		expect(backTarget(at('http://site.example/contact'))).toBe('/');
 		expect(backTarget(at('javascript:alert(1)'), '/home')).toBe('/home');
+		// a same-origin Referer whose path normalises to //evil.example
+		expect(backTarget(at('https://site.example/.//evil.example'))).toBe('/');
 		expect(backTarget(at())).toBe('/');
 	});
 });
@@ -323,5 +325,37 @@ describe('view CSRF tokens', () => {
 		expect(await run({}, { _csrf: token })).toBe(200);
 		expect(await run({})).toBe(419);
 		expect(await run({ 'x-kratos-csrf': 'nope' })).toBe(419);
+	});
+
+	it('in production reads only the __Host- cookie, which a sibling subdomain cannot set', async () => {
+		const { csrfProtection } = await import('../src/views/middleware');
+		const { mintCsrfToken } = await import('../src/views/csrf');
+		const secret = 'csrf-secret';
+		const panel = { getCsrfSecret: () => secret } as unknown as Panel;
+		// A valid signed token the attacker fetched from the site, planted from a subdomain
+		const token = mintCsrfToken(secret);
+		const run = async (cookie: string) => {
+			const req = buildKratosRequest({
+				method: 'POST',
+				url: '/contact',
+				protocol: 'https',
+				headers: { cookie, 'x-kratos-csrf': token },
+				panel,
+			});
+			const { reply, result } = makeReply();
+			let passed = false;
+			await csrfProtection(panel)(req, reply, async () => {
+				passed = true;
+			});
+			return passed ? 200 : result().status;
+		};
+		const env = process.env.NODE_ENV;
+		process.env.NODE_ENV = 'production';
+		try {
+			expect(await run(`kratosjs_csrf=${token}`)).toBe(419);
+			expect(await run(`__Host-kratosjs_csrf=${token}`)).toBe(200);
+		} finally {
+			process.env.NODE_ENV = env;
+		}
 	});
 });

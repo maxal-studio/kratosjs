@@ -77,6 +77,16 @@ describe('views router address handling', () => {
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
+	it('sends the production __Host- CSRF cookie as the header on a write', async () => {
+		router.init(resolver, { Component, page: page('/') });
+		// jsdom (plain http) refuses to store a __Host- cookie, as a browser would: stub the jar
+		vi.spyOn(document, 'cookie', 'get').mockReturnValue('kratosjs_csrf=planted; __Host-kratosjs_csrf=real-token');
+		const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(viewResponse(page('/')));
+		await router.post('/contact', { a: 1 });
+		const headers = fetchMock.mock.calls[0][1]?.headers as Record<string, string>;
+		expect(headers['X-Kratos-CSRF']).toBe('real-token');
+	});
+
 	it('survives a malformed #hash', async () => {
 		router.init(resolver, { Component, page: page('/') });
 		vi.spyOn(globalThis, 'fetch').mockResolvedValue(viewResponse(page('/docs')));

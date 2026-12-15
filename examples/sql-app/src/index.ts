@@ -125,7 +125,7 @@ adminPanel
 		console.log(`🚀 KratosJs SQL Example running on http://localhost:${PORT}`);
 		console.log(`🏠 Landing page: http://localhost:${PORT}/`);
 		console.log(`📊 Admin Panel: http://localhost:${PORT}${adminPanel.getPanelPath()}`);
-		console.log('🔐 Login: admin@example.com / password');
+		if (process.env.NODE_ENV !== 'production') console.log('🔐 Login: admin@example.com / password');
 	})
 	.catch((error: any) => {
 		console.error('Failed to start panel:', error);

@@ -30,7 +30,8 @@ the list says what each protects and where to change it.
   (`auth({ loginAttempts })`), and two-step challenges are limited too. With several instances,
   share the counts with `panel.http({ rateLimitStore })`. See
   [Sign-in attempt limits](/authentication/overview#sign-in-attempt-limits).
-- **Sessions you can end**: `auth({ canSignIn })` blocks disabled users at every sign-in, and
+- **Sessions you can end**: `auth({ canSignIn })` blocks disabled users at every sign-in and,
+  with `userEntity`, on refresh and `/auth/me` (their session ends with the access token), and
   `panel.revokeSessions(userId)` (with `userFields.sessionVersion`) ends a user's sessions after
   a password or role change. See [Ending sessions](/authentication/overview#ending-sessions).
 - **Only what the form and table declare**: create and update save only the form's fields

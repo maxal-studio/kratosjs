@@ -210,8 +210,12 @@ export class MikroOrmAdapter extends DataAdapter {
 	 * Returns records in the same order as the input IDs where possible
 	 */
 	async findByIds(ids: any[]): Promise<any[]> {
+		// An id that can't be a numeric key is left out (it matches no record)
+		const numeric = this.hasNumericPk();
+		const usable = numeric ? ids.filter(id => !Number.isNaN(Number(id))) : ids;
+		if (usable.length === 0) return [];
 		try {
-			const coerced = ids.map(id => this.coerceId(id));
+			const coerced = usable.map(id => this.coerceId(id));
 			const entities = await this.em.find(this.entity, {
 				[this.pk]: { $in: coerced },
 			} as any);
@@ -219,11 +223,25 @@ export class MikroOrmAdapter extends DataAdapter {
 			for (const entity of entities) {
 				map.set(String((entity as any)[this.pk]), this.serialize(entity));
 			}
-			return ids.map(id => map.get(String(id))).filter((doc): doc is any => doc !== undefined);
+			return usable.map(id => map.get(String(id))).filter((doc): doc is any => doc !== undefined);
 		} catch (error) {
-			getLogger().error('Error in findByIds', { error });
-			return [];
+			// One malformed id (e.g. not an ObjectId) fails the whole query: load the ids one
+			// by one instead, so the others are still found (findById skips a bad one)
+			getLogger().debug('findByIds: query failed, loading the ids one by one', { error });
+			const rows = await Promise.all(usable.map(id => this.findById(id)));
+			return rows.filter((doc): doc is any => doc !== null && doc !== undefined);
 		}
+	}
+
+	/** The primary key's property name (`id`, `_id`, or e.g. `code`). */
+	getPrimaryKeyName(): string {
+		return this.pk;
+	}
+
+	private hasNumericPk(): boolean {
+		const prop = this.meta.properties[this.pk];
+		const type = String(prop?.type ?? '').toLowerCase();
+		return NUMERIC_TYPES.has(type) || String((prop as any)?.runtimeType ?? '').toLowerCase() === 'number';
 	}
 
 	/**

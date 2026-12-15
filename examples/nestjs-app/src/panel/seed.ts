@@ -9,6 +9,8 @@ const ADMIN_PASSWORD = 'password';
  * mounted (ORM is initialized by `mountKratos` → `panel.start()`).
  */
 export async function seedAdminUser(panel: Panel): Promise<void> {
+	// Demo login only: never create a known password in production
+	if (process.env.NODE_ENV === 'production') return;
 	const em = panel.getOrm().em.fork();
 	if (await em.findOne(User, { email: ADMIN_EMAIL })) {
 		return;
