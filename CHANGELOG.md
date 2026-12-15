@@ -332,6 +332,12 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
 
 ### Fixed
 
+- **List queries loaded every column (F8).** A list, an export and a relation table now select
+  only what the answer keeps: the columns, `extraFields`, the key and the populated relations
+  (their key and `select` fields when `select` is given). A list of articles with a 50 kB
+  `content` column the table does not show no longer reads it. A computed column
+  (`persist: false`, formula, embeddable) still loads the whole row. Adapters receive the
+  fields as `QueryParams.select` (custom adapters may ignore it).
 - **Relation filters (`relation->field`) loaded every matching related id first (F10).** On
   SQL the condition is now part of the list query (a join; one-to-many and many-to-many
   relations are paged through a subquery and counted once per record): a filtered list is

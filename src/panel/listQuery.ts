@@ -177,3 +177,11 @@ export function sanitizeListQuery(table: SerializedTable, body: Record<string, a
 
 	return out;
 }
+
+/** The record fields a table's list answer keeps: its columns and `extraFields`. */
+export function listedFields(tableSchema: any): string[] {
+	return [
+		...(tableSchema.columns ?? []).map((column: any) => column?.name),
+		...((tableSchema.extraFields as string[] | undefined) ?? []),
+	].filter((name): name is string => typeof name === 'string' && name !== '');
+}

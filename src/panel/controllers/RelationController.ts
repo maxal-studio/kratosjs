@@ -7,7 +7,7 @@ import { checkOperationAccess, getFilteredCapabilitiesBySlug } from '../access';
 import type { RegisteredResource } from '../types';
 import { getPanelResource } from './utils';
 import { applyUserFormSchema, filterRecordFor } from '../recordAccess';
-import { sanitizeListQuery } from '../listQuery';
+import { listedFields, sanitizeListQuery } from '../listQuery';
 import { t } from '../../i18n/serverT';
 
 /**
@@ -151,6 +151,7 @@ export class RelationController {
 				filters: query.filters ?? {},
 				queryBuilders: query.queryBuilders ?? {},
 				populate: tableSchema.populate,
+				select: listedFields(tableSchema),
 				grouping: tableSchema.grouping,
 			});
 

@@ -71,6 +71,13 @@ export interface QueryParams {
 	filters?: Record<string, any>;
 	queryBuilders?: Record<string, QueryBuilderRule[]>;
 	populate?: PopulateOption[];
+	/**
+	 * The record fields the caller uses (a table's columns and `extraFields`). The adapter
+	 * may load only these, the key and the populated relations; an adapter may ignore it.
+	 * The MikroORM adapter loads everything when one of them is computed (`persist: false`,
+	 * a formula or an embeddable), and never loads a `lazy` property this way.
+	 */
+	select?: string[];
 	/** Skip the total count (global search, option lookups): `pagination.total` is then the page size */
 	skipCount?: boolean;
 	/** Grouping configuration for aggregated queries */

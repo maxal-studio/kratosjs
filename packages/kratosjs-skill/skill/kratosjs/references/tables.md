@@ -58,6 +58,8 @@ By default only fields with a column are loaded onto each row. To use raw fields
 .populate([{ path: 'brand' }, { path: 'category' }])  // populate APPENDS relation paths
 ```
 
+The list **query** selects only these too (columns, `extraFields`, key, populated relations — a relation's key and `select` fields when it has `select`), so a big text column the table doesn't show is never read. A computed column (`persist: false`, formula, embeddable) makes it load the whole row; `lazy` properties are never loaded by a list.
+
 **Order matters:** call `.extraFields()` before `.populate()`. `extraFields()` replaces the internal projection list; `populate()` appends to it. Reversed, `extraFields` wipes the populated relations. (Gotcha #1.)
 
 ## Actions on a table

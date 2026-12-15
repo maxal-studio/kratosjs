@@ -351,6 +351,30 @@ export function runAdapterSuite(getCtx: () => SuiteContext): void {
 			expect(result.data).toHaveLength(0);
 			expect(result.pagination.total).toBe(0);
 		});
+
+		// F8: a list loads only the fields the table uses
+		it('loads only the selected fields, the key and populated relations', async () => {
+			const result = await postAdapter.list({
+				select: ['title', 'author', 'notAProperty'],
+				populate: [{ path: 'author', select: 'name' }],
+				sort: 'views',
+				sortDirection: 'desc',
+				filters: { published: true },
+			});
+			expect(result.data.map((r: any) => r.title)).toEqual(['Mongo Basics', 'Hello World', 'Advanced Patterns']);
+			const row = result.data[1];
+			expect(row.title).toBe('Hello World');
+			expect(row.author.name).toBe('Alice Wonder');
+			expect(String(row.id)).toBe(String(idOf(posts.hello)));
+			expect(row).not.toHaveProperty('body');
+			expect(row).not.toHaveProperty('views');
+			expect(result.pagination.total).toBe(3);
+		});
+
+		it('loads every field without a selection', async () => {
+			const result = await postAdapter.list({ sort: 'views', sortDirection: 'desc' });
+			expect(result.data[1]).toMatchObject({ body: 'The very first post', views: 100 });
+		});
 	});
 
 	describe('list with query builder rules', () => {

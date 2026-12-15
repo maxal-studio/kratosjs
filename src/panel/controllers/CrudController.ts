@@ -13,7 +13,7 @@ import { TableValidator } from '../../validators/TableValidator';
 import { getPanelResource } from './utils';
 import { applyUserFormSchema, authorizeRecordIds, filterRecordFor } from '../recordAccess';
 import { SchemaValidator } from '../../validators/SchemaValidator';
-import { sanitizeListQuery } from '../listQuery';
+import { listedFields, sanitizeListQuery } from '../listQuery';
 import { t } from '../../i18n/serverT';
 import { getRequestContext } from '../../RequestContextStorage';
 
@@ -337,6 +337,8 @@ export class CrudController {
 			filters: query.filters,
 			queryBuilders: Object.keys(finalQueryBuilders).length > 0 ? finalQueryBuilders : undefined,
 			populate: tableSchema.populate,
+			// Only what the answer keeps (TableValidator.filterColumns): columns, extraFields, key
+			select: listedFields(tableSchema),
 			grouping: tableSchema.grouping,
 		};
 	}

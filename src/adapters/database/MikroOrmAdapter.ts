@@ -889,6 +889,67 @@ export class MikroOrmAdapter extends DataAdapter {
 	}
 
 	/**
+	 * The `fields` option for a list that uses only `select` (and the populated relations):
+	 * the key, the stored properties named, and each populated relation whole (`author.*`).
+	 * Undefined (load every column) without `select` or when a name is a computed property
+	 * (`persist: false`, formula, embeddable), whose value may need columns not named.
+	 * Names that are no property are skipped (nothing is stored under them); `lazy`
+	 * properties stay unloaded, as without a projection.
+	 */
+	private projection(select: string[] | undefined, populate: PopulateOption[] | undefined): string[] | undefined {
+		if (!select || select.length === 0) return undefined;
+		const meta = this.meta;
+		const fields = new Set<string>(meta.primaryKeys);
+		const populated = new Set((populate ?? []).map(option => option.path));
+
+		for (const name of select) {
+			const prop: any = meta.properties[this.mapField(name)];
+			if (!prop) continue;
+			if (prop.persist === false || prop.formula || prop.kind === 'embedded') return undefined;
+			if (populated.has(prop.name)) continue; // added below with its fields
+			if (prop.lazy || prop.kind === '1:m' || prop.kind === 'm:n') continue;
+			fields.add(prop.name);
+		}
+
+		const walk = (options: PopulateOption[], prefix: string, target: EntityMetadata | undefined) => {
+			for (const option of options) {
+				const prop: any = target?.properties[option.path];
+				if (!prop || prop.kind === 'scalar' || prop.kind === 'embedded') continue;
+				const path = `${prefix}${option.path}`;
+				const nested = option.populate
+					? Array.isArray(option.populate)
+						? option.populate
+						: [option.populate]
+					: [];
+				const selected =
+					typeof option.select === 'string'
+						? option.select.split(/[\s,]+/).filter(Boolean)
+						: Array.isArray(option.select)
+							? option.select
+							: undefined;
+				const related: EntityMetadata | undefined = prop.targetMeta;
+				const plain = (name: string) => {
+					const p: any = related?.properties[name];
+					return p && p.persist !== false && !p.formula && p.kind !== 'embedded';
+				};
+				if (related && selected && selected.every(name => !related.properties[name] || plain(name))) {
+					// The related fields the answer keeps (reducePopulated): its key, `select`
+					// and the nested relations
+					for (const pk of related.primaryKeys) fields.add(`${path}.${pk}`);
+					for (const name of selected) if (related.properties[name]) fields.add(`${path}.${name}`);
+					for (const inner of nested) if (related.properties[inner.path]) fields.add(`${path}.${inner.path}`);
+				} else {
+					fields.add(`${path}.*`);
+				}
+				if (nested.length > 0) walk(nested, `${path}.`, related);
+			}
+		};
+		walk(populate ?? [], '', meta);
+
+		return [...fields];
+	}
+
+	/**
 	 * List records with filtering, sorting, and pagination
 	 * Supports both regular queries and grouped/aggregated queries
 	 */
@@ -905,7 +966,14 @@ export class MikroOrmAdapter extends DataAdapter {
 		const page = params.page || 1;
 		const offset = (page - 1) * limit;
 
-		const options = { orderBy: orderBy as any, limit, offset, populate: populate as any };
+		const fields = this.projection(params.select, params.populate);
+		const options = {
+			orderBy: orderBy as any,
+			limit,
+			offset,
+			populate: populate as any,
+			...(fields ? { fields: fields as any } : {}),
+		};
 		let entities: any[];
 		let total: number;
 		if (params.skipCount) {
