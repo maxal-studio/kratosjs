@@ -28,6 +28,9 @@ import { sendError } from './http/errors';
 import { NotFoundError, ServiceUnavailableError } from './http/HttpError';
 import { getLogger as coreLogger, setLogger, silentLogger, type KratosLogger } from './http/logger';
 import { withRequestLifecycle, type OnResponseHook, type ResponseInfo } from './http/lifecycle';
+import { assertRouteSchema, validateRequestStep, type RouteSchema, type SchemaRequest } from './http/routeSchema';
+import { assertRateLimit, routeRateLimitStep } from './http/routeRateLimit';
+import { buildOpenApiDocument, type OpenApiOptions, type OpenApiRoute } from './http/openapi';
 import { ViewService } from './views/ViewService';
 import { composeRoute } from './views/pipeline';
 import { primaryKeyWhere } from './orm/primaryKey';
@@ -249,6 +252,7 @@ export class Panel {
 	private _inFlight = 0;
 	private _shuttingDown = false;
 	private _drained?: () => void;
+	private _openApi?: OpenApiOptions;
 	private _trustProxyFn?: TrustProxyFn;
 	/** Whether to serve the admin SPA client (disable for headless / API-only usage) */
 	private _serveAdminClient = true;
@@ -598,6 +602,44 @@ export class Panel {
 		return this._scopedMiddleware
 			.filter(entry => entry.scope === 'all' || entry.scope === target)
 			.map(entry => entry.middleware);
+	}
+
+	/**
+	 * Describe your `panel.route()` routes as an OpenAPI document, served at `path`
+	 * (default `/openapi.json`). Routes with a `schema` or `openapi` option are listed
+	 * (change with `include`); params, query, body and responses come from their schemas.
+	 *
+	 * @example
+	 * ```typescript
+	 * panel.openapi({ info: { title: 'Shop API', version: '1.0.0' } });
+	 * panel.route('get', '/v1/orders/:id', {
+	 *   auth: 'required',
+	 *   schema: { params: z.object({ id: z.uuid() }), response: { 200: Order } },
+	 *   openapi: { operationId: 'getOrder', tags: ['orders'] },
+	 * }, handler);
+	 * ```
+	 */
+	openapi(options: OpenApiOptions): this {
+		if (!options?.info?.title || !options.info.version) {
+			throw new Error('[kratosjs] panel.openapi(): info.title and info.version are required');
+		}
+		this._openApi = options;
+		return this;
+	}
+
+	/**
+	 * The OpenAPI document of the routes registered so far (plugins' routes are added at
+	 * `start()`), e.g. to write it to a file in a build script.
+	 */
+	openApiDocument(options: OpenApiOptions | undefined = this._openApi): Record<string, any> {
+		if (!options) throw new Error('[kratosjs] openApiDocument(): call panel.openapi({ info }) or pass options');
+		const routes: OpenApiRoute[] = this._routes.map(route => ({
+			method: route.method,
+			path: route.admin ? `${this._basePath}${route.path}` : route.path,
+			options: route.options,
+			auth: route.admin ? route.admin.auth : route.options?.auth,
+		}));
+		return buildOpenApiDocument(routes, options);
 	}
 
 	/**
@@ -1025,6 +1067,12 @@ export class Panel {
 	 * ```
 	 */
 	route(method: 'get' | 'post' | 'put' | 'patch' | 'delete', path: string, handler: KratosRouteFn): this;
+	route<const S extends RouteSchema>(
+		method: 'get' | 'post' | 'put' | 'patch' | 'delete',
+		path: string,
+		options: RouteOptions<S> & { schema: S },
+		...handlers: [...KratosMiddleware[], KratosRouteFn<SchemaRequest<S>>]
+	): this;
 	route(
 		method: 'get' | 'post' | 'put' | 'patch' | 'delete',
 		path: string,
@@ -1061,6 +1109,10 @@ export class Panel {
 		});
 		if (options?.bodyLimit !== undefined) parseByteSize(options.bodyLimit); // fail fast on a typo
 		assertPortableRoutePath(path);
+		const where = `route('${method}', '${path}')`;
+		if (options?.schema) assertRouteSchema(options.schema, where);
+		const limits = options?.rateLimit === undefined ? [] : [options.rateLimit].flat();
+		limits.forEach(rule => assertRateLimit(rule, where));
 		if (options?.auth !== undefined && options.auth !== 'required' && options.auth !== 'optional') {
 			throw new Error(`[kratosjs] route('${method}', '${path}'): auth must be 'required' or 'optional'`);
 		}
@@ -1079,13 +1131,28 @@ export class Panel {
 		if (realHandlers.length === 0) {
 			throw new Error(`[kratosjs] route('${method}', '${path}') needs a handler function`);
 		}
+		// Before the handler: IP limits, auth, user limits, then validation
+		const counter = (index: number) => `${method.toUpperCase()} ${path}${limits.length > 1 ? `#${index}` : ''}`;
+		const beforeAuth = limits
+			.map((rule, index) => ({ rule, index }))
+			.filter(({ rule }) => (rule.by ?? 'ip') === 'ip')
+			.map(({ rule, index }) => routeRateLimitStep(rule, counter(index)));
+		const afterAuth: KratosMiddleware[] = limits
+			.map((rule, index) => ({ rule, index }))
+			.filter(({ rule }) => (rule.by ?? 'ip') !== 'ip')
+			.map(({ rule, index }) => routeRateLimitStep(rule, counter(index)));
+		if (options?.schema && (options.schema.params || options.schema.query || options.schema.body)) {
+			afterAuth.push(validateRequestStep(options.schema));
+		}
+		let authStep: KratosMiddleware[] = [];
 		if (options?.auth) {
 			if (admin) {
 				admin = { ...admin, auth: options.auth, failClosed: options.auth === 'required' };
 			} else {
-				realHandlers.unshift((options.auth === 'required' ? requireAuth(this) : optionalAuth(this)) as any);
+				authStep = [options.auth === 'required' ? requireAuth(this) : optionalAuth(this)];
 			}
 		}
+		realHandlers.unshift(...([...beforeAuth, ...authStep, ...afterAuth] as any[]));
 
 		this._routes.push({
 			method: method.toUpperCase() as HttpMethod,
@@ -1440,6 +1507,17 @@ export class Panel {
 			}
 		}
 		this._registeringPlugins = false;
+
+		// The OpenAPI document, built once on first request (every route is known by then)
+		const openApi = this._openApi;
+		if (openApi && openApi.path !== false) {
+			let document: Record<string, any> | undefined;
+			this.route('get', openApi.path ?? '/openapi.json', (_req, reply) => {
+				document ??= this.openApiDocument(openApi);
+				reply.header('Cache-Control', 'no-cache');
+				reply.json(document);
+			});
+		}
 
 		// Without auth() the panel's whole API (and every adminRoute) is open: fine while
 		// developing, a mistake in production

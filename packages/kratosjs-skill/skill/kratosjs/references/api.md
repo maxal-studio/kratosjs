@@ -26,6 +26,39 @@ panel.route('post', '/reindex', adminRoute(panel), handler);
 - Routes are buffered and registered at `start()`, before the panel's own routes.
 - Inside a handler: `getEm()`, `t()`, `getRequestContext()` work; `req.authUser` is set after `{ auth }`.
 
+## Schemas, rate limits, OpenAPI
+
+```ts
+import { z } from 'zod';
+panel.openapi({ info: { title: 'Shop API', version: '1.0.0' } }); // serves /openapi.json
+
+panel.route(
+	'post',
+	'/v1/orders/:id',
+	{
+		auth: 'required',
+		rateLimit: [{ limit: 30, windowSeconds: 60, by: 'user' }], // 'ip' (default) | 'user' | (req) => key
+		schema: {
+			params: z.object({ id: z.uuid() }),
+			query: z.object({ dryRun: z.coerce.boolean().default(false) }),
+			body: z.object({ items: z.array(Item).min(1) }),
+			response: { 201: Order, 204: null }, // 2xx answers checked
+		},
+		openapi: { operationId: 'createOrder', tags: ['orders'], summary: 'Place an order', errors: [409] },
+	},
+	async (req, reply) => {
+		// req.params/query/body typed
+		reply.status(201).json(await place(req.body)); // only Order's fields are sent
+	},
+);
+```
+
+- Any Standard Schema library (zod 3.24+/4, valibot, arktype). No dependency in core.
+- Invalid input: `400 { code: 'validation_failed', details: { issues: [{ in: 'body', path: 'items.0.qty', message }] } }`; the handler never runs.
+- `schema.response`: a 2xx `reply.json()` is parsed (unknown fields dropped); a mismatch or an undeclared 2xx status → logged 500 `internal_error`. Error answers are not checked. Path/query values are strings: `z.coerce.number()`.
+- Rate limits: IP rules run before auth, others after. `RateLimit-*` headers; 429 `too_many_requests` + `Retry-After`. Store = `panel.http({ rateLimitStore })`; a failing store lets requests through (logged). `rateLimit({ name, limit, windowSeconds })` middleware; `hitRateLimit(req, reply, { name, limit, windowSeconds }, key)` for keys known in the handler.
+- OpenAPI: routes with `schema` or `openapi` are listed; `operationId` names body components; zod `.meta({ id })` → shared components; `auth` → bearerAuth + 401. Options: `version: '3.0' | '3.1'`, `path` (or false), `include`, `toJSONSchema`, `errorSchema`, `securitySchemes`. `panel.openApiDocument()` returns it (for build scripts).
+
 ## Errors
 
 Throw, don't build error bodies:

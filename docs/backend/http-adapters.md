@@ -377,6 +377,7 @@ const url = `http://127.0.0.1:${adapter.getPort()}`;
 
 ## Next steps
 
+- [API Routes](/backend/api-routes) — schemas, typed handlers, rate limits, OpenAPI
 - [Errors](/backend/errors) — the error shape, codes and `formatError`
 - [Deployment](/backend/deployment) — health checks, shutdown, logs, request ids, timeouts
 - [NestJS Integration](/backend/nestjs) — mount a panel onto an existing NestJS app

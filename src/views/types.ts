@@ -1,3 +1,5 @@
+import type { RouteSchema } from '../http/routeSchema';
+import type { RouteRateLimit } from '../http/routeRateLimit';
 import type { HttpMethod, KratosReply, KratosRequest } from '../http/types';
 
 /**
@@ -36,8 +38,8 @@ export type KratosViewHandler = (req: KratosRequest, reply: KratosViewReply) => 
  * reply is the view-capable {@link KratosViewReply}. All-but-last arguments act as
  * middleware (they call `next`); the last is the terminal handler.
  */
-export type KratosRouteFn = (
-	req: KratosRequest,
+export type KratosRouteFn<Req = KratosRequest> = (
+	req: Req,
 	reply: KratosViewReply,
 	next: () => Promise<void>,
 ) => void | Promise<void>;
@@ -89,7 +91,23 @@ export interface BufferedRoute {
 /**
  * Per-route options: `panel.route(method, path, { bodyLimit: '10mb' }, handler)`.
  */
-export interface RouteOptions {
+/** How a route appears in `panel.openapi()`. */
+export interface RouteOpenApi {
+	/** Unique operation name (client generators use it as the method name). */
+	operationId?: string;
+	summary?: string;
+	description?: string;
+	tags?: string[];
+	deprecated?: boolean;
+	/** Overrides the security derived from `auth` (`[{ bearerAuth: [] }]` when required). */
+	security?: Record<string, string[]>[];
+	/** Error statuses to list besides the derived ones (400, 401, 429) and `default`. */
+	errors?: number[];
+	/** Leave the route out of the document. */
+	hidden?: boolean;
+}
+
+export interface RouteOptions<S extends RouteSchema = RouteSchema> {
 	/**
 	 * Run the panel's auth on this route (routes are public by default):
 	 * - `'required'`: a valid token is needed (JSON 401 otherwise), `req.authUser` is set;
@@ -103,4 +121,17 @@ export interface RouteOptions {
 	 * default from `panel.http({ bodyLimit })` ('1mb'). A larger body gets a JSON 413.
 	 */
 	bodyLimit?: string;
+	/**
+	 * Validate `params`, `query` and `body` before the handler (400 `validation_failed`
+	 * with the issues) and check 2xx JSON answers against `response[status]`. Any Standard
+	 * Schema library works (zod, valibot, arktype). The handler's `req` is typed from it.
+	 */
+	schema?: S;
+	/**
+	 * Limit requests: `{ limit: 5, windowSeconds: 60, by: 'ip' | 'user' | (req) => key }`, or
+	 * a list. Past the limit: 429 with `Retry-After`; every answer has `RateLimit-*` headers.
+	 */
+	rateLimit?: RouteRateLimit | RouteRateLimit[];
+	/** How the route appears in `panel.openapi()`. */
+	openapi?: RouteOpenApi;
 }

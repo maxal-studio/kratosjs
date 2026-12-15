@@ -268,6 +268,15 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
 
 ### Added
 
+- Route schemas: `panel.route(method, path, { schema: { params, query, body, response } }, handler)`
+  with any Standard Schema library (zod, valibot, arktype). Input is validated before the
+  handler (400 `validation_failed` with the issues) and the handler's `req` is typed from it;
+  2xx JSON answers are checked and only declared fields are sent.
+- Route rate limits: `{ rateLimit: { limit, windowSeconds, by: 'ip' | 'user' | (req) => key } }`
+  with `RateLimit-*` headers and 429 + `Retry-After`; `rateLimit()` middleware and
+  `hitRateLimit()` for keys known in a handler.
+- `panel.openapi({ info })` serves an OpenAPI 3.1 (or 3.0) document of your routes at
+  `/openapi.json`; `panel.openApiDocument()` returns it. A new docs page, API Routes.
 - Request ids: `req.id` (a UUID, or a trusted incoming `X-Request-Id`; `panel.http({
 requestIdHeader })`), sent back as `X-Request-Id` and added to error bodies.
 - A logger: `panel.logger(logger | false)`, `req.log` (with the request id),

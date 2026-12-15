@@ -44,6 +44,10 @@ export {
 	silentLogger,
 	childLogger,
 	getLogger,
+	buildOpenApiDocument,
+	rateLimit,
+	hitRateLimit,
+	isStandardSchema,
 } from './http';
 export type {
 	ErrorFormatter,
@@ -53,6 +57,12 @@ export type {
 	KratosLogger,
 	OnResponseHook,
 	ResponseInfo,
+	OpenApiOptions,
+	OpenApiRoute,
+	RouteRateLimit,
+	RouteSchema,
+	SchemaRequest,
+	StandardSchemaV1,
 } from './http';
 export { serializeCookie, serializeClearCookie, parseCookieHeader } from './http/cookies';
 export { compileTrustProxy, resolveClientIp } from './http/clientIp';
@@ -112,6 +122,7 @@ export type {
 	KratosViewHandler,
 	KratosRouteFn,
 	RouteOptions,
+	RouteOpenApi,
 	ViewReplyOptions,
 	AdminRouteConfig,
 	ViewsConfig,

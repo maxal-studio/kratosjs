@@ -1,3 +1,4 @@
+import { withResponseSchemas } from '../http/routeSchema';
 import type { KratosHandler, KratosMiddleware, KratosReply, KratosRequest } from '../http/types';
 import type { Panel } from '../Panel';
 import { composeHandler, localeContextStep, contextRunnerStep } from '../http/pipeline';
@@ -144,8 +145,12 @@ export function composeRoute(
 	const finalHandler: KratosHandler = async (req, reply) => {
 		if (options.defaultStatus) reply.status(options.defaultStatus);
 		const viewReply = createViewReply(panel, req, reply, options.defaultStatus);
+		// Declared response schemas: 2xx JSON answers are checked and parsed before they leave
+		const responses = route.options?.schema?.response;
+		const checked = responses ? withResponseSchemas(req, reply, viewReply, responses) : undefined;
 		try {
-			await userHandler(req, viewReply, async () => {});
+			await userHandler(req, checked?.reply ?? viewReply, async () => {});
+			await checked?.settle();
 		} catch (error) {
 			await handleRouteError(req, reply, error);
 		}
