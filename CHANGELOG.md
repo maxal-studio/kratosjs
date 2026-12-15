@@ -321,6 +321,10 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
 
 ### Fixed
 
+- **Each request forked the ORM's EntityManager up front (F22).** The fork is now made the
+  first time a request uses the database (`ctx.em`, `panel.getEm()`, an adapter query), once
+  per request; requests that answer without the database (`/meta`, refused or cached
+  answers, most custom routes) fork nothing.
 - Admin client performance: about 60% less JavaScript at start (lazy icons, rich editor and
   chart; no forced vendor chunk), table search debounced and earlier requests aborted, form
   fields re-render only when the values they depend on change, memoized table rows,

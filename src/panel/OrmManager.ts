@@ -9,6 +9,48 @@ export interface OrmOptions {
 export type DriverKind = 'mongo' | 'sql';
 
 /**
+ * MikroORM's request context keeps one fork per EntityManager name in a Map and reads
+ * it with `map.get(name)`. This Map forks on the first read instead of up front. While
+ * it forks, `fork()` itself asks for the current context: it gets the enclosing request
+ * context's EntityManager (or none), as an eager fork made at that point would have.
+ */
+class LazyForkMap extends Map<string, EntityManager> {
+	private forking = false;
+
+	constructor(
+		private readonly source: EntityManager,
+		private readonly outer: OrmRequestContext | undefined,
+	) {
+		super();
+	}
+
+	override get(name: string): EntityManager | undefined {
+		if (name === this.source.name && !super.has(name)) {
+			if (this.forking) return this.outer?.map.get(name);
+			this.forking = true;
+			try {
+				super.set(name, this.source.fork({ useContext: true }));
+			} finally {
+				this.forking = false;
+			}
+		}
+		return super.get(name);
+	}
+}
+
+/** Run `next` inside a MikroORM request context whose fork is made on first use. */
+function runInLazyContext(em: EntityManager, next: () => Promise<void>): Promise<void> {
+	// `storage` is MikroORM's AsyncLocalStorage (private in its typings): fall back to the
+	// eager `RequestContext.create` if a MikroORM release moves it
+	const storage = (OrmRequestContext as any).storage;
+	if (typeof storage?.run !== 'function') {
+		return OrmRequestContext.create(em, next);
+	}
+	const outer = OrmRequestContext.currentRequestContext();
+	return storage.run(new OrmRequestContext(new LazyForkMap(em, outer)), next);
+}
+
+/**
  * Owns the MikroORM lifecycle for a Panel:
  * - stores the ORM configuration (or an already-initialized instance)
  * - collects entities and migrations registered by plugins
@@ -117,14 +159,16 @@ export class OrmManager {
 	}
 
 	/**
-	 * Pipeline step that creates a request-scoped MikroORM context (forked EntityManager).
-	 * `RequestContext.create` accepts an async callback and returns its promise, so the
-	 * forked EntityManager stays bound for the whole downstream chain.
+	 * Pipeline step that creates a request-scoped MikroORM context. The request's
+	 * EntityManager fork is made the first time the request uses it (most requests
+	 * that answer from memory, such as `/meta` or a refused one, never fork), and the
+	 * same fork serves the rest of the request. The context is bound for the whole
+	 * downstream chain (`next` returns its promise).
 	 */
 	contextStep(): KratosMiddleware {
 		return async (_req, _reply, next) => {
 			if (this._orm) {
-				await OrmRequestContext.create(this._orm.em, next);
+				await runInLazyContext(this._orm.em, next);
 			} else {
 				await next();
 			}

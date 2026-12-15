@@ -68,7 +68,7 @@ await conn.execute('SET FOREIGN_KEY_CHECKS = 1');
 
 ## 8. Use the request's EntityManager
 
-In hooks use `ctx.em` (the request's fork), in action handlers the `em` argument, in routes `getRequestContext()?.em`. Outside a request (seeders, jobs) fork yourself: `panel.getEm().fork()`. Don't reuse the global EM across requests.
+In hooks use `ctx.em` (the request's fork), in action handlers the `em` argument, in routes `getRequestContext()?.em`. Outside a request (seeders, jobs) fork yourself: `panel.getEm().fork()`. Don't reuse the global EM across requests. The request's fork is made on first use (requests that never query don't fork), and all of these share it.
 
 ## 9. Actions must be declared; lists accept only what the table declares
 
