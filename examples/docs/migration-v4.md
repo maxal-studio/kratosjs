@@ -34,6 +34,9 @@ npm install @maxal_studio/kratosjs@^4 @maxal_studio/kratosjs-express@^4 @maxal_s
 | read `body.data.data` from create/update answers (clients, tests)           | read `body.data`: `{ data: record, message, metadata }`                           |
 | fill a **required** form field in `beforeCreate` / `beforeUpdate`           | move that hook to `beforeValidate` (validation now runs first)                    |
 | stored money in minor units and formatted it yourself                       | use `.money('USD', 100)` (the divisor now works) and fraction-digit options       |
+| copy `dist/admin` in a deploy script or Dockerfile                          | copy `dist/admin-client` (the admin bundle's new folder)                          |
+| run behind a proxy or load balancer and read `req.ip`                       | set `panel.http({ trustProxy: 1 })` (or the proxies' addresses)                   |
+| parse `X-Forwarded-For` or answer unknown paths with framework hooks        | use `req.ip` with `trustProxy`, and `panel.notFound(handler)`                     |
 
 ## 3. CORS is off by default
 
@@ -138,7 +141,13 @@ See [Lifecycle Order](/resources/hooks#lifecycle-order).
 - `<Head>` no longer duplicates server-rendered tags. If you removed tags from `views.html` to
   avoid duplicates, you can put site-wide defaults back: a page's tag overrides them.
 
-## 11. Dependencies
+## 11. Admin client build folder
+
+`vite build` now writes the admin bundle to `dist/admin-client/` (it used `dist/admin/`).
+Nothing to change in the app; update deploy scripts or Dockerfiles that copy `dist/admin`.
+If you set `kratosAdminVite({ outDir })` yourself, keep it out of folders `tsc` writes to.
+
+## 12. Dependencies
 
 - `@maxal_studio/kratosjs-fastify` uses `@fastify/static` 11 and `fastify` ≥ 5.12.9.
 - The framework's release checks run `npm audit --omit=dev`. Run it in your app after

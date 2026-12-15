@@ -45,7 +45,7 @@ export function replaceTokens(content: string, tokens: TokenMap): string {
  *
  * - `.tmpl` files have their tokens replaced and the `.tmpl` suffix stripped.
  * - Other files are copied verbatim.
- * - Existing files are skipped (idempotent, never overwrites).
+ * - Existing files are skipped (idempotent), unless `overwrite` is set.
  * - File/directory names also get token replacement (so `{{name}}.ts` works).
  */
 export function renderTemplateTree(
@@ -53,6 +53,7 @@ export function renderTemplateTree(
 	targetDir: string,
 	tokens: TokenMap,
 	result: RenderResult = { created: [], skipped: [] },
+	options: { overwrite?: boolean } = {},
 ): RenderResult {
 	const entries = fs.readdirSync(templateDir, { withFileTypes: true });
 
@@ -63,13 +64,13 @@ export function renderTemplateTree(
 
 		if (entry.isDirectory()) {
 			fs.mkdirSync(targetPath, { recursive: true });
-			renderTemplateTree(sourcePath, targetPath, tokens, result);
+			renderTemplateTree(sourcePath, targetPath, tokens, result, options);
 			continue;
 		}
 
 		const relative = path.relative(targetDir, targetPath);
 
-		if (fs.existsSync(targetPath)) {
+		if (fs.existsSync(targetPath) && !options.overwrite) {
 			result.skipped.push(relative);
 			continue;
 		}

@@ -8,6 +8,10 @@ import { hasAdminClientEntry, resolveAppViteConfig, scaffoldAdminClient } from '
  * Connect-style middleware (what `vite.createServer({server:{middlewareMode:true}})`
  * exposes). Express consumes it directly with `app.use`; Fastify via `@fastify/middie`.
  */
+
+/** Where the production admin bundle is looked for, in order (under the app's dist/). */
+const ADMIN_DIST_FOLDERS = ['admin-client', 'admin'];
+
 export type ConnectMiddleware = (req: IncomingMessage, res: ServerResponse, next: (err?: any) => void) => void;
 
 export interface AdminSpaDevServer {
@@ -70,10 +74,13 @@ export class AdminSpaService {
 		this.spaEnabled = options.spaEnabled ?? true;
 
 		if (this.mode === 'production' && this.spaEnabled) {
-			const adminDist = path.join(this.appRoot, 'dist', 'admin');
-			if (!fs.existsSync(path.join(adminDist, 'index.html'))) {
+			// kratosAdminVite() builds into dist/admin-client; dist/admin holds builds made
+			// before 4.0 (and apps with that outDir).
+			const candidates = ADMIN_DIST_FOLDERS.map(folder => path.join(this.appRoot, 'dist', folder));
+			const adminDist = candidates.find(dir => fs.existsSync(path.join(dir, 'index.html')));
+			if (!adminDist) {
 				throw new Error(
-					`[kratosjs] NODE_ENV=production but no admin build found at ${adminDist}.\n` +
+					`[kratosjs] NODE_ENV=production but no admin build found at ${candidates.join(' or ')}.\n` +
 						'Run "vite build" (or "npm run build:admin") in your app to create the production admin bundle.',
 				);
 			}

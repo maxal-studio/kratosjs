@@ -8,7 +8,11 @@ export interface KratosClientPluginOptions {
 }
 
 export interface KratosAdminViteOptions {
-	/** Build output directory (default: 'dist/admin') */
+	/**
+	 * Build output directory (default: 'dist/admin-client'). The server serves
+	 * `dist/admin-client`, else `dist/admin` (builds before 4.0). Vite empties it on
+	 * every build: never point it at a folder `tsc` writes to.
+	 */
 	outDir?: string;
 	/**
 	 * Public base path. Default `'./'` (relative). You normally do NOT set this — the

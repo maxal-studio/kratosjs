@@ -8,6 +8,12 @@ A security and consistency release driven by running KratosJs in production. All
 
 ### Action needed
 
+- **The admin client builds into `dist/admin-client/` (KJS-05).** `kratosAdminVite()` used
+  `dist/admin`, the folder `tsc` writes `src/admin/*.ts` to, and Vite empties its output
+  folder, so server code in `src/admin/` vanished from production builds. The server serves
+  `dist/admin-client/` and still falls back to `dist/admin/`. Update deploy scripts or
+  Dockerfiles that copy `dist/admin` by name.
+
 - **Create and update answer `{ data: record, message, metadata }` (KJS-11).** The record
   was nested as `data.data`; clients and tests that read `body.data.data` must read
   `body.data`. Field formatters and media URLs now apply to the record on create too
@@ -81,6 +87,11 @@ A security and consistency release driven by running KratosJs in production. All
   `NODE_ENV=development`).
 
 ### Added
+
+- **`kratosjs new --merge` / `--force` and `new .` (KJS-15).** Scaffold into a non-empty
+  folder, keeping (`--merge`) or overwriting (`--force`) the files already there; `.` uses the
+  current folder. Without a flag the CLI explains both. Tests cover every `--http` adapter
+  (KJS-06: `--http fastify` wires `FastifyAdapter` and depends on the Fastify package only).
 
 - **`panel.http({ trustProxy })` (KJS-03).** `req.ip` is the client's address behind proxies
   on every adapter (hop count, `true`, addresses/CIDRs, `loopback`/`linklocal`/`uniquelocal`),

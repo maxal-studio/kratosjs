@@ -30,6 +30,19 @@ The generated app is **full-stack** out of the box:
 Flags: `--driver <driver>`, `--http <adapter>`, `--no-install`, `--local` (use `file:`
 links to a local monorepo checkout).
 
+The target folder must be empty, unless you choose what happens to the files already there:
+
+```bash
+npx @maxal_studio/kratosjs-cli new . --merge   # scaffold into the current folder, keep its files
+npx @maxal_studio/kratosjs-cli new my-app --force   # overwrite the files the scaffold writes
+```
+
+`--merge` lists the files it kept; if it kept your `package.json`, it prints the dependencies
+to add. `--force` never deletes a file the scaffold does not write.
+
+The admin client builds into `dist/admin-client/`, apart from the server code `tsc` writes
+to `dist/` (code in `src/admin/` included).
+
 Build for production with `npm run build` (compiles the server, the admin bundle, and the
 views bundle) and run with `npm start`.
 

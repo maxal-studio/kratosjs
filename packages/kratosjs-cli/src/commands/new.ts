@@ -15,6 +15,10 @@ export interface NewCommandOptions {
 	http?: string;
 	install?: boolean;
 	local?: boolean;
+	/** Scaffold into a non-empty folder, keeping the files already there. */
+	merge?: boolean;
+	/** Scaffold into a non-empty folder, overwriting the files the scaffold writes. */
+	force?: boolean;
 }
 
 /** Resolve the monorepo root (only meaningful with --local). */
@@ -85,11 +89,27 @@ export async function runNew(nameArg: string | undefined, options: NewCommandOpt
 			validate: value => (value.trim().length > 0 ? true : 'Please enter a project name'),
 		}));
 
-	const appName = toKebabCase(projectName);
-	const targetDir = path.resolve(process.cwd(), appName);
+	if (options.merge && options.force) {
+		console.error(pc.red('✖ Use either --merge (keep existing files) or --force (overwrite them), not both.'));
+		process.exit(1);
+	}
 
-	if (fs.existsSync(targetDir) && fs.readdirSync(targetDir).length > 0) {
-		console.error(pc.red(`✖ Directory "${appName}" already exists and is not empty.`));
+	// "." (or "./") scaffolds into the current folder, named after it
+	const inPlace = projectName.trim() === '.' || projectName.trim() === './';
+	const targetDir = inPlace ? process.cwd() : path.resolve(process.cwd(), toKebabCase(projectName));
+	const appName = toKebabCase(inPlace ? path.basename(targetDir) : projectName) || 'kratosjs-app';
+	const shownDir = inPlace ? '.' : appName;
+
+	const existingFiles = fs.existsSync(targetDir) ? fs.readdirSync(targetDir) : [];
+	if (existingFiles.length > 0 && !options.merge && !options.force) {
+		console.error(pc.red(`✖ Directory "${shownDir}" is not empty.`));
+		console.error(
+			[
+				'  Re-run with one of:',
+				`    --merge   keep the files already there and add the rest of the scaffold`,
+				`    --force   overwrite the files the scaffold writes (other files are kept)`,
+			].join('\n'),
+		);
 		process.exit(1);
 	}
 
@@ -146,10 +166,27 @@ export async function runNew(nameArg: string | undefined, options: NewCommandOpt
 	console.log('');
 
 	fs.mkdirSync(targetDir, { recursive: true });
-	const result = renderTemplateTree(templatePath('app'), targetDir, tokens);
+	const result = renderTemplateTree(
+		templatePath('app'),
+		targetDir,
+		tokens,
+		{ created: [], skipped: [] },
+		{ overwrite: options.force },
+	);
 
 	for (const file of result.created) {
 		console.log(`  ${pc.green('+')} ${file}`);
+	}
+	if (result.skipped.length > 0) {
+		console.log(pc.yellow(`  Kept ${result.skipped.length} existing file(s) (--merge):`));
+		for (const file of result.skipped) {
+			console.log(`  ${pc.dim('=')} ${file}`);
+		}
+		if (result.skipped.includes('package.json')) {
+			console.log(pc.yellow('  ⚠ Your package.json was kept: add these dependencies and the scripts yourself:'));
+			console.log(pc.dim(`    dependencies: ${tokens.dependencies.replace(/\s+/g, ' ')}`));
+			console.log(pc.dim(`    devDependencies: ${tokens.devDependencies.replace(/\s+/g, ' ')}`));
+		}
 	}
 
 	const install = options.install ?? true;
@@ -177,12 +214,12 @@ export async function runNew(nameArg: string | undefined, options: NewCommandOpt
 		}
 	}
 
-	printNextSteps(appName, install, built);
+	printNextSteps(inPlace ? null : appName, install, built);
 }
 
-function printNextSteps(appName: string, installed: boolean, built: boolean): void {
+function printNextSteps(appDir: string | null, installed: boolean, built: boolean): void {
 	const steps = [
-		`cd ${appName}`,
+		...(appDir ? [`cd ${appDir}`] : []),
 		'cp .env.example .env   ' + pc.dim('# then edit DB settings'),
 		...(installed ? [] : ['npm install']),
 		...(built ? [] : ['npm run build']),

@@ -7,6 +7,8 @@ npx @maxal_studio/kratosjs-cli new my-app --driver mysql --http express   # --dr
 cd my-app && npm run dev
 ```
 
+Non-empty target folder: `new <name|.> --merge` (keep existing files, add the rest) or `--force` (overwrite the scaffold's files); without either it refuses. The admin client builds to `dist/admin-client/` (separate from tsc's `dist/`, so server code in `src/admin/` survives `vite build`).
+
 `@maxal_studio/kratosjs-cli` (bin `kratosjs`) is the scaffolder; `@maxal_studio/kratosjs` is the runtime framework. Other CLI commands: `kratosjs plugin <name>` (scaffold a plugin — server + React client by default, `--no-client` for server-only), `kratosjs init` (add the admin client to an existing app). Default login after scaffolding: `admin@example.com` / `password`.
 
 ## Project structure

@@ -21,6 +21,10 @@ npx @maxal_studio/kratosjs-cli new my-app --driver sqlite --http express
 # --http:   express (default) | fastify | hapi | koa
 ```
 
+The target folder must be empty. To scaffold next to files you already have (docs, a
+`CLAUDE.md`), use `--merge` (keeps them; `new . --merge` uses the current folder) or `--force`
+(overwrites the files the scaffold writes).
+
 Then:
 
 ```bash
@@ -37,15 +41,15 @@ Prefer to describe panels instead of hand-writing them? Install the [KratosJs Ag
 
 ### What gets generated
 
-| Path                             | Purpose                                                    |
-| -------------------------------- | ---------------------------------------------------------- |
-| `src/index.ts`                   | Panel, ORM config, auth, server bootstrap                  |
-| `src/entities/User.ts`           | MikroORM entity (driver-specific primary key)              |
-| `src/resources/UserResource.ts`  | Admin resource — form + table for users                    |
-| `src/seedAdminUser.ts`           | Seeds the demo admin on first boot                         |
-| `src/admin/main.tsx`             | Admin client entry — register plugin client manifests here |
-| `index.html` + `vite.config.mts` | Admin client build (required for dev + production)         |
-| `.env.example`                   | Database + JWT settings for your chosen driver             |
+| Path                             | Purpose                                                                            |
+| -------------------------------- | ---------------------------------------------------------------------------------- |
+| `src/index.ts`                   | Panel, ORM config, auth, server bootstrap                                          |
+| `src/entities/User.ts`           | MikroORM entity (driver-specific primary key)                                      |
+| `src/resources/UserResource.ts`  | Admin resource — form + table for users                                            |
+| `src/seedAdminUser.ts`           | Seeds the demo admin on first boot                                                 |
+| `src/admin/main.tsx`             | Admin client entry — register plugin client manifests here                         |
+| `index.html` + `vite.config.mts` | Admin client build (required for dev + production), output in `dist/admin-client/` |
+| `.env.example`                   | Database + JWT settings for your chosen driver                                     |
 
 The database schema is created on first boot via `updateSchema: true`. A `src/migrations/` folder is included when you are ready for versioned migrations.
 

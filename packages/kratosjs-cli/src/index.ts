@@ -9,16 +9,19 @@ import { ADAPTER_KEYS } from './adapters';
 
 const program = new Command();
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- package.json sits outside rootDir
 program.name('kratosjs').description('Scaffold KratosJs apps and plugins').version(require('../package.json').version);
 
 program
 	.command('new')
-	.argument('[name]', 'project name')
+	.argument('[name]', 'project name, or "." for the current folder')
 	.description('Create a new KratosJs app')
 	.option('--driver <driver>', `database driver (${DRIVER_KEYS.join('|')})`)
 	.option('--http <adapter>', `HTTP framework (${ADAPTER_KEYS.join('|')})`)
 	.option('--no-install', 'skip installing dependencies')
 	.option('--local', 'use file: links to the monorepo packages (for local testing)')
+	.option('--merge', 'scaffold into a non-empty folder, keeping the files already there')
+	.option('--force', 'scaffold into a non-empty folder, overwriting the files the scaffold writes')
 	.action(async (name, options) => {
 		await runNew(name, options);
 	});

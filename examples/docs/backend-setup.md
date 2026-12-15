@@ -258,7 +258,13 @@ Configures the panel, sets the HTTP adapter, registers plugins and resources, se
 
 Mounts the React admin panel and statically imports plugin client manifests so custom components are bundled at build time. **Always required** — every KratosJs app uses the same three files (`index.html`, `vite.config.mts`, `src/admin/main.tsx`) regardless of plugin usage.
 
-Production (`NODE_ENV=production`) **requires** a built admin bundle at `dist/admin/` — run `npm run build` before `npm run start`. The server throws a clear error if the build is missing.
+Production (`NODE_ENV=production`) **requires** a built admin bundle at `dist/admin-client/` — run `npm run build` before `npm run start`. The server throws a clear error if the build is missing.
+
+`src/admin/` is the admin client's own folder; you may keep server code there too: `tsc`
+compiles it to `dist/admin/`, and the admin bundle goes to its own `dist/admin-client/`, which
+Vite empties on every build. (Before 4.0 both used `dist/admin`, so `vite build` deleted the
+compiled server files. The server still serves an old `dist/admin` build when there is no
+`dist/admin-client`.)
 
 ```typescript
 // src/admin/main.tsx
@@ -279,7 +285,7 @@ mountAdminPanel({
 | `dev`          | Runs `src/index.ts`; the server embeds Vite (middleware mode) to serve the admin client with HMR |
 | `build`        | Builds backend and front end                                                                     |
 | `build:server` | `tsc` — compiles `src/index.ts` and server code to `dist/`                                       |
-| `build:admin`  | `vite build` — bundles the admin client to `dist/admin/`                                         |
+| `build:admin`  | `vite build` — bundles the admin client to `dist/admin-client/`                                  |
 | `start`        | `NODE_ENV=production node dist/index.js` — serves the static admin bundle                        |
 
 See [Getting Started](/getting-started) for the full walkthrough and [Custom Components](/plugins/custom-components) for plugin client manifests.

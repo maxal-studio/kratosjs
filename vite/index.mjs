@@ -65,11 +65,13 @@ function splitVendorChunks(id) {
  * ```
  *
  * In development the KratosJs server (vite-express) serves the entry with HMR.
- * For production run `vite build`, which outputs to `dist/admin`; the server
- * then serves the static bundle when NODE_ENV=production.
+ * For production run `vite build`, which outputs to `dist/admin-client`; the server
+ * then serves the static bundle when NODE_ENV=production. The folder is the admin
+ * client's own: Vite empties it on every build, so it must not be the folder where
+ * `tsc` writes server code (`src/admin/*.ts` → `dist/admin/`).
  *
  * @param {object} [options]
- * @param {string} [options.outDir] Build output directory (default: 'dist/admin')
+ * @param {string} [options.outDir] Build output directory (default: 'dist/admin-client')
  * @param {string} [options.base] Public base path. Default `'./'` (relative) — the admin
  *   UI path is driven entirely from the backend `panel.panelPath()`: the KratosJs server
  *   sets the dev base and rewrites the built index.html's asset URLs to match, so you
@@ -79,7 +81,7 @@ function splitVendorChunks(id) {
  * @returns {import('vite').UserConfig}
  */
 export function kratosAdminVite(options = {}) {
-	const { outDir = 'dist/admin', base = './', vite = {} } = options;
+	const { outDir = 'dist/admin-client', base = './', vite = {} } = options;
 
 	/** @type {import('vite').UserConfig} */
 	const config = {

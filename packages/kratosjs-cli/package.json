@@ -13,7 +13,8 @@
 	"scripts": {
 		"build": "npm run clean && tsc -p tsconfig.json && chmod +x dist/index.js",
 		"clean": "rm -rf dist",
-		"lint": "eslint ./src"
+		"lint": "eslint ./src",
+		"test": "vitest run"
 	},
 	"keywords": [
 		"kratosjs",
@@ -34,6 +35,7 @@
 	},
 	"devDependencies": {
 		"@types/node": "^25.9.3",
-		"typescript": "^5.9.3"
+		"typescript": "^5.9.3",
+		"vitest": "^4.1.8"
 	}
 }
