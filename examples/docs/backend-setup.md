@@ -255,9 +255,12 @@ examples/sql-app/                    # reference layout
     └── migrations/
 ```
 
-### Server entry (`src/index.ts`)
+### Server entry (`src/panel.ts` + `src/index.ts`)
 
-Configures the panel, sets the HTTP adapter, registers plugins and resources, sets up auth, and calls `panel.start()`. This is always required.
+`src/panel.ts` builds the panel in `createPanel()`: the HTTP adapter, database, media,
+resources, plugins, auth and routes. `src/index.ts` creates it, enables graceful shutdown and
+calls `panel.start()`. Keeping them apart lets tests start their own panel from
+`createPanel()` (see [Testing](/backend/testing)). A hand-built app may keep both in one file.
 
 ### Admin client entry (`src/admin/main.tsx`)
 

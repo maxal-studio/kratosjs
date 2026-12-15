@@ -80,7 +80,7 @@ export class UserResource extends BaseResource {
 ## 3. Configure the Panel
 
 ```typescript
-// src/index.ts
+// src/panel.ts in a CLI-made app (createPanel()), or your server entry
 import { Panel } from '@maxal_studio/kratosjs';
 import { MongoDriver } from '@mikro-orm/mongodb';
 import { UserResource } from './resources/UserResource';
