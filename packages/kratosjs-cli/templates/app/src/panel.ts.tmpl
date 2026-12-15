@@ -1,0 +1,98 @@
+import 'dotenv/config';
+import path from 'path';
+import { randomBytes } from 'crypto';
+import { Panel, LocalMediaAdapter, EmailAuthProvider } from '@maxal_studio/kratosjs';
+{{adapterImport}}
+{{ormImports}}
+import { UserResource } from './resources/UserResource';
+import { User } from './entities/User';
+
+const isProduction = process.env.NODE_ENV === 'production';
+
+/**
+ * The secret that signs login tokens, from JWT_SECRET. Production refuses to start
+ * without one of at least 32 characters; development falls back to a random secret per
+ * process (you are signed out on every restart).
+ */
+function jwtSecret(): string {
+	const secret = process.env.JWT_SECRET?.trim() ?? '';
+	if (secret.length >= 32) {
+		return secret;
+	}
+	const problem = secret ? 'JWT_SECRET is shorter than 32 characters' : 'JWT_SECRET is not set';
+	if (isProduction) {
+		throw new Error(`${problem}. Set it to at least 32 random characters (e.g. \`openssl rand -hex 32\`).`);
+	}
+	if (secret) {
+		console.warn(`⚠ ${problem}: production will refuse to start with it.`);
+		return secret;
+	}
+	console.warn('⚠ JWT_SECRET is not set: using a random secret for this process. Set it in .env.');
+	return randomBytes(32).toString('hex');
+}
+
+/**
+ * Build the panel: HTTP adapter, database, media, resources, auth and routes.
+ * src/index.ts starts it; the tests start their own (test/api.test.ts).
+ */
+export function createPanel(): Panel {
+	const panel = Panel.make('admin')
+		.title('{{appTitle}}')
+		.favicon('/assets/icon.png')
+		.icon('/assets/icon.png')
+		// The HTTP framework is pluggable ({{adapterName}}).
+		.httpAdapter({{adapterNew}})
+		// Production HTTP settings (all optional):
+		// .http({
+		// 	trustProxy: 1, // behind a reverse proxy / load balancer: trust one hop so req.ip is the client's
+		// 	cors: { origin: ['https://app.example.com'], credentials: true }, // only for clients on another origin
+		// 	bodyLimit: '1mb', // JSON request body limit (the default is 1mb)
+		// })
+{{panelPathComment}}
+		.panelPath('/admin')
+{{ormSetup}}
+		.mediaAdapters([
+			new LocalMediaAdapter({
+				name: 'local-uploads',
+				uploadPath: path.join(process.cwd(), 'uploads'),
+				// Relative, so file URLs work on any host. Private files go to ./uploads-private.
+				publicUrl: '/uploads',
+				createDirectories: true,
+				isDefault: true,
+			}),
+		])
+		.resources([UserResource])
+{{viewsChain}}		.plugins([]);
+{{migrationWarning}}
+	// Multilingual support (optional). This is the single source of truth for
+	// languages — the admin client auto-configures itself from what you register here.
+	//
+	// panel
+	// 	.i18n({ locales: ['en', 'sq'], defaultLocale: 'en', fallbackLocale: 'en' })
+	// 	.registerTranslations('app', {
+	// 		en: { 'users.label': 'Users' },
+	// 		sq: { 'users.label': 'Përdoruesit' },
+	// 	});
+
+	// Email/password login. With `userEntity` set, `validateCredentials` and `getUserById`
+	// are provided by default (look up the user, verify the bcrypt password). Providers return
+	// the raw user entity; a single `serializeUser` shapes it for the client across every
+	// provider and endpoint. Map non-standard field names with `userFields`.
+	panel.auth({
+		jwt: {
+			secret: jwtSecret(),
+			accessTokenExpiry: '15m',
+			refreshTokenExpiry: '7d',
+		},
+		userEntity: User,
+		providers: [new EmailAuthProvider()],
+		// Expose extra columns to the client (and req.user) once via `extendUser`; it merges
+		// over the default user and applies to every provider and endpoint:
+		// extendUser: (user) => ({ department: user.department }),
+	});
+
+	// Serve static assets (including the panel icon)
+	panel.useStatic('/assets', path.join(process.cwd(), 'assets'));
+{{viewsRoutes}}
+	return panel;
+}

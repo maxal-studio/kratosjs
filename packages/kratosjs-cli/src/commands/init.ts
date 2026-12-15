@@ -3,7 +3,9 @@ import { renderTemplateTree, templatePath } from '../render';
 
 /**
  * Scaffold the standard KratosJs admin client entry (index.html, vite config,
- * src/admin/main.tsx) into an existing app. Idempotent: never overwrites.
+ * src/admin/main.tsx, src/vite-env.d.ts) into an existing app. Idempotent: never overwrites.
+ * The views client (views.html, vite.views.config.mts, src/views/) is scaffolded by
+ * panel.start() in development.
  */
 export async function runInit(): Promise<void> {
 	const cwd = process.cwd();
@@ -33,8 +35,14 @@ export async function runInit(): Promise<void> {
 	console.log('');
 	console.log('Recommended package.json scripts:');
 	console.log(pc.dim('  "dev": "tsx watch src/index.ts"'));
-	console.log(pc.dim('  "build": "npm run build:server && npm run build:admin"'));
+	console.log(pc.dim('  "build": "npm run build:server && npm run build:admin && npm run build:views"'));
 	console.log(pc.dim('  "build:server": "tsc"'));
 	console.log(pc.dim('  "build:admin": "vite build"'));
+	console.log(
+		pc.dim(
+			'  "build:views": "vite build -c vite.views.config.mts && vite build -c vite.views.config.mts --ssr src/views/entry-server.tsx"',
+		),
+	);
 	console.log(pc.dim('  "start": "NODE_ENV=production node dist/index.js"'));
+	console.log(pc.dim('Without server-rendered views (panel.views(false)), leave out build:views.'));
 }

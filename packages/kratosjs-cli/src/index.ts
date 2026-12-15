@@ -6,6 +6,7 @@ import { runPlugin } from './commands/plugin';
 import { runInit } from './commands/init';
 import { DRIVER_KEYS } from './drivers';
 import { ADAPTER_KEYS } from './adapters';
+import { ID_KINDS } from './ids';
 
 const program = new Command();
 
@@ -18,6 +19,8 @@ program
 	.description('Create a new KratosJs app')
 	.option('--driver <driver>', `database driver (${DRIVER_KEYS.join('|')})`)
 	.option('--http <adapter>', `HTTP framework (${ADAPTER_KEYS.join('|')})`)
+	.option('--id <kind>', `primary key of the User entity (${ID_KINDS.join('|')}; default increment)`)
+	.option('--no-views', 'API + admin only: no server-rendered views (no views client or build)')
 	.option('--no-install', 'skip installing dependencies')
 	.option('--local', 'use file: links to the monorepo packages (for local testing)')
 	.option('--merge', 'scaffold into a non-empty folder, keeping the files already there')

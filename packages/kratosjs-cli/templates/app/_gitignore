@@ -1,0 +1,10 @@
+node_modules
+dist
+coverage
+uploads
+uploads-private
+*.sqlite
+*.sqlite3
+.env
+.DS_Store
+npm-debug.log*

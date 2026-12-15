@@ -50,7 +50,7 @@ describe('kratosjs new --http', () => {
 				expect(pkg.dependencies[ADAPTERS[other].packageName]).toBeUndefined();
 			}
 
-			const index = read('app', 'src', 'index.ts');
+			const index = read('app', 'src', 'panel.ts');
 			expect(index).toContain(ADAPTERS[key].adapterImport);
 			expect(index).toContain(`.httpAdapter(${ADAPTERS[key].adapterNew})`);
 			for (const other of ADAPTER_KEYS.filter(k => k !== key)) {
@@ -85,7 +85,7 @@ describe('kratosjs new into a folder that has files', () => {
 		await runNew('app', { driver: 'sqlite', http: 'fastify', install: false, merge: true });
 		expect(read('app', 'CLAUDE.md')).toBe('notes');
 		expect(read('app', 'README.md')).toBe('my readme');
-		expect(read('app', 'src', 'index.ts')).toContain('FastifyAdapter');
+		expect(read('app', 'src', 'panel.ts')).toContain('FastifyAdapter');
 	});
 
 	it('--force overwrites the files the scaffold writes, and keeps the others', async () => {
@@ -106,7 +106,7 @@ describe('kratosjs new into a folder that has files', () => {
 		await runNew('.', { driver: 'sqlite', http: 'hapi', install: false, merge: true });
 		const pkg = JSON.parse(read('package.json'));
 		expect(pkg.name).toBe(toKebabCase(path.basename(cwd)));
-		expect(read('src', 'index.ts')).toContain('HapiAdapter');
+		expect(read('src', 'panel.ts')).toContain('HapiAdapter');
 		expect(read('CLAUDE.md')).toBe('notes');
 	});
 });
