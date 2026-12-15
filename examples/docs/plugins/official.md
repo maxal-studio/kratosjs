@@ -64,7 +64,8 @@ Full guide: the plugin's
 `@maxal_studio/kratosjs-plugin-2fa` — adds a 6-digit code step to sign-in for users who turned
 it on, and a **Security › 2 Factor Auth** page where each user enables, checks or disables
 their authenticator app. Built on [auth challenges](/plugins/auth-plugins), so the attempt
-limits of `panel.auth({ challengeAttempts })` apply.
+limits of `panel.auth({ challengeAttempts })` apply. Each code is accepted once, and enabling or
+disabling allows 5 wrong codes per user in 15 minutes.
 
 ```bash
 npm install @maxal_studio/kratosjs-plugin-2fa
@@ -91,7 +92,7 @@ Full guide: [Auth Challenge Plugins](/plugins/auth-plugins) and the plugin's
 
 `@maxal_studio/kratosjs-plugin-profile` — a **Profile** page where the signed-in user edits
 their name, email, phone and avatar, and changes their password (the current password is
-required). The page reads and writes only those fields; the password hash never leaves the
+required to change the password or the email). The page reads and writes only those fields; the password hash never leaves the
 server.
 
 ```bash
@@ -118,7 +119,9 @@ Full guide: the plugin's
 `@maxal_studio/kratosjs-plugin-logging` — records every create, update, delete, list, view,
 custom action and error, plus every media upload and delete (`media.upload`, `media.delete`,
 `media.error`), with the user, and shows them in a **Logs** section. Server-only. Sensitive
-fields (passwords, hashes, secrets, tokens, API keys) are stored as `[redacted]`.
+fields (passwords, hashes, secrets, tokens, API keys, auth headers and cookies, 2FA codes,
+card and identity numbers) are stored as `[redacted]`, and secrets in error messages are
+scrubbed.
 
 ```bash
 npm install @maxal_studio/kratosjs-plugin-logging
@@ -138,7 +141,8 @@ Full guide: the plugin's
 `@maxal_studio/kratosjs-plugin-csv-export` — an **Export CSV** button on every resource
 table. The file has the table's columns (formatted as in the table) for the selected rows,
 or for every row matching the current search and filters (at most 10,000). Text that a
-spreadsheet would run as a formula (starting with `=`, `+`, `-`, `@`) is prefixed with `'`.
+spreadsheet would run as a formula (starting with `=`, `+`, `-`, `@`, also after spaces or in
+full-width form) is prefixed with `'`.
 Server-only, no configuration.
 
 ```bash
