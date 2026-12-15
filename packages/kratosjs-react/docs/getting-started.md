@@ -19,6 +19,8 @@ This runs an interactive wizard (project name + database driver). You can also p
 npx @maxal_studio/kratosjs-cli new my-app --driver sqlite --http express
 # --driver: mysql | postgresql | mariadb | sqlite | mongo
 # --http:   express (default) | fastify | hapi | koa
+# --id uuid    UUID primary key on the User entity (SQL only)
+# --no-views   API + admin only, without the server-rendered views
 ```
 
 The target folder must be empty. To scaffold next to files you already have (docs, a
@@ -29,11 +31,13 @@ Then:
 
 ```bash
 cd my-app
-cp .env.example .env   # adjust database settings
-npm run dev
+npm run dev   # .env was written with a random JWT_SECRET; adjust the database settings first
 ```
 
-Open the printed URL and sign in with **admin@example.com** / **password** (seeded automatically on first boot).
+Open the printed URL and sign in with **admin@example.com** / **password**, seeded on first
+boot in development (or `ADMIN_SEED_EMAIL` / `ADMIN_SEED_PASSWORD` from `.env`). Production
+seeds nothing unless both variables are set, and refuses to start without a `JWT_SECRET` of
+at least 32 characters.
 
 ::: tip Build with AI
 Prefer to describe panels instead of hand-writing them? Install the [KratosJs Agent Skill](/build-with-ai) into your AI coding assistant (Claude Code, Cursor, Copilot, Codex, and more) and let it generate resources, forms, tables, and widgets that follow these conventions.
@@ -43,15 +47,27 @@ Prefer to describe panels instead of hand-writing them? Install the [KratosJs Ag
 
 | Path                             | Purpose                                                                            |
 | -------------------------------- | ---------------------------------------------------------------------------------- |
-| `src/index.ts`                   | Panel, ORM config, auth, server bootstrap                                          |
+| `src/index.ts`                   | Starts the panel and seeds the admin user                                          |
+| `src/panel.ts`                   | `createPanel()`: HTTP adapter, ORM, media, auth, routes                            |
+| `src/mikro-orm.config.ts`        | ORM config shared with the MikroORM CLI (SQL drivers)                              |
+| `src/migrations/index.ts`        | Migrations run on boot (SQL drivers)                                               |
 | `src/entities/User.ts`           | MikroORM entity (driver-specific primary key)                                      |
 | `src/resources/UserResource.ts`  | Admin resource — form + table for users                                            |
-| `src/seedAdminUser.ts`           | Seeds the demo admin on first boot                                                 |
-| `src/admin/main.tsx`             | Admin client entry — register plugin client manifests here                         |
+| `src/seedAdminUser.ts`           | Seeds the admin user (`ADMIN_SEED_EMAIL` / `ADMIN_SEED_PASSWORD`)                  |
+| `src/admin/main.tsx`             | Admin client entry — plugins are auto-wired via `virtual:kratos-client`            |
 | `index.html` + `vite.config.mts` | Admin client build (required for dev + production), output in `dist/admin-client/` |
-| `.env.example`                   | Database + JWT settings for your chosen driver                                     |
+| `src/views/` + `views.html`      | Server-rendered pages (left out with `--no-views`)                                 |
+| `test/` + `vitest.config.ts`     | `npm test`: boots the API and signs in as the seeded admin                         |
+| `eslint.config.mjs`              | `npm run lint` (typescript-eslint)                                                 |
+| `Dockerfile` + `.dockerignore`   | Two-stage production image, runs as a non-root user                                |
+| `.env.example`                   | Database, `JWT_SECRET` and admin seed settings for your chosen driver              |
 
-The database schema is created on first boot via `updateSchema: true`. A `src/migrations/` folder is included when you are ready for versioned migrations.
+With a SQL database, the schema is synced from your entities on boot in development
+(`updateSchema`), while production only runs migrations: create the first one with
+`npm run migration:create -- --initial`, later ones with `npm run migration:create`, and add
+each to `src/migrations/index.ts`. MongoDB collections and indexes are synced on every boot.
+
+Add an entity and its resource with `npx @maxal_studio/kratosjs-cli make resource Post`.
 
 ## Next Steps
 
@@ -72,7 +88,7 @@ For full working examples, see `examples/app/` (MongoDB) and `examples/sql-app/`
 #### Backend
 
 ```bash
-npm install @maxal_studio/kratosjs @maxal_studio/kratosjs-express @mikro-orm/core @mikro-orm/mongodb
+npm install @maxal_studio/kratosjs @maxal_studio/kratosjs-express @mikro-orm/core @mikro-orm/mongodb dotenv
 ```
 
 The HTTP framework is pluggable: `@maxal_studio/kratosjs-express` is the default adapter —
@@ -88,44 +104,47 @@ npm install @maxal_studio/kratosjs-react react react-dom react-hook-form
 npm install -D vite typescript tsx
 ```
 
-If you use plugins with custom fields, columns, widgets, or blocks, also install those plugin packages and import their `/client` manifests in your admin entry (see step 4 below).
+Plugins with custom fields, columns, widgets, or blocks need no entry-file edits: once
+installed, their `/client` manifests are bundled automatically through `virtual:kratos-client`
+(see step 4 below).
 
 ### Project Structure
 
-Every KratosJs app has the same layout — two entry points plus three admin client files:
+Every KratosJs app has the same layout — two entry points plus the admin client files:
 
 ```text
 my-app/
 ├── index.html              # admin HTML template (required for dev + production)
 ├── vite.config.mts         # Vite config via kratosAdminVite() factory
 ├── package.json            # dev / build:server / build:admin / start scripts
-├── tsconfig.json           # server build; exclude **/*.tsx (admin is built by Vite)
+├── tsconfig.json           # server build (module nodenext); exclude **/*.tsx (admin is built by Vite)
 └── src/
     ├── index.ts            # server: Panel, ORM, plugins, auth, panel.start()
+    ├── vite-env.d.ts       # types for vite/client and virtual:kratos-client
     ├── admin/
-    │   └── main.tsx        # client: mountAdminPanel({ plugins: [...] })
+    │   └── main.tsx        # client: mountAdminPanel({ plugins: pluginClients })
     ├── entities/
     └── resources/
 ```
 
-| Entry                | Purpose                                                                           |
-| -------------------- | --------------------------------------------------------------------------------- |
-| `src/index.ts`       | Backend server — configures the panel + HTTP adapter, registers plugins/resources |
-| `src/admin/main.tsx` | Admin client — mounts the React panel and bundles plugin UI components            |
-| `index.html`         | Admin HTML template — required for dev and production                             |
-| `vite.config.mts`    | Vite config — uses `kratosAdminVite()` from `@maxal_studio/kratosjs/vite`         |
+| Entry                | Purpose                                                                              |
+| -------------------- | ------------------------------------------------------------------------------------ |
+| `src/index.ts`       | Backend server — configures the panel + HTTP adapter, registers plugins/resources    |
+| `src/admin/main.tsx` | Admin client — mounts the React panel; plugin UI arrives via `virtual:kratos-client` |
+| `index.html`         | Admin HTML template — required for dev and production                                |
+| `vite.config.mts`    | Vite config — uses `kratosAdminVite()` from `@maxal_studio/kratosjs/vite`            |
 
-These three admin client files are **always required**. Every app uses the same structure whether or not you use plugins.
+These admin client files are **always required**. Every app uses the same structure whether or not you use plugins.
 
 #### Scaffolding the admin client
 
-Create the three files manually, or let the CLI create them for you:
+Create the files manually, or let the CLI create them for you:
 
 ```bash
 npx @maxal_studio/kratosjs-cli init
 ```
 
-This writes `index.html`, `vite.config.mts`, and `src/admin/main.tsx` (only if missing — never overwrites existing files).
+This writes `index.html`, `vite.config.mts`, `src/admin/main.tsx`, and `src/vite-env.d.ts` (only if missing — never overwrites existing files).
 
 On first `panel.start()` in development, KratosJs also auto-scaffolds any missing admin client files and logs what it created.
 
@@ -138,13 +157,21 @@ See `examples/sql-app/` and `examples/app/` for complete reference implementatio
 Create `src/index.ts` and set up your panel:
 
 ```typescript
+import 'dotenv/config';
 import path from 'path';
-import { Panel, LocalMediaAdapter, EmailAuthProvider } from '@maxal_studio/kratosjs';
+import { Panel, LocalMediaAdapter } from '@maxal_studio/kratosjs';
 import { ExpressAdapter } from '@maxal_studio/kratosjs-express';
 import { MongoDriver } from '@mikro-orm/mongodb';
 import { UserResource } from './resources/UserResource';
+import { User } from './entities/User';
 
-const PORT = 3001;
+const PORT = parseInt(process.env.PORT || '3001', 10);
+
+// Signs the login tokens: at least 32 random characters (e.g. `openssl rand -hex 32`)
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET || JWT_SECRET.length < 32) {
+	throw new Error('Set JWT_SECRET to at least 32 random characters.');
+}
 
 const adminPanel = Panel.make('admin')
 	.title('My Admin')
@@ -154,7 +181,7 @@ const adminPanel = Panel.make('admin')
 	.orm(
 		{
 			driver: MongoDriver,
-			clientUrl: 'mongodb://localhost:27017',
+			clientUrl: process.env.DATABASE_URL || 'mongodb://localhost:27017',
 			dbName: 'kratosjs',
 		},
 		{ updateSchema: true },
@@ -163,38 +190,30 @@ const adminPanel = Panel.make('admin')
 		new LocalMediaAdapter({
 			name: 'local-uploads',
 			uploadPath: path.join(process.cwd(), 'uploads'),
-			publicUrl: `http://localhost:${PORT}/uploads`,
+			publicUrl: '/uploads', // relative: works on any host
 			createDirectories: true,
 			isDefault: true,
 		}),
 	])
 	.resources([UserResource]);
 
+// With `userEntity`, email/password login works out of the box: the default
+// EmailAuthProvider looks the user up by email and checks the bcrypt hash
+// (`verifyPassword`), and the default `getUserById` serves /me and token refresh.
+// Store passwords with `hashPassword()` from @maxal_studio/kratosjs.
 adminPanel.auth({
 	jwt: {
-		secret: process.env.JWT_SECRET || 'your-secret-key',
+		secret: JWT_SECRET,
 		accessTokenExpiry: '15m',
 		refreshTokenExpiry: '7d',
 	},
-	providers: [
-		new EmailAuthProvider({
-			label: 'Sign in with Email',
-			validateCredentials: async (email, password) => {
-				const em = adminPanel.getEm();
-				const user = await em.findOne('User', { email: email.toLowerCase() });
-				if (!user || user.password !== password) return null;
-				return user; // raw entity; serializeUser shapes it for the client
-			},
-		}),
-	],
-	getUserById: async id => {
-		const em = adminPanel.getEm();
-		const user = await em.findOne('User', { id });
-		return user ? { id: user.id, email: user.email, name: user.name } : null;
-	},
+	userEntity: User,
 });
 
-await adminPanel.start(PORT);
+adminPanel.start(PORT).catch(error => {
+	console.error('Failed to start panel:', error);
+	process.exit(1);
+});
 ```
 
 **What Panel automatically handles:**
@@ -223,14 +242,14 @@ export class UserResource extends BaseResource {
 
 	static form() {
 		return FormBuilder.make().schema([
-			TextInput.make('name').label('Name').required(),
+			TextInput.make('firstname').label('First name').required(),
 			TextInput.make('email').label('Email').email().required(),
 		]);
 	}
 
 	static table() {
 		return TableBuilder.make().columns([
-			TextColumn.make('name').label('Name').sortable(),
+			TextColumn.make('firstname').label('First name').sortable(),
 			TextColumn.make('email').label('Email').sortable(),
 		]);
 	}
@@ -245,8 +264,9 @@ import { EntitySchema } from '@mikro-orm/core';
 
 export interface IUser {
 	id: string;
-	name: string;
+	firstname: string;
 	email: string;
+	password: string;
 }
 
 export const User = new EntitySchema<IUser>({
@@ -254,29 +274,48 @@ export const User = new EntitySchema<IUser>({
 	properties: {
 		_id: { type: 'ObjectId', primary: true },
 		id: { type: 'string', serializedPrimaryKey: true },
-		name: { type: 'string' },
-		email: { type: 'string' },
+		firstname: { type: 'string' },
+		email: { type: 'string', unique: true },
+		// A bcrypt hash (hashPassword()); `hidden` keeps it out of API responses
+		password: { type: 'string', hidden: true },
 	} as any,
 });
 ```
 
+The default login reads `email`, `password`, `firstname`, `lastname`, and `profileMediaImage`;
+map other property names with `panel.auth({ userFields: { ... } })`.
+
 #### 4. Create the Admin Client Entry
 
-Run `npx @maxal_studio/kratosjs-cli init` to scaffold the three standard files, or create them manually. Import every plugin `/client` manifest whose custom components you use:
+Run `npx @maxal_studio/kratosjs-cli init` to scaffold the standard files, or create them manually. Installed plugins' `/client` manifests arrive through `virtual:kratos-client`, which `kratosAdminVite()` generates, so the entry never changes when you add a plugin:
 
 ```typescript
 // src/admin/main.tsx
 import { mountAdminPanel } from '@maxal_studio/kratosjs-react';
+import { pluginClients } from 'virtual:kratos-client';
 import '@maxal_studio/kratosjs-react/styles.css';
 
-// Import plugin client manifests (one per plugin with custom UI)
-// import starRating from '@maxal_studio/kratosjs-plugin-star-rating/client';
+// `virtual:kratos-client` auto-imports the client manifest of every installed
+// KratosJs plugin (any dependency whose package.json declares a `kratosjs.client`
+// entry), so you never edit this file to add a plugin. To register app-level
+// components directly, pass `fields`/`columns`/`widgets` alongside `plugins`.
 
+// Languages are configured once on the backend (`panel.i18n(...)`) and injected into
+// the page, so no i18n config is needed here.
 mountAdminPanel({
-	plugins: [
-		// starRating,
-	],
+	plugins: pluginClients,
 });
+```
+
+```typescript
+// src/vite-env.d.ts
+/// <reference types="vite/client" />
+
+// Ambient type for the module generated by kratosAdminVite()/kratosViewsVite().
+declare module 'virtual:kratos-client' {
+	import type { KratosPluginClient } from '@maxal_studio/kratosjs-react/plugin';
+	export const pluginClients: KratosPluginClient[];
+}
 ```
 
 ```html
@@ -285,10 +324,10 @@ mountAdminPanel({
 <html lang="en">
 	<head>
 		<meta charset="UTF-8" />
-		<!-- VALAJS_PANEL_FAVICON -->
+		<!-- KRATOS_PANEL_FAVICON -->
 		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-		<!-- VALAJS_PANEL_TITLE -->
-		<!-- VALAJS_PANEL_SETTINGS -->
+		<!-- KRATOS_PANEL_TITLE -->
+		<!-- KRATOS_PANEL_SETTINGS -->
 	</head>
 	<body>
 		<div id="root"></div>
@@ -296,6 +335,9 @@ mountAdminPanel({
 	</body>
 </html>
 ```
+
+The server replaces the three `KRATOS_*` placeholders with the title, the favicon, and the
+client settings (API base path, panel path, languages). The pre-4.0 `VALAJS_*` names still work.
 
 ```typescript
 // vite.config.mts
@@ -309,7 +351,8 @@ To serve the admin UI under a sub-path, just set `panel.panelPath('/admin')` on 
 — no Vite config needed. `kratosAdminVite()` builds with a relative asset base and the
 KratosJs server derives the runtime base from `panelPath`.
 
-Add scripts to `package.json`:
+Add scripts to `package.json` (with server-rendered views, also add the `build:views` script
+`kratosjs new` generates and append `&& npm run build:views` to `build`):
 
 ```json
 {
@@ -323,10 +366,16 @@ Add scripts to `package.json`:
 }
 ```
 
-Exclude TSX from the server TypeScript build (`tsconfig.json`):
+Compile the server with Node's module resolution, so package subpath exports such as
+`@maxal_studio/kratosjs/testing` resolve, and exclude TSX from the server build
+(`tsconfig.json`):
 
 ```json
 {
+	"compilerOptions": {
+		"module": "nodenext",
+		"moduleResolution": "nodenext"
+	},
 	"exclude": ["node_modules", "dist", "**/*.tsx"]
 }
 ```
