@@ -171,7 +171,7 @@ export class RelationController {
 			// Apply column formatters and media transform (table schema filtering done in Resource.listRelated)
 			if (tableSchema && result.data.length > 0) {
 				// Apply column formatters if any columns have formatters
-				const tableBuilder = relatedResource.resourceClass.table();
+				const tableBuilder = this.panel.resourceTable(relatedResource);
 				result.data = await applyColumnFormatters(result.data, tableBuilder);
 
 				// Transform media fields to URLs for the frontend
@@ -214,7 +214,7 @@ export class RelationController {
 			const parentRecord = await this.authorize(req, reply, registered, id, relatedResource, 'create');
 			if (!parentRecord) return;
 
-			const formBuilder = relatedResource.resourceClass.form();
+			const formBuilder = this.panel.resourceForm(relatedResource);
 			const resourceInstance = this.panel.createResourceInstance(relatedResource);
 
 			// Validate against the related form this user sees (hidden or locked fields cannot be set)

@@ -321,6 +321,14 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
 
 ### Fixed
 
+- **A resource's `form()` and `table()` ran several times per request (F25).** Create, open
+  and update built the form twice and the table once; a list built the table twice and the
+  form once. Each is now built at most once per request and only when the request needs it
+  (`panel.resourceForm(registered)` / `panel.resourceTable(registered)`), so the formatters
+  also see the plugins' `configureUsing` changes. Nothing is kept across requests: a form may
+  still depend on the user and the locale.
+- **A dashboard page called every resource's `widgets()` once per widget block (F18).** Each
+  resource's `widgets()` now runs at most once per request (four widget blocks: 4 calls → 1).
 - **Each request forked the ORM's EntityManager up front (F22).** The fork is now made the
   first time a request uses the database (`ctx.em`, `panel.getEm()`, an adapter query), once
   per request; requests that answer without the database (`/meta`, refused or cached

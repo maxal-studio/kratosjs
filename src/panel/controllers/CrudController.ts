@@ -43,7 +43,7 @@ export class CrudController {
 			}
 
 			const data = { ...req.body };
-			const formBuilder = registered.resourceClass.form();
+			const formBuilder = this.panel.resourceForm(registered);
 
 			// Validate against the form this user sees (fields a plugin hides or locks cannot be set)
 			await applyUserFormSchema(this.panel, registered, resourceInstance, req.authUser);
@@ -133,7 +133,7 @@ export class CrudController {
 			}
 
 			// Apply field formatters if any fields have formatters
-			const formBuilder = registered.resourceClass.form();
+			const formBuilder = this.panel.resourceForm(registered);
 			result = await applyFieldFormatters(result, formBuilder);
 
 			// Transform media fields to URLs for the frontend
@@ -223,7 +223,7 @@ export class CrudController {
 
 			// Apply column formatters if any columns have formatters
 			if (result.data && result.data.length > 0) {
-				const tableBuilder = registered.resourceClass.table();
+				const tableBuilder = this.panel.resourceTable(registered);
 				result.data = await applyColumnFormatters(result.data, tableBuilder);
 			}
 
@@ -409,7 +409,7 @@ export class CrudController {
 				rows = await this.panel.hooks.dataFilter(rows, registered.resourceClass.getSlug(), 'list', authUser);
 			}
 			if (rows.length > 0) {
-				const tableBuilder = registered.resourceClass.table();
+				const tableBuilder = this.panel.resourceTable(registered);
 				rows = await applyColumnFormatters(rows, tableBuilder);
 				rows = await Promise.all(
 					rows.map((row: any) => this.panel.media.transformFieldsToUrls(row, tableSchema, 'table')),
@@ -448,7 +448,7 @@ export class CrudController {
 			}
 
 			const formattedData = { ...req.body };
-			const formBuilder = registered.resourceClass.form();
+			const formBuilder = this.panel.resourceForm(registered);
 
 			// Validate against the form this user sees (fields a plugin hides or locks cannot be set)
 			await applyUserFormSchema(this.panel, registered, resourceInstance, req.authUser);

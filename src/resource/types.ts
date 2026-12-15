@@ -12,8 +12,10 @@ import type { EntityManager } from '@mikro-orm/core';
  */
 export interface ResourceConfig {
 	adapter: DataAdapter;
-	formSchema: SerializedForm;
-	tableSchema: SerializedTable;
+	/** The form schema, or a function that builds it when it is first needed */
+	formSchema: SerializedForm | (() => SerializedForm);
+	/** The table schema, or a function that builds it when it is first needed */
+	tableSchema: SerializedTable | (() => SerializedTable);
 	hooks?: ResourceHooks;
 	resourceClass: typeof BaseResource;
 }

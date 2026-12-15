@@ -47,8 +47,9 @@ export function buildPanelMetadata(panel: Panel, user?: AuthUser): PanelMetadata
 			icon: registered.resourceClass.getIcon(),
 			navigationGroup: registered.resourceClass.getNavigationGroup(),
 			navigationSort: registered.resourceClass.getNavigationSort(),
-			hasForm: registered.resourceClass.hasForm(),
-			hasTable: registered.resourceClass.hasTable(),
+			// The request's builds (shared with the rest of the request)
+			hasForm: (panel.resourceForm(registered).toJSON().components?.length ?? 0) > 0,
+			hasTable: (panel.resourceTable(registered).toJSON().columns?.length ?? 0) > 0,
 			hasActions: registered.resourceClass.hasActions(),
 			hasRelations: registered.resourceClass.hasRelations(),
 			hidden: registered.resourceClass.hidden,

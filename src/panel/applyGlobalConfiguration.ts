@@ -14,9 +14,20 @@ import { Action } from '../tablebuilder/table/actions/Action';
  * @see makeConfigurable / `*.configureUsing()`
  */
 export function applyGlobalConfiguration(formBuilder: FormBuilder, tableBuilder: TableBuilder): void {
-	// Containers first, so callbacks that inject columns/actions run before the
-	// per-leaf callbacks below see the resulting collections.
+	applyFormConfiguration(formBuilder);
+	applyTableConfiguration(tableBuilder);
+}
+
+/** The form half of {@link applyGlobalConfiguration}. */
+export function applyFormConfiguration(formBuilder: FormBuilder): void {
 	FormBuilder.applyConfiguration(formBuilder);
+	walkFormComponents(formBuilder.getComponents());
+}
+
+/** The table half of {@link applyGlobalConfiguration}. */
+export function applyTableConfiguration(tableBuilder: TableBuilder): void {
+	// The container first, so callbacks that inject columns/actions run before the
+	// per-leaf callbacks below see the resulting collections.
 	TableBuilder.applyConfiguration(tableBuilder);
 
 	for (const column of tableBuilder.getColumns()) {
@@ -30,8 +41,6 @@ export function applyGlobalConfiguration(formBuilder: FormBuilder, tableBuilder:
 	]) {
 		Action.applyConfiguration(action);
 	}
-
-	walkFormComponents(formBuilder.getComponents());
 }
 
 /**

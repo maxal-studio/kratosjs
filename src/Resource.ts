@@ -44,8 +44,10 @@ function diffFormFields(before: Record<string, any>, after: Record<string, any>)
  */
 export class Resource {
 	private adapter: DataAdapter;
-	private formSchema: SerializedForm;
-	private tableSchema: SerializedTable;
+	private _formSchema?: SerializedForm;
+	private _tableSchema?: SerializedTable;
+	private formSchemaSource?: () => SerializedForm;
+	private tableSchemaSource?: () => SerializedTable;
 	private hooks?: ResourceHooks;
 	private resourceClass: typeof BaseResource;
 	private _context?: RequestContext;
@@ -56,10 +58,30 @@ export class Resource {
 	 */
 	constructor(config: ResourceConfig) {
 		this.adapter = config.adapter;
-		this.formSchema = config.formSchema;
-		this.tableSchema = config.tableSchema;
+		if (typeof config.formSchema === 'function') this.formSchemaSource = config.formSchema;
+		else this._formSchema = config.formSchema;
+		if (typeof config.tableSchema === 'function') this.tableSchemaSource = config.tableSchema;
+		else this._tableSchema = config.tableSchema;
 		this.hooks = config.hooks;
 		this.resourceClass = config.resourceClass;
+	}
+
+	/** The form schema, built on first use when the config gave a function. */
+	private get formSchema(): SerializedForm {
+		if (this.formSchemaSource) {
+			this._formSchema = this.formSchemaSource();
+			this.formSchemaSource = undefined;
+		}
+		return this._formSchema as SerializedForm;
+	}
+
+	/** The table schema, built on first use when the config gave a function. */
+	private get tableSchema(): SerializedTable {
+		if (this.tableSchemaSource) {
+			this._tableSchema = this.tableSchemaSource();
+			this.tableSchemaSource = undefined;
+		}
+		return this._tableSchema as SerializedTable;
 	}
 
 	/**
@@ -442,7 +464,8 @@ export class Resource {
 	 * Set or update the form schema
 	 */
 	setFormSchema(schema: SerializedForm): this {
-		this.formSchema = schema;
+		this._formSchema = schema;
+		this.formSchemaSource = undefined;
 		return this;
 	}
 
@@ -450,7 +473,8 @@ export class Resource {
 	 * Set or update the table schema
 	 */
 	setTableSchema(schema: SerializedTable): this {
-		this.tableSchema = schema;
+		this._tableSchema = schema;
+		this.tableSchemaSource = undefined;
 		return this;
 	}
 

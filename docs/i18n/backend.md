@@ -47,7 +47,9 @@ import it only in your server entry.
 
 Call `t()` directly wherever you'd write a label. Because `form()`, `table()`, `actions()`,
 `widgets()` and `blocks()` run **per request**, `t()` resolves to that request's locale and the
-serialized output is already translated:
+serialized output is already translated. Each runs at most once per request (the panel reuses the
+build for the rest of that request), so they may read the request's user and locale but should not
+count on being called a given number of times:
 
 ```typescript
 import {

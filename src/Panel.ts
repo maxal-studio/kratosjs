@@ -105,7 +105,9 @@ import {
 	MediaHookContext,
 } from './panel/PanelHooks';
 import { buildPanelMetadata, buildPanelBadges } from './panel/metadata';
-import { applyGlobalConfiguration } from './panel/applyGlobalConfiguration';
+import { applyFormConfiguration, applyTableConfiguration } from './panel/applyGlobalConfiguration';
+import type { FormBuilder } from './formbuilder';
+import type { TableBuilder } from './tablebuilder';
 import { Exporter } from './panel/export';
 
 /** Default panel favicon path — served from bundled assets or app `assets/` via `useStatic`. */
@@ -152,6 +154,13 @@ export interface PanelHttpOptions {
 	securityHeaders?: SecurityHeadersOptions | false;
 }
 
+/** A resource's builders made during one request. */
+interface ResourceBuilds {
+	form?: FormBuilder;
+	table?: TableBuilder;
+	widgets?: Map<string, Widget>;
+}
+
 /**
  * Panel - Central orchestrator for KratosJs admin panels
  *
@@ -186,6 +195,8 @@ export class Panel {
 	private _adapterClass?: AdapterClass;
 	private _defaultSearchableFields: string[] = [];
 	private _resources: Map<string, RegisteredResource> = new Map();
+	/** Per request: each resource's form, table and widgets, built once (see resourceForm) */
+	private _requestBuilds = new WeakMap<object, Map<RegisteredResource, ResourceBuilds>>();
 	private _pages: Map<string, typeof Page> = new Map();
 	private _middleware: KratosMiddleware[] = [];
 	private _resourceHooks: Map<ResourceClass, ResourceHooks> = new Map();
@@ -1964,18 +1975,66 @@ export class Panel {
 	}
 
 	/**
-	 * Build a fresh `name -> Widget` map for a resource by calling its `widgets()`
-	 * per request. Running this inside the request context (controllers are) means
-	 * widget labels authored with `t(...)` resolve to the active locale, mirroring
-	 * how form/table schemas are rebuilt per request.
+	 * The resource's `name -> Widget` map from its `widgets()`. Built inside the request
+	 * (widget labels authored with `t(...)` resolve to the active locale) and once per
+	 * request: later calls in the same request reuse it. Outside a request it is built
+	 * on every call.
 	 */
 	buildResourceWidgets(registered: RegisteredResource): Map<string, Widget> {
+		const builds = this.requestBuilds(registered);
+		if (builds?.widgets) return builds.widgets;
 		const map = new Map<string, Widget>();
 		const instances = registered.resourceClass.widgets?.() || [];
 		for (const widget of instances) {
 			map.set(widget.getName(), widget);
 		}
+		if (builds) builds.widgets = map;
 		return map;
+	}
+
+	/**
+	 * The resource's form builder from its `form()`, with the plugins' global
+	 * configuration (`configureUsing`) applied. Built once per request (a form may depend
+	 * on the user and the locale, which do not change within a request); outside a
+	 * request it is built on every call. Treat it as read-only.
+	 */
+	resourceForm(registered: RegisteredResource): FormBuilder {
+		const builds = this.requestBuilds(registered);
+		if (builds?.form) return builds.form;
+		const form = registered.resourceClass.form();
+		applyFormConfiguration(form);
+		if (builds) builds.form = form;
+		return form;
+	}
+
+	/**
+	 * The resource's table builder from its `table()`, with the plugins' global
+	 * configuration applied. Built once per request, like {@link resourceForm}.
+	 */
+	resourceTable(registered: RegisteredResource): TableBuilder {
+		const builds = this.requestBuilds(registered);
+		if (builds?.table) return builds.table;
+		const table = registered.resourceClass.table();
+		applyTableConfiguration(table);
+		if (builds) builds.table = table;
+		return table;
+	}
+
+	/** This request's builds of a resource (none outside a request). */
+	private requestBuilds(registered: RegisteredResource): ResourceBuilds | undefined {
+		const context = getRequestContext();
+		if (!context) return undefined;
+		let perResource = this._requestBuilds.get(context);
+		if (!perResource) {
+			perResource = new Map();
+			this._requestBuilds.set(context, perResource);
+		}
+		let builds = perResource.get(registered);
+		if (!builds) {
+			builds = {};
+			perResource.set(registered, builds);
+		}
+		return builds;
 	}
 
 	/**
@@ -2036,16 +2095,12 @@ export class Panel {
 		if (requestContext) {
 			requestContext.databaseAdapter = registered.adapter;
 		}
-		// Build the resource's form/table builders, then weave in any plugin-registered
-		// global configuration (configureUsing) before serializing to JSON.
-		const formBuilder = registered.resourceClass.form();
-		const tableBuilder = registered.resourceClass.table();
-		applyGlobalConfiguration(formBuilder, tableBuilder);
-
+		// The form and table are built when the operation first needs them (a list needs
+		// no form), once per request, with the plugins' global configuration applied
 		return new Resource({
 			adapter: registered.adapter,
-			formSchema: formBuilder.toJSON(),
-			tableSchema: tableBuilder.toJSON(),
+			formSchema: () => this.resourceForm(registered).toJSON(),
+			tableSchema: () => this.resourceTable(registered).toJSON(),
 			hooks: registered.hooks,
 			resourceClass: registered.resourceClass,
 		});
