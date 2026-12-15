@@ -532,25 +532,40 @@ export class AuthManager {
 		await this.options.sessionVersion.bump(String(userId));
 	}
 
+	/**
+	 * Sign this browser in again with fresh tokens (cookies set on `reply`), carrying the
+	 * user's current session version. Call it after {@link revokeSessions} in a request of
+	 * the user themself (a password change), so the other sessions end and this one stays.
+	 */
+	async renewSession(reply: KratosReply, user: AuthUser): Promise<AuthTokens> {
+		const tokens = this.generateTokens(user, await this.sessionClaims(String(user.id)));
+		this.setAuthCookies(reply, tokens);
+		return tokens;
+	}
+
 	/** Whether this panel keeps session versions (sessions can be revoked). */
 	hasSessionVersions(): boolean {
 		return !!this.options.sessionVersion;
 	}
 
 	/**
-	 * Where an OAuth flow may send the browser back to: a same-origin path, or a URL on
-	 * an origin in `oauthRedirectOrigins`. Anything else is refused (open redirect).
+	 * Where an OAuth flow may send the browser back to: a same-origin path, a URL on the
+	 * request's own origin, or a URL on an origin in `oauthRedirectOrigins`. Anything else
+	 * is refused (open redirect).
 	 */
-	private safeRedirect(value: unknown): string | null {
+	private safeRedirect(value: unknown, req?: KratosRequest): string | null {
 		if (typeof value !== 'string' || value === '') return null;
 		// A same-site path: one leading slash (not `//host` or `/\\host`), no control characters
 		const isPath = value.startsWith('/') && value[1] !== '/' && value[1] !== '\\';
 		if (isPath && ![...value].some(ch => ch.charCodeAt(0) < 0x20)) return value;
 		try {
 			const url = new URL(value);
+			// The request's own origin (protocol and host honour forwarded headers only
+			// from a trusted proxy)
+			const own = req?.host ? `${req.protocol}://${req.host}` : undefined;
 			if (
 				(url.protocol === 'https:' || url.protocol === 'http:') &&
-				this.options.oauthRedirectOrigins?.includes(url.origin)
+				(url.origin === own || this.options.oauthRedirectOrigins?.includes(url.origin))
 			) {
 				return url.toString();
 			}
@@ -825,7 +840,7 @@ export class AuthManager {
 					// redirect_uri: where to send the browser back to (a same-origin path, or an
 					// allowed origin); anything else is refused (open redirect)
 					const requested = req.query.redirect_uri;
-					const redirectUri = requested ? this.safeRedirect(requested) : null;
+					const redirectUri = requested ? this.safeRedirect(requested, req) : null;
 					if (requested && !redirectUri) {
 						reply.status(400).json({ error: t('core:auth.invalid_redirect') });
 						return;
@@ -910,7 +925,7 @@ export class AuthManager {
 					// The same pipeline as a password sign-in: beforeAuthenticate, the provider,
 					// canSignIn, afterAuthenticate, then challenges (two-factor) or tokens.
 					const ctx: AuthHookContext = { provider, req, getEm: _getEm };
-					const finalRedirectUri = this.safeRedirect(redirectUri) ?? this.options.defaultRedirect ?? '/';
+					const finalRedirectUri = this.safeRedirect(redirectUri, req) ?? this.options.defaultRedirect ?? '/';
 					let result: LoginResult;
 					try {
 						await this.runHook('beforeAuthenticate', ctx);

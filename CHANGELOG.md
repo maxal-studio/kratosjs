@@ -8,6 +8,13 @@ A security and consistency release driven by running KratosJs in production. All
 
 ### Action needed
 
+- **The admin page's injected settings are `window.__KRATOS_*`.** The server sets
+  `__KRATOS_API_BASE_PATH__`, `__KRATOS_PANEL_PATH__` and `__KRATOS_I18N__` (not `__VALAJS_*`).
+  A custom client reading the old globals must read the new ones. The `<!-- VALAJS_* -->`
+  placeholders in an app's `index.html` still work; rename them to `<!-- KRATOS_* -->`.
+- **Admin bundle size.** The admin client no longer forces one `vendor` chunk: icons, the rich
+  editor and charts load on demand (about 1.7k small icon chunks in the build output). Serve
+  the whole `dist/admin-client` folder, as before.
 - **Everyone signs in again once.** Tokens are signed with keys derived from the JWT secret
   (one per token type, HS256 only), so 3.x tokens are refused. In production the secret must be
   at least 32 characters and not an example placeholder, or `start()` fails.
@@ -116,6 +123,12 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
 
 ### Security
 
+- **Stored XSS in the admin client.** Modal titles, global-search titles and select labels
+  rendered record values as HTML; rich text, `renderHtml` text and `stripHtml(false)` columns
+  rendered unsanitized HTML, and `stripHtml` parsed it in the live document (an
+  `<img onerror>` ran). They render as text or through DOMPurify (`SafeHtml`,
+  `sanitizeHtml`); image and media links open only http(s) URLs.
+- **Login `?redirect=`** accepted other origins and `javascript:`; only same-site paths now.
 - **No sign-in attempt limit.** `/auth/login` answered every guess. Failed sign-ins are now
   counted per email and per IP (`429` past the limit), in a pluggable store.
 - **Disabled users kept signing in, and sessions could not be ended.** `canSignIn` refuses a
@@ -241,6 +254,17 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
 
 ### Added
 
+- **CLI scaffold for 4.0** (`npx @maxal_studio/kratosjs-cli new`): the panel in `src/panel.ts`
+  (`createPanel()`), a generated `.env` with a random `JWT_SECRET` (no fallback secret),
+  development-only seeding (production seeds only with `ADMIN_SEED_EMAIL` and
+  `ADMIN_SEED_PASSWORD`), MikroORM migrations shared with the MikroORM CLI, a Vitest API
+  test, typescript-eslint, a two-stage `Dockerfile`, and the flags `--id uuid` and
+  `--no-views`. `kratosjs make resource <Name>` writes an entity and a resource.
+- `authManager.renewSession(reply, user)`: after `revokeSessions`, keep the current browser
+  signed in. OAuth `redirect_uri` also accepts the server's own origin.
+- Admin client: OAuth sign-ins that need two-factor continue on the login page
+  (`#kratos_challenge=`), and keep `?redirect=`.
+- `SafeHtml` and `sanitizeHtml` exports in `@maxal_studio/kratosjs-react`.
 - `TooManyRequestsError` (429) and `ServiceUnavailableError` (503) with `retryAfter`, and
   `headers` on every `HttpError`.
 - `panel.http({ securityHeaders, rateLimitStore })`, `MemoryRateLimitStore` and the
@@ -297,6 +321,12 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
 
 ### Fixed
 
+- Admin client performance: about 60% less JavaScript at start (lazy icons, rich editor and
+  chart; no forced vendor chunk), table search debounced and earlier requests aborted, form
+  fields re-render only when the values they depend on change, memoized table rows,
+  thumbnails in image columns with lazy loading, cached table/form schemas, one request for a
+  relationship select's selected records (and no re-fetch loop), navigation shown before
+  badges load, and Views visits that abort the one they replace.
 - **`kratosjs new` / `kratosjs plugin` wrote the wrong KratosJs version.** The CLI read the
   version of the project four folders above its own files, so a CLI installed as a dependency
   scaffolded `@maxal_studio/kratosjs@^<that project's version>` (e.g. `^1.0.0`), and otherwise

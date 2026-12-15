@@ -102,6 +102,44 @@ describe('AuthContext multi-step login', () => {
 	});
 });
 
+describe('OAuth sign-in that needs two-factor', () => {
+	it('continues the challenge from #kratos_challenge= and removes it from the address', async () => {
+		vi.stubGlobal('fetch', makeFetch({ login: () => resp(challengeResp), challenge: () => resp(authResp) }));
+		const challenge = { type: '2fa-totp', challengeToken: 'ct-oauth', data: {} };
+		window.history.replaceState(
+			null,
+			'',
+			`/admin/login?redirect=%2Fadmin%2Fposts#kratos_challenge=${encodeURIComponent(JSON.stringify(challenge))}`,
+		);
+
+		render(
+			<AuthProvider apiBaseUrl="/api">
+				<Consumer />
+			</AuthProvider>,
+		);
+		await waitFor(() => expect(screen.getByTestId('challenge').textContent).toBe('2fa-totp'));
+		expect(window.location.hash).toBe('');
+		expect(window.location.search).toBe('?redirect=%2Fadmin%2Fposts');
+
+		await userEvent.click(screen.getByText('do-verify'));
+		await waitFor(() => expect(screen.getByTestId('user').textContent).toBe('alice@example.com'));
+		const sent = (fetch as any).mock.calls.find((c: any[]) => String(c[0]).includes('/auth/challenge'));
+		expect(JSON.parse(sent[1].body)).toMatchObject({ challengeToken: 'ct-oauth', type: '2fa-totp' });
+	});
+
+	it('ignores a fragment that is not a challenge', async () => {
+		vi.stubGlobal('fetch', makeFetch({ login: () => resp(challengeResp) }));
+		window.history.replaceState(null, '', '/admin/login#kratos_challenge=%7B%22type%22%3A1%7D');
+		render(
+			<AuthProvider apiBaseUrl="/api">
+				<Consumer />
+			</AuthProvider>,
+		);
+		await waitFor(() => expect(screen.getByTestId('user').textContent).toBe('none'));
+		expect(screen.getByTestId('challenge').textContent).toBe('none');
+	});
+});
+
 describe('LoginPage challenge rendering', () => {
 	it('renders the registered challenge component for the pending type', async () => {
 		vi.stubGlobal('fetch', makeFetch({ login: () => resp(challengeResp) }));

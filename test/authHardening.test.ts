@@ -199,6 +199,14 @@ describe('account checks and sessions', () => {
 			});
 			const fresh = cookiesOf(again).kratosjs_refresh_token;
 			expect((await post(r, '/refresh', { refreshToken: fresh })).status).toBe(200);
+
+			// revokeSessions + renewSession: the other sessions end, this browser keeps going
+			const cookies: Record<string, string> = {};
+			const reply = { cookie: (name: string, value: string) => void (cookies[name] = value) } as any;
+			await r.manager.revokeSessions('1');
+			await r.manager.renewSession(reply, users['1']);
+			expect((await post(r, '/refresh', { refreshToken: fresh })).status).toBe(401);
+			expect((await post(r, '/refresh', { refreshToken: cookies.kratosjs_refresh_token })).status).toBe(200);
 		} finally {
 			await r.adapter.close();
 		}
@@ -223,6 +231,9 @@ describe('OAuth', () => {
 		expect((await start('javascript:alert(1)')).status).toBe(400);
 		expect((await start('/admin')).status).toBe(302);
 		expect((await start('https://app.example.com/after')).status).toBe(302);
+		// The server's own origin (what the admin login page sends)
+		const own = new URL(limited.base).origin;
+		expect((await start(`${own}/admin/login`)).status).toBe(302);
 	});
 
 	async function callback(r: Running, code: string, redirect?: string) {

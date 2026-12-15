@@ -152,7 +152,7 @@ path (`spa.assetRelativePath(pathname)`). Paths outside the panel path must fall
   taken before Vite runs), not the framework's post-middleware URL.
 
 All panel-specific HTML transformation (title, favicon, the injected
-`window.__VALAJS_API_BASE_PATH__` / `window.__VALAJS_PANEL_PATH__` / `window.__VALAJS_I18N__`
+`window.__KRATOS_API_BASE_PATH__` / `window.__KRATOS_PANEL_PATH__` / `window.__KRATOS_I18N__`
 globals the React client boots from) happens inside the service — never reimplement it.
 
 ### `listen` / `getPort` / `close` / `getNative`

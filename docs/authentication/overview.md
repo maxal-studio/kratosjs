@@ -149,6 +149,17 @@ Refresh tokens carry the version; a bumped version makes `/auth/refresh` answer 
 user signs in again once the access token expires (15 minutes by default). The admin client can
 end every session of the signed-in user with `POST /auth/logout` and `{ "everywhere": true }`.
 
+To end the other sessions but keep the current browser signed in (a password change in a
+route of your own), renew its session after revoking:
+
+```typescript
+const auth = panel.getAuthManager()!;
+await panel.revokeSessions(req.authUser!.id);
+await auth.renewSession(reply, req.authUser!); // fresh cookies with the new version
+```
+
+The profile plugin does this on a password change.
+
 ## Authentication Providers
 
 KratosJs supports multiple authentication providers:

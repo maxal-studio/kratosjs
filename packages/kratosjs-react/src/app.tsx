@@ -47,12 +47,12 @@ export interface MountAdminPanelOptions {
 	slots?: SlotMap;
 	/**
 	 * API base URL. Defaults to the base path injected by the KratosJs server
-	 * (window.__VALAJS_API_BASE_PATH__) on the current origin.
+	 * (window.__KRATOS_API_BASE_PATH__) on the current origin.
 	 */
 	apiBaseUrl?: string;
 	/**
 	 * Optional i18n override. Locales and every app/plugin catalog are authored once
-	 * on the server and injected into the page (`window.__VALAJS_I18N__`) — you rarely
+	 * on the server and injected into the page (`window.__KRATOS_I18N__`) — you rarely
 	 * need this. Use it only to override built-in `core:` chrome or add React-only
 	 * strings; `translations` keys may target any namespace via a `ns:` prefix
 	 * (e.g. `core:common.save`), unprefixed keys → `app`. It layers over the injected config.
@@ -101,17 +101,19 @@ function applyAccentColor(accentColor: string): void {
 }
 
 function resolveApiBaseUrl(): string {
-	const basePath = (window as any).__VALAJS_API_BASE_PATH__ || '/api';
+	const injected = window as any;
+	const basePath = injected.__KRATOS_API_BASE_PATH__ || injected.__VALAJS_API_BASE_PATH__ || '/api';
 	return `${window.location.origin}${basePath}`;
 }
 
 /**
  * The i18n config the KratosJs server injects into the admin HTML
- * (`window.__VALAJS_I18N__`). This is the source of truth for locales and every
+ * (`window.__KRATOS_I18N__`). This is the source of truth for locales and every
  * app/plugin catalog — authored once on the server.
  */
 function resolveInjectedI18n(): ClientI18nConfig {
-	return ((window as any).__VALAJS_I18N__ as ClientI18nConfig | undefined) ?? {};
+	const injected = window as any;
+	return ((injected.__KRATOS_I18N__ ?? injected.__VALAJS_I18N__) as ClientI18nConfig | undefined) ?? {};
 }
 
 /**

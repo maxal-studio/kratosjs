@@ -162,10 +162,10 @@ mountAdminPanel({
 <html lang="en">
 	<head>
 		<meta charset="UTF-8" />
-		<!-- VALAJS_PANEL_FAVICON -->
+		<!-- KRATOS_PANEL_FAVICON -->
 		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-		<!-- VALAJS_PANEL_TITLE -->
-		<!-- VALAJS_PANEL_SETTINGS -->
+		<!-- KRATOS_PANEL_TITLE -->
+		<!-- KRATOS_PANEL_SETTINGS -->
 	</head>
 	<body>
 		<div id="root"></div>

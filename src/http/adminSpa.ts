@@ -33,7 +33,7 @@ export interface AdminSpaDevServer {
  *
  * Owns everything about the admin client that is panel logic rather than HTTP
  * framework logic: index.html transformation (title, favicon, injected
- * `window.__VALAJS_API_BASE_PATH__` / `window.__VALAJS_I18N__` settings), the
+ * `window.__KRATOS_API_BASE_PATH__` / `window.__KRATOS_I18N__` settings), the
  * production static bundle, and the Vite dev server (middleware mode — this is
  * what replaces vite-express). Adapters consume it in `serveAdminSpa()`.
  */
@@ -244,8 +244,7 @@ function replacePlaceholder(html: string, name: string, value: string): string {
  * `<!-- KRATOS_PANEL_SETTINGS -->`; the old `VALAJS_*` names are still accepted).
  * The `window.__KRATOS_API_BASE_PATH__` / `__KRATOS_PANEL_PATH__` / `__KRATOS_I18N__`
  * globals injected here are what the React admin client reads at boot — every adapter
- * must serve HTML that went through this transform. The same values are also set under
- * the old `__VALAJS_*` names, which @maxal_studio/kratosjs-react reads.
+ * must serve HTML that went through this transform.
  */
 export function transformAdminIndexHtml(panel: Panel, html: string): string {
 	// Replace the title placeholder with the panel title
@@ -284,10 +283,7 @@ export function transformAdminIndexHtml(panel: Panel, html: string): string {
 				// Panel settings injected by server
 				window.__KRATOS_API_BASE_PATH__ = '${basePath}';
 				window.__KRATOS_PANEL_PATH__ = '${panelPath}';
-				window.__KRATOS_I18N__ = window.__VALAJS_I18N__ = ${i18nJson};
-				// Pre-4.0 names, read by @maxal_studio/kratosjs-react
-				window.__VALAJS_API_BASE_PATH__ = '${basePath}';
-				window.__VALAJS_PANEL_PATH__ = '${panelPath}';
+				window.__KRATOS_I18N__ = ${i18nJson};
 			</script>`;
 	html = replacePlaceholder(html, 'PANEL_SETTINGS', settingsScript);
 

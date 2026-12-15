@@ -66,10 +66,8 @@ describe('admin index.html placeholders', () => {
 			expect(html).toContain('<link rel="icon" type="image/png" href="/assets/icon.png" />');
 			expect(html).toContain("window.__KRATOS_API_BASE_PATH__ = '/kratosjs/api'");
 			expect(html).toContain("window.__KRATOS_PANEL_PATH__ = '/admin'");
-			expect(html).toContain('window.__KRATOS_I18N__ = window.__VALAJS_I18N__ = {"locales":["en"]};');
-			// The React client (@maxal_studio/kratosjs-react) still reads the old names
-			expect(html).toContain("window.__VALAJS_API_BASE_PATH__ = '/kratosjs/api'");
-			expect(html).toContain("window.__VALAJS_PANEL_PATH__ = '/admin'");
+			expect(html).toContain('window.__KRATOS_I18N__ = {"locales":["en"]};');
+			expect(html).not.toContain('__VALAJS_');
 		});
 	}
 });

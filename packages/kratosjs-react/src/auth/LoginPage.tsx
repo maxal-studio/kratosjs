@@ -207,7 +207,9 @@ export function LoginPage({ apiBaseUrl, onSuccess }: LoginPageProps) {
 
 	const handleProviderSelect = (provider: AuthProvider) => {
 		if (provider.type === 'oauth') {
-			const redirectUri = encodeURIComponent(window.location.origin + window.location.pathname);
+			// A path on this site (the server refuses other origins unless allowed); the query
+			// keeps `?redirect=` so the user lands where they were going
+			const redirectUri = encodeURIComponent(window.location.pathname + window.location.search);
 			const authUrl = `${apiBaseUrl}/auth/oauth/${provider.name}?redirect_uri=${redirectUri}`;
 			window.location.href = authUrl;
 			return;

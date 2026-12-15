@@ -28,7 +28,7 @@ export interface ClientI18nConfig {
 	directions?: Record<string, Direction>;
 	/**
 	 * Server-injected catalogs (`namespace -> locale -> catalog`) for the plugin and
-	 * app namespaces. Populated from `window.__VALAJS_I18N__`.
+	 * app namespaces. Populated from `window.__KRATOS_I18N__`.
 	 */
 	resources?: I18nResources;
 	/**

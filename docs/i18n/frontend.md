@@ -16,7 +16,7 @@ Strings are merged from three layers (later wins) and held by the `I18nProvider`
 1. **Package chrome** — buttons, table controls, the login screen, etc. ship inside
    `@maxal_studio/kratosjs-react` (the `core` namespace), so the panel is translated out of the box.
 2. **Server-injected catalogs** — your app and plugin catalogs, registered on the backend and
-   injected into the page (`window.__VALAJS_I18N__`). The client reads these automatically.
+   injected into the page (`window.__KRATOS_I18N__`). The client reads these automatically.
 3. **Mount-time overrides** — the optional `mountAdminPanel({ i18n: { translations } })`, for
    overriding a `core:` chrome string or adding a React-only one.
 
@@ -29,7 +29,7 @@ i18n setup at all:
 import { mountAdminPanel } from '@maxal_studio/kratosjs-react';
 import '@maxal_studio/kratosjs-react/styles.css';
 
-mountAdminPanel(); // locales + catalogs arrive from window.__VALAJS_I18N__
+mountAdminPanel(); // locales + catalogs arrive from window.__KRATOS_I18N__
 ```
 
 Register your catalogs once on the backend instead — see [Backend translations](/i18n/backend):

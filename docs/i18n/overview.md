@@ -12,7 +12,7 @@ text, and KratosJs renders it in the active locale — on the server and in the 
 
 - **The backend is the single source of truth.** You declare your locales and register every
   app/plugin catalog on the panel. The server injects that config into the admin HTML
-  (`window.__VALAJS_I18N__`), so the React client auto-configures itself — there is no second place
+  (`window.__KRATOS_I18N__`), so the React client auto-configures itself — there is no second place
   to keep translations in sync.
 - **`t()` returns a real string.** Call `t('users.fields.email')` anywhere — a field label, an action
   message, a custom route, a cron job — and it returns the translated string for the active locale.
@@ -83,7 +83,7 @@ panel
 	.registerTranslations('app', { en: enCatalog, sq: sqCatalog });
 ```
 
-The admin client reads this from the injected `window.__VALAJS_I18N__` at load — no i18n config is
+The admin client reads this from the injected `window.__KRATOS_I18N__` at load — no i18n config is
 needed in `mountAdminPanel`.
 
 ## Where to go next

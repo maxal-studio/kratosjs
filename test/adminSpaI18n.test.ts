@@ -9,9 +9,9 @@ import { transformAdminIndexHtml } from '../src/http/adminSpa';
 
 const TEMPLATE = [
 	'<!DOCTYPE html><html><head>',
-	'<!-- VALAJS_PANEL_TITLE -->',
-	'<!-- VALAJS_PANEL_FAVICON -->',
-	'<!-- VALAJS_PANEL_SETTINGS -->',
+	'<!-- KRATOS_PANEL_TITLE -->',
+	'<!-- KRATOS_PANEL_FAVICON -->',
+	'<!-- KRATOS_PANEL_SETTINGS -->',
 	'</head><body><div id="root"></div></body></html>',
 ].join('\n');
 
@@ -20,19 +20,19 @@ function transform(panel: Panel): string {
 }
 
 function extractInjectedI18n(html: string): unknown {
-	const match = html.match(/window\.__VALAJS_I18N__ = (\{.*?\});/s);
-	if (!match) throw new Error('window.__VALAJS_I18N__ not injected');
+	const match = html.match(/window\.__KRATOS_I18N__ = (\{.*?\});/s);
+	if (!match) throw new Error('window.__KRATOS_I18N__ not injected');
 	return JSON.parse(match[1]);
 }
 
 describe('Admin SPA i18n injection', () => {
-	it('injects window.__VALAJS_I18N__ with the panel locale config + app/plugin catalogs', () => {
+	it('injects window.__KRATOS_I18N__ with the panel locale config + app/plugin catalogs', () => {
 		const panel = Panel.make('admin').i18n({ locales: ['en', 'sq'], defaultLocale: 'en', fallbackLocale: 'en' });
 		panel.registerTranslations('app', { en: { 'home.title': 'Home' }, sq: { 'home.title': 'Ballina' } });
 		(panel as unknown as { buildServerI18n(): void }).buildServerI18n();
 
 		const html = transform(panel);
-		expect(html).toContain('window.__VALAJS_I18N__ = {');
+		expect(html).toContain('window.__KRATOS_I18N__ = {');
 
 		const cfg = extractInjectedI18n(html) as {
 			locales: string[];

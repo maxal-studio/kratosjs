@@ -11,9 +11,9 @@ import { AdminSpaService } from '../src/http/adminSpa';
 
 const BUILT_INDEX = [
 	'<!doctype html><html><head>',
-	'<!-- VALAJS_PANEL_TITLE -->',
-	'<!-- VALAJS_PANEL_FAVICON -->',
-	'<!-- VALAJS_PANEL_SETTINGS -->',
+	'<!-- KRATOS_PANEL_TITLE -->',
+	'<!-- KRATOS_PANEL_FAVICON -->',
+	'<!-- KRATOS_PANEL_SETTINGS -->',
 	'<script type="module" crossorigin src="./assets/index-abc.js"></script>',
 	'<link rel="modulepreload" crossorigin href="./assets/vendor-def.js">',
 	'<link rel="stylesheet" crossorigin href="./assets/index-ghi.css">',
@@ -49,7 +49,7 @@ describe('getIndexHtml — relative asset base → absolute under panel path', (
 		expect(html).toContain('href="/admin/assets/index-ghi.css"');
 		expect(html).not.toContain('./assets/');
 		// The panel path global is injected for the client router basename.
-		expect(html).toContain("window.__VALAJS_PANEL_PATH__ = '/admin'");
+		expect(html).toContain("window.__KRATOS_PANEL_PATH__ = '/admin'");
 	});
 
 	it('rewrites ./assets to /assets at the root panel path', () => {

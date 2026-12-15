@@ -28,9 +28,9 @@ export interface ContractSuiteTestTools {
 
 const INDEX_HTML_TEMPLATE = [
 	'<!doctype html><html><head>',
-	'<!-- VALAJS_PANEL_TITLE -->',
-	'<!-- VALAJS_PANEL_FAVICON -->',
-	'<!-- VALAJS_PANEL_SETTINGS -->',
+	'<!-- KRATOS_PANEL_TITLE -->',
+	'<!-- KRATOS_PANEL_FAVICON -->',
+	'<!-- KRATOS_PANEL_SETTINGS -->',
 	'</head><body><div id="root"></div></body></html>',
 ].join('\n');
 
@@ -782,9 +782,9 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			expect(res.status).toBe(200);
 			expect(res.headers.get('Content-Type')).toContain('text/html');
 			const html = await res.text();
-			expect(html).toContain("window.__VALAJS_API_BASE_PATH__ = '/kratosjs/api'");
-			expect(html).toContain("window.__VALAJS_PANEL_PATH__ = '/'");
-			expect(html).toContain('window.__VALAJS_I18N__ =');
+			expect(html).toContain("window.__KRATOS_API_BASE_PATH__ = '/kratosjs/api'");
+			expect(html).toContain("window.__KRATOS_PANEL_PATH__ = '/'");
+			expect(html).toContain('window.__KRATOS_I18N__ =');
 			expect(html).toContain('<title>Contract Suite</title>');
 		});
 
@@ -853,8 +853,8 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			expect(res.status).toBe(200);
 			expect(res.headers.get('Content-Type')).toContain('text/html');
 			const html = await res.text();
-			expect(html).toContain("window.__VALAJS_PANEL_PATH__ = '/admin'");
-			expect(html).toContain("window.__VALAJS_API_BASE_PATH__ = '/kratosjs/api'");
+			expect(html).toContain("window.__KRATOS_PANEL_PATH__ = '/admin'");
+			expect(html).toContain("window.__KRATOS_API_BASE_PATH__ = '/kratosjs/api'");
 		});
 
 		it('serves built admin assets under the panel path', async () => {

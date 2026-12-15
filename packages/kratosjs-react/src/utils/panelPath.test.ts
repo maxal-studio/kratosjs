@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { getPanelBasePath, getRouterBasename, withPanelBase, stripPanelBase } from './panelPath';
 
 function setPanelPath(value: string | undefined): void {
-	(window as unknown as { __VALAJS_PANEL_PATH__?: string }).__VALAJS_PANEL_PATH__ = value;
+	(window as unknown as { __KRATOS_PANEL_PATH__?: string }).__KRATOS_PANEL_PATH__ = value;
 }
 
 afterEach(() => setPanelPath(undefined));

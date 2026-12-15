@@ -18,6 +18,28 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+const CHALLENGE_HASH = '#kratos_challenge=';
+
+/**
+ * The login challenge an OAuth callback put in the URL fragment
+ * (`#kratos_challenge=<json>`), removed from the address. Null when there is none or it
+ * isn't a challenge.
+ */
+export function takeChallengeFromHash(): PendingChallenge | null {
+	if (typeof window === 'undefined' || !window.location.hash.startsWith(CHALLENGE_HASH)) return null;
+	const raw = window.location.hash.slice(CHALLENGE_HASH.length);
+	window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+	try {
+		const parsed = JSON.parse(decodeURIComponent(raw));
+		if (parsed && typeof parsed.type === 'string' && typeof parsed.challengeToken === 'string') {
+			return { type: parsed.type, challengeToken: parsed.challengeToken, data: parsed.data };
+		}
+	} catch {
+		// not a challenge
+	}
+	return null;
+}
+
 interface AuthProviderProps {
 	children: React.ReactNode;
 	apiBaseUrl: string;
@@ -152,6 +174,10 @@ export function AuthProvider({ children, apiBaseUrl }: AuthProviderProps) {
 	useEffect(() => {
 		const init = async () => {
 			setLoading(true);
+			// An OAuth sign-in that needs another step (two-factor) comes back with the
+			// challenge in the URL fragment: continue it here, and drop it from the address
+			const challenge = takeChallengeFromHash();
+			if (challenge) setPendingChallenge(challenge);
 			await fetchUser();
 			setLoading(false);
 		};

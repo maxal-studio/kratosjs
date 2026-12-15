@@ -71,8 +71,8 @@ findUser: async profile => {
 
 ## Redirects, hooks and two-factor
 
-- `GET /auth/oauth/:provider?redirect_uri=...` accepts a path on this site (`/admin`) or a URL on
-  an origin you list in `auth({ oauthRedirectOrigins: ['https://app.example.com'] })`. Anything
+- `GET /auth/oauth/:provider?redirect_uri=...` accepts a path on this site (`/admin`), a URL on
+  this server's own origin, or a URL on an origin you list in `auth({ oauthRedirectOrigins: ['https://app.example.com'] })`. Anything
   else answers `400` (3.x redirected anywhere). Without `redirect_uri` the browser returns to the
   admin panel path.
 - The callback runs the same pipeline as a password sign-in: `beforeAuthenticate`, your
