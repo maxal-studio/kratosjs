@@ -1,11 +1,12 @@
 import { useMemo } from 'react';
-import { useWatch, useFormContext } from 'react-hook-form';
 import { RHFValidationRules } from '../types';
 import type { ValidationRule } from '@maxal_studio/kratosjs';
 // Runtime engine is imported from the pure /dist/validation subpath (no server
 // code), so it never drags Panel/MikroORM/Express into the browser bundle.
 import { ValidationEngine } from '@maxal_studio/kratosjs/dist/validation';
 import { evaluateCondition } from '../runtime/conditions';
+import { ruleDependencies } from '../runtime/conditionDeps';
+import { useWatchedValues } from './useWatchedValues';
 import { useI18nContext } from '../i18n/I18nProvider';
 
 /**
@@ -36,8 +37,9 @@ export function useValidation(
 	operation?: 'create' | 'edit' | 'view',
 	fieldName = '',
 ): RHFValidationRules {
-	const { control } = useFormContext();
-	const formState = useWatch({ control }) || {};
+	// Subscribe only to the values the rule conditions (and cross-field targets) read.
+	const deps = useMemo(() => ruleDependencies(rules, fieldName), [rules, fieldName]);
+	const formState = useWatchedValues(deps);
 	const { t } = useI18nContext();
 
 	return useMemo(() => {

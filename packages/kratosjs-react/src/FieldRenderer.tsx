@@ -1,17 +1,21 @@
-import React from 'react';
-import { useWatch, useFormContext } from 'react-hook-form';
+import React, { useMemo } from 'react';
 import { FieldRendererProps } from './types';
 import { useFieldRegistry } from './contexts/FieldRegistryContext';
 import { evaluateCondition } from './runtime/conditions';
+import { fieldConditionDependencies } from './runtime/conditionDeps';
+import { useWatchedValues } from './hooks/useWatchedValues';
 import { useAfterStateUpdated } from './hooks/useAfterStateUpdated';
 import { getColumnClasses } from './components/utils/layoutHelpers';
 import { translate } from './i18n/activeLocale';
 
 /**
  * FieldRenderer component
- * Dynamically renders the correct field component based on type
+ * Dynamically renders the correct field component based on type.
+ *
+ * Memoized, and in edit mode subscribed only to the form values its own conditions
+ * read, so typing in one field does not re-render every other field.
  */
-export function FieldRenderer({
+export const FieldRenderer = React.memo(function FieldRenderer({
 	field,
 	apiBaseUrl,
 	resource,
@@ -28,12 +32,13 @@ export function FieldRenderer({
 	const registry = useFieldRegistry();
 	const FieldComponent = registry[field.type];
 
+	const conditionDeps = useMemo(() => fieldConditionDependencies(field as any), [field]);
+
 	// In view mode, we don't need form context
 	let formState: Record<string, any> = {};
 	if (mode === 'edit') {
-		const { control } = useFormContext();
-		// Watch form state for conditional visibility/disabled evaluation
-		formState = useWatch({ control }) || {};
+		// Watch only the values the hidden/disabled conditions read
+		formState = useWatchedValues(conditionDeps);
 		// Execute afterStateUpdated callback when field value changes (if provided)
 		useAfterStateUpdated(field.name, (field as any).afterStateUpdatedFn);
 	} else {
@@ -101,4 +106,4 @@ export function FieldRenderer({
 	}
 
 	return <FieldComponent {...fieldWithEvaluatedProps} />;
-}
+});
