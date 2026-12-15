@@ -1,4 +1,5 @@
 import { hasAuthCredentials } from '../credentials';
+import { applyServerTimeouts } from '../serverOptions';
 import { adapterErrors, buildErrorResponse, missingCredentialsResponse, type ErrorResponse } from '../errorFormat';
 import { NotFoundError } from '../HttpError';
 import http, { IncomingMessage, Server, ServerResponse } from 'node:http';
@@ -93,8 +94,9 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 			});
 		});
 
+		applyServerTimeouts(this.server, this.ctx.server);
 		await new Promise<void>(resolve => {
-			this.server!.listen(port, () => {
+			this.server!.listen(port, this.ctx.server?.host, () => {
 				callback?.();
 				resolve();
 			});

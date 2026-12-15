@@ -8,6 +8,11 @@ A security and consistency release driven by running KratosJs in production. All
 
 ### Action needed
 
+- **`KratosRequest` has `id` and `log`; `KratosReply` has `statusCode` and `getHeader()`.**
+  `buildKratosRequest()` and `createReply()` fill them, so adapters built on them need no
+  change. Hand-made request or reply objects (test mocks, custom adapters) must add them.
+- Every response of the panel and your routes carries `X-Request-Id`, and error bodies carry
+  `requestId`. Tests that compare whole error bodies with `toEqual` should use `toMatchObject`.
 - **One error shape: `{ message, code, details? }`.** Every framework error answer now has a
   `code` (`not_found`, `validation_failed`, `internal_error`, `payload_too_large`,
   `invalid_json`, …), on every adapter (Fastify and Hapi answered body errors in their own
@@ -263,6 +268,17 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
 
 ### Added
 
+- Request ids: `req.id` (a UUID, or a trusted incoming `X-Request-Id`; `panel.http({
+requestIdHeader })`), sent back as `X-Request-Id` and added to error bodies.
+- A logger: `panel.logger(logger | false)`, `req.log` (with the request id),
+  `panel.http({ accessLog: true })`. Core's own unexpected errors go to it.
+- `panel.use(middleware, { scope: 'all' | 'panel' | 'routes' })` and
+  `panel.onResponse((req, reply, { statusCode, durationMs, error }) => …)`.
+- `panel.health({ checks })`: `/healthz` and `/readyz` (database checked automatically).
+- Graceful `panel.stop({ timeoutMs, closeDatabase })` (503 to new requests, running ones
+  finish) and `panel.enableShutdownHooks()` for `SIGTERM` / `SIGINT`.
+- `panel.http({ host, requestTimeout, headersTimeout, keepAliveTimeout })`, applied by every
+  adapter (Fastify always listened on `0.0.0.0`). A new docs page, Deployment, covers these.
 - `panel.http({ formatError })` shapes every error answer; `panel.errorResponse(error, req)`
   and `sendError(reply, error)` answer errors in that shape from your own code. A new docs
   page, [Errors](/backend/errors), lists the codes.

@@ -19,10 +19,11 @@ import {
 	BodyLimitTable,
 	DEFAULT_BODY_LIMIT,
 	hasAuthCredentials,
+	applyServerTimeouts,
 	bodyParserError,
 	missingCredentialsResponse,
 } from '@maxal_studio/kratosjs';
-import type { ErrorResponse } from '@maxal_studio/kratosjs';
+import type { ErrorResponse, ServerOptions } from '@maxal_studio/kratosjs';
 import { KoaReplyDriver, toKratosRequest } from './driver.js';
 
 export interface KoaAdapterOptions {
@@ -117,7 +118,10 @@ export class KoaAdapter extends KratosHttpAdapter {
 		this.router = new Router();
 	}
 
+	private serverOptions?: ServerOptions;
+
 	init(ctx: AdapterInitContext): void {
+		this.serverOptions = ctx.server;
 		this.panel = ctx.panel;
 		// The panel's last-resort handler; on an app we don't own only when the app asked.
 		this.notFound = ctx.notFound && (this.ownsApp || ctx.customNotFound) ? ctx.notFound : undefined;
@@ -154,10 +158,13 @@ export class KoaAdapter extends KratosHttpAdapter {
 	async listen(port: number, callback?: () => void): Promise<void> {
 		this.assembleMiddleware();
 		await new Promise<void>(resolve => {
-			this.server = this.app.listen(port, () => {
+			const onListening = () => {
 				callback?.();
 				resolve();
-			});
+			};
+			const host = this.serverOptions?.host;
+			this.server = host ? this.app.listen(port, host, onListening) : this.app.listen(port, onListening);
+			applyServerTimeouts(this.server, this.serverOptions);
 		});
 	}
 

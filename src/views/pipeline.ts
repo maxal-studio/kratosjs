@@ -107,6 +107,9 @@ export function composeRoute(
 	steps.push(panel.ormContextStep());
 	steps.push(localeContextStep(panel));
 
+	// panel.use() middleware for routes (scope 'all' or 'routes')
+	steps.push(...panel.getRouteMiddleware());
+
 	// Populate req.publicMetadata (resolved, with the panel-title fallback) when the app
 	// has configured public metadata — no middleware to attach.
 	if (panel.getPublicMetadata() !== undefined) {

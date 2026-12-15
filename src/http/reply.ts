@@ -11,6 +11,8 @@ import { serializeCookie, serializeClearCookie } from './cookies';
 export function createReply(driver: ReplyDriver): KratosReply {
 	let sent = false;
 	let contentTypeSet = false;
+	let statusCode = 200;
+	const headers = new Map<string, string>();
 
 	const markSent = (method: string): boolean => {
 		if (sent) {
@@ -34,7 +36,16 @@ export function createReply(driver: ReplyDriver): KratosReply {
 			return driver.raw;
 		},
 
+		get statusCode() {
+			return statusCode;
+		},
+
+		getHeader(name: string) {
+			return headers.get(name.toLowerCase());
+		},
+
 		status(code: number) {
+			statusCode = code;
 			driver.setStatus(code);
 			return reply;
 		},
@@ -43,6 +54,7 @@ export function createReply(driver: ReplyDriver): KratosReply {
 			if (name.toLowerCase() === 'content-type') {
 				contentTypeSet = true;
 			}
+			headers.set(name.toLowerCase(), value);
 			driver.setHeader(name, value);
 			return reply;
 		},
@@ -77,10 +89,10 @@ export function createReply(driver: ReplyDriver): KratosReply {
 			driver.sendBody(body);
 		},
 
-		redirect(url: string, statusCode: number = 302) {
+		redirect(url: string, redirectStatus: number = 302) {
 			if (!markSent('redirect')) return;
-			driver.setStatus(statusCode);
-			driver.setHeader('Location', url);
+			reply.status(redirectStatus);
+			reply.header('Location', url);
 			driver.sendBody('');
 		},
 

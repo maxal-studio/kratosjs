@@ -15,7 +15,7 @@ credentials.
 | `code`                                  | always: a stable, machine-readable code (see below)                         |
 | `details`                               | when the error has some (`new HttpError(…, { details })`)                   |
 | `field`, `rule`, `messageKey`, `params` | validation errors (`code: 'validation_failed'`)                             |
-| `requestId`                             | when the request has an id (see [Request ids](./http-adapters#request-ids)) |
+| `requestId`                             | the request's id (see [Request ids](./deployment#request-ids))              |
 | `error`                                 | auth routes only: a copy of `message` (their 3.x field, removed in 5.0)     |
 
 ## Throwing errors

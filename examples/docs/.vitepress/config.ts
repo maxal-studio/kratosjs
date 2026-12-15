@@ -32,6 +32,7 @@ const sidebar: DefaultTheme.SidebarMulti = {
 			items: [
 				{ text: 'HTTP Adapters', link: '/backend/http-adapters' },
 				{ text: 'Errors', link: '/backend/errors' },
+				{ text: 'Deployment', link: '/backend/deployment' },
 				{ text: 'NestJS Integration', link: '/backend/nestjs' },
 				{ text: 'Writing an Adapter', link: '/backend/writing-an-adapter' },
 			],

@@ -1,0 +1,85 @@
+# Custom API routes, errors and operations
+
+`panel.route()` routes are public, bare (not prefixed) and run on every HTTP adapter. This page
+covers what an API needs around them: errors, request ids and logs, middleware, response
+hooks, health checks and shutdown. Views (SSR pages) are in `views.md`.
+
+## Routes
+
+```ts
+import { adminRoute, ConflictError } from '@maxal_studio/kratosjs';
+
+// Public JSON endpoint
+panel.route('get', '/v1/status', (req, reply) => reply.json({ ok: true }));
+
+// Signed-in user (the panel's auth), bigger body
+panel.route('post', '/v1/imports', { auth: 'required', bodyLimit: '10mb' }, async (req, reply) => {
+	req.log.info('import started', { rows: req.body.rows.length });
+	reply.status(202).json({ queued: true });
+});
+
+// Under the panel API base path (`/kratosjs/api/reindex`), auth required
+panel.route('post', '/reindex', adminRoute(panel), handler);
+```
+
+- Paths: literal segments and `:name` only (`*`, `?`, `(…)`, `{…}`, `+` are refused). Catch-all answers go in `panel.notFound(handler)`.
+- Routes are buffered and registered at `start()`, before the panel's own routes.
+- Inside a handler: `getEm()`, `t()`, `getRequestContext()` work; `req.authUser` is set after `{ auth }`.
+
+## Errors
+
+Throw, don't build error bodies:
+
+```ts
+import {
+	BadRequestError,
+	ConflictError,
+	ForbiddenError,
+	HttpError,
+	NotFoundError,
+	TooManyRequestsError,
+} from '@maxal_studio/kratosjs';
+
+throw new NotFoundError('Order not found'); // 404 { message, code: 'not_found' }
+throw new ConflictError('Locked', { code: 'order_locked', details: { id } });
+throw new TooManyRequestsError('Slow down', { retryAfter: 30 }); // + Retry-After: 30
+throw new HttpError(402, 'Upgrade', { code: 'plan_required', headers: { 'X-Plan': 'pro' } });
+```
+
+- Every error answer (panel API, your routes, 404s, 413, invalid JSON) is `{ message, code, details?, requestId }`; validation errors add `field`, `rule`, `messageKey`, `params`. Auth answers also carry `error` (a copy of `message`, removed in 5.0).
+- A plain `Error` is a 500 `internal_error` with a generic message (logged with the real one). The status is never guessed from the message.
+- Your own shape: `panel.http({ formatError: (info, req) => body })` (`info`: status, message, code, details, headers, requestId, unexpected, error). In your code: `sendError(reply, error)` or `panel.errorResponse(error, req)`.
+
+## Request ids and logs
+
+- `req.id`: a UUID, or the incoming `X-Request-Id` when trusted (`trustProxy` set, or `panel.http({ requestIdHeader: 'x-correlation-id' })`; `false` = always generate). Sent back as `X-Request-Id`, added to error bodies.
+- `req.log.info(msg, fields)`: the panel logger with `requestId` on every line.
+- `panel.logger({ debug, info, warn, error, child? })`, signature `(message, fields?)`; pino: `info: (m, f) => log.info(f ?? {}, m)`. `panel.logger(false)` silences. Default: console.
+- `panel.http({ accessLog: true })`: one `info` line per request (method, path without query, status, durationMs, requestId, userId).
+
+## Middleware and response hooks
+
+```ts
+panel.use(async (req, reply, next) => {
+	// scope 'all' (default) | 'panel' | 'routes'
+	if (maintenance) return reply.status(503).json({ message: 'Back soon', code: 'maintenance' });
+	await next();
+});
+panel.onResponse((req, reply, { statusCode, durationMs, error }) => metrics.observe(req.path, statusCode, durationMs));
+```
+
+- `use()` runs after the ORM/locale context, before auth. `panel.middleware([...])` sets panel-scope middleware (replaces).
+- `onResponse` runs after the response is sent; errors in it are logged. `reply.statusCode` and `reply.getHeader(name)` read what was sent.
+
+## Operations
+
+```ts
+panel
+	.http({ trustProxy: 1, keepAliveTimeout: 65_000, requestTimeout: 30_000, headersTimeout: 20_000, host: '0.0.0.0' })
+	.health({ checks: { redis: () => redis.ping() } }) // GET /healthz, /readyz (database check added automatically)
+	.enableShutdownHooks(); // SIGTERM/SIGINT → stop({ closeDatabase: true }) → exit
+```
+
+- `/readyz` answers 503 with `{ status: 'error', checks: { redis: 'error' } }` (failures logged, never sent) and `{ status: 'shutting_down' }` during `stop()`.
+- `panel.stop({ timeoutMs = 10000, closeDatabase })`: new requests get 503 `service_unavailable` + `Retry-After: 5` + `Connection: close`; running ones finish; then the server closes.
+- Behind a load balancer set `keepAliveTimeout` above its idle timeout (else random 502s).

@@ -16,9 +16,11 @@ import {
 	untrustedFileHeaders,
 	hasAuthCredentials,
 	NotFoundError,
+	applyServerTimeouts,
 	bodyParserError,
 	missingCredentialsResponse,
 } from '@maxal_studio/kratosjs';
+import type { ServerOptions } from '@maxal_studio/kratosjs';
 import { FastifyReplyDriver, toKratosRequest } from './driver.js';
 
 export interface FastifyAdapterOptions {
@@ -84,7 +86,10 @@ export class FastifyAdapter extends KratosHttpAdapter {
 		this.app = options.app ?? fastify(options.bodyLimit ? { bodyLimit: parseByteSize(options.bodyLimit) } : {});
 	}
 
+	private serverOptions?: ServerOptions;
+
 	async init(ctx: AdapterInitContext): Promise<void> {
+		this.serverOptions = ctx.server;
 		this.panel = ctx.panel;
 		// The panel's last-resort handler; on an app we don't own only when the app asked.
 		this.notFound = ctx.notFound && (this.ownsApp || ctx.customNotFound) ? ctx.notFound : undefined;
@@ -254,7 +259,8 @@ export class FastifyAdapter extends KratosHttpAdapter {
 
 	async listen(port: number, callback?: () => void): Promise<void> {
 		this.installNotFoundHandler();
-		await this.app.listen({ port, host: '0.0.0.0' });
+		applyServerTimeouts(this.app.server, this.serverOptions);
+		await this.app.listen({ port, host: this.serverOptions?.host ?? '0.0.0.0' });
 		callback?.();
 	}
 

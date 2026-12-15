@@ -1,3 +1,5 @@
+import type { KratosLogger } from './logger';
+import type { ServerOptions } from './serverOptions';
 import type { TrustProxy } from './clientIp';
 import type { Panel } from '../Panel';
 import type { AuthUser } from '../auth/types';
@@ -78,6 +80,16 @@ export interface KratosRequest {
 
 	// ---- Populated by the Kratos pipeline (never by adapters) ----
 
+	/**
+	 * The request's id: the incoming `X-Request-Id` when the panel trusts it
+	 * (`panel.http({ requestIdHeader })`, or `trustProxy` set), else a random UUID. Sent back
+	 * as `X-Request-Id`, added to error bodies (`requestId`) and to every `req.log` line.
+	 */
+	id: string;
+
+	/** The panel's logger with this request's id on every line (`panel.logger()`). */
+	log: KratosLogger;
+
 	/** The Panel handling this request */
 	panel: Panel;
 
@@ -143,6 +155,10 @@ export interface CookieOptions {
  * terminal — calling a second terminal method throws in development.
  */
 export interface KratosReply {
+	/** The status sent (or to be sent): 200 until `status()` or `redirect()` sets another. */
+	readonly statusCode: number;
+	/** A header set with `header()` (case-insensitive), e.g. in an `onResponse` hook. */
+	getHeader(name: string): string | undefined;
 	status(code: number): this;
 	header(name: string, value: string): this;
 	cookie(name: string, value: string, options?: CookieOptions): this;
@@ -309,6 +325,13 @@ export interface AdapterInitContext {
 
 	/** True when the app configured `panel.notFound()`. */
 	customNotFound?: boolean;
+
+	/**
+	 * `panel.http({ host, requestTimeout, headersTimeout, keepAliveTimeout })`: apply them
+	 * to the server the adapter creates (core's `applyServerTimeouts()` does the timeouts).
+	 * Optional for adapters written before 4.0.
+	 */
+	server?: ServerOptions;
 }
 
 /**

@@ -61,3 +61,8 @@ export {
 } from './errorFormat';
 export type { ErrorFormatter, ErrorInfo, ErrorResponse } from './errorFormat';
 export { sendError } from './errors';
+export { applyServerTimeouts } from './serverOptions';
+export type { ServerOptions } from './serverOptions';
+export type { KratosLogger } from './logger';
+export { consoleLogger, silentLogger, childLogger, getLogger } from './logger';
+export type { OnResponseHook, ResponseInfo } from './lifecycle';

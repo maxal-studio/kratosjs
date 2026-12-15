@@ -1,6 +1,24 @@
 import type { KratosRequest, KratosRequestInit } from './types';
 import { parseCookieHeader } from './cookies';
 import { normalizeAddress, resolveClientIp, type TrustProxyFn } from './clientIp';
+import { randomUUID } from 'node:crypto';
+import { childLogger, getLogger, type KratosLogger } from './logger';
+
+/** Ids accepted from a trusted `X-Request-Id`: short, and safe to log and echo. */
+const REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+
+function requestIdOf(
+	panel: { getRequestIdHeader?(): string | undefined } | undefined,
+	headers: Record<string, string | string[] | undefined>,
+): string {
+	const header = panel?.getRequestIdHeader?.();
+	if (header) {
+		const value = headers[header];
+		const id = Array.isArray(value) ? value[0] : value;
+		if (id && REQUEST_ID.test(id)) return id;
+	}
+	return randomUUID();
+}
 
 /**
  * Build the framework-neutral {@link KratosRequest} from an adapter-supplied init object.
@@ -21,6 +39,7 @@ export function buildKratosRequest(init: KratosRequestInit): KratosRequest {
 
 	const cookieHeader = headers['cookie'];
 
+	let log: KratosLogger | undefined;
 	const request: KratosRequest = {
 		method: init.method.toUpperCase(),
 		path,
@@ -40,6 +59,12 @@ export function buildKratosRequest(init: KratosRequestInit): KratosRequest {
 			return value;
 		},
 		raw: init.raw,
+		id: requestIdOf(panel, headers),
+		// Built on first use: most requests never log
+		get log(): KratosLogger {
+			log ??= childLogger(panel?.getLogger?.() ?? getLogger(), { requestId: request.id });
+			return log;
+		},
 		panel,
 		authUser: undefined,
 		panelResource: undefined,

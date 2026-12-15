@@ -20,55 +20,58 @@ npm install @maxal_studio/kratosjs@^4 @maxal_studio/kratosjs-express@^4 @maxal_s
 
 ## 2. Checklist
 
-| You…                                                                               | Do this                                                                           |
-| ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| call the API from **another origin** (separate SPA, mobile web view)               | add `panel.http({ cors: { origin: [...], credentials: true } })`                  |
-| accept JSON bodies **over 1mb** on your own routes                                 | add `{ bodyLimit: '10mb' }` to those routes, or raise `panel.http({ bodyLimit })` |
-| set `new FastifyAdapter({ bodyLimit })` / `new HapiAdapter({ bodyLimit })`         | move it to `panel.http({ bodyLimit })` (the adapter option is deprecated)         |
-| call `POST …/media/delete` **yourself**                                            | send the `receipt` from the upload answer, or register a delete hook              |
-| serve uploads and rely on HTML/SVG rendering inline                                | nothing to do for images; HTML/XML now download (by design)                       |
-| depend on the raw message of unexpected 500 errors                                 | read the server log; set `NODE_ENV=development` to see messages locally           |
-| `throw new Error('… not found')` (or any message for users) in hooks/routes        | throw `NotFoundError` / `ForbiddenError` / `ConflictError` / `BadRequestError`    |
-| use `.numeric().min(n)` / `.integer().max(n)` on text inputs                       | check `n`: it is now the number's bound, not a character count                    |
-| wrote a custom `getUserById` only because of UUID user ids                         | remove it: the default handles any primary key type                               |
-| read `body.data.data` from create/update answers (clients, tests)                  | read `body.data`: `{ data: record, message, metadata }`                           |
-| fill a **required** form field in `beforeCreate` / `beforeUpdate`                  | move that hook to `beforeValidate` (validation now runs first)                    |
-| stored money in minor units and formatted it yourself                              | use `.money('USD', 100)` (the divisor now works) and fraction-digit options       |
-| copy `dist/admin` in a deploy script or Dockerfile                                 | copy `dist/admin-client` (the admin bundle's new folder)                          |
-| run behind a proxy or load balancer and read `req.ip`                              | set `panel.http({ trustProxy: 1 })` (or the proxies' addresses)                   |
-| parse `X-Forwarded-For` or answer unknown paths with framework hooks               | use `req.ip` with `trustProxy`, and `panel.notFound(handler)`                     |
-| use the official plugins                                                           | install their `4.x` (see [Official plugins](#_13-official-plugins))               |
-| post **file field keys** from your own client (not the admin client)               | send `{ key, receipt }` from the upload answer for new files                      |
-| call `req.transformMediaFieldsForStorage()` on a form that edits stored data       | pass the stored values as the third argument                                      |
-| use `FileUpload.disk('name')`                                                      | make sure `name` is a registered media adapter (it is now used)                   |
-| save forms whose JSON exceeds 1mb (pasted base64 images in rich text)              | raise `panel.http({ bodyLimit })`                                                 |
-| show users messages from errors thrown in **auth hooks or providers**              | throw `HttpError` subclasses (`ForbiddenError('Account disabled')`)               |
-| add raw routes to the Express app **after** `panel.start()`                        | add them before `start()`, or use `panel.route()`                                 |
-| name a custom action in `POST /:resource/export`                                   | use a header/bulk action of the table with `exportsTo(format)`                    |
-| have a plugin whose `register()` may throw                                         | fix it: `start()` now fails instead of running without the plugin                 |
-| save a `disabled()`, `readOnly()` or `hidden()` field from the form                | add `.dehydrated()` to it, or set the value in `beforeCreate`/`beforeUpdate`      |
-| run actions that no table action declares (a handler in `actions()` only)          | declare them in `table()` (for example as a header action)                        |
-| read unknown keys of an action's `formData` in a handler                           | add the fields to the action's form (only its fields are passed now)              |
-| filter or sort lists from your own client by columns the table does not declare    | declare the filter (`filters()`) or make the column `sortable()`                  |
-| show fields of a populated relation that look like secrets, or rely on every field | list them with `populate([{ path, select: 'name email' }])`                       |
-| ask for more than 100 rows per list page                                           | offer the size in `recordsPerPageOptions([...])`                                  |
-| put the relation's foreign key in the related form only for relation create        | remove it: the server sets the foreign key itself                                 |
-| read `ctx.http` in hooks                                                           | read `ctx.request`, `ctx.ip` and `ctx.em`                                         |
-| use a JWT secret shorter than 32 characters (or an example placeholder)            | set a random one (`openssl rand -hex 32`): production refuses to start            |
-| expect users to stay signed in across the upgrade                                  | nothing to do: every user signs in once (tokens now use derived keys)             |
-| sign or verify KratosJS tokens yourself with `jsonwebtoken` and the secret         | use `panel.getAuthManager().generateTokens()` / `getCurrentUser()`                |
-| write with the auth cookie from **another origin**                                 | list that origin in `panel.http({ cors: { origin: [...], credentials: true } })`  |
-| read `req.protocol` / `req.host` behind a proxy                                    | set `panel.http({ trustProxy })`: forwarded headers are ignored without it        |
-| set your own `X-Frame-Options` / CSP via a proxy or helmet                         | keep them, or `panel.http({ securityHeaders: false })` to avoid duplicates        |
-| frame the admin or Views pages from another site                                   | set `securityHeaders: { frameOptions: false, contentSecurityPolicy: ... }`        |
-| pass an OAuth `redirect_uri` to another origin                                     | list it in `auth({ oauthRedirectOrigins: [...] })`                                |
-| read the navigation from `GET /meta` before sign-in                                | read it after sign-in (anonymous `/meta` has the branding only)                   |
-| use a token lifetime other than `s`/`m`/`h`/`d` (or a typo)                        | check it: `'2w'`, `'1y'` and `'90 days'` work, unknown units fail at start        |
-| run several instances                                                              | share sign-in attempt counts with `panel.http({ rateLimitStore })`                |
-| post view forms with your own `kratosjs_csrf` token                                | use the token the server issues (it is signed now), as a header or `_csrf`        |
-| register `panel.route()` paths with `*`, `?`, `(…)` or `{…}` (e.g. `/v1/*`)        | use `:name` segments, and `panel.notFound(handler)` for catch-all answers         |
-| read `error` from auth answers (`/auth/login`, 401s) in your own client            | read `message` (and `code`); `error` stays as a copy until 5.0                    |
-| match error answers by their exact body in tests or clients                        | expect a `code` in every error body; see [Errors](/backend/errors)                |
+| You…                                                                                 | Do this                                                                                                                                |
+| ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| call the API from **another origin** (separate SPA, mobile web view)                 | add `panel.http({ cors: { origin: [...], credentials: true } })`                                                                       |
+| accept JSON bodies **over 1mb** on your own routes                                   | add `{ bodyLimit: '10mb' }` to those routes, or raise `panel.http({ bodyLimit })`                                                      |
+| set `new FastifyAdapter({ bodyLimit })` / `new HapiAdapter({ bodyLimit })`           | move it to `panel.http({ bodyLimit })` (the adapter option is deprecated)                                                              |
+| call `POST …/media/delete` **yourself**                                              | send the `receipt` from the upload answer, or register a delete hook                                                                   |
+| serve uploads and rely on HTML/SVG rendering inline                                  | nothing to do for images; HTML/XML now download (by design)                                                                            |
+| depend on the raw message of unexpected 500 errors                                   | read the server log; set `NODE_ENV=development` to see messages locally                                                                |
+| `throw new Error('… not found')` (or any message for users) in hooks/routes          | throw `NotFoundError` / `ForbiddenError` / `ConflictError` / `BadRequestError`                                                         |
+| use `.numeric().min(n)` / `.integer().max(n)` on text inputs                         | check `n`: it is now the number's bound, not a character count                                                                         |
+| wrote a custom `getUserById` only because of UUID user ids                           | remove it: the default handles any primary key type                                                                                    |
+| read `body.data.data` from create/update answers (clients, tests)                    | read `body.data`: `{ data: record, message, metadata }`                                                                                |
+| fill a **required** form field in `beforeCreate` / `beforeUpdate`                    | move that hook to `beforeValidate` (validation now runs first)                                                                         |
+| stored money in minor units and formatted it yourself                                | use `.money('USD', 100)` (the divisor now works) and fraction-digit options                                                            |
+| copy `dist/admin` in a deploy script or Dockerfile                                   | copy `dist/admin-client` (the admin bundle's new folder)                                                                               |
+| run behind a proxy or load balancer and read `req.ip`                                | set `panel.http({ trustProxy: 1 })` (or the proxies' addresses)                                                                        |
+| parse `X-Forwarded-For` or answer unknown paths with framework hooks                 | use `req.ip` with `trustProxy`, and `panel.notFound(handler)`                                                                          |
+| use the official plugins                                                             | install their `4.x` (see [Official plugins](#_13-official-plugins))                                                                    |
+| post **file field keys** from your own client (not the admin client)                 | send `{ key, receipt }` from the upload answer for new files                                                                           |
+| call `req.transformMediaFieldsForStorage()` on a form that edits stored data         | pass the stored values as the third argument                                                                                           |
+| use `FileUpload.disk('name')`                                                        | make sure `name` is a registered media adapter (it is now used)                                                                        |
+| save forms whose JSON exceeds 1mb (pasted base64 images in rich text)                | raise `panel.http({ bodyLimit })`                                                                                                      |
+| show users messages from errors thrown in **auth hooks or providers**                | throw `HttpError` subclasses (`ForbiddenError('Account disabled')`)                                                                    |
+| add raw routes to the Express app **after** `panel.start()`                          | add them before `start()`, or use `panel.route()`                                                                                      |
+| name a custom action in `POST /:resource/export`                                     | use a header/bulk action of the table with `exportsTo(format)`                                                                         |
+| have a plugin whose `register()` may throw                                           | fix it: `start()` now fails instead of running without the plugin                                                                      |
+| save a `disabled()`, `readOnly()` or `hidden()` field from the form                  | add `.dehydrated()` to it, or set the value in `beforeCreate`/`beforeUpdate`                                                           |
+| run actions that no table action declares (a handler in `actions()` only)            | declare them in `table()` (for example as a header action)                                                                             |
+| read unknown keys of an action's `formData` in a handler                             | add the fields to the action's form (only its fields are passed now)                                                                   |
+| filter or sort lists from your own client by columns the table does not declare      | declare the filter (`filters()`) or make the column `sortable()`                                                                       |
+| show fields of a populated relation that look like secrets, or rely on every field   | list them with `populate([{ path, select: 'name email' }])`                                                                            |
+| ask for more than 100 rows per list page                                             | offer the size in `recordsPerPageOptions([...])`                                                                                       |
+| put the relation's foreign key in the related form only for relation create          | remove it: the server sets the foreign key itself                                                                                      |
+| read `ctx.http` in hooks                                                             | read `ctx.request`, `ctx.ip` and `ctx.em`                                                                                              |
+| use a JWT secret shorter than 32 characters (or an example placeholder)              | set a random one (`openssl rand -hex 32`): production refuses to start                                                                 |
+| expect users to stay signed in across the upgrade                                    | nothing to do: every user signs in once (tokens now use derived keys)                                                                  |
+| sign or verify KratosJS tokens yourself with `jsonwebtoken` and the secret           | use `panel.getAuthManager().generateTokens()` / `getCurrentUser()`                                                                     |
+| write with the auth cookie from **another origin**                                   | list that origin in `panel.http({ cors: { origin: [...], credentials: true } })`                                                       |
+| read `req.protocol` / `req.host` behind a proxy                                      | set `panel.http({ trustProxy })`: forwarded headers are ignored without it                                                             |
+| set your own `X-Frame-Options` / CSP via a proxy or helmet                           | keep them, or `panel.http({ securityHeaders: false })` to avoid duplicates                                                             |
+| frame the admin or Views pages from another site                                     | set `securityHeaders: { frameOptions: false, contentSecurityPolicy: ... }`                                                             |
+| pass an OAuth `redirect_uri` to another origin                                       | list it in `auth({ oauthRedirectOrigins: [...] })`                                                                                     |
+| read the navigation from `GET /meta` before sign-in                                  | read it after sign-in (anonymous `/meta` has the branding only)                                                                        |
+| use a token lifetime other than `s`/`m`/`h`/`d` (or a typo)                          | check it: `'2w'`, `'1y'` and `'90 days'` work, unknown units fail at start                                                             |
+| run several instances                                                                | share sign-in attempt counts with `panel.http({ rateLimitStore })`                                                                     |
+| post view forms with your own `kratosjs_csrf` token                                  | use the token the server issues (it is signed now), as a header or `_csrf`                                                             |
+| register `panel.route()` paths with `*`, `?`, `(…)` or `{…}` (e.g. `/v1/*`)          | use `:name` segments, and `panel.notFound(handler)` for catch-all answers                                                              |
+| read `error` from auth answers (`/auth/login`, 401s) in your own client              | read `message` (and `code`); `error` stays as a copy until 5.0                                                                         |
+| match error answers by their exact body in tests or clients                          | expect a `code` in every error body; see [Errors](/backend/errors)                                                                     |
+| build `KratosRequest` / `KratosReply` objects by hand (test mocks, a custom adapter) | add `id` and `log` to requests, `statusCode` and `getHeader()` to replies; or build them with `buildKratosRequest()` / `createReply()` |
+| parse `X-Request-Id`, time requests or log them in your own middleware               | use `req.id`, `req.log`, `panel.onResponse()` and `panel.http({ accessLog: true })`; see [Deployment](/backend/deployment)             |
+| stop the server with `adapter.close()` or `process.exit()` on `SIGTERM`              | `panel.enableShutdownHooks()` (or `await panel.stop({ closeDatabase: true })`): running requests finish first                          |
 
 ## 3. CORS is off by default
 

@@ -39,8 +39,21 @@ export {
 	describeError,
 	missingCredentialsResponse,
 	sendError,
+	applyServerTimeouts,
+	consoleLogger,
+	silentLogger,
+	childLogger,
+	getLogger,
 } from './http';
-export type { ErrorFormatter, ErrorInfo, ErrorResponse } from './http';
+export type {
+	ErrorFormatter,
+	ErrorInfo,
+	ErrorResponse,
+	ServerOptions,
+	KratosLogger,
+	OnResponseHook,
+	ResponseInfo,
+} from './http';
 export { serializeCookie, serializeClearCookie, parseCookieHeader } from './http/cookies';
 export { compileTrustProxy, resolveClientIp } from './http/clientIp';
 export { resolveSecurityHeaders } from './http/securityHeaders';

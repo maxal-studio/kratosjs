@@ -17,9 +17,11 @@ import {
 	type StaticMount,
 	untrustedFileHeaders,
 	hasAuthCredentials,
+	applyServerTimeouts,
 	bodyParserError,
 	missingCredentialsResponse,
 } from '@maxal_studio/kratosjs';
+import type { ServerOptions } from '@maxal_studio/kratosjs';
 import { HapiReplyDriver, toKratosRequest } from './driver.js';
 
 export interface HapiAdapterOptions {
@@ -111,7 +113,10 @@ export class HapiAdapter extends KratosHttpAdapter {
 			);
 	}
 
+	private serverOptions?: ServerOptions;
+
 	async init(ctx: AdapterInitContext): Promise<void> {
+		this.serverOptions = ctx.server;
 		this.panel = ctx.panel;
 		this.cors = ctx.cors;
 		this.securityHeaders = ctx.securityHeaders ?? {};
@@ -368,6 +373,8 @@ export class HapiAdapter extends KratosHttpAdapter {
 
 	async listen(port: number, callback?: () => void): Promise<void> {
 		this.server.settings.port = port;
+		if (this.serverOptions?.host) this.server.settings.host = this.serverOptions.host;
+		applyServerTimeouts(this.server.listener, this.serverOptions);
 		await this.server.start();
 		callback?.();
 	}

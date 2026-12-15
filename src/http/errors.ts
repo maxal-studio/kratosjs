@@ -20,6 +20,14 @@ export interface ErrorReplyTarget {
  *
  * `req` defaults to the current request (the request context), which also gives the panel.
  */
+/** The error each reply answered (for `onResponse` hooks and the access log). */
+const answeredErrors = new WeakMap<object, unknown>();
+
+/** The error `sendError()` answered on this reply, if any. @internal */
+export function answeredError(reply: object): unknown {
+	return answeredErrors.get(reply);
+}
+
 export function sendError(
 	reply: ErrorReplyTarget,
 	error: unknown,
@@ -36,6 +44,7 @@ export function sendError(
 	if (options.legacyErrorField && body && typeof body === 'object' && 'message' in body && !('error' in body)) {
 		body = { ...(body as Record<string, unknown>), error: (body as { message: unknown }).message };
 	}
+	answeredErrors.set(reply, error);
 	for (const [name, value] of Object.entries(response.headers)) reply.header?.(name, value);
 	reply.status(response.status).json(body);
 }

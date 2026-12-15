@@ -14,10 +14,11 @@ import {
 	BodyLimitTable,
 	hasAuthCredentials,
 	adapterErrors,
+	applyServerTimeouts,
 	bodyParserError,
 	missingCredentialsResponse,
 } from '@maxal_studio/kratosjs';
-import type { ErrorResponse } from '@maxal_studio/kratosjs';
+import type { ErrorResponse, ServerOptions } from '@maxal_studio/kratosjs';
 import { ExpressReplyDriver, toKratosRequest } from './driver.js';
 
 export interface ExpressAdapterOptions {
@@ -64,7 +65,10 @@ export class ExpressAdapter extends KratosHttpAdapter {
 		this.app = options.app ?? express();
 	}
 
+	private serverOptions?: ServerOptions;
+
 	init(ctx: AdapterInitContext): void {
+		this.serverOptions = ctx.server;
 		this.panel = ctx.panel;
 		// The last-resort handler is installed in listen(), after every route, static
 		// mount and the SPA fallback. On an app we don't own only when the app asked.
@@ -215,10 +219,13 @@ export class ExpressAdapter extends KratosHttpAdapter {
 			});
 		}
 		await new Promise<void>(resolve => {
-			this.server = this.app.listen(port, () => {
+			const onListening = () => {
 				callback?.();
 				resolve();
-			});
+			};
+			const host = this.serverOptions?.host;
+			this.server = host ? this.app.listen(port, host, onListening) : this.app.listen(port, onListening);
+			applyServerTimeouts(this.server, this.serverOptions);
 		});
 	}
 

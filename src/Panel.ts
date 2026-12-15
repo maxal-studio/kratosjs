@@ -11,6 +11,7 @@ import type {
 	HttpMethod,
 	KratosHandler,
 	KratosMiddleware,
+	KratosReply,
 	KratosRequest,
 	KratosRouteHandler,
 	PublicMetadata,
@@ -24,7 +25,9 @@ import { parseByteSize } from './http/request';
 import { DEFAULT_BODY_LIMIT, DEFAULT_UPLOAD_BODY_LIMIT, assertPortableRoutePath } from './http/bodyLimits';
 import { buildErrorResponse, type ErrorFormatter, type ErrorResponse } from './http/errorFormat';
 import { sendError } from './http/errors';
-import { NotFoundError } from './http/HttpError';
+import { NotFoundError, ServiceUnavailableError } from './http/HttpError';
+import { getLogger as coreLogger, setLogger, silentLogger, type KratosLogger } from './http/logger';
+import { withRequestLifecycle, type OnResponseHook, type ResponseInfo } from './http/lifecycle';
 import { ViewService } from './views/ViewService';
 import { composeRoute } from './views/pipeline';
 import { primaryKeyWhere } from './orm/primaryKey';
@@ -160,7 +163,29 @@ export interface PanelHttpOptions {
 	 * `{ message, code, details?, requestId? }`.
 	 */
 	formatError?: ErrorFormatter;
+	/**
+	 * The header an incoming request id is read from (`req.id`, echoed as `X-Request-Id`).
+	 * Default: `x-request-id` when `trustProxy` is set (your proxy assigns ids), otherwise
+	 * none (every request gets a random UUID). `false`: always generate.
+	 */
+	requestIdHeader?: string | false;
+	/**
+	 * Log one line per request (method, path, status, duration, request id, user id) to
+	 * the panel's logger at `info` level. Default `false`.
+	 */
+	accessLog?: boolean;
+	/** Interface to listen on (default: all). See also the timeouts below. */
+	host?: string;
+	/** Most time to receive a whole request, in ms (Node default 300000). */
+	requestTimeout?: number;
+	/** Most time to receive the request headers, in ms (Node default 60000). */
+	headersTimeout?: number;
+	/** Idle keep-alive time, in ms (Node default 5000); behind a load balancer, above its idle timeout. */
+	keepAliveTimeout?: number;
 }
+
+/** Where `panel.use()` middleware runs. */
+export type MiddlewareScope = 'all' | 'panel' | 'routes';
 
 /**
  * Panel - Central orchestrator for KratosJs admin panels
@@ -218,6 +243,12 @@ export class Panel {
 	private _routeTable?: RouteDefinition[];
 	/** HTTP behavior options passed to the adapter's init() */
 	private _httpOptions: PanelHttpOptions = {};
+	private _logger?: KratosLogger;
+	private _scopedMiddleware: { middleware: KratosMiddleware; scope: MiddlewareScope }[] = [];
+	private _responseHooks: OnResponseHook[] = [];
+	private _inFlight = 0;
+	private _shuttingDown = false;
+	private _drained?: () => void;
 	private _trustProxyFn?: TrustProxyFn;
 	/** Whether to serve the admin SPA client (disable for headless / API-only usage) */
 	private _serveAdminClient = true;
@@ -514,9 +545,10 @@ export class Panel {
 	}
 
 	/**
-	 * Add middleware to all panel routes. Middleware receives framework-neutral
-	 * (req, reply, next) and runs on every adapter — respond via `reply` (without
-	 * calling next()) to short-circuit, e.g. for rate limiting.
+	 * Set the middleware of the panel's own API routes (replaces earlier calls). Middleware
+	 * receives framework-neutral (req, reply, next) and runs on every adapter — respond via
+	 * `reply` (without calling next()) to short-circuit. Prefer {@link use}, which adds one
+	 * and can also cover your `panel.route()` routes.
 	 * @param middleware - Array of KratosMiddleware functions
 	 */
 	middleware(middleware: KratosMiddleware[]): this {
@@ -528,7 +560,136 @@ export class Panel {
 	 * Get the panel-level middleware (used when composing routes)
 	 */
 	getMiddleware(): KratosMiddleware[] {
-		return this._middleware;
+		return [...this._middleware, ...this.scopedMiddleware('panel')];
+	}
+
+	/**
+	 * Add middleware that runs on every request of a scope, after the ORM and locale
+	 * context are set up (so `getEm()` and `t()` work) and before auth:
+	 * - `'all'` (default): the panel's API and your `panel.route()` routes (plugins' too);
+	 * - `'panel'`: the panel's own API only (resources, auth, media, …);
+	 * - `'routes'`: `panel.route()` routes only.
+	 *
+	 * Respond through `reply` without calling `next()` to stop the request.
+	 *
+	 * @example
+	 * ```typescript
+	 * panel.use(async (req, reply, next) => {
+	 *   if (maintenance) return reply.status(503).json({ message: 'Back soon', code: 'maintenance' });
+	 *   await next();
+	 * });
+	 * ```
+	 */
+	use(middleware: KratosMiddleware, options: { scope?: MiddlewareScope } = {}): this {
+		const scope = options.scope ?? 'all';
+		if (scope !== 'all' && scope !== 'panel' && scope !== 'routes') {
+			throw new Error(`[kratosjs] panel.use(): scope must be 'all', 'panel' or 'routes'`);
+		}
+		this._scopedMiddleware.push({ middleware, scope });
+		return this;
+	}
+
+	/** `panel.use()` middleware for `panel.route()` routes. @internal */
+	getRouteMiddleware(): KratosMiddleware[] {
+		return this.scopedMiddleware('routes');
+	}
+
+	private scopedMiddleware(target: 'panel' | 'routes'): KratosMiddleware[] {
+		return this._scopedMiddleware
+			.filter(entry => entry.scope === 'all' || entry.scope === target)
+			.map(entry => entry.middleware);
+	}
+
+	/**
+	 * Run a function after every response of the panel's API and your routes: metrics,
+	 * audit lines, … It gets the request, the reply (`statusCode`, `getHeader()`) and
+	 * `{ statusCode, durationMs, error? }`. The response is already sent; an error thrown
+	 * here is logged.
+	 */
+	onResponse(hook: OnResponseHook): this {
+		this._responseHooks.push(hook);
+		return this;
+	}
+
+	/**
+	 * The logger core writes warnings and unexpected errors to, and the parent of every
+	 * `req.log`. Default: the console. `false` silences it.
+	 *
+	 * @example
+	 * ```typescript
+	 * import pino from 'pino';
+	 * const log = pino();
+	 * panel.logger({
+	 *   debug: (msg, fields) => log.debug(fields ?? {}, msg),
+	 *   info: (msg, fields) => log.info(fields ?? {}, msg),
+	 *   warn: (msg, fields) => log.warn(fields ?? {}, msg),
+	 *   error: (msg, fields) => log.error(fields ?? {}, msg),
+	 * });
+	 * ```
+	 */
+	logger(logger: KratosLogger | false): this {
+		this._logger = logger === false ? silentLogger : logger;
+		setLogger(this._logger);
+		return this;
+	}
+
+	/** The panel's logger (`panel.logger()`, else the console). */
+	getLogger(): KratosLogger {
+		return this._logger ?? coreLogger();
+	}
+
+	/** The header a trusted incoming request id is read from, if any. @internal */
+	getRequestIdHeader(): string | undefined {
+		const header = this._httpOptions.requestIdHeader;
+		if (header === false) return undefined;
+		if (typeof header === 'string') return header.toLowerCase();
+		return this._httpOptions.trustProxy !== undefined ? 'x-request-id' : undefined;
+	}
+
+	/**
+	 * Count a request in flight; while the panel is stopping, answer 503 instead and
+	 * return undefined. @internal
+	 */
+	trackRequest(reply: KratosReply): (() => void) | undefined {
+		if (this._shuttingDown) {
+			reply.header('Connection', 'close');
+			sendError(reply, new ServiceUnavailableError('The server is shutting down', { retryAfter: 5 }));
+			return undefined;
+		}
+		this._inFlight += 1;
+		let released = false;
+		return () => {
+			if (released) return;
+			released = true;
+			this._inFlight -= 1;
+			if (this._inFlight === 0) this._drained?.();
+		};
+	}
+
+	/** Requests being handled now. */
+	getInFlightRequests(): number {
+		return this._inFlight;
+	}
+
+	/** Run the `onResponse` hooks and write the access log line. @internal */
+	async finishRequest(req: KratosRequest, reply: KratosReply, info: ResponseInfo): Promise<void> {
+		for (const hook of this._responseHooks) {
+			try {
+				await hook(req, reply, info);
+			} catch (error) {
+				this.getLogger().error('onResponse hook failed', { error, requestId: req.id });
+			}
+		}
+		if (this._httpOptions.accessLog) {
+			this.getLogger().info('request', {
+				method: req.method,
+				path: req.path,
+				status: info.statusCode,
+				durationMs: info.durationMs,
+				requestId: req.id,
+				...(req.authUser?.id !== undefined ? { userId: req.authUser.id } : {}),
+			});
+		}
 	}
 
 	// ============================================================================
@@ -722,7 +883,16 @@ export class Panel {
 	 * body. Adapters and plugins use it so every error looks the same.
 	 */
 	errorResponse(error: unknown, req?: KratosRequest): ErrorResponse {
-		return buildErrorResponse(error, { formatter: this._httpOptions.formatError, req });
+		return buildErrorResponse(error, {
+			formatter: this._httpOptions.formatError,
+			req,
+			log: info =>
+				this.getLogger().error('Unhandled error', {
+					error: info.error,
+					...(req ? { method: req.method, path: req.path } : {}),
+					...(info.requestId ? { requestId: info.requestId } : {}),
+				}),
+		});
 	}
 
 	/** The rate-limit store (`panel.http({ rateLimitStore })`). */
@@ -811,13 +981,13 @@ export class Panel {
 		const apiNotFound: KratosHandler = async (req, reply) => {
 			sendError(reply, new NotFoundError(`Cannot ${req.method} ${req.path}`), req);
 		};
-		if (!this._notFoundRoute) return apiNotFound;
+		if (!this._notFoundRoute) return withRequestLifecycle(this, apiNotFound);
 		const appNotFound = composeRoute(this, this._notFoundRoute, { defaultStatus: 404 });
 		const basePath = this._basePath;
-		return async (req, reply) => {
+		return withRequestLifecycle(this, async (req, reply) => {
 			const underApi = req.path === basePath || req.path.startsWith(`${basePath}/`);
 			await (underApi ? apiNotFound : appNotFound)(req, reply);
-		};
+		});
 	}
 
 	/**
@@ -1241,6 +1411,7 @@ export class Panel {
 	 */
 	async start(port: number, callback?: () => void): Promise<void> {
 		const adapter = this.requireHttpAdapter();
+		this._shuttingDown = false;
 
 		// 1. Register all plugins (after all configuration is complete, before ORM init)
 		// Plugins can register resources, entities, migrations, and routes at this point.
@@ -1329,6 +1500,12 @@ export class Panel {
 			trustProxy: this._httpOptions.trustProxy,
 			notFound: this.buildNotFoundHandler(),
 			customNotFound: this._notFoundRoute !== undefined,
+			server: {
+				host: this._httpOptions.host,
+				requestTimeout: this._httpOptions.requestTimeout,
+				headersTimeout: this._httpOptions.headersTimeout,
+				keepAliveTimeout: this._httpOptions.keepAliveTimeout,
+			},
 		});
 
 		for (const mount of this._staticMounts) {
@@ -1358,12 +1535,122 @@ export class Panel {
 	}
 
 	/**
-	 * Stop the HTTP server (and the Vite dev server in development).
+	 * Stop the server gracefully: new requests get a 503 (`Connection: close`, and
+	 * `/readyz` reports `shutting_down`), requests already running finish (up to
+	 * `timeoutMs`, default 10 s), then the HTTP server and the Vite dev server close.
+	 * `closeDatabase: true` also closes the ORM's connections.
 	 */
-	async stop(): Promise<void> {
+	async stop(options: { timeoutMs?: number; closeDatabase?: boolean } = {}): Promise<void> {
+		this._shuttingDown = true;
+		if (this._inFlight > 0) {
+			const timeoutMs = options.timeoutMs ?? 10_000;
+			await new Promise<void>(resolve => {
+				const timer = setTimeout(() => {
+					this.getLogger().warn(`stop(): ${this._inFlight} request(s) still running after ${timeoutMs} ms`);
+					resolve();
+				}, timeoutMs);
+				this._drained = () => {
+					clearTimeout(timer);
+					resolve();
+				};
+			});
+			this._drained = undefined;
+		}
 		await this._viewService?.close();
 		await this._adminSpa?.close();
 		await this._httpAdapter?.close();
+		if (options.closeDatabase && this._ormManager.isInitialized()) {
+			await this._ormManager.getOrm().close();
+		}
+	}
+
+	/**
+	 * Stop gracefully on `SIGTERM` and `SIGINT` (see {@link stop}), close the database,
+	 * then exit: what a container platform expects. Call it before `start()`.
+	 */
+	enableShutdownHooks(options: { signals?: NodeJS.Signals[]; timeoutMs?: number } = {}): this {
+		const signals = options.signals ?? ['SIGTERM', 'SIGINT'];
+		let stopping = false;
+		const onSignal = (signal: NodeJS.Signals) => {
+			if (stopping) return;
+			stopping = true;
+			this.getLogger().info(`${signal} received: stopping`);
+			this.stop({ timeoutMs: options.timeoutMs, closeDatabase: true }).then(
+				() => process.exit(0),
+				error => {
+					this.getLogger().error('stop() failed', { error });
+					process.exit(1);
+				},
+			);
+		};
+		for (const signal of signals) process.once(signal, onSignal);
+		return this;
+	}
+
+	/**
+	 * Health routes for load balancers and orchestrators:
+	 * - `path` (default `/healthz`): 200 `{ status: 'ok' }` while the process serves requests;
+	 * - `readyPath` (default `/readyz`): 200 when the database answers and every check
+	 *   passes, 503 otherwise and while stopping. The answer names each check
+	 *   (`{ status, checks: { database: 'ok', redis: 'error' } }`); failures are logged,
+	 *   never sent.
+	 *
+	 * A check is a function that throws (or returns `false`) when its service is down;
+	 * each gets `timeoutMs` (default 2000).
+	 */
+	health(
+		options: {
+			path?: string;
+			readyPath?: string;
+			checks?: Record<string, () => unknown>;
+			timeoutMs?: number;
+		} = {},
+	): this {
+		const timeoutMs = options.timeoutMs ?? 2000;
+		const runCheck = async (name: string, check: () => unknown): Promise<'ok' | 'error'> => {
+			let timer: NodeJS.Timeout | undefined;
+			try {
+				const result = await Promise.race([
+					Promise.resolve().then(check),
+					new Promise((_, reject) => {
+						timer = setTimeout(() => reject(new Error(`timed out after ${timeoutMs} ms`)), timeoutMs);
+					}),
+				]);
+				if (result === false) throw new Error('check returned false');
+				return 'ok';
+			} catch (error) {
+				this.getLogger().warn(`Readiness check "${name}" failed`, { error });
+				return 'error';
+			} finally {
+				clearTimeout(timer);
+			}
+		};
+
+		this.route('get', options.path ?? '/healthz', (_req, reply) => {
+			reply.header('Cache-Control', 'no-store');
+			reply.json({ status: 'ok' });
+		});
+		this.route('get', options.readyPath ?? '/readyz', async (_req, reply) => {
+			reply.header('Cache-Control', 'no-store');
+			if (this._shuttingDown) {
+				reply.status(503).json({ status: 'shutting_down' });
+				return;
+			}
+			const checks: Record<string, () => unknown> = {};
+			if (this._ormManager.isInitialized()) {
+				checks.database = async () => {
+					const status = await this._ormManager.getOrm().checkConnection();
+					if (!status.ok) throw status.error ?? new Error(status.reason);
+				};
+			}
+			Object.assign(checks, options.checks);
+			const names = Object.keys(checks);
+			const results = await Promise.all(names.map(name => runCheck(name, checks[name])));
+			const report = Object.fromEntries(names.map((name, index) => [name, results[index]]));
+			const ok = results.every(result => result === 'ok');
+			reply.status(ok ? 200 : 503).json({ status: ok ? 'ok' : 'error', checks: report });
+		});
+		return this;
 	}
 
 	/**
@@ -2326,6 +2613,9 @@ export class Panel {
 			};
 		});
 
-		return [...routes, ...buildPanelRouteTable(this)];
+		return [...routes, ...buildPanelRouteTable(this)].map(route => ({
+			...route,
+			handler: withRequestLifecycle(this, route.handler),
+		}));
 	}
 }

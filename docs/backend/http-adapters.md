@@ -143,6 +143,10 @@ panel.http({
 	trustProxy: 1, // behind one load balancer: req.ip is the client (default: unset)
 	securityHeaders: { frameOptions: 'DENY' }, // default: on (see below); false turns them off
 	rateLimitStore: redisStore(redis), // where sign-in attempt counts live (default: memory; see below)
+	formatError: info => ({ error: info }), // the body of every error answer (see Errors)
+	requestIdHeader: 'x-request-id', // trusted incoming request id (default: only with trustProxy)
+	accessLog: true, // one log line per request (default false)
+	host: '0.0.0.0', // and requestTimeout, headersTimeout, keepAliveTimeout (see Deployment)
 });
 
 panel.adminClient(false); // headless / API-only: skip serving the admin SPA
@@ -151,7 +155,9 @@ panel.panelPath('/admin'); // serve the admin UI under /admin (default '/'); fre
 ```
 
 Every official adapter honours these options. A body above the limit gets a JSON `413`
-(`{ "message": "Payload too large" }`) and is never parsed.
+(`{ "message": "Payload too large", "code": "payload_too_large" }`) and is never parsed. Error
+answers, request ids, logs, health checks and shutdown are described in
+[Errors](/backend/errors) and [Deployment](/backend/deployment).
 
 ### Per-route body limits
 
@@ -324,11 +330,20 @@ panel.route('get', '/hello/:name', (req: KratosRequest, reply: KratosReply) => {
 panel.route('post', '/reindex', adminRoute(panel), (req, reply) => reply.json({ ok: true }));
 
 const audit: KratosMiddleware = async (req, _reply, next) => {
-	console.log(req.method, req.path, req.ip);
+	req.log.info('audit', { method: req.method, path: req.path, ip: req.ip });
 	await next();
 };
-panel.middleware([audit]);
+panel.use(audit); // every request; { scope: 'panel' } or { scope: 'routes' } for one side
+
+// After every response (the response is already sent): metrics, audit trails, …
+panel.onResponse((req, reply, { statusCode, durationMs, error }) => {
+	metrics.observe(req.path, statusCode, durationMs);
+});
 ```
+
+`panel.use()` middleware runs after the ORM and locale context are set up and before auth.
+Scopes: `'all'` (default), `'panel'` (the panel's own API) and `'routes'` (`panel.route()`
+routes, plugins' included). `panel.middleware([...])` still sets panel-scope middleware.
 
 | `KratosRequest`                        | `KratosReply`                                  |
 | -------------------------------------- | ---------------------------------------------- |
@@ -336,8 +351,9 @@ panel.middleware([audit]);
 | `params`, `query`, `body`              | `header(name, value)` (chainable)              |
 | `headers`, `header(name)`, `cookies`   | `cookie(...)` / `clearCookie(...)` (chainable) |
 | `protocol`, `host`, `ip`               | `json(payload)`                                |
-| `authUser`, `panelResource`, `panel`   | `send(string \| Buffer)`, `html(body)`         |
-| media helpers (`resolveMediaUrl`, ...) | `redirect(url)`, `redirectTo(path, data)`      |
+| `id` (request id), `log` (its logger)  | `send(string \| Buffer)`, `html(body)`         |
+| `authUser`, `panelResource`, `panel`   | `redirect(url)`, `redirectTo(path, data)`      |
+| media helpers (`resolveMediaUrl`, ...) | `statusCode`, `getHeader(name)`                |
 | `raw` — the native request             | `sent`, `raw` — the native response            |
 
 Route paths use literal segments and `:name` parameters only. `panel.route()` refuses `*`,
@@ -361,6 +377,8 @@ const url = `http://127.0.0.1:${adapter.getPort()}`;
 
 ## Next steps
 
+- [Errors](/backend/errors) — the error shape, codes and `formatError`
+- [Deployment](/backend/deployment) — health checks, shutdown, logs, request ids, timeouts
 - [NestJS Integration](/backend/nestjs) — mount a panel onto an existing NestJS app
 - [Writing an Adapter](/backend/writing-an-adapter) — implement the contract for another framework
 - [Backend Setup](/backend-setup) — the day-to-day server configuration

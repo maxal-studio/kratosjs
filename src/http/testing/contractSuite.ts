@@ -55,6 +55,7 @@ export function createStubPanel(
 ): Panel {
 	const trustProxyFn = options.trustProxy === undefined ? undefined : compileTrustProxy(options.trustProxy);
 	return {
+		getRequestIdHeader: () => 'x-request-id',
 		errorResponse: (error: unknown, req?: KratosRequest) =>
 			buildErrorResponse(error, { formatter: options.formatError, req }),
 		getTrustProxyFn: () => trustProxyFn,
@@ -112,6 +113,8 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 				// would see a reset instead of the response.
 				bodyLimit: '16kb',
 				cors: { origin: true, credentials: true },
+				// Node server settings the adapter applies to the server it creates
+				server: { host: '127.0.0.1', keepAliveTimeout: 7000 },
 			});
 
 			// Static mount fixture
@@ -166,6 +169,13 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 				handler: composeHandler([], async () => {
 					throw new HttpError(429, 'Slow down', { code: 'slow_down', headers: { 'Retry-After': '7' } });
 				}),
+			});
+
+			adapter.registerRoute({
+				method: 'GET',
+				path: '/request-id',
+				source: 'app',
+				handler: async (req, reply) => reply.json({ id: req.id }),
 			});
 
 			adapter.registerRoute({
@@ -702,7 +712,24 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			const thrown = await fetch(`${baseUrl}/errors/throttled`);
 			expect(thrown.status).toBe(429);
 			expect(thrown.headers.get('retry-after')).toBe('7');
-			expect(await thrown.json()).toEqual({ message: 'Slow down', code: 'slow_down', formatted: true });
+			const thrownBody = await thrown.json();
+			expect(thrownBody).toMatchObject({ message: 'Slow down', code: 'slow_down', formatted: true });
+			expect(typeof thrownBody.requestId).toBe('string');
+		});
+
+		it('applies the server settings (host, keep-alive timeout) to the server it creates', async () => {
+			const res = await fetch(`${baseUrl}/echo/greet`);
+			expect(res.status).toBe(200);
+			expect(res.headers.get('keep-alive')).toContain('timeout=7');
+		});
+
+		it('gives every request an id (core builds it from the trusted header or a UUID)', async () => {
+			const fresh = await (await fetch(`${baseUrl}/request-id`)).json();
+			expect(fresh.id).toMatch(/^[0-9a-f-]{36}$/);
+			const trusted = await (
+				await fetch(`${baseUrl}/request-id`, { headers: { 'x-request-id': 'lb-7' } })
+			).json();
+			expect(trusted.id).toBe('lb-7');
 		});
 
 		it('answers a JSON 413 above a lowered per-route limit', async () => {
