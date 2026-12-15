@@ -1,0 +1,16 @@
+import { EntitySchema } from '@mikro-orm/core';
+{{entityImports}}
+export interface I{{Name}} {
+	{{idInterfaceFields}}
+	name: string;
+	createdAt: Date;
+}
+
+export const {{Name}} = new EntitySchema<I{{Name}}>({
+	name: '{{Name}}',
+	properties: {
+		{{idProps}}
+		name: { type: 'string' },
+		createdAt: { type: 'Date', onCreate: () => new Date() },
+	} as any,
+});

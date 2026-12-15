@@ -1,0 +1,31 @@
+import { BaseResource, FormBuilder, TextInput, TableBuilder, TextColumn } from '@maxal_studio/kratosjs';
+import { {{Name}} } from '../entities/{{Name}}';
+
+export class {{Name}}Resource extends BaseResource {
+	static slug = '{{slug}}';
+
+	static entity = {{Name}};
+
+	static label = '{{label}}';
+	static pluralLabel = '{{pluralLabel}}';
+	static icon = 'Folder';
+	static navigationGroup = 'App';
+
+	static recordTitleAttribute = 'name';
+	static globallySearchableAttributes = ['name'];
+
+	static form() {
+		return FormBuilder.make().schema([TextInput.make('name').label('Name').required().max(255)]);
+	}
+
+	static table() {
+		return TableBuilder.make()
+			.columns([
+				TextColumn.make('name').label('Name').sortable().searchable(),
+				TextColumn.make('createdAt').label('Created').sortable().dateTime(),
+			])
+			.searchable()
+			.paginate(10)
+			.defaultSort('createdAt', 'desc');
+	}
+}
