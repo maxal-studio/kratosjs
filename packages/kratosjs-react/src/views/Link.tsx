@@ -23,6 +23,15 @@ function isPlainClick(event: MouseEvent): boolean {
 	);
 }
 
+/** False for links to another origin and for #anchors on the page already shown. */
+function isRouterLink(href: string): boolean {
+	if (typeof window === 'undefined') return true;
+	const target = new URL(href, window.location.href);
+	if (target.origin !== window.location.origin) return false;
+	const samePage = target.pathname === window.location.pathname && target.search === window.location.search;
+	return !(samePage && (target.hash || href.startsWith('#')));
+}
+
 /**
  * Client-side navigation link. Renders an `<a>` but intercepts plain clicks to do
  * (no full reload). Modifier-clicks fall through to
@@ -43,6 +52,8 @@ export function Link({
 	const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
 		onClick?.(event as any);
 		if (!isPlainClick(event)) return;
+		// GET links the browser handles better: another site, or an #anchor on this page
+		if (method === 'get' && !isRouterLink(href)) return;
 		event.preventDefault();
 		const options = { only, except, preserveScroll, replace };
 		if (method === 'get') {

@@ -64,10 +64,11 @@ export default function Show() {
 ```
 
 - `usePage()` / `useViewProps()` — current page/props.
-- `<Link href method data only>` — client-side navigation (no reload).
+- `<Link href method data only>` — client-side navigation (no reload); other origins and same-page `#anchors` are left to the browser; the router keeps `#hash` and never rewrites the address on hydration.
 - `router.visit/get/post/reload({ only })` — programmatic; `reload({ only: ['x'] })` refetches named props only (partial reload).
 - `useForm(initial)` — `data/setData/errors/processing/post(url)`; server 422 errors land in `errors`.
-- `<Head>` — title/meta/link, SSR-serialized + client-synced.
+- `<Head>` — title/meta/link, SSR-serialized + client-synced; the client adopts the server's tags (`data-kratos-head`) by identity (meta name/property/http-equiv/charset/itemprop, link rel[+href]) — never duplicates; `views.html` defaults are overridden then restored.
+- `/views` and `/server` load in plain Node (Vitest `renderToString` works, no `vi.mock`).
 - Shared props (every page): `{ auth: { user }, locale, csrf }` — add more with `panel.viewShare(fn)`.
 - `lazyProp(fn)` (core) — a prop evaluated only when named in a partial reload.
 

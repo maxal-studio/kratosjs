@@ -41,7 +41,7 @@
 		"README.md"
 	],
 	"scripts": {
-		"build": "npm run clean && tsc && vite build",
+		"build": "npm run clean && tsc && node scripts/esm-extensions.mjs && vite build && node scripts/check-node-import.mjs",
 		"clean": "rm -rf dist",
 		"dev": "tsc --watch",
 		"lint": "eslint ./src",

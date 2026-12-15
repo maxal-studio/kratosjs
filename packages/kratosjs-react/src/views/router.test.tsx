@@ -1,0 +1,103 @@
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Router } from './router';
+import type { PageResolver } from './pageResolver';
+import type { ViewPage } from './protocol';
+
+// KJS-18: the views router must keep the visitor's address (and its #hash).
+
+const Component = () => null;
+const resolver: PageResolver = { resolve: async () => Component } as unknown as PageResolver;
+
+function page(url: string, component = 'Home'): ViewPage {
+	return { component, props: {}, url, version: 'v1' };
+}
+
+function viewResponse(body: ViewPage) {
+	return new Response(JSON.stringify(body), {
+		status: 200,
+		headers: { 'Content-Type': 'application/json', 'X-Kratos-View': 'true' },
+	});
+}
+
+describe('views router address handling', () => {
+	let router: Router;
+
+	beforeEach(() => {
+		window.history.replaceState(null, '', '/');
+		router = new Router();
+		window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
+	});
+
+	afterEach(() => {
+		router.dispose();
+		vi.restoreAllMocks();
+	});
+
+	it('keeps the #hash of a deep link on load', () => {
+		window.history.replaceState(null, '', '/?ref=x#pricing');
+		router.init(resolver, { Component, page: page('/?ref=x') });
+		expect(window.location.pathname + window.location.search + window.location.hash).toBe('/?ref=x#pricing');
+	});
+
+	it('does not replace the address with an internal page.url on load', () => {
+		window.history.replaceState(null, '', '/missing-page');
+		router.init(resolver, { Component, page: page('/__internal/not-found', 'NotFound') });
+		expect(window.location.pathname).toBe('/missing-page');
+	});
+
+	it('keeps the #hash of the URL it navigates to', async () => {
+		router.init(resolver, { Component, page: page('/') });
+		const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(viewResponse(page('/docs')));
+		await router.visit('/docs#install');
+		expect(fetchMock.mock.calls[0][0]).toBe('/docs');
+		expect(window.location.pathname + window.location.hash).toBe('/docs#install');
+	});
+
+	it('drops the #hash when the server answered for another URL (redirect)', async () => {
+		router.init(resolver, { Component, page: page('/') });
+		vi.spyOn(globalThis, 'fetch').mockResolvedValue(viewResponse(page('/login')));
+		await router.visit('/account#billing');
+		expect(window.location.pathname + window.location.hash).toBe('/login');
+	});
+
+	it('does not refetch when only the #hash changes (in-page anchor)', async () => {
+		router.init(resolver, { Component, page: page('/') });
+		const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(viewResponse(page('/')));
+		window.history.pushState(null, '', '/#faq');
+		window.dispatchEvent(new PopStateEvent('popstate'));
+		await Promise.resolve();
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+});
+
+describe('<Link> and #anchors', () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	it('leaves same-page #anchors and other sites to the browser', async () => {
+		const { render, fireEvent } = await import('@testing-library/react');
+		const { Link } = await import('./Link');
+		const { router } = await import('./router');
+		const visit = vi.spyOn(router, 'get').mockResolvedValue(undefined);
+		window.history.replaceState(null, '', '/pricing');
+
+		const { getByText } = render(
+			<>
+				<Link href="#faq">faq</Link>
+				<Link href="/pricing#plans">plans</Link>
+				<Link href="https://example.com/x">external</Link>
+				<Link href="/docs#install">docs</Link>
+			</>,
+		);
+		for (const label of ['faq', 'plans', 'external']) {
+			const event = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
+			getByText(label).dispatchEvent(event);
+			expect(event.defaultPrevented).toBe(false);
+		}
+		fireEvent.click(getByText('docs'));
+		expect(visit).toHaveBeenCalledTimes(1);
+		expect(visit.mock.calls[0][0]).toBe('/docs#install');
+	});
+});

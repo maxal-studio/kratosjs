@@ -2,7 +2,7 @@ import React from 'react';
 import { renderToString, renderToStaticMarkup } from 'react-dom/server';
 import { buildPageResolver, type PageRegistry } from '../views/pageResolver';
 import { ViewApp, resolveLayout, DefaultLayout, type LayoutComponent } from '../views/ViewApp';
-import { createServerHeadCollector } from '../views/head';
+import { createServerHeadCollector, markHeadNodes } from '../views/head';
 import type { ViewPage } from '../views/protocol';
 
 /**
@@ -52,7 +52,7 @@ export function createServerRenderer(options: ServerRendererOptions): (page: Vie
 			? renderToStaticMarkup(
 					<>
 						{head.nodes.map((node, i) => (
-							<React.Fragment key={i}>{node}</React.Fragment>
+							<React.Fragment key={i}>{markHeadNodes(node)}</React.Fragment>
 						))}
 					</>,
 				)

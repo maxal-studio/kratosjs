@@ -129,7 +129,16 @@ See [Lifecycle Order](/resources/hooks#lifecycle-order).
 - New `panel.notFound(handler)` for a 404 page; replace framework-specific not-found hooks.
 - Unknown paths answer a JSON 404 on every adapter (Express used to send an HTML page).
 
-## 10. Dependencies
+## 10. Views (React)
+
+- Tests can import `@maxal_studio/kratosjs-react/views` and `/server` in Node: remove
+  `vi.mock(...)` stand-ins that only existed because the package did not load.
+- Hydration keeps the address bar as the visitor typed it (`#hash` included). Code that wrote
+  the visitor's URL back into page props to stop the router from changing the address can go.
+- `<Head>` no longer duplicates server-rendered tags. If you removed tags from `views.html` to
+  avoid duplicates, you can put site-wide defaults back: a page's tag overrides them.
+
+## 11. Dependencies
 
 - `@maxal_studio/kratosjs-fastify` uses `@fastify/static` 11 and `fastify` ≥ 5.12.9.
 - The framework's release checks run `npm audit --omit=dev`. Run it in your app after

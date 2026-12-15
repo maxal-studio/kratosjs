@@ -126,6 +126,20 @@ A security and consistency release driven by running KratosJs in production. All
 - **Updating a record deleted its files before validation.** Files removed or replaced in an
   update form were deleted before the update ran, so a rejected update (validation error,
   hook) lost the record's current files. They are now deleted only after the update succeeds.
+- **`kratosjs-react/views` and `/server` did not load in Node (KJS-17).** The build emitted
+  extensionless relative imports (`'./hydrate'`), which only a bundler resolves. Every
+  relative import in `dist` now names its file (`'./hydrate.js'`), and the build fails if
+  `/views` or `/server` cannot be imported by plain Node. Tests can render view components
+  without mocking the package.
+- **The views router dropped `#hash` and rewrote the address (KJS-18).** Hydration no longer
+  replaces the address with `page.url` (a deep link keeps `#pricing`; a page rendered for
+  another path keeps the visitor's URL). Navigations keep the requested `#hash` and scroll to
+  it, a hash-only history change no longer refetches the page, and `<Link>` leaves
+  same-page anchors and other sites to the browser.
+- **`<Head>` tags appeared twice after hydration (KJS-19).** Server-rendered meta/link/base
+  tags carry `data-kratos-head`; the client adopts the tag with the same identity instead of
+  adding a twin, and overrides (then restores) a default of the same identity from
+  `views.html`.
 
 ### Documentation
 

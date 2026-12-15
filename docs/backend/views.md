@@ -109,12 +109,18 @@ export default function Show() {
 ```
 
 - `usePage()` / `useViewProps()` — the current page and its props.
-- `<Link href method data only>` — client-side navigation (no reload).
+- `<Link href method data only>` — client-side navigation (no reload). Links to another
+  site and `#anchors` on the current page are left to the browser; `href="/docs#install"`
+  navigates and then scrolls to `#install`.
 - `router.visit / post / reload({ only: ['x'] })` — programmatic navigation and
   **partial reloads** (refetch only named props).
 - `useForm(initial)` — form state + submit; the server's validation errors land in
   `form.errors`.
-- `<Head>` — title/meta/link, serialized during SSR and synced on the client.
+- `<Head>` — title/meta/link, serialized during SSR and synced on the client. Each tag
+  exists once: the client adopts the server-rendered tag with the same identity (meta by
+  `name` / `property` / `http-equiv` / `charset` / `itemprop`; `canonical`, `icon` and
+  `manifest` links by `rel`; other links by `rel` + `href`), and a tag of the same identity
+  in `views.html` is overridden while the page is shown, then restored.
 - **Shared props** on every page: `{ auth: { user }, locale, csrf }`. Add more with
   `panel.viewShare(fn)`. Mark a prop as fetch-on-demand with `lazyProp(fn)`.
 
@@ -257,4 +263,9 @@ manifest `pages` (namespaced `pluginName::Key`):
   (which imports `@maxal_studio/kratosjs-react/server`).
 - Render from props only (avoid `Date.now()` / locale drift in markup) to keep
   hydration stable.
+- The address bar is the visitor's: hydration never rewrites it (a deep link keeps its
+  `#hash`, and a page rendered by `panel.notFound()` keeps the requested path).
+- `@maxal_studio/kratosjs-react/views` and `/server` load in plain Node, so a test can
+  render a page component with `renderToString` (or `createServerRenderer`) without
+  mocking the package.
 - `vite build --ssr` needs the entry: pass `--ssr src/views/entry-server.tsx`.

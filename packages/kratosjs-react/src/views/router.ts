@@ -38,7 +38,21 @@ function readCookie(name: string): string | undefined {
 	return match ? decodeURIComponent(match[1]) : undefined;
 }
 
-class Router {
+/** pathname + search of the browser's address (without the #hash). */
+function locationKey(): string {
+	return window.location.pathname + window.location.search;
+}
+
+/** Whether two URLs name the same path + query (relative or absolute). */
+function sameUrl(a: string, b: string): boolean {
+	const base = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
+	const ua = new URL(a, base);
+	const ub = new URL(b, base);
+	return ua.pathname === ub.pathname && ua.search === ub.search;
+}
+
+/** The client router (one instance, {@link router}, per page). @internal */
+export class Router {
 	private resolver?: PageResolver;
 	private state?: RouterState;
 	private listeners = new Set<Listener>();
@@ -48,19 +62,38 @@ class Router {
 		error: new Set(),
 	};
 
+	private popstateHandler?: () => void;
+
 	/** Initialize with the hydration resolver + the SSR page/component. */
 	init(resolver: PageResolver, initial: RouterState): void {
 		this.resolver = resolver;
 		this.state = initial;
 		if (typeof window !== 'undefined') {
-			window.history.replaceState({ kratosView: true }, '', initial.page.url);
-			window.addEventListener('popstate', () => {
-				void this.request('GET', window.location.pathname + window.location.search, {
-					replace: true,
-					preserveScroll: true,
-				});
-			});
+			// Mark the entry without touching the address: the browser already shows the
+			// visitor's URL, #hash included (page.url never has the hash, and may be an
+			// internal URL when the page was rendered for another path).
+			window.history.replaceState({ kratosView: true }, '');
+			this.currentLocation = locationKey();
+			if (this.popstateHandler) window.removeEventListener('popstate', this.popstateHandler);
+			this.popstateHandler = () => {
+				const key = locationKey();
+				// Only the #hash changed (an in-page anchor): nothing to fetch.
+				if (key === this.currentLocation) return;
+				void this.request('GET', key, { replace: true, preserveScroll: true });
+			};
+			window.addEventListener('popstate', this.popstateHandler);
 		}
+	}
+
+	/** pathname + search of the page on screen (the #hash is not part of a page). */
+	private currentLocation?: string;
+
+	/** Remove the history listener (tests, or an app that unmounts its views). */
+	dispose(): void {
+		if (this.popstateHandler && typeof window !== 'undefined') {
+			window.removeEventListener('popstate', this.popstateHandler);
+		}
+		this.popstateHandler = undefined;
 	}
 
 	getState(): RouterState | undefined {
@@ -102,8 +135,12 @@ class Router {
 		return this.request('GET', url, { ...options, replace: true, preserveScroll: true });
 	}
 
-	async request(method: string, url: string, options: VisitOptions = {}): Promise<void> {
+	async request(method: string, requestedUrl: string, options: VisitOptions = {}): Promise<void> {
 		this.emit('start');
+		// The server never sees the #hash: send the URL without it, keep it for the address.
+		const hashIndex = requestedUrl.indexOf('#');
+		const url = hashIndex === -1 ? requestedUrl : requestedUrl.slice(0, hashIndex);
+		const hash = hashIndex === -1 ? '' : requestedUrl.slice(hashIndex);
 		try {
 			const isGet = method === 'GET' || method === 'HEAD';
 			const headers: Record<string, string> = {
@@ -147,7 +184,14 @@ class Router {
 			}
 
 			const page = (await res.json()) as ViewPage;
-			await this.swap(page, { replace: options.replace ?? !isGet, preserveScroll: options.preserveScroll });
+			// Keep the #hash only when the server answered for the URL we asked for
+			// (a redirect lands on another page, where the anchor means nothing).
+			const keepHash = hash && sameUrl(page.url, url);
+			await this.swap(page, {
+				replace: options.replace ?? !isGet,
+				preserveScroll: options.preserveScroll,
+				hash: keepHash ? hash : '',
+			});
 			this.emit('finish');
 		} catch (error) {
 			this.emit('error', error);
@@ -155,16 +199,30 @@ class Router {
 		}
 	}
 
-	private async swap(page: ViewPage, opts: { replace?: boolean; preserveScroll?: boolean }): Promise<void> {
+	private async swap(
+		page: ViewPage,
+		opts: { replace?: boolean; preserveScroll?: boolean; hash?: string },
+	): Promise<void> {
 		if (!this.resolver) throw new Error('[kratosjs] Router not initialized.');
 		const Component = await this.resolver.resolve(page.component);
 		this.state = { Component, page };
 		if (typeof window !== 'undefined') {
 			const method = opts.replace ? 'replaceState' : 'pushState';
-			window.history[method]({ kratosView: true }, '', page.url);
-			if (!opts.preserveScroll) window.scrollTo(0, 0);
+			const target = `${page.url}${opts.hash ?? ''}`;
+			// Don't add a history entry for the address already on screen
+			const current = window.location.pathname + window.location.search + window.location.hash;
+			if (method === 'replaceState' || target !== current) {
+				window.history[method]({ kratosView: true }, '', target);
+			}
+			this.currentLocation = locationKey();
 		}
 		for (const listener of this.listeners) listener(this.state);
+		if (typeof window !== 'undefined' && !opts.preserveScroll) {
+			// After render: scroll to the #anchor if there is one, else to the top
+			const anchor = opts.hash ? document.getElementById(decodeURIComponent(opts.hash.slice(1))) : null;
+			if (anchor) anchor.scrollIntoView();
+			else window.scrollTo(0, 0);
+		}
 	}
 
 	private emit(event: RouterEvent, ...args: any[]): void {
