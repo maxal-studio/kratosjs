@@ -259,6 +259,9 @@ disabled')` (or another `HttpError`) from auth hooks for messages users should s
 
 ### Added
 
+- **`TableBuilder.simplePagination()`** pages without a count query (F9): the list reads one
+  row more than the page for `hasNext`, answers `pagination.counted: false`, and the admin
+  table shows previous/next instead of page numbers and a total. For large tables.
 - **`navigationBadgeTtl`** on resources and pages keeps a navigation badge for that many seconds
   (per user and locale; a write to the resource through the panel drops it), and
   `panel.invalidateNavigationBadges(slug?)` drops cached badges after your own writes.

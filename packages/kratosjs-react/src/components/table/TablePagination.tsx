@@ -10,6 +10,8 @@ interface TablePaginationProps {
 	currentPage: number;
 	perPage: number;
 	totalRecords: number;
+	/** Whether a next page exists (used by `simplePagination` tables, which have no total) */
+	hasNext?: boolean;
 	onPageChange: (page: number) => void;
 	onPageSizeChange: (size: number) => void;
 	className?: string;
@@ -20,10 +22,26 @@ export function TablePagination({
 	currentPage,
 	perPage,
 	totalRecords,
+	hasNext = false,
 	onPageChange,
 	onPageSizeChange,
 	className,
 }: TablePaginationProps) {
+	if (schema.simplePagination) {
+		return (
+			<SimplePagination
+				schema={schema}
+				currentPage={currentPage}
+				perPage={perPage}
+				totalRecords={totalRecords}
+				hasNext={hasNext}
+				onPageChange={onPageChange}
+				onPageSizeChange={onPageSizeChange}
+				className={className}
+			/>
+		);
+	}
+
 	if (!schema.paginate || totalRecords === 0) {
 		return null;
 	}
@@ -158,6 +176,83 @@ export function TablePagination({
 						onClick={() => onPageChange(currentPage + 1)}
 						disabled={currentPage === lastPage}
 						className={navButtonClass}
+						title={translate('core:pagination.next')}
+						aria-label={translate('core:pagination.next')}>
+						<Icon name="ChevronRight" size={16} />
+					</button>
+				</div>
+			</div>
+		</div>
+	);
+}
+
+const simpleNavButtonClass =
+	'inline-flex h-8 w-8 items-center justify-center rounded-full text-sm text-fg-secondary transition-colors hover:bg-hover/70 hover:text-fg disabled:cursor-not-allowed disabled:opacity-40 touch-manipulation';
+
+/**
+ * Pagination of a table that is not counted (`simplePagination()`): the range of this page,
+ * the page size and previous/next, no page numbers or total.
+ */
+function SimplePagination({
+	schema,
+	currentPage,
+	perPage,
+	totalRecords,
+	hasNext,
+	onPageChange,
+	onPageSizeChange,
+	className,
+}: Required<Omit<TablePaginationProps, 'className'>> & { className?: string }) {
+	// `totalRecords` is the records up to this page: none on the first page means no rows
+	if (!schema.paginate || (totalRecords === 0 && currentPage === 1)) {
+		return null;
+	}
+	const rangeStart = (currentPage - 1) * perPage + 1;
+	const rangeEnd = Math.max(rangeStart, totalRecords);
+
+	return (
+		<div className={cn('flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between', className)}>
+			<span className="whitespace-nowrap text-sm text-fg-secondary">
+				{translate('core:pagination.range_simple', { start: rangeStart, end: rangeEnd })}
+			</span>
+			<div className="flex flex-wrap items-center gap-3 sm:gap-4">
+				{schema.recordsPerPageOptions && schema.recordsPerPageOptions.length > 0 && (
+					<div className="flex items-center gap-2">
+						<span className="whitespace-nowrap text-sm text-fg-secondary">
+							{translate('core:pagination.per_page_short')}
+						</span>
+						<div className="relative">
+							<select
+								value={perPage}
+								onChange={e => onPageSizeChange(Number(e.target.value))}
+								className="h-8 min-w-[4.5rem] appearance-none rounded-full border border-border bg-input/60 pl-3 pr-9 text-sm text-fg focus:outline-none focus:ring-2 focus:ring-ring"
+								aria-label={translate('core:pagination.per_page')}>
+								{schema.recordsPerPageOptions.map(option => (
+									<option key={option} value={option}>
+										{option}
+									</option>
+								))}
+							</select>
+							<ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-muted" />
+						</div>
+					</div>
+				)}
+				<div className="flex items-center gap-1">
+					<button
+						onClick={() => onPageChange(currentPage - 1)}
+						disabled={currentPage === 1}
+						className={simpleNavButtonClass}
+						title={translate('core:pagination.previous')}
+						aria-label={translate('core:pagination.previous')}>
+						<Icon name="ChevronLeft" size={16} />
+					</button>
+					<span className="min-w-10 px-2 py-1.5 text-center text-sm text-fg-secondary" aria-current="page">
+						{currentPage}
+					</span>
+					<button
+						onClick={() => onPageChange(currentPage + 1)}
+						disabled={!hasNext}
+						className={simpleNavButtonClass}
 						title={translate('core:pagination.next')}
 						aria-label={translate('core:pagination.next')}>
 						<Icon name="ChevronRight" size={16} />

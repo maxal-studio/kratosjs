@@ -339,6 +339,8 @@ export class CrudController {
 			populate: tableSchema.populate,
 			// Only what the answer keeps (TableValidator.filterColumns): columns, extraFields, key
 			select: listedFields(tableSchema),
+			// No count query for tables that page without totals
+			...(tableSchema.simplePagination ? { skipCount: true } : {}),
 			grouping: tableSchema.grouping,
 		};
 	}

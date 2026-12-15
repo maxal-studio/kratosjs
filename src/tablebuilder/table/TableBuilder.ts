@@ -22,6 +22,7 @@ export class TableBuilder {
 	protected _exportable: boolean = true;
 	protected _defaultSort?: { column: string; direction: 'asc' | 'desc' };
 	protected _paginate: boolean | number = 10;
+	protected _simplePagination: boolean = false;
 	protected _recordsPerPageOptions: number[] = [10, 25, 50, 100];
 	protected _striped: boolean = false;
 	protected _searchable: boolean = false;
@@ -157,6 +158,16 @@ export class TableBuilder {
 		} else {
 			this._paginate = perPage;
 		}
+		return this;
+	}
+
+	/**
+	 * Page without counting: the list runs no `count` query (one row more than the page
+	 * tells whether there is a next page), and the table shows previous/next instead of
+	 * page numbers and a total. For large tables, where counting every match is slow.
+	 */
+	simplePagination(condition: boolean = true): this {
+		this._simplePagination = condition;
 		return this;
 	}
 
@@ -488,6 +499,7 @@ export class TableBuilder {
 			paginate: this._paginate !== false ? true : false,
 			recordsPerPage: typeof this._paginate === 'number' ? this._paginate : 10,
 			recordsPerPageOptions: this._recordsPerPageOptions,
+			...(this._simplePagination ? { simplePagination: true } : {}),
 			striped: this._striped || true,
 			searchable: this._searchable,
 			poll: this._poll,

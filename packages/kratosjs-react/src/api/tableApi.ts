@@ -29,6 +29,8 @@ export interface PaginationMeta {
 	hasNext: boolean;
 	/** Whether there's a previous page */
 	hasPrev: boolean;
+	/** `false` when the server did not count (a table with `simplePagination()`): no total */
+	counted?: boolean;
 }
 
 /**

@@ -78,7 +78,11 @@ export interface QueryParams {
 	 * a formula or an embeddable), and never loads a `lazy` property this way.
 	 */
 	select?: string[];
-	/** Skip the total count (global search, option lookups): `pagination.total` is then the page size */
+	/**
+	 * Skip the total count (tables with `simplePagination()`, global search): the adapter
+	 * reads one row more than the page to set `hasNext`; `pagination.total` is then the
+	 * records up to this page and `pagination.counted` is false
+	 */
 	skipCount?: boolean;
 	/** Grouping configuration for aggregated queries */
 	grouping?: GroupingConfig;
@@ -112,6 +116,11 @@ export interface PaginationMeta {
 	hasNext: boolean;
 	/** Whether there's a previous page */
 	hasPrev: boolean;
+	/**
+	 * `false` when the list was not counted (`skipCount`, a table with `simplePagination()`):
+	 * `total` is then the records up to this page and `pages` this page (+1 when `hasNext`)
+	 */
+	counted?: boolean;
 }
 
 /**

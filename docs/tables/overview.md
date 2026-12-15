@@ -187,6 +187,17 @@ TextColumn.make('name').gridSpanFull(false);
 TableBuilder.make().paginate(10).recordsPerPageOptions([10, 25, 50, 100]);
 ```
 
+Each page runs the page query and a `count` of the matches (without the populated relations).
+On a large table, where counting every match is slow, page without counting:
+
+```typescript
+TableBuilder.make().paginate(25).simplePagination();
+```
+
+The list then runs one query (it reads one row more than the page to know whether a next page
+exists), answers `pagination.counted: false` and `hasNext`, and the table shows the range of the
+page with previous/next buttons instead of page numbers and a total.
+
 ### Searching
 
 ```typescript

@@ -304,6 +304,8 @@ export interface SerializedTable {
 		direction: 'asc' | 'desc';
 	};
 	paginate?: boolean;
+	/** Page without a count query (previous/next only): `TableBuilder.simplePagination()` */
+	simplePagination?: boolean;
 	recordsPerPage?: number;
 	recordsPerPageOptions?: number[];
 	striped?: boolean;

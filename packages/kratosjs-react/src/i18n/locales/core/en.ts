@@ -193,6 +193,7 @@ const en = {
 	'search.subtitle': 'Search across all records in this panel',
 	'state.no_table_schema': 'No table schema available for this resource',
 	'pagination.range_compact': '{start}–{end} of {total}',
+	'pagination.range_simple': 'Showing {start} to {end}',
 	'pagination.showing': 'Showing {start} to {end} of {total} results',
 	'auth.preparing': 'Preparing sign in…',
 	'repeater.empty': 'No items yet. Click the button below to add one.',

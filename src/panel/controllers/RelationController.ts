@@ -152,6 +152,7 @@ export class RelationController {
 				queryBuilders: query.queryBuilders ?? {},
 				populate: tableSchema.populate,
 				select: listedFields(tableSchema),
+				...(tableSchema.simplePagination ? { skipCount: true } : {}),
 				grouping: tableSchema.grouping,
 			});
 

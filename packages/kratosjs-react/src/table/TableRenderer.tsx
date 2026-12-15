@@ -326,6 +326,7 @@ export function TableRenderer({
 						currentPage={query.currentPage}
 						perPage={query.perPage}
 						totalRecords={table.totalRecords}
+						hasNext={table.hasNext}
 						onPageChange={query.handlePageChange}
 						onPageSizeChange={query.handlePageSizeChange}
 						className="border-t border-border/60"

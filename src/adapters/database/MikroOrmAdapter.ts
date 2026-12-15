@@ -974,18 +974,29 @@ export class MikroOrmAdapter extends DataAdapter {
 			populate: populate as any,
 			...(fields ? { fields: fields as any } : {}),
 		};
-		let entities: any[];
-		let total: number;
 		if (params.skipCount) {
-			entities = await this.em.find(this.entity, where, options);
-			total = offset + entities.length;
-		} else {
-			// The count needs no populated relations (a join per populate otherwise); one
-			// query at a time on the request's entity manager
-			entities = await this.em.find(this.entity, where, options);
-			total = await this.em.count(this.entity, where);
+			// No count: one row more than the page tells whether a next page exists
+			const found = await this.em.find(this.entity, where, { ...options, limit: limit + 1 });
+			const hasNext = found.length > limit;
+			const entities = hasNext ? found.slice(0, limit) : found;
+			return {
+				data: entities.map(entity => this.reducePopulated(this.serialize(entity), params.populate)),
+				pagination: {
+					page,
+					limit,
+					total: offset + entities.length,
+					pages: hasNext ? page + 1 : page,
+					hasNext,
+					hasPrev: page > 1,
+					counted: false,
+				},
+			};
 		}
 
+		// The count needs no populated relations (a join per populate otherwise); one
+		// query at a time on the request's entity manager
+		const entities = await this.em.find(this.entity, where, options);
+		const total = await this.em.count(this.entity, where);
 		const pages = Math.ceil(total / limit);
 
 		return {
