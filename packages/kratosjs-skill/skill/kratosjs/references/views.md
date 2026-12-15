@@ -76,7 +76,7 @@ export default function Show() {
 - `useForm(initial)` — `data/setData/errors/processing/post(url)`; server 422 errors land in `errors`.
 - `<Head>` — title/meta/link, SSR-serialized + client-synced; the client adopts the server's tags (`data-kratos-head`) by identity (meta name/property/http-equiv/charset/itemprop, link rel[+href]) — never duplicates; `views.html` defaults are overridden then restored.
 - `/views` and `/server` load in plain Node (Vitest `renderToString` works, no `vi.mock`).
-- Shared props (every page): `{ auth: { user }, locale, csrf }` — add more with `panel.viewShare(fn)`.
+- Shared props (every page): `{ auth: { user }, locale, csrf }` — add more with `panel.viewShare(fn)`. `viewShare` fns, public metadata and function props of `reply.view()` resolve **concurrently** (`Promise.all`; later `viewShare` wins on a clash) — no ordering between them, keep them reads.
 - `lazyProp(fn)` (core) — a prop evaluated only when named in a partial reload.
 
 ## Public metadata (SEO)
@@ -134,7 +134,7 @@ resources, migration, and an SSR blog at `/posts` with pagination + category fil
 
 Outputs `dist/views/client` (browser bundle + `views.html` + manifest) and
 `dist/views/server/entry-server.js` (SSR). Prod (`NODE_ENV=production`) needs both. `start()` checks it: with `panel.views()` a missing build fails `start()` (before listening); without it, views source present + no build → a startup warning and views stay off (`reply.view()` throws "run build:views"). API-only app with leftover views files → `panel.views(false)`.
-Assets served at `/views/assets` (configurable via `views({ assetsBase })`).
+Assets served at `/views/assets` (configurable via `views({ assetsBase })`). Prod HTML preloads the page's own chunks + CSS from `.vite/manifest.json` (`modulepreload`); keep `kratosViewsVite({ base })` = `views({ assetsBase })`.
 
 ## Gotchas
 

@@ -25,6 +25,9 @@ import {
 import { isCsrfTokenSigned, mintCsrfToken } from './csrf';
 import { decodeFlash } from './flash';
 
+/** The parts of Vite's `.vite/manifest.json` the server reads. */
+type ViteManifest = Record<string, { file: string; imports?: string[]; css?: string[] }>;
+
 /** What the SSR entry (`entry-server.tsx`) returns for a page. */
 export interface ViewRenderResult {
 	html: string;
@@ -91,6 +94,9 @@ export class ViewService {
 	private prodTemplate?: string;
 	private prodServerEntry?: ViewServerEntry;
 	private prodVersion: string | null = null;
+	private prodManifest?: ViteManifest;
+	/** `<link>` tags per page component (computed once from the manifest). */
+	private readonly preloadTags = new Map<string, string>();
 
 	constructor(
 		panel: Panel,
@@ -132,6 +138,8 @@ export class ViewService {
 		this.prodServerEntry = { render };
 
 		this.prodVersion = this.computeManifestVersion(clientDir);
+		this.prodManifest = this.readManifest(clientDir);
+		this.preloadTags.clear();
 	}
 
 	/** DEV: keep the shared Vite dev server so pages can be SSR-loaded with HMR. */
@@ -188,8 +196,11 @@ export class ViewService {
 			(only.length > 0 || except.length > 0) &&
 			(!requestedComponent || requestedComponent === component);
 
-		const shared = await this.collectSharedProps(req, csrfToken);
-		const resolved = await resolveProps(props, { only, except, partial });
+		// Shared and page props resolve concurrently (each a database read, typically)
+		const [shared, resolved] = await Promise.all([
+			this.collectSharedProps(req, csrfToken),
+			resolveProps(props, { only, except, partial }),
+		]);
 		const mergedProps: Record<string, unknown> = { ...shared, ...resolved };
 
 		// Flash errors (from a prior back()) merge in and the cookie is cleared.
@@ -245,13 +256,15 @@ export class ViewService {
 			shared.csrf = csrfToken ?? req.cookies[CSRF_COOKIE] ?? null;
 		}
 		// Site-wide public metadata (SEO) — available to every view component as
-		// `usePage().props.publicMetadata` when `panel.publicMetadata(...)` is set.
-		if (this.panel.getPublicMetadata() !== undefined) {
-			shared.publicMetadata = req.publicMetadata ?? (await this.panel.resolvePublicMetadata(req));
-		}
-		for (const fn of this.panel.getViewShareFns()) {
-			Object.assign(shared, await fn(req));
-		}
+		// `usePage().props.publicMetadata` when `panel.publicMetadata(...)` is set — and the
+		// `panel.viewShare()` functions run concurrently; later functions win on a clash.
+		const hasMetadata = this.panel.getPublicMetadata() !== undefined;
+		const [publicMetadata, ...contributions] = await Promise.all([
+			hasMetadata ? (req.publicMetadata ?? this.panel.resolvePublicMetadata(req)) : undefined,
+			...this.panel.getViewShareFns().map(fn => fn(req)),
+		]);
+		if (hasMetadata) shared.publicMetadata = publicMetadata;
+		for (const contribution of contributions) Object.assign(shared, contribution);
 		return shared;
 	}
 
@@ -261,7 +274,7 @@ export class ViewService {
 				throw new Error('[kratosjs] ViewService.initProd() was not called before rendering.');
 			}
 			const { html, headTags } = await this.prodServerEntry.render(page);
-			return this.substitute(this.prodTemplate, html, headTags, page);
+			return this.substitute(this.prodTemplate, html, this.pagePreloadTags(page.component) + headTags, page);
 		}
 
 		if (!this.devServer) {
@@ -283,6 +296,61 @@ export class ViewService {
 			.replace(HEAD_PLACEHOLDER, () => headTags)
 			.replace(APP_PLACEHOLDER, () => appHtml)
 			.replace(PAGE_PLACEHOLDER, () => pageScript);
+	}
+
+	private readManifest(clientDir: string): ViteManifest | undefined {
+		try {
+			return JSON.parse(fs.readFileSync(path.join(clientDir, '.vite', 'manifest.json'), 'utf-8')) as ViteManifest;
+		} catch {
+			return undefined;
+		}
+	}
+
+	/**
+	 * `<link rel="modulepreload">` (and stylesheet) tags for an app page's own chunks, from
+	 * the Vite manifest. App pages are lazy chunks (`import.meta.glob`): without these the
+	 * browser learns about them only after the entry script ran (a request waterfall before
+	 * hydration), and the page's CSS arrives after the HTML painted. Chunks the HTML shell
+	 * already loads are skipped; plugin pages (`ns::Key`) are bundled in the entry.
+	 */
+	private pagePreloadTags(component: string): string {
+		const manifest = this.prodManifest;
+		if (!manifest || component.includes('::')) return '';
+		const cached = this.preloadTags.get(component);
+		if (cached !== undefined) return cached;
+
+		const collect = (key: string, js: Set<string>, css: Set<string>, seen: Set<string>) => {
+			const chunk = manifest[key];
+			if (!chunk || seen.has(key)) return;
+			seen.add(key);
+			js.add(chunk.file);
+			for (const file of chunk.css ?? []) css.add(file);
+			for (const imported of chunk.imports ?? []) collect(imported, js, css, seen);
+		};
+		// What the HTML shell already loads (its entry and the entry's static imports)
+		const shellJs = new Set<string>();
+		const shellCss = new Set<string>();
+		collect(this.config.template, shellJs, shellCss, new Set());
+
+		const pageKey = ['.tsx', '.jsx', '.ts', '.js']
+			.map(ext => `src/views/pages/${component}${ext}`)
+			.find(key => manifest[key] !== undefined);
+		const js = new Set<string>();
+		const css = new Set<string>();
+		if (pageKey) collect(pageKey, js, css, new Set());
+
+		const base = this.config.assetsBase.endsWith('/') ? this.config.assetsBase : `${this.config.assetsBase}/`;
+		const href = (file: string) => `${base}${file}`.replace(/"/g, '&quot;');
+		const tags = [
+			...[...css]
+				.filter(file => !shellCss.has(file))
+				.map(file => `<link rel="stylesheet" crossorigin href="${href(file)}">`),
+			...[...js]
+				.filter(file => !shellJs.has(file))
+				.map(file => `<link rel="modulepreload" crossorigin href="${href(file)}">`),
+		].join('');
+		this.preloadTags.set(component, tags);
+		return tags;
 	}
 
 	private computeManifestVersion(clientDir: string): string | null {

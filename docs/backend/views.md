@@ -182,6 +182,10 @@ export default function Show() {
   in `views.html` is overridden while the page is shown, then restored.
 - **Shared props** on every page: `{ auth: { user }, locale, csrf }`. Add more with
   `panel.viewShare(fn)`. Mark a prop as fetch-on-demand with `lazyProp(fn)`.
+- Props are resolved **concurrently**: the `panel.viewShare()` functions, the public
+  metadata and every function prop of `reply.view(component, props)` start together (a
+  later `viewShare()` still wins on a clashing key). Don't make one prop depend on another
+  running first, and keep them to reads.
 
 ## Layouts (shared top menu, footer, chrome)
 
@@ -304,6 +308,12 @@ This emits `dist/views/client` (browser bundle, HTML shell, manifest) and
 client files and renders through Vite; in production (`NODE_ENV=production`) both build
 outputs must exist. Built assets are served at `/views/assets` (configurable via
 `views({ assetsBase })`).
+
+In production the HTML of a page links its own chunks from the Vite manifest
+(`<link rel="modulepreload">`, plus `<link rel="stylesheet">` for its CSS), so the browser
+fetches them with the HTML instead of after the entry script ran, and the page's CSS is
+there before it paints. Keep `kratosViewsVite({ base })` and `views({ assetsBase })` equal
+(both `/views/` by default).
 
 `start()` checks the build in production: after `panel.views()` a missing (or broken) build
 fails `start()` before the server listens; without that call, an app that has the views

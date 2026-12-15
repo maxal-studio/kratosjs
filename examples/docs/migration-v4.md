@@ -269,6 +269,8 @@ See [Lifecycle Order](/resources/hooks#lifecycle-order).
 - Views answers carry `Vary: X-Kratos-View` and `Cache-Control` (`private, no-cache` for
   HTML, `no-store` for the router's JSON). If a CDN cached your public pages, set
   `Cache-Control` in those routes before `reply.view()` (it wins over the default).
+- `panel.viewShare()` functions and the function props of `reply.view()` resolve
+  concurrently. Merge props that must run in order into one function.
 - `reply.view()` keeps the status set with `reply.status(code)` before it (it answered `200`).
   If a route set an error status and still wanted `200` for the page, drop the
   `reply.status()` call. The client router now renders a page answered with `4xx`/`5xx`.

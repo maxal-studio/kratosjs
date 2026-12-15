@@ -81,7 +81,7 @@ export function parseHeaderList(value: string | undefined): string[] {
 /**
  * Resolve a prop bag into concrete values, honoring partial-reload filtering and
  * lazy props. Function props and promises are awaited so handlers can pass
- * `{ posts: () => em.find(Post, {}) }`.
+ * `{ posts: () => em.find(Post, {}) }`; they run concurrently.
  *
  * - Full load (`partial` false): every key except lazy props.
  * - Partial with `only`: exactly the named keys (lazy props included when named).
@@ -103,16 +103,20 @@ export async function resolveProps(
 		activeKeys = keys.filter(key => !isLazyProp(props[key]));
 	}
 
+	// Every prop's function runs at once and the values are awaited together, so props
+	// reading the database don't wait for each other
+	const values = await Promise.all(
+		activeKeys.map(key => {
+			const value = props[key];
+			if (isLazyProp(value)) return value.factory();
+			if (typeof value === 'function') return (value as () => unknown)();
+			return value;
+		}),
+	);
 	const resolved: Record<string, unknown> = {};
-	for (const key of activeKeys) {
-		let value = props[key];
-		if (isLazyProp(value)) {
-			value = value.factory();
-		} else if (typeof value === 'function') {
-			value = (value as () => unknown)();
-		}
-		resolved[key] = await value;
-	}
+	activeKeys.forEach((key, index) => {
+		resolved[key] = values[index];
+	});
 	return resolved;
 }
 

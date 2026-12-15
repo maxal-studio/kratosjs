@@ -132,6 +132,10 @@ text/html` (a browser navigation) to a route that throws gets an HTML page with 
   them (they embed the visitor's CSRF token and user). For a page with nothing personal, set
   `reply.header('Cache-Control', 'public, max-age=300')` before `reply.view()`.
 
+- **View props resolve concurrently.** `panel.viewShare()` functions and the function props
+  of `reply.view()` run at the same time. If one relied on another having run first (or two
+  wrote through the same `EntityManager`), compute it inside one function.
+
 ### Security
 
 - **Stored XSS in the admin client.** Modal titles, global-search titles and select labels
@@ -413,6 +417,12 @@ text/html`, or a client-router visit), with the error's status: a `404` renders
   `409`, the `422` error bag, `viewAuth`'s redirect) now varies on the view header (merged
   with the route's own `Vary`), the HTML is `private, no-cache` and the JSON `no-store`
   unless the route set `Cache-Control`.
+
+- **Views performance.** Shared props (`panel.viewShare()`, public metadata) and the
+  function props of `reply.view()` were resolved one after another; they now run
+  concurrently. In production a page's HTML preloads its own chunks and CSS from the Vite
+  manifest (`modulepreload`), so the page no longer waits for the entry script to discover
+  them, and its CSS is in before the first paint.
 
 ### Documentation
 
