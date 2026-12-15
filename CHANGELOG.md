@@ -135,6 +135,11 @@ A security and consistency release driven by running KratosJs in production. All
 
 ### Fixed
 
+- **`kratosjs new` / `kratosjs plugin` wrote the wrong KratosJs version.** The CLI read the
+  version of the project four folders above its own files, so a CLI installed as a dependency
+  scaffolded `@maxal_studio/kratosjs@^<that project's version>` (e.g. `^1.0.0`), and otherwise
+  the latest published version, whatever the templates matched. Apps and plugins now get
+  `^<CLI version>` for every `@maxal_studio` package (`--local` keeps its `file:` links).
 - **UUID user ids logged users out (KJS-04).** The default `getUserById` cast the token's id
   with `Number()`, so a UUID (or any non-numeric) primary key looked up `NaN` and `/me` and
   `/refresh` failed. It now queries the entity's primary key and converts only numeric keys.

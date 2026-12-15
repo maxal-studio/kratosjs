@@ -103,3 +103,7 @@ Behind a load balancer `req.ip` is the proxy's address until you set `panel.http
 ## 14. User primary keys can be UUIDs
 
 The default `getUserById` (with `auth({ userEntity })`) uses the entity's primary key and only turns the token's id into a number for numeric keys — no custom `getUserById`/`serializeUser` is needed for UUID or BINARY(16) keys. In your own code (plugins, routes) look rows up with `primaryKeyWhere(em, entity, id)`, never `{ id: Number(id) }`.
+
+## 15. `ERESOLVE` on a MikroORM driver when installing or upgrading
+
+`npm install @maxal_studio/kratosjs@…` can stop with `ERESOLVE` naming `@mikro-orm/mariadb` (or another driver) and `@mikro-orm/core`: the core lists the drivers as optional peers, and the newest driver pins `@mikro-orm/core` exactly. Upgrade the app's MikroORM packages together to one version (`npm install @mikro-orm/core@latest @mikro-orm/mysql@latest @mikro-orm/migrations@latest`) rather than reaching for `--force`.

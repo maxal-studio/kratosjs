@@ -153,6 +153,10 @@ If you set `kratosAdminVite({ outDir })` yourself, keep it out of folders `tsc` 
 - `@maxal_studio/kratosjs-fastify` uses `@fastify/static` 11 and `fastify` ≥ 5.12.9.
 - The framework's release checks run `npm audit --omit=dev`. Run it in your app after
   upgrading too.
+- If `npm install` stops with `ERESOLVE` on `@mikro-orm/mariadb` (or another MikroORM
+  driver) and `@mikro-orm/core`, your MikroORM packages are older than the newest driver,
+  which pins `@mikro-orm/core` exactly. Upgrade them together to one version, for example
+  `npm install @mikro-orm/core@latest @mikro-orm/mysql@latest @mikro-orm/migrations@latest`.
 
 ## 13. Official plugins
 

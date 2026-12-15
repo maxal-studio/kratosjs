@@ -1,132 +1,59 @@
-import { execSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 
-function readVersionFromPackageJson(pkgJsonPath: string): string | null {
-	if (!fs.existsSync(pkgJsonPath)) {
-		return null;
-	}
-
+/**
+ * Dependency ranges for the @maxal_studio packages a scaffolded app or plugin needs.
+ *
+ * Every @maxal_studio package is released in lockstep (scripts/version.mjs), and the
+ * templates this CLI writes match the framework of the same version. So a CLI x.y.z
+ * scaffolds `^x.y.z`. Never read the version from the surrounding folders: installed as
+ * a dependency, those belong to whatever project installed the CLI.
+ */
+function cliVersion(): string | null {
+	// src/versions.ts and dist/versions.js both sit one folder below package.json
+	const pkgPath = path.join(__dirname, '..', 'package.json');
 	try {
-		const pkg = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf-8')) as { version?: string };
+		const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as { version?: string };
 		return typeof pkg.version === 'string' ? pkg.version : null;
 	} catch {
 		return null;
 	}
 }
 
-function monorepoRoot(): string {
-	// dist/versions.js -> dist -> kratosjs-cli -> packages -> repo root
-	return path.resolve(__dirname, '..', '..', '..', '..');
-}
-
-function readMonorepoVersion(relativePath: string): string | null {
-	const pkgPath =
-		relativePath === '.'
-			? path.join(monorepoRoot(), 'package.json')
-			: path.join(monorepoRoot(), relativePath, 'package.json');
-	return readVersionFromPackageJson(pkgPath);
-}
-
-function readInstalledVersion(packageName: string): string | null {
-	try {
-		// eslint-disable-next-line @typescript-eslint/no-require-imports
-		const pkgPath = require.resolve(`${packageName}/package.json`);
-		return readVersionFromPackageJson(pkgPath);
-	} catch {
-		return null;
+function range(local: boolean, localPath: string): string {
+	if (local) {
+		return localPath;
 	}
-}
-
-function readPublishedVersion(packageName: string): string | null {
-	try {
-		return execSync(`npm view ${packageName} version`, {
-			encoding: 'utf-8',
-			stdio: ['ignore', 'pipe', 'ignore'],
-		}).trim();
-	} catch {
-		return null;
-	}
-}
-
-function toVersionRange(version: string | null): string {
+	const version = cliVersion();
 	return version ? `^${version}` : 'latest';
 }
 
-/** Resolve a semver range for @maxal_studio/kratosjs. */
+/** Semver range for @maxal_studio/kratosjs. */
 export function kratosCoreDep(local: boolean): string {
-	if (local) {
-		return 'file:..';
-	}
-
-	return toVersionRange(
-		readInstalledVersion('@maxal_studio/kratosjs') ??
-			readMonorepoVersion('.') ??
-			readPublishedVersion('@maxal_studio/kratosjs'),
-	);
+	return range(local, 'file:..');
 }
 
-/** Resolve a semver range for @maxal_studio/kratosjs-react. */
+/** Semver range for @maxal_studio/kratosjs-react. */
 export function kratosReactDep(local: boolean): string {
-	if (local) {
-		return 'file:../packages/kratosjs-react';
-	}
-
-	return toVersionRange(
-		readInstalledVersion('@maxal_studio/kratosjs-react') ??
-			readMonorepoVersion('packages/kratosjs-react') ??
-			readPublishedVersion('@maxal_studio/kratosjs-react'),
-	);
+	return range(local, 'file:../packages/kratosjs-react');
 }
 
-/** Resolve a semver range for @maxal_studio/kratosjs-express (the default HTTP adapter). */
+/** Semver range for @maxal_studio/kratosjs-express (the default HTTP adapter). */
 export function kratosExpressDep(local: boolean): string {
-	if (local) {
-		return 'file:../packages/kratosjs-express';
-	}
-
-	return toVersionRange(
-		readInstalledVersion('@maxal_studio/kratosjs-express') ??
-			readMonorepoVersion('packages/kratosjs-express') ??
-			readPublishedVersion('@maxal_studio/kratosjs-express'),
-	);
+	return range(local, 'file:../packages/kratosjs-express');
 }
 
-/** Resolve a semver range for @maxal_studio/kratosjs-fastify (an alternative HTTP adapter). */
+/** Semver range for @maxal_studio/kratosjs-fastify (an alternative HTTP adapter). */
 export function kratosFastifyDep(local: boolean): string {
-	if (local) {
-		return 'file:../packages/kratosjs-fastify';
-	}
-
-	return toVersionRange(
-		readInstalledVersion('@maxal_studio/kratosjs-fastify') ??
-			readMonorepoVersion('packages/kratosjs-fastify') ??
-			readPublishedVersion('@maxal_studio/kratosjs-fastify'),
-	);
+	return range(local, 'file:../packages/kratosjs-fastify');
 }
 
-/** Resolve a semver range for @maxal_studio/kratosjs-hapi (an alternative HTTP adapter). */
+/** Semver range for @maxal_studio/kratosjs-hapi (an alternative HTTP adapter). */
 export function kratosHapiDep(local: boolean): string {
-	if (local) {
-		return 'file:../packages/kratosjs-hapi';
-	}
-
-	return toVersionRange(
-		readInstalledVersion('@maxal_studio/kratosjs-hapi') ??
-			readMonorepoVersion('packages/kratosjs-hapi') ??
-			readPublishedVersion('@maxal_studio/kratosjs-hapi'),
-	);
+	return range(local, 'file:../packages/kratosjs-hapi');
 }
 
-/** Resolve a semver range for @maxal_studio/kratosjs-koa (an alternative HTTP adapter). */
+/** Semver range for @maxal_studio/kratosjs-koa (an alternative HTTP adapter). */
 export function kratosKoaDep(local: boolean): string {
-	if (local) {
-		return 'file:../packages/kratosjs-koa';
-	}
-
-	return toVersionRange(
-		readInstalledVersion('@maxal_studio/kratosjs-koa') ??
-			readMonorepoVersion('packages/kratosjs-koa') ??
-			readPublishedVersion('@maxal_studio/kratosjs-koa'),
-	);
+	return range(local, 'file:../packages/kratosjs-koa');
 }
