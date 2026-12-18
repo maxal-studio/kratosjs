@@ -608,6 +608,18 @@ any file in the bucket. `req.formatMediaKey(key, bucket?)` builds the stored med
 `req.resolveMediaUrl(value)` turns a stored value into a URL. See
 [Uploading from your own routes](/media/overview#uploading-from-your-own-routes).
 
+## Keys for your own data
+
+A plugin that encrypts or signs its own data takes a key from `panel.deriveKey(purpose)`: 32
+bytes derived from the JWT secret, the same on every start and different for every purpose
+(the 2FA plugin encrypts TOTP secrets with `deriveKey('2fa-secrets')`). It throws without
+`panel.auth({ jwt })`. Changing the JWT secret changes every derived key, so let app owners pass
+their own key as a plugin option when the data must outlive a secret rotation.
+
+```ts
+const key = panel.deriveKey('my-plugin-tokens'); // Buffer(32), e.g. for AES-256-GCM
+```
+
 ## Async Plugin Registration
 
 Plugins can perform async operations during registration:

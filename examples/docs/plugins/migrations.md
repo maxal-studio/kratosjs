@@ -65,35 +65,58 @@ Store SQL migrations under `src/migrations/sql/` inside the plugin package.
 
 ### Writing a Migration
 
-Migrations extend MikroORM's `Migration` class and use raw SQL:
+Migrations extend MikroORM's `Migration` class and use raw SQL. An app may run on MySQL,
+MariaDB, PostgreSQL or SQLite, and their SQL differs (auto-increment, quoting, JSON and
+date types), so write each statement per database. Read the database from
+`this.driver.getPlatform()`:
 
 ```typescript
 // src/migrations/sql/Migration20250101000000CreateCmsTables.ts
 import { Migration } from '@mikro-orm/migrations';
 
+type Dialect = 'mysql' | 'postgresql' | 'sqlite';
+
+function dialectOf(platform: object): Dialect {
+	const name = platform.constructor.name.toLowerCase();
+	if (name.includes('postgre')) return 'postgresql';
+	if (name.includes('sqlite') || name.includes('libsql')) return 'sqlite';
+	if (name.includes('mysql') || name.includes('mariadb')) return 'mysql';
+	throw new Error(`This plugin's migrations don't support ${platform.constructor.name}.`);
+}
+
 export class Migration20250101000000CreateCmsTables extends Migration {
 	async up(): Promise<void> {
-		this.addSql(`
-			create table if not exists \`category\` (
+		const sql = {
+			mysql: `create table if not exists \`category\` (
 				\`id\` int unsigned not null auto_increment primary key,
 				\`name\` varchar(255) not null,
-				\`slug\` varchar(255) not null,
 				\`created_at\` datetime not null
-			) default character set utf8mb4 engine = InnoDB;
-		`);
-
-		this.addSql(`
-			insert into \`category\` (\`name\`, \`slug\`, \`created_at\`) values
-				('News', 'news', now()),
-				('Tutorials', 'tutorials', now());
-		`);
+			) default character set utf8mb4 engine = InnoDB;`,
+			postgresql: `create table if not exists "category" (
+				"id" serial primary key,
+				"name" varchar(255) not null,
+				"created_at" timestamptz not null
+			);`,
+			sqlite: `create table if not exists \`category\` (
+				\`id\` integer not null primary key autoincrement,
+				\`name\` text not null,
+				\`created_at\` datetime not null
+			);`,
+		};
+		this.addSql(sql[dialectOf(this.driver.getPlatform())]);
 	}
 
 	async down(): Promise<void> {
-		this.addSql('drop table if exists `category`;');
+		const q = dialectOf(this.driver.getPlatform()) === 'postgresql' ? '"' : '`';
+		this.addSql(`drop table if exists ${q}category${q};`);
 	}
 }
 ```
+
+Test the migrations on every database you support: run `up()`, write and read a row through
+the plugin's entity, then `down()`. The official plugins (2fa, logging, permissions) do this in
+`src/migrations/sql/migrations.test.ts` on SQLite always, and on PostgreSQL and MySQL when
+`TEST_POSTGRES_URL` / `TEST_MYSQL_URL` are set.
 
 ## Boot Hook (Idempotent Seeding)
 

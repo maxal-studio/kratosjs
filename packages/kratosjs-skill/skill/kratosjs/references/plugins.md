@@ -77,6 +77,7 @@ Rules for plugin routes that touch users or files:
 - Find rows by id with `primaryKeyWhere(em, entity, id)` (core), never `Number(id)`: ids arrive as strings and may be UUIDs, bigints or ObjectIds.
 - Hash and check passwords with core `hashPassword()` / `verifyPassword()`; don't add `bcrypt`.
 - Answer an allow-list of fields, never the user row (it holds the password hash).
+- Encrypt/sign plugin data with `panel.deriveKey(purpose)` (32 bytes from the JWT secret, one per purpose; throws without `auth({ jwt })`; a JWT secret rotation changes it, so offer a key option for data that must survive one).
 - Store files with `req.uploadMedia(file, { path, filename, contentType, resourceSlug, fieldName })` (hooks, access check, random name) and accept a key from a later request only with its receipt: `verifyUploadReceipt(panel.getMediaSigner(), receipt, { userId, bucket, key })`.
 - Big JSON bodies need a per-route `{ bodyLimit }` (default 1mb).
 - Let unexpected errors throw: the panel logs them and answers a generic 500. Throw `ForbiddenError`/`NotFoundError`/... for expected ones.

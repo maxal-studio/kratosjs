@@ -315,6 +315,9 @@ text/html` (a browser navigation) to a route that throws gets an HTML page with 
 
 ### Added
 
+- **`panel.deriveKey(purpose)`**: a 32-byte key per purpose, derived from the JWT secret, for
+  plugins that encrypt or sign their own data.
+
 - **`<html lang>` per request in views** (KJS-30): a multilingual panel renders each page with
   the request locale's `lang` and `dir`, and the client router keeps them in step
   (`panel.views({ htmlLang })` to turn it off or choose the tag).

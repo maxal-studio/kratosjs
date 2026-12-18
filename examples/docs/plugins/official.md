@@ -23,9 +23,8 @@ add to `src/admin/main.tsx`. If your entry lists plugins by hand
 (`mountAdminPanel({ plugins: [...] })`), add the plugin's `/client` export there.
 
 **Plugins with entities** register their tables with the panel: on SQL, their migrations run
-on start (see [Entities & Migrations](/plugins/migrations)). The bundled migrations are written
-for MySQL and MariaDB; on PostgreSQL or SQLite start the panel with
-`{ migrate: false, updateSchema: true }` so the schema generator creates the tables.
+on start (see [Entities & Migrations](/plugins/migrations)), on MySQL, MariaDB, PostgreSQL or
+SQLite.
 
 ## Permissions
 

@@ -942,6 +942,20 @@ export class Panel {
 	}
 
 	/**
+	 * A 32-byte key for `purpose`, derived from the JWT secret (`panel.auth({ jwt })`): the
+	 * same for the same secret and purpose, different for every purpose. For plugins that
+	 * encrypt or sign their own data (e.g. the 2FA plugin's secrets at rest) without
+	 * handling the JWT secret itself. Changing the JWT secret changes every derived key.
+	 */
+	deriveKey(purpose: string): Buffer {
+		if (!purpose) throw new Error('[kratosjs] deriveKey() needs a purpose.');
+		if (!this._jwtSecret) {
+			throw new Error('[kratosjs] deriveKey() needs panel.auth({ jwt: { secret } }) to derive from.');
+		}
+		return nodeCrypto.createHmac('sha256', this._jwtSecret).update(`kratosjs:key:${purpose}`).digest();
+	}
+
+	/**
 	 * The key that signs view CSRF tokens: derived from the JWT secret, or random per
 	 * process without auth (tokens are then re-minted after a restart). @internal
 	 */
