@@ -119,4 +119,4 @@ Full documentation is available at **[docs.kratosjs.com](https://docs.kratosjs.c
 
 ## License
 
-ISC
+[MIT](./LICENSE)

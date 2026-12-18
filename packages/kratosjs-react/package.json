@@ -58,7 +58,7 @@
 	"author": "MaxAl",
 	"email": "info@max.al",
 	"website": "https://max.al",
-	"license": "ISC",
+	"license": "MIT",
 	"peerDependencies": {
 		"@maxal_studio/kratosjs": "^3.0.2",
 		"react": "^19.0.0",

@@ -66,7 +66,7 @@
 	"author": "MaxAl",
 	"email": "info@max.al",
 	"website": "https://max.al",
-	"license": "ISC",
+	"license": "MIT",
 	"peerDependencies": {
 		"@aws-sdk/client-s3": "^3.0.0",
 		"@aws-sdk/s3-request-presigner": "^3.0.0",

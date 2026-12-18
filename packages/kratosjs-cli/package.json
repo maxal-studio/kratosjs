@@ -23,7 +23,7 @@
 		"generator"
 	],
 	"author": "MaxAl",
-	"license": "ISC",
+	"license": "MIT",
 	"repository": {
 		"type": "git",
 		"url": "git+ssh://git@github.com/maxal-studio/kratosjs.git"

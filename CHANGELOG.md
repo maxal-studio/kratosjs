@@ -313,6 +313,10 @@ text/html` (a browser navigation) to a route that throws gets an HTML page with 
   client; they are logged and answered with `Internal server error` (raw message only with
   `NODE_ENV=development`).
 
+### License
+
+- Every package is MIT (was ISC; the docs site already said MIT) and ships a `LICENSE` file.
+
 ### Added
 
 - **`panel.deriveKey(purpose)`**: a 32-byte key per purpose, derived from the JWT secret, for

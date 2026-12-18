@@ -199,7 +199,7 @@ export default defineConfig({
 		appearance: true,
 		footer: {
 			message: 'Built with KratosJs — MIT License',
-			copyright: 'Copyright © 2026 KratosJs',
+			copyright: 'Copyright © 2026 MaxAl',
 		},
 		outline: {
 			level: [2, 3],

@@ -4,4 +4,4 @@ Front-end admin panel generator for KratosJs
 
 ## License
 
-ISC
+[MIT](./LICENSE)

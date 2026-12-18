@@ -77,12 +77,26 @@ panel
 	.auth({
 		/* ... */
 	})
-	.plugins([new TwoFactorPlugin({ issuer: 'My App' })]);
+	.plugins([
+		new TwoFactorPlugin({
+			issuer: 'My App',
+			encryptionKey: process.env.TWO_FACTOR_KEY, // 32+ characters
+			required: true, // optional: everyone sets it up at sign-in
+		}),
+	]);
 ```
 
 - `issuer` (default `'KratosJs'`) is the account label in authenticator apps.
-- Turning 2FA off needs a current code, and an active setup cannot be replaced until it is
-  turned off, so a stolen session cannot swap in its own authenticator.
+- `encryptionKey` encrypts TOTP secrets at rest (AES-256-GCM). Without it the key is derived
+  from the JWT secret, so changing the JWT secret makes the stored secrets unreadable: set your
+  own key in production.
+- `required` (`true` or `(user) => boolean`) makes users set up 2FA at sign-in, right after
+  the password.
+- Enabling gives one-time recovery codes (`recoveryCodes`, default 10), stored hashed. One
+  works in place of a code at sign-in or to turn 2FA off; `plugin.reset(userId)` turns a
+  user's 2FA off for support.
+- Turning 2FA off needs a current code or a recovery code, and an active setup cannot be
+  replaced until it is turned off, so a stolen session cannot swap in its own authenticator.
 
 Full guide: [Auth Challenge Plugins](/plugins/auth-plugins) and the plugin's
 [README](https://www.npmjs.com/package/@maxal_studio/kratosjs-plugin-2fa).
