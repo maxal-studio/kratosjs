@@ -96,6 +96,12 @@ export interface AuthChallengeProps {
 	onCancel: () => void;
 	/** Verification error to display, if any. */
 	error?: string | null;
+	/**
+	 * The error's code from the server, if any: `challenge_expired` or `challenge_locked`
+	 * (the step can't be retried: offer "Back to sign in"), `too_many_attempts` (wait),
+	 * any other code is a wrong answer to retry.
+	 */
+	errorCode?: string | null;
 	/** Whether a verification request is in flight. */
 	submitting?: boolean;
 }

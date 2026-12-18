@@ -64,7 +64,10 @@ export class AuthApiClient {
 
 		if (!response.ok) {
 			const error = await response.json();
-			throw new Error(error.message || error.error || 'Verification failed');
+			// `code` says what failed: a wrong answer, or a step that expired or is locked.
+			throw Object.assign(new Error(error.message || error.error || 'Verification failed'), {
+				code: typeof error.code === 'string' ? error.code : undefined,
+			});
 		}
 
 		return response.json();

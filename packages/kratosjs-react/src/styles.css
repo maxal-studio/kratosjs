@@ -62,11 +62,13 @@
 	--kratos-accent-hover: #1d4ed8;
 	--kratos-accent-fg: #ffffff;
 	--kratos-accent-soft: #dbeafe;
-	--kratos-ring: color-mix(in srgb, var(--kratos-accent) 35%, transparent);
+	/* Full strength: the ring is the only focus indicator (3:1, WCAG 1.4.11) */
+	--kratos-ring: var(--kratos-accent);
 
 	/* Status */
 	--kratos-danger: #dc2626;
 	--kratos-danger-hover: #b91c1c;
+	--kratos-danger-fg: #ffffff;
 	--kratos-danger-soft: #fee2e2;
 	--kratos-success: #059669;
 	--kratos-success-soft: #d1fae5;
@@ -81,7 +83,8 @@
 
 	/* Inputs */
 	--kratos-input-bg: #ffffff;
-	--kratos-input-border: #d4d7dd;
+	/* 3.2:1 on surface: the border is the field's only edge (WCAG 1.4.11) */
+	--kratos-input-border: #8b8f97;
 	--kratos-input-placeholder: #9ca3af;
 }
 
@@ -106,12 +109,14 @@
 	/* Accent */
 	--kratos-accent: #3b82f6;
 	--kratos-accent-hover: #60a5fa;
-	--kratos-accent-fg: #ffffff;
+	/* Dark text on the light accent: 5.3:1, 7.7:1 on hover (white was 3.7:1) */
+	--kratos-accent-fg: #0b0b0d;
 	--kratos-accent-soft: color-mix(in srgb, var(--kratos-accent) 18%, transparent);
 
 	/* Status */
 	--kratos-danger: #ef4444;
 	--kratos-danger-hover: #f87171;
+	--kratos-danger-fg: #0b0b0d;
 	--kratos-danger-soft: rgba(239, 68, 68, 0.15);
 	--kratos-success: #10b981;
 	--kratos-success-soft: rgba(16, 185, 129, 0.15);
@@ -125,7 +130,7 @@
 
 	/* Inputs */
 	--kratos-input-bg: #232326;
-	--kratos-input-border: #43434a;
+	--kratos-input-border: #6b6b73;
 	--kratos-input-placeholder: #71717a;
 }
 
@@ -159,6 +164,7 @@
 
 	--color-danger: var(--kratos-danger);
 	--color-danger-hover: var(--kratos-danger-hover);
+	--color-danger-fg: var(--kratos-danger-fg);
 	--color-danger-soft: var(--kratos-danger-soft);
 	--color-success: var(--kratos-success);
 	--color-success-soft: var(--kratos-success-soft);

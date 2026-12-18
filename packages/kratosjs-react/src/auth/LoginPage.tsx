@@ -99,6 +99,7 @@ function ChallengeStep({ challenge }: { challenge: PendingChallenge }) {
 	const registry = useAuthChallengeRegistry();
 	const ChallengeComponent = registry[challenge.type];
 	const [error, setError] = useState<string | null>(null);
+	const [errorCode, setErrorCode] = useState<string | null>(null);
 	const [submitting, setSubmitting] = useState(false);
 
 	if (!ChallengeComponent) {
@@ -121,10 +122,12 @@ function ChallengeStep({ challenge }: { challenge: PendingChallenge }) {
 	const handleSubmit = async (payload: unknown) => {
 		setSubmitting(true);
 		setError(null);
+		setErrorCode(null);
 		try {
 			await verifyChallenge(payload);
 		} catch (err: any) {
 			setError(err.message || t('core:auth.verification_failed'));
+			setErrorCode(typeof err?.code === 'string' ? err.code : null);
 		} finally {
 			setSubmitting(false);
 		}
@@ -136,6 +139,7 @@ function ChallengeStep({ challenge }: { challenge: PendingChallenge }) {
 			onSubmit={handleSubmit}
 			onCancel={cancelChallenge}
 			error={error}
+			errorCode={errorCode}
 			submitting={submitting}
 		/>
 	);

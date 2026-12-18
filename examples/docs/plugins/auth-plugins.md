@@ -88,20 +88,29 @@ expects.
 import { useState } from 'react';
 import { Button, Input, Label, ErrorAlert, type AuthChallengeProps } from '@maxal_studio/kratosjs-react';
 
-export function TwoFactorChallenge({ onSubmit, onCancel, error, submitting }: AuthChallengeProps) {
+export function TwoFactorChallenge({ onSubmit, onCancel, error, errorCode, submitting }: AuthChallengeProps) {
 	const [code, setCode] = useState('');
+	// An expired or locked step can't be retried: say so, and offer only "Back to sign in".
+	const stepOver = errorCode === 'challenge_expired' || errorCode === 'challenge_locked';
 	return (
 		<form
 			onSubmit={e => {
 				e.preventDefault();
-				onSubmit({ code });
+				onSubmit({ code: code.replace(/\s/g, '') });
 			}}>
 			{error && <ErrorAlert message={error} />}
 			<Label htmlFor="code" required>
 				Authentication code
 			</Label>
-			<Input id="code" value={code} onChange={e => setCode(e.target.value)} maxLength={6} />
-			<Button type="submit" loading={submitting} disabled={code.length < 6}>
+			<Input
+				id="code"
+				value={code}
+				onChange={e => setCode(e.target.value)}
+				inputMode="numeric"
+				autoComplete="one-time-code"
+				invalid={!!error && !stepOver}
+			/>
+			<Button type="submit" loading={submitting} disabled={stepOver}>
 				Verify
 			</Button>
 			<Button type="button" variant="ghost" onClick={onCancel}>
@@ -125,13 +134,18 @@ export default definePluginClient({
 
 `AuthChallengeProps`:
 
-| Prop                | Description                                         |
-| ------------------- | --------------------------------------------------- |
-| `data`              | Non‑secret data the server sent with the challenge. |
-| `onSubmit(payload)` | Submit the user's response; resolves when verified. |
-| `onCancel()`        | Abandon the challenge and return to the login form. |
-| `error`             | Verification error to display, if any.              |
-| `submitting`        | Whether a verification request is in flight.        |
+| Prop                | Description                                                                                                                                                                                                 |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `data`              | Non‑secret data the server sent with the challenge.                                                                                                                                                         |
+| `onSubmit(payload)` | Submit the user's response; resolves when verified.                                                                                                                                                         |
+| `onCancel()`        | Abandon the challenge and return to the login form.                                                                                                                                                         |
+| `error`             | Verification error to display, if any.                                                                                                                                                                      |
+| `errorCode`         | The error's code: `challenge_expired` or `challenge_locked` (the step is over: offer only "Back to sign in"), `too_many_attempts` (wait; the message says how long), anything else a wrong answer to retry. |
+| `submitting`        | Whether a verification request is in flight.                                                                                                                                                                |
+
+Don't disable the submit button until the answer looks complete, and don't set `maxLength`
+on a code field: a pasted `123 456` gets cut. Check the answer on submit and say what is
+missing at the field.
 
 ## Wiring it into an app
 

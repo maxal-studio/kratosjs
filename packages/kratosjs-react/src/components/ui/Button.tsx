@@ -20,7 +20,7 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
 	primary: 'bg-accent text-accent-fg hover:bg-accent-hover shadow-soft-sm',
 	secondary: 'bg-input text-fg border border-input-border hover:bg-hover shadow-soft-sm',
 	ghost: 'bg-transparent text-fg-secondary hover:bg-hover hover:text-fg',
-	danger: 'bg-danger text-white hover:bg-danger-hover shadow-soft-sm',
+	danger: 'bg-danger text-danger-fg hover:bg-danger-hover shadow-soft-sm',
 	outline: 'bg-transparent text-fg border border-border-strong hover:bg-hover',
 };
 
@@ -67,7 +67,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
 			className={cn(
 				'inline-flex items-center justify-center font-medium transition-colors touch-manipulation',
 				square ? 'rounded-lg' : 'rounded-full',
-				'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+				'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface',
 				'disabled:opacity-60 disabled:cursor-not-allowed',
 				'aria-disabled:opacity-60 aria-disabled:cursor-wait',
 				VARIANT_CLASSES[variant],
@@ -105,7 +105,7 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(f
 			className={cn(
 				'inline-flex items-center justify-center transition-colors touch-manipulation',
 				square ? 'rounded-lg' : 'rounded-full',
-				'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+				'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface',
 				'disabled:opacity-60 disabled:cursor-not-allowed',
 				VARIANT_CLASSES[variant],
 				size === 'sm' ? 'h-8 w-8' : 'h-10 w-10',

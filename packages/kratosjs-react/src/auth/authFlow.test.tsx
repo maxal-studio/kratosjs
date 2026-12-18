@@ -169,6 +169,35 @@ describe('LoginPage challenge rendering', () => {
 		expect(await screen.findByText('Enter your authenticator code')).toBeTruthy();
 	});
 
+	it("passes the failed step's error code to the step, so it can tell an expired step from a wrong code", async () => {
+		vi.stubGlobal(
+			'fetch',
+			makeFetch({
+				login: () => resp(challengeResp),
+				challenge: () =>
+					resp({ message: 'This sign-in step has expired.', code: 'challenge_expired' }, false, 401),
+			}),
+		);
+		const TotpUI = ({ onSubmit, error, errorCode }: AuthChallengeProps) => (
+			<div>
+				<button onClick={() => onSubmit({ code: '123456' })}>submit-code</button>
+				{error && <p>{`${errorCode}: ${error}`}</p>}
+			</div>
+		);
+		render(
+			<AuthProvider apiBaseUrl="/api">
+				<AuthChallengeRegistryProvider customAuthChallenges={{ '2fa-totp': TotpUI }}>
+					<LoginPage apiBaseUrl="/api" />
+				</AuthChallengeRegistryProvider>
+			</AuthProvider>,
+		);
+		await userEvent.type(await screen.findByPlaceholderText('you@company.com'), 'a@b.c');
+		await userEvent.type(screen.getByPlaceholderText('Enter your password'), 'secret');
+		await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+		await userEvent.click(await screen.findByRole('button', { name: 'submit-code' }));
+		expect(await screen.findByText('challenge_expired: This sign-in step has expired.')).toBeTruthy();
+	});
+
 	it('shows a fallback when no component is registered for the challenge type', async () => {
 		vi.stubGlobal('fetch', makeFetch({ login: () => resp(challengeResp) }));
 

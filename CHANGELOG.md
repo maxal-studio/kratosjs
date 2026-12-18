@@ -15,6 +15,14 @@ A security and consistency release driven by running KratosJs in production. All
   `401 { code: 'challenge_expired' }` (was `unauthorized`, "Invalid challenge"). Clients that
   switch on these codes update.
 
+- **Admin colours meet WCAG AA contrast.** In dark mode the text on primary and danger
+  buttons is near-black (`--kratos-accent-fg`, new `--kratos-danger-fg`: white was 3.7:1);
+  the focus ring is the full accent (`--kratos-ring`, was 35%) with an offset on buttons;
+  input borders are darker (`--kratos-input-border`: `#8b8f97` light, `#6b6b73` dark) and a
+  focused invalid field shows a red ring. An app that overrides these tokens checks its
+  values: 4.5:1 for button text, 3:1 for the ring and borders against the surface. With a hex
+  `accentColor`, the panel picks white or near-black text on it, whichever reads better.
+
 - **`KratosRequest` has `id` and `log`; `KratosReply` has `statusCode` and `getHeader()`.**
   `buildKratosRequest()` and `createReply()` fill them, so adapters built on them need no
   change. Hand-made request or reply objects (test mocks, custom adapters) must add them.
@@ -325,6 +333,10 @@ text/html` (a browser navigation) to a route that throws gets an HTML page with 
 - Every package is MIT (was ISC; the docs site already said MIT) and ships a `LICENSE` file.
 
 ### Added
+
+- **`errorCode` on `AuthChallengeProps`**: a challenge component gets the failed answer's
+  code, so it can show an expired or locked step (`challenge_expired`, `challenge_locked`)
+  as a page error with "Back to sign in" instead of a wrong-answer error at the field.
 
 - **`ttlSeconds` on auth challenges** (60 to 3600, default 300): a step that takes longer, such
   as setting up two-factor, gets more time before its token expires.

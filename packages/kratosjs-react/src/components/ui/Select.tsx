@@ -21,7 +21,7 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(function 
 					'bg-input text-fg border-input-border',
 					'focus:outline-none focus:ring-2 focus:ring-ring focus:border-accent',
 					'disabled:opacity-60 disabled:cursor-not-allowed',
-					invalid && 'border-danger focus:border-danger focus:ring-danger-soft',
+					invalid && 'border-danger focus:border-danger focus:ring-danger',
 					active && 'ring-2 ring-ring border-accent',
 				)}
 				{...rest}>

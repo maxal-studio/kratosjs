@@ -59,7 +59,7 @@ export function CustomFilterComponent({ filter, value, onChange, embedded = fals
 					</span>
 					<div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1">
 						{appliedValues.length > 0 && (
-							<span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 text-xs font-bold text-white bg-accent rounded-full">
+							<span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 text-xs font-bold text-accent-fg bg-accent rounded-full">
 								{appliedValues.length}
 							</span>
 						)}

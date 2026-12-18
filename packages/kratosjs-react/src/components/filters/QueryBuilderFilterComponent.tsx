@@ -85,7 +85,7 @@ export function QueryBuilderFilterComponent({ filter, value, onChange, embedded 
 					<span>{appliedRules.length > 0 ? `${appliedRules.length} rule(s) active` : 'Add rules...'}</span>
 					<div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1">
 						{appliedRules.length > 0 && (
-							<span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 text-xs font-bold text-white bg-accent rounded-full">
+							<span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 text-xs font-bold text-accent-fg bg-accent rounded-full">
 								{appliedRules.length}
 							</span>
 						)}

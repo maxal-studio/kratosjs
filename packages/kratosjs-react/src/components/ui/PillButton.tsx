@@ -9,7 +9,7 @@ const VARIANT_CLASSES: Record<PillButtonVariant, string> = {
 	default:
 		'border border-border bg-input/60 text-fg hover:bg-hover/70 disabled:cursor-not-allowed disabled:opacity-60',
 	primary: 'border border-transparent bg-accent text-accent-fg hover:bg-accent-hover shadow-soft-sm',
-	danger: 'border border-transparent bg-danger text-white hover:bg-danger-hover shadow-soft-sm',
+	danger: 'border border-transparent bg-danger text-danger-fg hover:bg-danger-hover shadow-soft-sm',
 	ghost: 'border border-transparent bg-transparent text-fg-secondary hover:bg-hover/70 hover:text-fg',
 };
 

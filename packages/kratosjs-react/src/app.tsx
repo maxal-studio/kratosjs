@@ -6,6 +6,7 @@ import type { KratosPluginClient, MergedPluginRegistries } from './plugin';
 import type { FieldRegistry, WidgetRegistry, BlockRegistry } from './types';
 import type { ColumnRegistry } from './contexts/ColumnRegistryContext';
 import type { AuthChallengeRegistry } from './contexts/AuthChallengeRegistryContext';
+import { readableTextOn } from './utils/accentColor';
 import type { RuleDefinition } from '@maxal_studio/kratosjs';
 import { ValidationEngine } from '@maxal_studio/kratosjs/dist/validation';
 import type { ClientI18nConfig } from './i18n/buildClientI18n';
@@ -67,7 +68,8 @@ export interface MountAdminPanelOptions {
 	rootElementId?: string;
 	/**
 	 * Accent color override (any CSS color). Sets the --kratos-accent tokens
-	 * on the document root; hover/soft shades are derived automatically.
+	 * on the document root; hover/soft shades are derived automatically, and for a hex
+	 * colour the text on it (white or near-black, whichever has more contrast).
 	 */
 	accentColor?: string;
 }
@@ -95,9 +97,14 @@ export function resolveRegistries(options: MountAdminPanelOptions = {}): MergedP
 
 function applyAccentColor(accentColor: string): void {
 	const root = document.documentElement;
+	// Text on the accent: whichever of white or near-black reads better (WCAG 1.4.3); the
+	// hover shade moves away from the text colour, so it never loses contrast.
+	const text = readableTextOn(accentColor);
+	const towards = text === '#0b0b0d' ? 'white' : 'black';
 	root.style.setProperty('--kratos-accent', accentColor);
-	root.style.setProperty('--kratos-accent-hover', `color-mix(in srgb, ${accentColor} 85%, black)`);
+	root.style.setProperty('--kratos-accent-hover', `color-mix(in srgb, ${accentColor} 85%, ${towards})`);
 	root.style.setProperty('--kratos-accent-soft', `color-mix(in srgb, ${accentColor} 15%, transparent)`);
+	if (text) root.style.setProperty('--kratos-accent-fg', text);
 }
 
 function resolveApiBaseUrl(): string {

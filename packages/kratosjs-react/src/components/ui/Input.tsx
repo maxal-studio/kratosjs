@@ -12,7 +12,7 @@ export const inputClasses = (invalid?: boolean, className?: string) =>
 		'bg-input text-fg border-input-border placeholder:text-fg-muted',
 		'focus:outline-none focus:ring-2 focus:ring-ring focus:border-accent',
 		'disabled:opacity-60 disabled:cursor-not-allowed',
-		invalid && 'border-danger focus:border-danger focus:ring-danger-soft',
+		invalid && 'border-danger focus:border-danger focus:ring-danger',
 		className,
 	);
 
@@ -41,7 +41,7 @@ export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(fun
 				'bg-input text-fg border-input-border placeholder:text-fg-muted',
 				'focus:outline-none focus:ring-2 focus:ring-ring focus:border-accent',
 				'disabled:opacity-60 disabled:cursor-not-allowed',
-				invalid && 'border-danger focus:border-danger focus:ring-danger-soft',
+				invalid && 'border-danger focus:border-danger focus:ring-danger',
 				className,
 			)}
 			{...rest}
