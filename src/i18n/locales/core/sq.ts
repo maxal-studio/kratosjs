@@ -50,8 +50,11 @@ const sq = {
 	'auth.request_failed': 'Vërtetimi dështoi',
 	'auth.login_failed': 'Hyrja dështoi',
 	'auth.invalid_credentials': 'Kredenciale të pavlefshme',
-	'auth.invalid_challenge': 'Sfidë e pavlefshme',
-	'auth.verification_failed': 'Verifikimi dështoi',
+	'auth.challenge_expired': 'Ky hap i hyrjes ka skaduar. Kthehuni dhe hyni përsëri.',
+	'auth.challenge_locked': 'Shumë përgjigje të gabuara. Kthehuni dhe hyni përsëri.',
+	'auth.challenge_wait':
+		'Shumë përgjigje të gabuara. Provoni përsëri pas {minutes, plural, one {# minute} other {# minutash}}.',
+	'auth.verification_failed': 'Verifikimi dështoi. Kontrolloni çfarë shkruat dhe provoni përsëri.',
 	'auth.too_many_attempts': 'Shumë përpjekje. Hyni përsëri më vonë.',
 	'auth.provider_required': 'Emri i ofruesit është i detyrueshëm',
 	'auth.challenge_fields_required': 'challengeToken dhe type janë të detyrueshme',

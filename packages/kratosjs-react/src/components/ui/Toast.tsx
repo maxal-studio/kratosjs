@@ -66,27 +66,29 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 	return (
 		<ToastContext.Provider value={api}>
 			{children}
-			{toasts.length > 0 && (
-				<div className="fixed bottom-4 right-4 z-[100] flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2">
-					{toasts.map(t => (
-						<div
-							key={t.id}
-							role="status"
-							className="relative flex items-start gap-3 overflow-hidden rounded-lg border border-border bg-raised p-4 pr-10 shadow-soft-lg">
-							<span className={cn('absolute inset-y-0 left-0 w-1', VARIANT_STYLES[t.variant].bar)} />
-							<span className="shrink-0">{VARIANT_STYLES[t.variant].icon}</span>
-							<div className="min-w-0 flex-1 break-words text-sm text-fg">{t.message}</div>
-							<button
-								type="button"
-								onClick={() => dismiss(t.id)}
-								aria-label={translate('core:common.dismiss')}
-								className="absolute right-2 top-2 rounded-md p-1 text-fg-muted transition-colors hover:bg-hover hover:text-fg">
-								<X className="h-4 w-4" />
-							</button>
-						</div>
-					))}
-				</div>
-			)}
+			{/* The live region is always in the page: screen readers announce text added to it,
+			    and often miss a region inserted together with its text */}
+			<div
+				role="status"
+				aria-live="polite"
+				className="pointer-events-none fixed bottom-4 right-4 z-[100] flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2">
+				{toasts.map(t => (
+					<div
+						key={t.id}
+						className="pointer-events-auto relative flex items-start gap-3 overflow-hidden rounded-lg border border-border bg-raised p-4 pr-10 shadow-soft-lg">
+						<span className={cn('absolute inset-y-0 left-0 w-1', VARIANT_STYLES[t.variant].bar)} />
+						<span className="shrink-0">{VARIANT_STYLES[t.variant].icon}</span>
+						<div className="min-w-0 flex-1 break-words text-sm text-fg">{t.message}</div>
+						<button
+							type="button"
+							onClick={() => dismiss(t.id)}
+							aria-label={translate('core:common.dismiss')}
+							className="absolute right-2 top-2 rounded-md p-1 text-fg-muted transition-colors hover:bg-hover hover:text-fg">
+							<X className="h-4 w-4" />
+						</button>
+					</div>
+				))}
+			</div>
 		</ToastContext.Provider>
 	);
 }

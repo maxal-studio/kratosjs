@@ -277,7 +277,7 @@ export function LoginPage({ apiBaseUrl, onSuccess }: LoginPageProps) {
 								: t('core:auth.welcome_back')}
 					</h1>
 					<p className="mt-2 text-sm text-fg-secondary">
-						{pendingChallenge ? 'Complete the additional step to finish signing in' : subtitle}
+						{pendingChallenge ? t('core:auth.complete_step') : subtitle}
 					</p>
 				</header>
 

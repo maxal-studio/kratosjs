@@ -24,7 +24,8 @@
 	"files": [
 		"skill",
 		"bin",
-		"README.md"
+		"README.md",
+		"!**/.impeccable"
 	],
 	"scripts": {
 		"install-skill": "node bin/install.mjs"

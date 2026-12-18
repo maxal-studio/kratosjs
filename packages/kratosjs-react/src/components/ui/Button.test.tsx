@@ -24,7 +24,7 @@ describe('Button', () => {
 		expect(screen.getByRole('button')).toHaveAttribute('type', 'button');
 	});
 
-	it('disables itself while loading', async () => {
+	it('ignores clicks while loading, and keeps focus (no native disabled)', async () => {
 		const onClick = vi.fn();
 		render(
 			<Button loading onClick={onClick}>
@@ -32,12 +32,34 @@ describe('Button', () => {
 			</Button>,
 		);
 		const button = screen.getByRole('button');
-		expect(button).toBeDisabled();
-		await userEvent
-			.setup()
-			.click(button)
-			.catch(() => {});
+		button.focus();
+		expect(button).not.toBeDisabled();
+		expect(button).toHaveFocus();
+		expect(button).toHaveAttribute('aria-disabled', 'true');
+		expect(button).toHaveAttribute('aria-busy', 'true');
+		await userEvent.setup().click(button);
 		expect(onClick).not.toHaveBeenCalled();
+	});
+
+	it('does not submit its form while loading', async () => {
+		const onSubmit = vi.fn((e: React.FormEvent) => e.preventDefault());
+		render(
+			<form onSubmit={onSubmit}>
+				<input aria-label="code" />
+				<Button type="submit" loading>
+					Verify
+				</Button>
+			</form>,
+		);
+		const user = userEvent.setup();
+		await user.click(screen.getByRole('button'));
+		await user.type(screen.getByLabelText('code'), '1{Enter}');
+		expect(onSubmit).not.toHaveBeenCalled();
+	});
+
+	it('is natively disabled when disabled', () => {
+		render(<Button disabled>Save</Button>);
+		expect(screen.getByRole('button')).toBeDisabled();
 	});
 
 	it('IconButton requires and applies the aria-label', () => {

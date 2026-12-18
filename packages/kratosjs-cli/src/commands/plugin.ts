@@ -43,7 +43,7 @@ function buildPackageJson(pluginName: string, withClient: boolean, local: boolea
 			clean: 'rm -rf dist',
 		},
 		keywords: ['kratosjs', 'kratosjs-plugin'],
-		license: 'ISC',
+		license: 'MIT',
 		peerDependencies: withClient
 			? {
 					'@maxal_studio/kratosjs': kratosCoreDep(local),
@@ -70,6 +70,32 @@ function buildPackageJson(pluginName: string, withClient: boolean, local: boolea
 	};
 
 	return JSON.stringify(pkg, null, '\t') + '\n';
+}
+
+/** MIT, like KratosJS and its official plugins. The author replaces the holder line. */
+function mitLicense(): string {
+	return `MIT License
+
+Copyright (c) ${new Date().getFullYear()} The plugin's authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+`;
 }
 
 export async function runPlugin(nameArg: string | undefined, options: PluginCommandOptions): Promise<void> {
@@ -115,7 +141,8 @@ export async function runPlugin(nameArg: string | undefined, options: PluginComm
 	}
 
 	fs.writeFileSync(path.join(targetDir, 'package.json'), buildPackageJson(pluginName, withClient, false), 'utf-8');
-	result.created.unshift('package.json');
+	fs.writeFileSync(path.join(targetDir, 'LICENSE'), mitLicense(), 'utf-8');
+	result.created.unshift('package.json', 'LICENSE');
 
 	for (const file of result.created) {
 		console.log(`  ${pc.green('+')} ${file}`);

@@ -11,7 +11,7 @@ KratosJs is a code-first admin-panel framework: you declare **resources** (backe
 
 ## Imports
 
-- Backend authoring: `@maxal_studio/kratosjs` — `Panel`, `BaseResource`, `Page`, `FormBuilder` + inputs, `TableBuilder` + columns, `Action`/`BulkAction`, `StatsWidget`/`ChartWidget`, `WidgetBlock`, `LocalMediaAdapter`/`S3MediaAdapter`, `EmailAuthProvider`, route middleware `adminRoute`/`requireAuth`/`optionalAuth`/`viewAuth`, typed errors `HttpError`/`BadRequestError`/`UnauthorizedError`/`ForbiddenError`/`NotFoundError`/`ConflictError`/`TooManyRequestsError` + `sendError`, `rateLimit`, `primaryKeyWhere`, `hashPassword`/`verifyPassword`, and types `ActionHandler`, `ResourceHooks`, `HookContext`, `RelationConfig`, `Widget`, `FormContext`, `KratosRequest`/`KratosReply` (framework-neutral custom-route types).
+- Backend authoring: `@maxal_studio/kratosjs` — `Panel`, `BaseResource`, `Page`, `FormBuilder` + inputs, `TableBuilder` + columns, `Action`/`BulkAction`, `StatsWidget`/`ChartWidget`, `WidgetBlock`, `LocalMediaAdapter`/`S3MediaAdapter`, `EmailAuthProvider`, route middleware `adminRoute`/`requireAuth`/`optionalAuth`/`viewAuth`, typed errors `HttpError`/`BadRequestError`/`UnauthorizedError`/`ForbiddenError`/`NotFoundError`/`ConflictError`/`PayloadTooLargeError`/`TooManyRequestsError`/`ServiceUnavailableError` + `sendError`, `rateLimit`, `mergeHooks`, `primaryKeyWhere`, `hashPassword`/`verifyPassword`, and types `ActionHandler`, `ResourceHooks`, `HookContext`, `RelationConfig`, `Widget`, `FormContext`, `KratosRequest`/`KratosReply` (framework-neutral custom-route types).
 - HTTP adapter (required on every panel), same neutral API on all: `@maxal_studio/kratosjs-express` — `ExpressAdapter` + `getExpressApp(panel)`; `-fastify` — `FastifyAdapter` + `getFastifyApp`; `-hapi` — `HapiAdapter` + `getHapiApp`; `-koa` — `KoaAdapter` + `getKoaApp`; inside a NestJS app use `mountKratos(app, panel)` from `@maxal_studio/kratosjs-nestjs` (Express or Fastify platform). E.g. `.httpAdapter(new ExpressAdapter())`.
 - Entities: `@mikro-orm/core` (`EntitySchema`) + a driver (`@mikro-orm/mysql`, `-postgresql`, `-mariadb`, `-sqlite`, `-mongodb`) + `@mikro-orm/migrations`.
 - React client: `@maxal_studio/kratosjs-react` (`mountAdminPanel`) + `@maxal_studio/kratosjs-react/styles.css`.
@@ -22,7 +22,7 @@ KratosJs is a code-first admin-panel framework: you declare **resources** (backe
 2. Create a **resource** class extending `BaseResource` with static config + `form()`, `table()`, and optionally `relations()`, `widgets()`, `hooks()`, `actions()`. → `references/resources.md`
 3. Register it on the **panel**: `Panel.make('admin').orm(...).resources([X]).pages([...]).plugins([...])`. → `references/getting-started.md`
 
-The CLI scaffolds all of this: `npx @maxal_studio/kratosjs-cli new my-app --driver mysql --http express` (`--http express|fastify|hapi|koa`, Express is the default). (`@maxal_studio/kratosjs` is the runtime, `@maxal_studio/kratosjs-cli` is the scaffolder.)
+The CLI scaffolds all of this: `npx @maxal_studio/kratosjs-cli new my-app --driver mysql --http express` (`--http express|fastify|hapi|koa`, Express is the default; `--id uuid`, `--no-views`), and `kratosjs make resource <Name>` adds an entity + resource. There is no default admin password: `new` writes a random `ADMIN_SEED_PASSWORD` (and `JWT_SECRET`) to `.env`. (`@maxal_studio/kratosjs` is the runtime, `@maxal_studio/kratosjs-cli` is the scaffolder.)
 
 ## Reference map — load on demand
 

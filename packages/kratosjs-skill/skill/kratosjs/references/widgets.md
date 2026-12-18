@@ -53,7 +53,7 @@ static widgets(): Widget[] {
 
 ## Table widgets and list filters
 
-A resource's widgets show above its table and load with their own request, `POST /:slug/widgets` (same body as `/:slug/list`; answers `{ widgets: { [name]: data } }`), not with the rows: paging and sorting don't recompute them, filter/search/tab changes and saves do. To follow the table's filters, read `getRequestContext()` in `render`: `ctx.databaseAdapter.buildFiltersQuery(ctx.listParams)` gives the list's `where` (after `beforeList` hooks). The list answer has no `widgets` key any more.
+A resource's widgets show above its table and load with their own request, `POST /:slug/widgets` (same body as `/:slug/list`, plus optional `names: [...]` to compute only some; answers `{ widgets: { [name]: data } }`), not with the rows: paging and sorting don't recompute them, filter/search/tab changes and saves do. To follow the table's filters, read `getRequestContext()` in `render`: `ctx.databaseAdapter.buildFiltersQuery(ctx.listParams)` gives the list's `where` (after `beforeList` hooks). The list answer has no `widgets` key any more.
 
 ## Where widgets appear
 

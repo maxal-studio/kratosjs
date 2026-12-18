@@ -173,6 +173,12 @@ export interface AuthChallengeProvider {
 	verify(user: AuthUser, payload: unknown, ctx: AuthHookContext): boolean | Promise<boolean>;
 	/** Optional non-secret data sent to the client with the challenge. Never secrets. */
 	getChallengeData?(user: AuthUser, ctx: AuthHookContext): unknown | Promise<unknown>;
+	/**
+	 * How long the user has to answer this step, in seconds (60 to 3600). Default 300. A
+	 * longer step (setting something up) can ask for more, so people who need more time
+	 * aren't sent back to the password.
+	 */
+	ttlSeconds?: number;
 }
 
 /**

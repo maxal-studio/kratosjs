@@ -61,7 +61,7 @@ Full guide: the plugin's
 ## Two-factor authentication
 
 `@maxal_studio/kratosjs-plugin-2fa` — adds a 6-digit code step to sign-in for users who turned
-it on, and a **Security › 2 Factor Auth** page where each user enables, checks or disables
+it on, and a **Security › Two-factor authentication** page where each user enables, checks or disables
 their authenticator app. Built on [auth challenges](/plugins/auth-plugins), so the attempt
 limits of `panel.auth({ challengeAttempts })` apply. Each code is accepted once, and enabling or
 disabling allows 5 wrong codes per user in 15 minutes.
@@ -91,7 +91,8 @@ panel
   from the JWT secret, so changing the JWT secret makes the stored secrets unreadable: set your
   own key in production.
 - `required` (`true` or `(user) => boolean`) makes users set up 2FA at sign-in, right after
-  the password.
+  the password: a set-up step (QR code, key, confirm with a code), then a step that shows
+  the recovery codes until the user confirms they saved them. Both steps last 30 minutes.
 - Enabling gives one-time recovery codes (`recoveryCodes`, default 10), stored hashed. One
   works in place of a code at sign-in or to turn 2FA off; `plugin.reset(userId)` turns a
   user's 2FA off for support.

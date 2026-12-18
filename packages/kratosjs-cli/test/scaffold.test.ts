@@ -315,3 +315,14 @@ describe('admin HTML placeholders', () => {
 		expect(html).not.toContain('VALAJS');
 	});
 });
+
+describe('kratosjs plugin', () => {
+	it('scaffolds an MIT plugin with a LICENSE file, like the official plugins', async () => {
+		const { runPlugin } = await import('../src/commands/plugin');
+		await runPlugin('acme-tools', { client: false });
+		const dir = path.join(cwd, 'kratosjs-plugin-acme-tools');
+		const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+		expect(pkg.license).toBe('MIT');
+		expect(fs.readFileSync(path.join(dir, 'LICENSE'), 'utf8')).toMatch(/^MIT License/);
+	});
+});

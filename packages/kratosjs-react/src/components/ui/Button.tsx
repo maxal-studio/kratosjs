@@ -40,20 +40,36 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
 		children,
 		disabled,
 		type,
+		onClick,
 		...rest
 	},
 	ref,
 ) {
+	// While loading the button stays focusable (a natively disabled button drops focus to
+	// the page, and screen-reader users lose their place) but ignores clicks, including the
+	// one a form's implicit submission sends to its submit button.
+	const busy = loading && !disabled;
 	return (
 		<button
 			ref={ref}
 			type={type ?? 'button'}
-			disabled={disabled || loading}
+			disabled={disabled}
+			aria-disabled={busy || undefined}
+			aria-busy={busy || undefined}
+			onClick={
+				busy
+					? (e: React.MouseEvent<HTMLButtonElement>) => {
+							e.preventDefault();
+							e.stopPropagation();
+						}
+					: onClick
+			}
 			className={cn(
 				'inline-flex items-center justify-center font-medium transition-colors touch-manipulation',
 				square ? 'rounded-lg' : 'rounded-full',
 				'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
 				'disabled:opacity-60 disabled:cursor-not-allowed',
+				'aria-disabled:opacity-60 aria-disabled:cursor-wait',
 				VARIANT_CLASSES[variant],
 				SIZE_CLASSES[size],
 				className,

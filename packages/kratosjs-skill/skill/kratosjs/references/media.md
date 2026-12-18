@@ -44,7 +44,9 @@ new S3MediaAdapter({
 });
 ```
 
-Signed URLs (private files) are reused for half their lifetime (`signedUrlCacheSize`, default 1000; `0` = sign every time). **List rows** carry a URL for the value and its `thumbnail` variant only — other variants come as `{ key, bucket }`; forms/record views sign every variant.
+Signed URLs (private files) are reused for half their lifetime (`signedUrlCacheSize`, default 1000; `0` = sign every time).
+
+**List rows** (every adapter) carry a URL for the value and its `thumbnail` variant only — other variants come as `{ key, bucket }` with no `url`; forms/record views resolve every variant. A table cell that shows another variant must resolve it on the server: `.formatStateUsing(async (_, row) => panel.resolveMediaUrl(row.image?.variants?.medium))`.
 
 Register multiple adapters and target one from a `FileUpload` field with `.disk('s3')`. Exactly one adapter should be `isDefault: true`. The name must match a registered adapter: `start()` fails on a `disk()` no adapter answers to, and saving such a field answers 400.
 

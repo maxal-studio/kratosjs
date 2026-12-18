@@ -205,6 +205,7 @@ const en = {
 	'modal.view_title': 'View {label}',
 	'modal.view_record': 'View "{title}"',
 	'auth.back_to_signin': 'Back to sign in',
+	'auth.complete_step': 'Complete the additional step to finish signing in',
 	'auth.providers_load_failed': 'Failed to load authentication providers',
 	'editor.insert_audio': 'Insert Audio',
 	'editor.insert_embed': 'Insert Embed',

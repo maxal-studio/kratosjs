@@ -79,9 +79,10 @@ throw new TooManyRequestsError('Slow down', { retryAfter: 30 }); // + Retry-Afte
 throw new HttpError(402, 'Upgrade', { code: 'plan_required', headers: { 'X-Plan': 'pro' } });
 ```
 
-- Every error answer (panel API, your routes, 404s, 413, invalid JSON) is `{ message, code, details?, requestId }`; validation errors add `field`, `rule`, `messageKey`, `params`. Auth answers also carry `error` (a copy of `message`, removed in 5.0).
+- Every error answer (panel API, your routes, the adapter's 404, and those answered before a route runs: 413 `payload_too_large`, 400 `invalid_json`, 401 `missing_credentials`) is `{ message, code, details?, requestId }` with an `X-Request-Id` header; validation errors add `field`, `rule`, `messageKey`, `params`. Auth answers also carry `error` (a copy of `message`, removed in 5.0).
 - A plain `Error` is a 500 `internal_error` with a generic message (logged with the real one). The status is never guessed from the message.
-- Your own shape: `panel.http({ formatError: (info, req) => body })` (`info`: status, message, code, details, headers, requestId, unexpected, error). In your code: `sendError(reply, error)` or `panel.errorResponse(error, req)`.
+- Your own shape: `panel.http({ formatError: (info, req) => body })` (`info`: status, message, code, details, headers, requestId, unexpected, error); it gets `req` for pre-route errors too. A `formatError` that throws or returns something unserialisable falls back to the default body. In your code: `sendError(reply, error)` or `panel.errorResponse(error, req)`.
+- Typed errors: `BadRequestError` 400, `UnauthorizedError` 401, `ForbiddenError` 403, `NotFoundError` 404, `ConflictError` 409, `PayloadTooLargeError` 413, `TooManyRequestsError` 429, `ServiceUnavailableError` 503 (both take `{ retryAfter }`), `HttpError(status, message, { code, details, headers })`. Only `HttpError`s (brand-checked, across module copies) keep their status: another library's error with a `status` field is a 500.
 
 ## Request ids and logs
 
@@ -133,3 +134,8 @@ await panel.stop({ closeDatabase: true });
 
 - Don't parse `Set-Cookie` or build `Cookie` headers by hand; don't fake the request context — call over HTTP.
 - Error bodies carry a fresh `requestId`: assert with `toMatchObject`, not `toEqual`.
+- Hand-made `KratosRequest`/`KratosReply` mocks need `id` + `log` (request) and `statusCode` + `getHeader()` (reply); prefer `buildKratosRequest()` / `createReply()` from core.
+
+## Custom HTTP adapters
+
+Rarely needed (Express/Fastify/Hapi/Koa/NestJS exist). An adapter must build requests and replies with `buildKratosRequest()` / `createReply()`; pass the request to `panel.errorResponse(error, req)` for errors it answers itself (body too large, invalid JSON, missing credentials via `hasAuthCredentials()`/`RouteDefinition.requiresCredentials`, its 404 → `ctx.notFound`) so they carry `requestId`; honour `RouteDefinition.bodyLimit` (`BodyLimitTable`) and `uploadBodyLimit`; serve static mounts with `resolveStaticFile()` (`Cache-Control`, `.br`/`.gz` siblings; the SPA shell `no-cache`). Verify with `runHttpAdapterContractSuite` from `@maxal_studio/kratosjs/testing`.

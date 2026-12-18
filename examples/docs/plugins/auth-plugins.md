@@ -163,13 +163,13 @@ the same way any plugin does — a server `Page` that renders a custom block, pl
 client component (see [Creating Plugins](/plugins/creating-plugins) and
 [Custom Components](/plugins/custom-components)).
 
-The 2FA plugin registers a **"2 Factor Auth"** page under a **Security** navigation group:
+The 2FA plugin registers a **"Two-factor authentication"** page under a **Security** navigation group:
 
 ```ts
 // server: a Page returning a custom block
 export class TwoFactorPage extends Page {
   static slug = '2fa';
-  static label = '2 Factor Auth';
+  static label = 'Two-factor authentication';
   static navigationGroup = 'Security';
   static async blocks() { return [TwoFactorSetupBlock.make().columns(12)]; }
 }

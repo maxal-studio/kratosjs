@@ -8,6 +8,13 @@ A security and consistency release driven by running KratosJs in production. All
 
 ### Action needed
 
+- **Sign-in step answers say what to do next.** Too many wrong answers on one challenge token
+  now answer `429 { code: 'challenge_locked' }` ("go back and sign in again"; was
+  `too_many_attempts`); too many for the user stay `too_many_attempts`, with `Retry-After`
+  and the wait in the message. An expired or unknown token answers
+  `401 { code: 'challenge_expired' }` (was `unauthorized`, "Invalid challenge"). Clients that
+  switch on these codes update.
+
 - **`KratosRequest` has `id` and `log`; `KratosReply` has `statusCode` and `getHeader()`.**
   `buildKratosRequest()` and `createReply()` fill them, so adapters built on them need no
   change. Hand-made request or reply objects (test mocks, custom adapters) must add them.
@@ -319,8 +326,16 @@ text/html` (a browser navigation) to a route that throws gets an HTML page with 
 
 ### Added
 
+- **`ttlSeconds` on auth challenges** (60 to 3600, default 300): a step that takes longer, such
+  as setting up two-factor, gets more time before its token expires.
+
 - **`panel.deriveKey(purpose)`**: a 32-byte key per purpose, derived from the JWT secret, for
   plugins that encrypt or sign their own data.
+
+- **Official plugin migrations for every SQL dialect**: permissions, logging and 2fa ship
+  migrations for MySQL/MariaDB, PostgreSQL and SQLite (tested on all three), so
+  `{ migrate: true }` works everywhere. The plugin migration docs show how to branch on
+  `this.driver.getPlatform()` in your own.
 
 - **`<html lang>` per request in views** (KJS-30): a multilingual panel renders each page with
   the request locale's `lang` and `dir`, and the client router keeps them in step
@@ -383,8 +398,13 @@ requestIdHeader })`), sent back as `X-Request-Id` and added to error bodies.
   `admin@example.com` and a random password to `.env` and prints it; there is no built-in
   `password` default, so a server started without `NODE_ENV=production` never gets a known
   login), MikroORM migrations shared with the MikroORM CLI, a Vitest API
-  test, typescript-eslint, a two-stage `Dockerfile`, and the flags `--id uuid` and
-  `--no-views`. `kratosjs make resource <Name>` writes an entity and a resource.
+  test, typescript-eslint, a two-stage `Dockerfile`, and the flags `--id uuid`,
+  `--no-views` and `--no-install`. The scaffold mounts the admin at `.panelPath('/admin')`
+  (the framework default stays `/`). `kratosjs make resource <Name>` writes an entity and a
+  resource. `kratosjs plugin` scaffolds MIT plugins with a `LICENSE` file.
+- `DataAdapter.getPrimaryKeyName()` (default `'id'`; the MikroORM adapter reads the entity's
+  metadata): custom data adapters whose records use another key override it, so hooks,
+  relations and media receipts find the record.
 - `authManager.renewSession(reply, user)`: after `revokeSessions`, keep the current browser
   signed in. OAuth `redirect_uri` also accepts the server's own origin.
 - Admin client: OAuth sign-ins that need two-factor continue on the login page
@@ -632,6 +652,14 @@ text/html`, or a client-router visit), with the error's status: a `404` renders
 
 ### Changed
 
+- **Admin client accessibility.** A `loading` `Button` stays focusable (`aria-disabled`,
+  `aria-busy`) and ignores clicks and form submits, so focus no longer drops to the page
+  while a form is sent. Muted text (`--kratos-fg-muted`) meets WCAG AA contrast in both
+  themes, and `ErrorAlert` text too. The toast live region is always in the page, so
+  screen readers announce each toast. A `Label`'s required star is hidden from screen
+  readers, `Input invalid` sets `aria-invalid`, and `ErrorAlert` takes an `id` for
+  `aria-describedby`. The login page's challenge subtitle is translated
+  (`core:auth.complete_step`).
 - **Unmatched paths answer the same JSON 404 on every adapter**
   (`{ "message": "Cannot GET /x" }`); Express sent HTML, Koa plain text and Hapi a Boom
   object.

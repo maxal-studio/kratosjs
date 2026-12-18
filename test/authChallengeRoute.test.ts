@@ -63,7 +63,7 @@ describe('POST /auth/challenge attempt limit', () => {
 		expect((await answer('111111')).status).toBe(401);
 		const blocked = await answer('424242');
 		expect(blocked.status).toBe(429);
-		expect(await blocked.json()).toMatchObject({ code: 'too_many_attempts' });
+		expect(await blocked.json()).toMatchObject({ code: 'challenge_locked' });
 	});
 
 	it('counts parallel answers before checking them: at most the limit are checked', async () => {

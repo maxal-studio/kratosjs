@@ -37,6 +37,23 @@ export class ChallengeAttemptLimiter {
 		this.windowMs = positive(limits.windowSeconds, 900) * 1000;
 	}
 
+	/**
+	 * Which limit refuses another answer: `'user'` (too many wrong answers for the user in
+	 * the window: wait), `'challenge'` (too many on this token, or it was used: sign in
+	 * again), or null.
+	 */
+	blockedBy(token: string, userKey: string, now = Date.now()): 'user' | 'challenge' | null {
+		if ((read(this.users, userKey, now)?.count ?? 0) >= this.perUser) return 'user';
+		if ((read(this.tokens, tokenKey(token), now)?.count ?? 0) >= this.perChallenge) return 'challenge';
+		return null;
+	}
+
+	/** Milliseconds until the user's counter ends (0 when there is none). */
+	userRetryAfterMs(userKey: string, now = Date.now()): number {
+		const counter = read(this.users, userKey, now);
+		return counter ? Math.max(0, counter.expiresAt - now) : 0;
+	}
+
 	/** Whether another answer may be checked for this token and user. */
 	isBlocked(token: string, userKey: string, now = Date.now()): boolean {
 		return (

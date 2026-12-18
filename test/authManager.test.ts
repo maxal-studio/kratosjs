@@ -204,9 +204,14 @@ describe('AuthManager login pipeline', () => {
 				mgr.verifyChallenge(await fresh(), 'otp', { code: 'bad' }, ctxFor('email'), async () => alice),
 			).rejects.toThrow(/Verification failed/);
 		}
+		// The user is blocked, not the token: a 429 that says how long to wait
 		await expect(
 			mgr.verifyChallenge(await fresh(), 'otp', { code: 'ok' }, ctxFor('email'), async () => alice),
-		).rejects.toThrow(ChallengeAttemptsExceededError);
+		).rejects.toMatchObject({
+			status: 429,
+			code: 'too_many_attempts',
+			headers: { 'Retry-After': expect.any(String) },
+		});
 	});
 
 	it('a correct answer within the limit passes and resets the user counter', async () => {

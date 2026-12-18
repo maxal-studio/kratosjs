@@ -44,7 +44,12 @@ static form() {
 
 ## Common methods (all inputs)
 
-`.label(text)`, `.required(cond?)`, `.default(value)`, `.hidden(cond?)`, `.disabled(cond?)`, `.readOnly(cond?)`, `.placeholder(text)`, `.helperText(text)`, `.hint(text)`, `.columnSpan(n)` / `.columnSpanFull()`, `.searchable()`, `.afterStateUpdated(fn)`.
+`.label(text)`, `.required(cond?)`, `.default(value)`, `.hidden(cond?)`, `.disabled(cond?)`, `.readOnly(cond?)`, `.dehydrated(bool = true)`, `.placeholder(text)`, `.helperText(text)`, `.hint(text)`, `.columnSpan(n)` / `.columnSpanFull()`, `.searchable()`, `.afterStateUpdated(fn)`.
+
+## What the server saves (v4)
+
+- `disabled()` / `readOnly()` / `hidden()` fields (also inside a hidden section, group or tab, and fields a plugin hides or locks) are **not saved**; `.dehydrated()` saves one anyway, `.dehydrated(false)` never saves a field. Values set in `before*` hooks are always saved.
+- Types are checked: text-like inputs (`TextInput`, `Textarea`, `RichEditor`, `ColorPicker`, `DateTimePicker`) take strings, except number inputs (`.type('number')` / `.numeric()`), which also take a JSON number (the admin client sends one); a plain `TextInput` given a number is `400`. `HiddenInput` takes plain values only, select/radio values must be one of their fixed options, `Repeater` rows must be objects and keep only declared fields.
 
 ## Validation
 

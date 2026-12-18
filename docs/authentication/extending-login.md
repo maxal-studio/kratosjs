@@ -48,8 +48,9 @@ POST /auth/login
        • one+ required → sign a challengeToken     → { status: 'challenge' }
 
 POST /auth/challenge  { challengeToken, type, payload }
-  → verify the challengeToken (short-lived, type:'challenge')
-  → too many wrong answers? → 429 { code: 'too_many_attempts' }
+  → verify the challengeToken (short-lived, type:'challenge') → else 401 { code: 'challenge_expired' }
+  → too many wrong answers on this token? → 429 { code: 'challenge_locked' }  (sign in again)
+  → too many for the user?                → 429 { code: 'too_many_attempts' } + Retry-After
   → challenge.verify(user, payload)?
        • more challenges remain → return the next   { status: 'challenge' }
        • none remain → issue tokens, set cookies     → { status: 'authenticated' }
@@ -104,8 +105,14 @@ panel.registerAuthChallenge({
 	verify: async (user, payload, ctx) => checkCode(user, (payload as any).code),
 	// Optional non-secret data sent to the client with the challenge (never secrets).
 	getChallengeData: async (user, ctx) => ({ sentTo: maskEmail(user.email) }),
+	// Optional: seconds the user has to answer (60 to 3600, default 300)
+	ttlSeconds: 300,
 });
 ```
+
+A step expires after `ttlSeconds` (5 minutes by default); the next step gets its own. Give a
+step that takes longer (setting something up, reading codes to save) more time, so people
+who need it aren't sent back to the password (WCAG 2.2.1).
 
 Multiple challenge providers chain automatically: the user clears one, the server returns
 the next, and tokens are issued only once all are satisfied.
@@ -120,8 +127,10 @@ The matching **client UI** is registered in the plugin's client manifest under
 Wrong answers are counted so that a known password cannot be paired with a brute-forced
 short code. By default a challenge token is refused after **5** wrong answers (the user
 signs in again), and a user is refused for **15 minutes** after **10** wrong answers across
-tokens. A refused answer gets `429 { error, code: 'too_many_attempts' }`, even when the code
-is right. A correct answer resets the user's counter. An answer is counted **before** it is
+tokens. A refused answer gets a `429` even when the code is right: `code: 'challenge_locked'`
+for the token ("go back and sign in again"), or `code: 'too_many_attempts'` with
+`Retry-After` and the wait in the message for the user. An expired or unknown token answers
+`401 { code: 'challenge_expired' }`. A correct answer resets the user's counter. An answer is counted **before** it is
 checked, so parallel requests can't slip past the limit, and a challenge token answered
 correctly can't be used again (`429`).
 

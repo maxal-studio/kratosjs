@@ -60,7 +60,9 @@ Errors the framework raises itself use these codes:
 | `missing_credentials` | 401    | a large-body route asked without a token or cookie       |
 | `invalid_token`       | 401    | an expired or forged token                               |
 | `cross_site_request`  | 403    | a cookie-authenticated write from another site           |
-| `too_many_attempts`   | 429    | sign-in or two-factor attempts over the limit            |
+| `too_many_attempts`   | 429    | sign-in or two-factor attempts over the limit (wait)     |
+| `challenge_locked`    | 429    | too many wrong answers on one sign-in step (sign in)     |
+| `challenge_expired`   | 401    | an expired or unknown sign-in step token                 |
 | `auth_not_configured` | 401    | `{ auth: 'required' }` on a panel without `panel.auth()` |
 
 ## Your own error shape

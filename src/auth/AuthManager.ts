@@ -72,9 +72,12 @@ export interface AuthManagerOptions {
 	};
 }
 
-/** Thrown when a login challenge has had too many wrong answers (HTTP 429). */
+/**
+ * Thrown when a login challenge token has had too many wrong answers (HTTP 429,
+ * `challenge_locked`): the user signs in again with the password.
+ */
 export class ChallengeAttemptsExceededError extends Error {
-	readonly code = 'too_many_attempts';
+	readonly code = 'challenge_locked';
 }
 
 /**
@@ -91,7 +94,7 @@ export function sendAuthError(
 ): void {
 	let typed: unknown = error;
 	if (error instanceof ChallengeAttemptsExceededError) {
-		typed = new HttpError(429, error.message, { code: 'too_many_attempts' });
+		typed = new HttpError(429, error.message, { code: 'challenge_locked' });
 	} else if (!isHttpError(error)) {
 		getLogger().error('auth request failed', { error });
 		typed = new HttpError(status, t(fallbackKey), { code: codeForStatus(status) });
@@ -393,6 +396,7 @@ export class AuthManager {
 		const challengeToken = generateChallengeToken(
 			{ userId: user.id, provider: ctx.provider, pending },
 			this.jwtConfig,
+			first.ttlSeconds,
 		);
 		return {
 			status: 'challenge',
@@ -417,7 +421,7 @@ export class AuthManager {
 	): Promise<LoginResult> {
 		const decoded = verifyChallengeToken(challengeToken, this.jwtConfig.secret);
 		if (!decoded || decoded.pending[0] !== type) {
-			throw new UnauthorizedError(t('core:auth.invalid_challenge'));
+			throw new UnauthorizedError(t('core:auth.challenge_expired'), { code: 'challenge_expired' });
 		}
 
 		// Attempt limits: a known password must not make a short code brute-forceable. The
@@ -426,13 +430,21 @@ export class AuthManager {
 		const userKey = `${decoded.userId}:${type}`;
 		const ttlMs = Math.max(0, (decoded.exp ?? 0) * 1000 - Date.now()) || 5 * 60 * 1000;
 		if (!this.challengeLimiter.reserve(challengeToken, userKey, ttlMs)) {
-			throw new ChallengeAttemptsExceededError(t('core:auth.too_many_attempts'));
+			if (this.challengeLimiter.blockedBy(challengeToken, userKey) === 'user') {
+				// Signing in again won't help: say how long to wait
+				const retryAfter = Math.ceil(this.challengeLimiter.userRetryAfterMs(userKey) / 1000);
+				throw new TooManyRequestsError(
+					t('core:auth.challenge_wait', { minutes: Math.max(1, Math.ceil(retryAfter / 60)) }),
+					{ code: 'too_many_attempts', retryAfter },
+				);
+			}
+			throw new ChallengeAttemptsExceededError(t('core:auth.challenge_locked'));
 		}
 
 		const rawUser = await getUserById(decoded.userId);
 		const challenge = this.challenges.get(type);
 		if (!rawUser || !challenge) {
-			throw new UnauthorizedError(t('core:auth.invalid_challenge'));
+			throw new UnauthorizedError(t('core:auth.challenge_expired'), { code: 'challenge_expired' });
 		}
 
 		const user: AuthUser = withNormalizedRole(rawUser);
@@ -447,11 +459,12 @@ export class AuthManager {
 			return this.issueTokens(user, ctx);
 		}
 
+		const next = this.challenges.get(remaining[0])!;
 		const nextToken = generateChallengeToken(
 			{ userId: user.id, provider: decoded.provider, pending: remaining },
 			this.jwtConfig,
+			next.ttlSeconds,
 		);
-		const next = this.challenges.get(remaining[0])!;
 		return {
 			status: 'challenge',
 			challenge: {

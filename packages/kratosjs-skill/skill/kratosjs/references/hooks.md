@@ -36,7 +36,7 @@ Find hooks have a cost on bulk operations: bulk delete, actions and "export sele
 ```ts
 {
 	resourceClass,           // the resource being operated on
-	adapter,                 // DataAdapter
+	adapter,                 // DataAdapter; adapter.getPrimaryKeyName() → 'id' | '_id' | the entity's key
 	operation,               // 'create' | 'update' | 'delete' | 'list' | 'listRelated' | 'findById' | 'action'
 	input: {
 		data?: any[],          // create/update payload (ALWAYS an array)
@@ -53,12 +53,15 @@ Find hooks have a cost on bulk operations: bulk delete, actions and "export sele
 	request?,                 // KratosRequest, inside a request
 	ip?,                      // client address (honours trustProxy), inside a request
 	em?,                      // the request's EntityManager (use it for extra queries/writes)
+	error?,                   // onError only: what was thrown
 }
 ```
 
+There is no `ctx.http` (v3, never set): use `ctx.request`, `ctx.ip`, `ctx.em`.
+
 ## Create / update order (v4)
 
-`beforeValidate` → validate (form rules; unknown fields dropped; 400 on failure) → `afterValidate` → `beforeCreate`/`beforeUpdate` → save → `afterCreate`/`afterUpdate`. `onError` runs once on any failure.
+`beforeValidate` → validate (form rules; unknown fields dropped; 400 on failure) → `afterValidate` → `beforeCreate`/`beforeUpdate` → save → `afterCreate`/`afterUpdate`. `onError` runs once on any failure, with the same context (`ctx.em`, `ctx.user`, your `(ctx as any).__x` stashes) plus `ctx.error`; an error thrown inside `onError` is logged, not re-thrown.
 
 - `beforeCreate`/`beforeUpdate` see **validated** data; fields they add (`createdBy`, `orderNumber`) are saved even if not in the form, and are not re-validated.
 - A hook that fills a **required** form field must be `beforeValidate` (validation runs before `beforeCreate`).

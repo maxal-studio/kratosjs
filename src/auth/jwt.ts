@@ -155,14 +155,16 @@ export interface ChallengePayload {
 }
 
 /**
- * Generate a short-lived (5 min) challenge continuation token.
+ * Generate a short-lived challenge continuation token (5 minutes unless the step asks for
+ * another lifetime, 60 to 3600 seconds).
  */
-export function generateChallengeToken(payload: ChallengePayload, config: JWTConfig): string {
+export function generateChallengeToken(payload: ChallengePayload, config: JWTConfig, ttlSeconds = 300): string {
+	const seconds = Math.min(3600, Math.max(60, Math.floor(Number.isFinite(ttlSeconds) ? ttlSeconds : 300)));
 	// A random id makes every token unique: attempt counters and the used-token record are
 	// keyed by the token, and two logins in the same second would otherwise share one.
 	return jwt.sign({ ...payload, type: 'challenge' }, keyFor(config.secret, 'challenge'), {
 		algorithm: ALGORITHM,
-		expiresIn: '5m',
+		expiresIn: seconds,
 		jwtid: crypto.randomBytes(16).toString('base64url'),
 	});
 }

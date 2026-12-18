@@ -207,6 +207,7 @@ const sq = {
 	'modal.view_title': 'Shiko {label}',
 	'modal.view_record': 'Shiko "{title}"',
 	'auth.back_to_signin': 'Kthehu te hyrja',
+	'auth.complete_step': 'Përfundoni hapin shtesë për të hyrë',
 	'auth.providers_load_failed': 'Ngarkimi i ofruesve të autentifikimit dështoi',
 	'editor.insert_audio': 'Fut audio',
 	'editor.insert_embed': 'Fut përmbajtje',

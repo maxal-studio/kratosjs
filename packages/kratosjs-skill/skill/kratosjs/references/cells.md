@@ -62,7 +62,7 @@ TextColumn.make('customerCard')
 
 ## Rules
 
-- **Always HTML-escape** interpolated data (`escapeHtml`) — cell HTML is rendered raw.
+- **Always HTML-escape** interpolated data (`escapeHtml`). Since v4 the client sanitizes `stripHtml(false)` HTML with DOMPurify (scripts, `on*` handlers and `javascript:` URLs are stripped; inline `style` stays), but unescaped record text still breaks the markup.
 - **Resolve media through the panel**: `await panel.resolveMediaUrl(media)` (async) returns the stored URL (or derives one from the media key). Don't hand-build URLs.
 - Use **inline styles**, not Tailwind classes — cell HTML isn't processed by the client's Tailwind build.
 - **Project the fields you read.** If the cell reads `row.image`, add `.extraFields(['image'])`; if it reads `row.customer`, add `.populate([{ path: 'customer' }])`. Remember: `extraFields` before `populate` (Gotcha #1).

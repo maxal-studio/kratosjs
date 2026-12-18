@@ -20,7 +20,9 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(function Inp
 	{ invalid, className, ...rest },
 	ref,
 ) {
-	return <input ref={ref} className={inputClasses(invalid, className)} {...rest} />;
+	return (
+		<input ref={ref} aria-invalid={invalid || undefined} className={inputClasses(invalid, className)} {...rest} />
+	);
 });
 
 export interface TextareaProps extends React.TextareaHTMLAttributes<HTMLTextAreaElement> {

@@ -6,7 +6,7 @@ Non-obvious pitfalls. Read this first when a relation, deeplink, total, or proje
 
 The full guide is the docs site's "Migrating to v4". The changes agents trip on:
 
-- [ ] Bump every `@maxal_studio/kratosjs*` package and the official plugins to `^4`, MikroORM to `>=7.2.14`, vite to `>=7.3.8`; re-install this skill (`npx @maxal_studio/kratosjs-skill`), an installed copy does not update itself.
+- [ ] Bump every `@maxal_studio/kratosjs*` package and the official plugins to `^4`, MikroORM to `>=7.2.14`, vite to `>=7.3.8`; re-install this skill (`npx @maxal_studio/kratosjs-skill@latest --force`), an installed copy does not update itself.
 - [ ] Create/update answers are `{ data: record, … }`: replace `body.data.data` with `body.data` (clients and tests).
 - [ ] Validation runs before `beforeCreate`/`beforeUpdate`: move hooks that fill required fields to `beforeValidate`.
 - [ ] A client on another origin needs `panel.http({ cors: { origin: [...], credentials: true } })`; bodies over 1mb need `{ bodyLimit }`; behind a proxy set `trustProxy`.
@@ -19,6 +19,15 @@ The full guide is the docs site's "Migrating to v4". The changes agents trip on:
 - [ ] Lists filter and sort only by declared `filters()` / `sortable()` columns, populated relations send only safe fields (`select` them), page size ≤ 100.
 - [ ] The admin bundle builds to `dist/admin-client` (Dockerfiles and deploy scripts).
 - [ ] `POST /:slug/list` no longer returns `widgets`: custom clients call `POST /:slug/widgets`.
+- [ ] Hooks read `ctx.request` / `ctx.ip` / `ctx.em` (`ctx.http` is gone).
+- [ ] Hand-made `KratosRequest`/`KratosReply` mocks add `id`/`log` and `statusCode`/`getHeader()` (or use `buildKratosRequest()`/`createReply()`).
+- [ ] `new FastifyAdapter({ bodyLimit })` / `new HapiAdapter({ bodyLimit })` → `panel.http({ bodyLimit })` (adapter option deprecated).
+- [ ] Views entries import `pluginViews` from `virtual:kratos-views` (not `virtual:kratos-client`); plugins with Views pages add `"kratosjs": { "views": "…" }`; view routes `throw new NotFoundError()` instead of `reply.status(404).html(...)`.
+- [ ] Custom clients read `window.__KRATOS_API_BASE_PATH__` / `__KRATOS_PANEL_PATH__` / `__KRATOS_I18N__` (not `__VALAJS_*`); rename `<!-- VALAJS_* -->` placeholders in `index.html` to `<!-- KRATOS_* -->`.
+- [ ] `panel.route()` paths with `*`, `?`, `(…)`, `{…}`, `+` throw: use `:name` and `panel.notFound()`.
+- [ ] No seeded `admin@example.com` / `password`: seed from `ADMIN_SEED_EMAIL` / `ADMIN_SEED_PASSWORD` (see getting-started).
+- [ ] `recordTitleAttribute` functions that returned HTML now show the tags (titles render as text); identity HTML belongs in `stripHtml(false)` columns.
+- [ ] Table cells that show a media variant other than `thumbnail` resolve it on the server (`references/media.md`).
 
 ## 0. v2: HTTP adapter is required; handlers are framework-neutral
 
@@ -36,7 +45,7 @@ Custom routes get `(req: KratosRequest, reply: KratosReply)` — NOT Express `re
 
 ## 0b. Relocating the admin UI: `.panelPath()` (backend-only)
 
-By default the admin SPA is served at the domain root `/` (API is separate, at `.path()`, default `/kratosjs/api`). To move the UI to e.g. `/admin` and free `/`, set ONLY `panel.panelPath('/admin')` on the backend — **no vite.config change**. `kratosAdminVite()` builds with a relative asset base and the server drives the Vite base from `panelPath` (dev server base + rewriting the built index.html). The React client auto-picks the router basename from an injected global. Outside the panel path everything 404s (own `/` via the raw framework instance before `start()`). Default `'/'` = root, no config needed.
+By default the admin SPA is served at the domain root `/` (API is separate, at `.path()`, default `/kratosjs/api`); the 4.0 CLI scaffold sets `.panelPath('/admin')`. To move the UI to e.g. `/admin` and free `/`, set ONLY `panel.panelPath('/admin')` on the backend — **no vite.config change**. `kratosAdminVite()` builds with a relative asset base and the server drives the Vite base from `panelPath` (dev server base + rewriting the built index.html). The React client auto-picks the router basename from an injected global. Outside the panel path everything 404s (own `/` via the raw framework instance before `start()`). Default `'/'` = root, no config needed.
 
 ## 1. `extraFields` before `populate`
 
@@ -57,7 +66,7 @@ Fix: name the virtual column `brandCard` (not `brand`) and read `row.brand` insi
 
 The server saves only what the form lets the user edit: a `disabled()`, `readOnly()` or `hidden()` field (conditions evaluated per operation, also inside a hidden section/tab) and any field the permissions plugin hides or makes read-only are dropped from create/update. To save a hidden or locked value anyway, add `.dehydrated()`; to show a field but never save it, `.dehydrated(false)`; values set in `before*` hooks are always saved.
 
-Relation create needs no FK field in the child form (v4): the server sets `foreignKey` to the parent's `localKey` value after validation. Text fields must be strings, hidden inputs plain values (never an object), select/radio values one of their fixed options.
+Relation create needs no FK field in the child form (v4): the server sets `foreignKey` to the parent's `localKey` value after validation. Text fields must be strings (number inputs — `.type('number')`/`.numeric()` — also accept a JSON number; a plain `TextInput` sent `42` is a 400), hidden inputs plain values (never an object), select/radio values one of their fixed options.
 
 ## 4. Deeplink id must be a non-empty string
 
@@ -102,7 +111,7 @@ if (!order) throw new NotFoundError('Order not found');
 if (record.isLocked) throw new ConflictError('Record is locked', { code: 'record_locked' });
 ```
 
-Every error answer is `{ message, code, details? }` (auth answers also `error`, a copy). Change the shape for your API with `panel.http({ formatError: (info, req) => body })`; answer errors from your own code with `sendError(reply, error)`.
+Every error answer is `{ message, code, details?, requestId }` + `X-Request-Id` (auth answers also `error`, a copy) — including 413/invalid-JSON/missing-credentials answers sent before a route runs. Change the shape for your API with `panel.http({ formatError: (info, req) => body })`; answer errors from your own code with `sendError(reply, error)`.
 
 ## 11. `min` / `max` measure the value's kind
 

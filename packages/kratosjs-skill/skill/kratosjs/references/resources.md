@@ -54,13 +54,15 @@ Register it on the panel: `.resources([ProductResource])`.
 | `icon`                                            | `string`                       | Lucide icon name (e.g. `'Package'`, `'Users'`).                                 |
 | `navigationGroup`                                 | `string`                       | Sidebar group heading.                                                          |
 | `navigationSort`                                  | `number`                       | Order within the group.                                                         |
-| `recordTitleAttribute`                            | `string \| (record) => string` | Title in edit/view modals. A function may return HTML.                          |
+| `recordTitleAttribute`                            | `string \| (record) => string` | Title in edit/view modals. Rendered as text (v4: HTML shows as tags).           |
 | `recordFeaturedImageAttribute`                    | `string`                       | Media field used as the record thumbnail.                                       |
 | `globallySearchableAttributes`                    | `string[]`                     | Fields included in global search.                                               |
 | `hidden`                                          | `boolean`                      | Hide from the sidebar (still routable — used for join/child resources).         |
 | `excluded`                                        | `boolean`                      | Exclude the resource entirely.                                                  |
 | `canCreate` / `canEdit` / `canDelete` / `canView` | `boolean`                      | Toggle the built-in standard actions (all default `true`).                      |
 | `navigationBadgeTtl`                              | `number` (seconds)             | Cache `getNavigationBadge()` per user+locale; a write to the resource drops it. |
+
+After writes outside the panel (jobs, your own routes) drop cached badges with `panel.invalidateNavigationBadges(slug?)` (no slug = all). Pages take `navigationBadgeTtl` too.
 
 > **Note:** the current search config member is `globallySearchableAttributes`, not `searchableColumns`. Per-column search is enabled with `.searchable()` on a `TextColumn` (see `references/tables.md`). Global search, relation panels and exports apply the same access as the resource routes (capabilities + `dataFilter`); global search returns only table columns, and `POST /:slug/export` runs as one of the table's `exportsTo(format)` actions.
 

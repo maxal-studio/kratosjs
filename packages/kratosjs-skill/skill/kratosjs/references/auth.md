@@ -21,9 +21,9 @@ adminPanel.auth({
 
 ## `userEntity` defaults
 
-Login challenges (2FA codes) are rate-limited by core: 5 wrong answers per challenge token, 10 per user in 15 minutes → `429 { code: 'too_many_attempts' }`. Tune with `auth({ challengeAttempts: { perChallenge, perUser, windowSeconds } })` (in-memory, per process). Answers are counted before they are checked (parallel guesses can't race the limit) and a correctly answered challenge token can't be reused.
+Login challenges (2FA codes) are rate-limited by core: 5 wrong answers per challenge token → `429 { code: 'challenge_locked' }` (sign in again); 10 per user in 15 minutes → `429 { code: 'too_many_attempts' }` + `Retry-After`; an expired/unknown token → `401 { code: 'challenge_expired' }`. A step lasts `ttlSeconds` (60–3600, default 300) — give set-up steps more. Tune with `auth({ challengeAttempts: { perChallenge, perUser, windowSeconds } })` (in-memory, per process). Answers are counted before they are checked (parallel guesses can't race the limit) and a correctly answered challenge token can't be reused.
 
-Auth routes answer `{ error, code? }`. Errors thrown from auth hooks/providers keep their message and status **only if they are `HttpError`s** (`throw new ForbiddenError('Account disabled')`); anything else is logged and answered `Sign-in failed` / `Authentication failed`.
+Auth routes answer errors in the panel's shape, `{ message, code, requestId }`, plus `error` (a copy of `message`, kept until 5.0 — read `message` in new clients). Errors thrown from auth hooks/providers keep their message and status **only if they are `HttpError`s** (`throw new ForbiddenError('Account disabled')`); anything else is logged and answered `Sign-in failed` / `Authentication failed`.
 
 With `userEntity` set, `EmailAuthProvider` gets sensible defaults: `validateCredentials` looks the user up and verifies the password (core uses `bcryptjs`; helpers `hashPassword` / `verifyPassword`), and `getUserById` is provided (it queries the entity's primary key; the token's id becomes a number only for numeric keys, so UUID/string/custom-typed keys work — no custom `getUserById` needed). Override any of them by passing your own to the provider or to `.auth()`.
 
@@ -49,16 +49,18 @@ panel.auth({
 	oauthRedirectOrigins: ['https://app.example.com'], // besides same-site paths
 });
 await panel.revokeSessions(user.id); // after a password/role change: refresh tokens die
+await panel.getAuthManager().renewSession(reply, req.authUser!); // keep THIS browser signed in (fresh cookies)
 ```
 
 - Failed sign-ins past the limit answer `429 too_many_attempts` + `Retry-After`. Counts live in `panel.http({ rateLimitStore })` (memory by default; share one, e.g. Redis, across instances). Set `trustProxy` or all users share the proxy IP.
 - Tokens use one derived key per type (access/refresh/challenge), HS256 only. Never sign or verify KratosJS tokens with `jsonwebtoken` + the raw secret: use `panel.getAuthManager().generateTokens(user)` / `getCurrentUser(token)`.
-- Lifetimes: seconds or `'15m'`, `'12h'`, `'7d'`, `'2w'`, `'1y'`; an unknown unit throws at start.
+- Lifetimes: seconds or `'15m'`, `'12h'`, `'7d'`, `'2w'`, `'1y'`, `'90 days'`; an unknown unit throws at start. Exported helpers: `parseDuration()`, `assertStrongSecret()`.
+- Secret: production `start()` fails on a JWT secret under 32 characters or an example placeholder. Need a key for your own encryption/signing? `panel.deriveKey(purpose)` (32 bytes, per purpose) — never reuse the raw secret.
 - `/auth/me` answers 401 when `getUserById` returns null. Logout with `{ everywhere: true }` bumps the session version.
 
 ## OAuth
 
-Add OAuth providers alongside email in the `providers` array. Each provider returns the raw user entity, which flows through the same `serializeUser` / `extendUser`. The callback runs the same pipeline as password sign-in (hooks, `canSignIn`, challenges): with 2FA the browser returns to `redirect_uri#kratos_challenge=<json>` and the login page finishes the code step. `redirect_uri` must be a same-site path or an `oauthRedirectOrigins` entry. GitHub links by verified email only.
+Add OAuth providers alongside email in the `providers` array. Each provider returns the raw user entity, which flows through the same `serializeUser` / `extendUser`. The callback runs the same pipeline as password sign-in (hooks, `canSignIn`, challenges): with 2FA the browser returns to `redirect_uri#kratos_challenge=<json>` and the login page finishes the code step. `redirect_uri` must be a same-site path, the server's own origin, or an `oauthRedirectOrigins` entry. GitHub links by verified email only.
 
 ## Cookie writes from other sites (CSRF)
 

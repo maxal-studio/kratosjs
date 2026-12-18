@@ -353,6 +353,6 @@ plugins need KratosJs 3. The 4.0 plugins also close security gaps, and some chan
 | `logging`     | Passwords, hashes, secrets and tokens are stored as `[redacted]`. Older rows may still hold them.                                                                                               |
 | `csv-export`  | Text starting with `=`, `+`, `-` or `@` is written with a leading `'`.                                                                                                                          |
 
-On PostgreSQL or SQLite, start plugins that own tables (permissions, 2fa, logging) with
-`{ migrate: false, updateSchema: true }`: their migrations are written for MySQL and MariaDB.
-See [Official Plugins](/plugins/official).
+The plugins that own tables (permissions, 2fa, logging) ship migrations for MySQL/MariaDB,
+PostgreSQL and SQLite, so `{ migrate: true }` works on all three. See
+[Official Plugins](/plugins/official).
