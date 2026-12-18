@@ -474,6 +474,10 @@ requestIdHeader })`), sent back as `X-Request-Id` and added to error bodies.
 
 ### Fixed
 
+- **A plugin migration the app also listed ran twice** and failed (`table already exists`).
+  Apps list plugin migrations for scripts that run without the panel; the panel now adds only
+  the plugin migrations the app's `migrationsList` doesn't have.
+
 - **`onError` hooks lost `ctx.em`** (KJS-29): the error context was a spread copy, which drops
   the getter. `onError` now gets the same entity manager as the other hooks.
 

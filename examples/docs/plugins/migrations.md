@@ -61,7 +61,10 @@ register(panel: Panel): void {
 }
 ```
 
-Store SQL migrations under `src/migrations/sql/` inside the plugin package.
+Store SQL migrations under `src/migrations/sql/` inside the plugin package, and export them
+from the package. An app whose migration scripts run without the panel (`mikro-orm
+migration:up`, its own script) lists them in its `migrationsList` as well; the panel then runs
+each name once, at the place the app gave it.
 
 ### Writing a Migration
 

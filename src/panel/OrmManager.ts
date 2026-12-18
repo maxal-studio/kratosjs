@@ -213,17 +213,23 @@ export class OrmManager {
 				};
 			}
 
-			// Merge plugin migrations into the migrations list
+			// Merge plugin migrations into the migrations list. An app may list a plugin's
+			// migrations itself (for migration scripts that run without the panel): each name
+			// runs once, in the app's position.
 			if (this._pluginMigrations.length > 0) {
-				const existingList = config.migrations?.migrationsList || [];
+				const existingList: Array<{ name: string }> = config.migrations?.migrationsList || [];
+				const listed = new Set(existingList.map(m => m.name));
 				config.migrations = {
 					...config.migrations,
 					migrationsList: [
 						...existingList,
-						...this._pluginMigrations.map(MigrationClass => ({
-							name: MigrationClass.name,
-							class: MigrationClass,
-						})),
+						...this._pluginMigrations
+							.filter(MigrationClass => {
+								if (listed.has(MigrationClass.name)) return false;
+								listed.add(MigrationClass.name);
+								return true;
+							})
+							.map(MigrationClass => ({ name: MigrationClass.name, class: MigrationClass })),
 					],
 				};
 			}
