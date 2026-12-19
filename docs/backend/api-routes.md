@@ -94,7 +94,8 @@ IP limits run before auth, user and function limits after it. Every answer gets
 `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset`; past the limit the answer is
 `429 too_many_requests` with `Retry-After`. Counts live in `panel.http({ rateLimitStore })`:
 memory by default, a shared store (Redis) with several instances. If the store fails, the
-request is allowed and the error logged, so a Redis outage doesn't lock everyone out.
+panel logs it and counts in this process until the store answers again, so a Redis outage
+neither locks everyone out nor turns the limits off.
 
 Set `trustProxy` behind a load balancer, or every client shares the balancer's IP.
 

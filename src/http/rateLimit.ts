@@ -109,3 +109,60 @@ export function resolveLoginAttemptLimits(limits: LoginAttemptLimits = {}): Reso
 		windowMs: positive(limits.windowSeconds, 900) * 1000,
 	};
 }
+
+/**
+ * A store that keeps counting when `store` fails: each operation that throws (Redis down,
+ * a timeout) runs on an in-process memory store instead, and `onError` is called at most
+ * once a minute. Limits keep working during an outage (per process, as with the default
+ * store) instead of every sign-in answering 500; counts go back to `store` once it answers.
+ * The panel wraps the store given to `panel.http({ rateLimitStore })` with it.
+ */
+export function withMemoryFallback(
+	store: RateLimitStore,
+	onError: (error: unknown, operation: string) => void,
+): RateLimitStore {
+	const fallback = new MemoryRateLimitStore();
+	let quietUntil = 0;
+	const attempt = async <T>(operation: string, run: () => Promise<T>, local: () => Promise<T>): Promise<T> => {
+		try {
+			return await run();
+		} catch (error) {
+			const now = Date.now();
+			if (now >= quietUntil) {
+				quietUntil = now + 60_000;
+				onError(error, operation);
+			}
+			return local();
+		}
+	};
+	return {
+		increment: (key, windowMs) =>
+			attempt(
+				'increment',
+				() => store.increment(key, windowMs),
+				() => fallback.increment(key, windowMs),
+			),
+		get: key =>
+			attempt(
+				'get',
+				() => store.get(key),
+				() => fallback.get(key),
+			),
+		reset: async key => {
+			await fallback.reset(key);
+			await attempt(
+				'reset',
+				() => store.reset(key),
+				async () => undefined,
+			);
+		},
+		decrement: key =>
+			attempt(
+				'decrement',
+				async () => {
+					await store.decrement?.(key);
+				},
+				() => fallback.decrement(key),
+			),
+	};
+}

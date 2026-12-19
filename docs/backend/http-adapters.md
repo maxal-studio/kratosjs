@@ -282,6 +282,12 @@ const redisStore = (redis: Redis): RateLimitStore => ({
 panel.http({ rateLimitStore: redisStore(redis) });
 ```
 
+When the store fails (Redis down, a timeout), the panel logs `Rate-limit store failed` (at
+most once a minute) and counts in this process until the store answers again: sign-in,
+two-factor and route limits keep working, per instance, instead of every sign-in answering
+`500`. `withMemoryFallback(store, onError)` is that wrapper, for stores you use outside the
+panel.
+
 Every operation must be atomic in the store: the limits count with `increment`, and the
 count it returns decides. Key names start with `login:`, `challenge:`, `rl:` and plugin
 prefixes (`2fa-manage:`); give the store its own Redis database or a key prefix (ioredis

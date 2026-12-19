@@ -2,7 +2,12 @@ import { compileTrustProxy, type TrustProxy, type TrustProxyFn } from './http/cl
 import type { ChallengeAttemptLimits } from './auth/ChallengeAttemptLimiter';
 import nodeCrypto from 'crypto';
 import { assertStrongSecret } from './auth/jwt';
-import { MemoryRateLimitStore, type LoginAttemptLimits, type RateLimitStore } from './http/rateLimit';
+import {
+	MemoryRateLimitStore,
+	withMemoryFallback,
+	type LoginAttemptLimits,
+	type RateLimitStore,
+} from './http/rateLimit';
 import { resolveSecurityHeaders, type SecurityHeadersOptions } from './http/securityHeaders';
 import path from 'path';
 import { MikroORM, EntityManager } from '@mikro-orm/core';
@@ -153,8 +158,9 @@ export interface PanelHttpOptions {
 	 */
 	trustProxy?: TrustProxy;
 	/**
-	 * Where rate-limit counts live (login attempts, route `rateLimit`). Default: in this
-	 * process. Several instances must share one store, e.g. over Redis.
+	 * Where rate-limit counts live (sign-in and two-factor attempts, route `rateLimit`).
+	 * Default: in this process. Several instances must share one store, e.g. over Redis. When
+	 * the store fails, the panel logs it and counts in this process until it answers.
 	 */
 	rateLimitStore?: RateLimitStore;
 	/**
@@ -912,8 +918,14 @@ export class Panel {
 		}
 		this._httpOptions = { ...this._httpOptions, ...options };
 		if (options.rateLimitStore) {
-			this._rateLimitStore = options.rateLimitStore;
-			this._authManager?.setRateLimitStore(options.rateLimitStore);
+			// An outage of the shared store must not fail every sign-in: count in this process until it answers
+			this._rateLimitStore = withMemoryFallback(options.rateLimitStore, (error, operation) =>
+				this.getLogger().error('Rate-limit store failed; counting in this process until it answers', {
+					error,
+					operation,
+				}),
+			);
+			this._authManager?.setRateLimitStore(this._rateLimitStore);
 		}
 		if ('trustProxy' in options) {
 			this._trustProxyFn = options.trustProxy === undefined ? undefined : compileTrustProxy(options.trustProxy); // fails fast

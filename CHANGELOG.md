@@ -13,7 +13,10 @@ A security and consistency release driven by running KratosJs in production. All
   instance behind a load balancer allowed the full limit, and two right answers sent to two
   instances at once both signed in. They are now counted in `panel.http({ rateLimitStore })`
   like password sign-ins; with several instances, give the panel a shared store (Redis). A
-  token can be answered correctly only once, on any instance. `ChallengeAttemptLimiter` now
+  token can be answered correctly only once, on any instance. If the shared store fails,
+  the panel logs it and counts in this process until it answers (`withMemoryFallback()`),
+  so a Redis outage neither fails every sign-in nor turns the limits off; route limits,
+  which let requests through, now count in memory too. `ChallengeAttemptLimiter` now
   takes the store (`new ChallengeAttemptLimiter(limits, store, prefix)`); `reserve()` and
   `recordSuccess()` are async, `reserve()` answers `{ allowed, reason, retryAfterMs }`, and
   `blockedBy()`, `isBlocked()`, `userRetryAfterMs()` and `recordFailure()` are gone. Only

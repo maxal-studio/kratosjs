@@ -62,7 +62,7 @@ export type {
 
 export { resolveSecurityHeaders } from './securityHeaders';
 export type { SecurityHeadersOptions } from './securityHeaders';
-export { MemoryRateLimitStore } from './rateLimit';
+export { MemoryRateLimitStore, withMemoryFallback } from './rateLimit';
 export type { RateLimitStore, RateLimitEntry, LoginAttemptLimits } from './rateLimit';
 export {
 	adapterErrors,

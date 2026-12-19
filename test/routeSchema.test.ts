@@ -144,7 +144,7 @@ describe('route schemas, rate limits and OpenAPI', () => {
 		expect((await fetch(`${baseUrl}/report`)).status).toBe(200);
 	});
 
-	it('lets requests through when the rate-limit store fails, and logs it', async () => {
+	it('keeps counting in this process when the rate-limit store fails, and logs it', async () => {
 		const lines: Line[] = [];
 		const broken: RateLimitStore = {
 			increment: async () => {
@@ -158,9 +158,10 @@ describe('route schemas, rate limits and OpenAPI', () => {
 			p.use(rateLimit({ name: 'api', limit: 1, windowSeconds: 60 }), { scope: 'routes' });
 			p.route('get', '/x', (_req, reply) => reply.json({}));
 		});
+		// Redis is down: the limit still applies (counted in memory) instead of every request passing
 		expect((await fetch(`${baseUrl}/x`)).status).toBe(200);
-		expect((await fetch(`${baseUrl}/x`)).status).toBe(200);
-		expect(lines.some(line => line.message.startsWith('Rate-limit store failed'))).toBe(true);
+		expect((await fetch(`${baseUrl}/x`)).status).toBe(429);
+		expect(lines.filter(line => line.message.startsWith('Rate-limit store failed'))).toHaveLength(1);
 	});
 
 	it('describes the routes in an OpenAPI document served at /openapi.json', async () => {

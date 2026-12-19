@@ -27,8 +27,9 @@ async function subjectOf(rule: RouteRateLimit, req: KratosRequest): Promise<stri
 /**
  * Count one hit of `rule` for `subject` and throw `TooManyRequestsError` (429 with
  * `Retry-After`) past the limit; sets `RateLimit-Limit`, `RateLimit-Remaining` and
- * `RateLimit-Reset` on `reply`. If the store fails, the request is allowed and the error
- * logged: an outage of Redis must not lock everyone out.
+ * `RateLimit-Reset` on `reply`. The panel's store counts in this process while a shared
+ * store is down (see `withMemoryFallback`); if a store still throws, the request is allowed
+ * and the error logged: an outage of Redis must not lock everyone out.
  */
 export async function hitRateLimit(
 	req: KratosRequest,

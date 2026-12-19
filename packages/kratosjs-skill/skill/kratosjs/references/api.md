@@ -56,7 +56,7 @@ panel.route(
 - Any Standard Schema library (zod 3.24+/4, valibot, arktype). No dependency in core.
 - Invalid input: `400 { code: 'validation_failed', details: { issues: [{ in: 'body', path: 'items.0.qty', message }] } }`; the handler never runs.
 - `schema.response`: a 2xx `reply.json()` is parsed (unknown fields dropped); a mismatch or an undeclared 2xx status → logged 500 `internal_error`. Error answers are not checked. Path/query values are strings: `z.coerce.number()`.
-- Rate limits: IP rules run before auth, others after. `RateLimit-*` headers; 429 `too_many_requests` + `Retry-After`. Store = `panel.http({ rateLimitStore })`; a failing store lets requests through (logged). `rateLimit({ name, limit, windowSeconds })` middleware; `hitRateLimit(req, reply, { name, limit, windowSeconds }, key)` for keys known in the handler.
+- Rate limits: IP rules run before auth, others after. `RateLimit-*` headers; 429 `too_many_requests` + `Retry-After`. Store = `panel.http({ rateLimitStore })`; a failing store is logged and the panel counts in this process until it answers (`withMemoryFallback`), so limits keep working and sign-in doesn't 500. `rateLimit({ name, limit, windowSeconds })` middleware; `hitRateLimit(req, reply, { name, limit, windowSeconds }, key)` for keys known in the handler.
 - OpenAPI: routes with `schema` or `openapi` are listed; `operationId` names body components; zod `.meta({ id })` → shared components; `auth` → bearerAuth + 401. Options: `version: '3.0' | '3.1'`, `path` (or false), `include`, `toJSONSchema`, `errorSchema`, `securitySchemes`. `panel.openApiDocument()` returns it (for build scripts).
 
 ## Errors

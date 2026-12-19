@@ -78,7 +78,7 @@ export { serializeCookie, serializeClearCookie, parseCookieHeader } from './http
 export { compileTrustProxy, resolveClientIp } from './http/clientIp';
 export { resolveSecurityHeaders } from './http/securityHeaders';
 export type { SecurityHeadersOptions } from './http/securityHeaders';
-export { MemoryRateLimitStore } from './http/rateLimit';
+export { MemoryRateLimitStore, withMemoryFallback } from './http/rateLimit';
 export type { RateLimitStore, RateLimitEntry, LoginAttemptLimits } from './http/rateLimit';
 export type { TrustProxy, TrustProxyFn } from './http/clientIp';
 export { AdminSpaService, transformAdminIndexHtml } from './http/adminSpa';
