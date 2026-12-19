@@ -28,7 +28,7 @@ The full guide is the docs site's "Migrating to v4". The changes agents trip on:
 - [ ] No seeded `admin@example.com` / `password`: seed from `ADMIN_SEED_EMAIL` / `ADMIN_SEED_PASSWORD` (see getting-started).
 - [ ] `recordTitleAttribute` functions that returned HTML now show the tags (titles render as text); identity HTML belongs in `stripHtml(false)` columns.
 - [ ] Table cells that show a media variant other than `thumbnail` resolve it on the server (`references/media.md`).
-- [ ] Several instances behind a load balancer: give the panel a shared `panel.http({ rateLimitStore })` (Redis). Sign-in, two-factor and route limits all count there; with the memory default each instance allows the full limit. A Redis store must set the expiry in the same `MULTI` as the count (`set key 0 PX ms NX` + `incr`; the docs' HTTP adapters page has it): a count without an expiry blocks that key for good.
+- [ ] Several instances behind a load balancer: give the panel a shared `panel.http({ rateLimitStore })` (Redis). Sign-in, two-factor and route limits all count there; with the memory default each instance allows the full limit. A Redis store must count and set the expiry in one Lua script (`INCR`, then `PEXPIRE` when `PTTL` < 0), decrement only above 0, and let Redis errors throw (the docs' HTTP adapters page has it): a count without an expiry blocks that key for good, and an error read as 0 turns the limit off.
 
 ## 0. v2: HTTP adapter is required; handlers are framework-neutral
 

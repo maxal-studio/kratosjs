@@ -48,7 +48,7 @@ export interface SqlSchema {
 	dialect: SqlDialect;
 	/** Quote a table or column name for this database. Only plain names (letters, digits, `_`). */
 	q(identifier: string): string;
-	/** Whether the table exists (in the current database or schema). */
+	/** Whether the table exists (MySQL: in the current database; PostgreSQL: where the search_path finds it). */
 	hasTable(table: string): Promise<boolean>;
 	/** Whether the table exists and has the column. */
 	hasColumn(table: string, column: string): Promise<boolean>;
@@ -85,9 +85,12 @@ export function sqlSchema(migration: SqlMigrationContext): SqlSchema {
 			if (dialect === 'sqlite') {
 				return count(`select count(*) as n from sqlite_master where type = 'table' and name = ?`, [table]);
 			}
-			const schema = dialect === 'postgresql' ? 'current_schema()' : 'database()';
+			if (dialect === 'postgresql') {
+				// The table an unqualified name means: the first on the search_path that has it
+				return count(`select count(*) as n from pg_class where oid = to_regclass(?)`, [`"${table}"`]);
+			}
 			return count(
-				`select count(*) as n from information_schema.tables where table_schema = ${schema} and table_name = ?`,
+				`select count(*) as n from information_schema.tables where table_schema = database() and table_name = ?`,
 				[table],
 			);
 		},
@@ -97,9 +100,14 @@ export function sqlSchema(migration: SqlMigrationContext): SqlSchema {
 			if (dialect === 'sqlite') {
 				return count(`select count(*) as n from pragma_table_info(?) where name = ?`, [table, column]);
 			}
-			const schema = dialect === 'postgresql' ? 'current_schema()' : 'database()';
+			if (dialect === 'postgresql') {
+				return count(
+					`select count(*) as n from pg_attribute where attrelid = to_regclass(?) and attname = ? and attnum > 0 and not attisdropped`,
+					[`"${table}"`, column],
+				);
+			}
 			return count(
-				`select count(*) as n from information_schema.columns where table_schema = ${schema} and table_name = ? and column_name = ?`,
+				`select count(*) as n from information_schema.columns where table_schema = database() and table_name = ? and column_name = ?`,
 				[table, column],
 			);
 		},

@@ -89,15 +89,27 @@ describe('challenge attempt limits across instances', () => {
 });
 
 describe('ChallengeAttemptLimiter over a store', () => {
-	it('a refused answer does not count, so the window does not grow', async () => {
+	it('a refused answer stays counted, so no decrement can lower a later window', async () => {
 		const store = new MemoryRateLimitStore();
 		const limiter = new ChallengeAttemptLimiter({ perChallenge: 100, perUser: 2 }, store);
 		expect((await limiter.reserve('t1', 'u', 60_000)).allowed).toBe(true);
 		expect((await limiter.reserve('t2', 'u', 60_000)).allowed).toBe(true);
+		const before = await store.get('challenge:user:u');
 		const refused = await limiter.reserve('t3', 'u', 60_000);
 		expect(refused).toMatchObject({ allowed: false, reason: 'user' });
 		expect(refused.allowed === false && refused.retryAfterMs).toBeGreaterThan(0);
-		expect((await store.get('challenge:user:u'))?.count).toBe(2);
+		// Counted, but the fixed window keeps its end: waiting is still enough
+		expect(await store.get('challenge:user:u')).toEqual({ count: 3, resetAt: before!.resetAt });
+	});
+
+	it('keeps a used token marked a minute past its life (clocks of other instances)', async () => {
+		const store = new MemoryRateLimitStore();
+		const limiter = new ChallengeAttemptLimiter({}, store);
+		await limiter.reserve('t', 'u', 60_000);
+		await limiter.recordSuccess('t', 'u', 60_000);
+		const used = (store as any).entries as Map<string, { resetAt: number }>;
+		const mark = [...used].find(([key]) => key.startsWith('challenge:used:'))![1];
+		expect(mark.resetAt - Date.now()).toBeGreaterThan(115_000);
 	});
 
 	it('keeps its keys under its own prefix', async () => {

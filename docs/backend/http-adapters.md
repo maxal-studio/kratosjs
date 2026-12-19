@@ -250,32 +250,38 @@ them, or each allows the full limit: give the panel a store with `increment`, `g
 import type { Redis } from 'ioredis';
 import type { RateLimitStore } from '@maxal_studio/kratosjs';
 
+// Each operation is one Lua script: atomic, and a Redis error throws (the panel then counts
+// in memory) instead of reading as a count of 0.
+const INCREMENT = `
+local count = redis.call('INCR', KEYS[1])
+local ttl = redis.call('PTTL', KEYS[1])
+if ttl < 0 then
+	-- a new window, or a count left without expiry: it must end
+	redis.call('PEXPIRE', KEYS[1], ARGV[1])
+	ttl = tonumber(ARGV[1])
+end
+return { count, ttl }`;
+const GET = `return { redis.call('GET', KEYS[1]), redis.call('PTTL', KEYS[1]) }`;
+// Only above 0: DECR on a missing key would make a count without expiry
+const DECREMENT = `
+local count = tonumber(redis.call('GET', KEYS[1]))
+if count and count > 0 then return redis.call('DECR', KEYS[1]) end
+return 0`;
+
 const redisStore = (redis: Redis): RateLimitStore => ({
 	async increment(key, windowMs) {
-		// One MULTI: the window's expiry is set with its first hit. A count without an expiry
-		// (a crash between two calls) would block that key for good.
-		const [, [, count], [, ttl]] = (await redis
-			.multi()
-			.set(key, 0, 'PX', windowMs, 'NX')
-			.incr(key)
-			.pttl(key)
-			.exec())!;
-		return { count: Number(count), resetAt: Date.now() + Math.max(Number(ttl), 0) };
+		const [count, ttl] = (await redis.eval(INCREMENT, 1, key, Math.ceil(windowMs))) as [number, number];
+		return { count, resetAt: Date.now() + Math.max(ttl, 0) };
 	},
 	async get(key) {
-		const [[, count], [, ttl]] = (await redis.multi().get(key).pttl(key).exec())!;
-		return count === null ? null : { count: Number(count), resetAt: Date.now() + Math.max(Number(ttl), 0) };
+		const [count, ttl] = (await redis.eval(GET, 1, key)) as [string | null, number];
+		return count === null ? null : { count: Number(count), resetAt: Date.now() + Math.max(ttl, 0) };
 	},
 	async reset(key) {
 		await redis.del(key);
 	},
 	async decrement(key) {
-		// Only in an open window: DECR on a missing key would make one with no expiry
-		await redis.eval(
-			"if redis.call('EXISTS', KEYS[1]) == 1 then return redis.call('DECR', KEYS[1]) end return 0",
-			1,
-			key,
-		);
+		await redis.eval(DECREMENT, 1, key);
 	},
 });
 
@@ -285,8 +291,9 @@ panel.http({ rateLimitStore: redisStore(redis) });
 When the store fails (Redis down, a timeout), the panel logs `Rate-limit store failed` (at
 most once a minute) and counts in this process until the store answers again: sign-in,
 two-factor and route limits keep working, per instance, instead of every sign-in answering
-`500`. `withMemoryFallback(store, onError)` is that wrapper, for stores you use outside the
-panel.
+`500`. Meanwhile each instance counts on its own; once the store answers, what an instance
+counted in memory is added to the store's counts until that window ends.
+`withMemoryFallback(store, onError)` is that wrapper, for stores you use outside the panel.
 
 Every operation must be atomic in the store: the limits count with `increment`, and the
 count it returns decides. Key names start with `login:`, `challenge:`, `rl:` and plugin

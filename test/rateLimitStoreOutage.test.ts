@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { AuthManager, MemoryRateLimitStore, Panel } from '../src';
+import { AuthManager, ChallengeAttemptLimiter, MemoryRateLimitStore, Panel } from '../src';
 import type { AuthHookContext, KratosLogger, RateLimitStore } from '../src';
 
 // A shared store (Redis) can go down. Sign-in, two-factor and route limits then count in
@@ -53,6 +53,28 @@ describe('a rate-limit store that fails', () => {
 		recover();
 		await panel.getRateLimitStore().increment('k', 60_000);
 		expect((await real.get('k'))?.count).toBe(1);
+	});
+
+	it('keeps what it counted in memory once the store answers again', async () => {
+		const { store, recover } = outage();
+		const panel = Panel.make('admin').logger(logger()).http({ rateLimitStore: store });
+		const limits = panel.getRateLimitStore();
+		await limits.increment('k', 60_000);
+		await limits.increment('k', 60_000);
+		recover();
+		expect((await limits.get('k'))?.count).toBe(2);
+		expect((await limits.increment('k', 60_000)).count).toBe(3);
+	});
+
+	it('refuses a token answered during the outage once the store is back', async () => {
+		const { store, recover } = outage();
+		const panel = Panel.make('admin').logger(logger()).http({ rateLimitStore: store });
+		const limiter = new ChallengeAttemptLimiter({}, () => panel.getRateLimitStore());
+		expect((await limiter.reserve('t', 'u', 60_000)).allowed).toBe(true);
+		expect(await limiter.recordSuccess('t', 'u', 60_000)).toBe(true);
+		recover();
+		expect(await limiter.reserve('t', 'u', 60_000)).toMatchObject({ allowed: false, reason: 'challenge' });
+		expect(await limiter.recordSuccess('t', 'u', 60_000)).toBe(false);
 	});
 
 	it('keeps sign-in limits during an outage instead of failing every sign-in', async () => {

@@ -65,27 +65,24 @@ export class ChallengeAttemptLimiter {
 
 	/**
 	 * Check the limits and count this answer before it is verified. The answer stays counted
-	 * as a failure unless {@link recordSuccess} follows. A refused answer counts nothing (on a
-	 * store with `decrement`). `tokenTtlMs` keeps the token's count until the token expires.
+	 * as a failure unless {@link recordSuccess} follows. A refused answer stays counted too: a
+	 * fixed window keeps its end, and a decrement could land in the next window and lower it.
+	 * `tokenTtlMs` keeps the token's count until the token expires (plus a minute, for the
+	 * clocks of other instances).
 	 */
 	async reserve(token: string, userKey: string, tokenTtlMs: number): Promise<ChallengeAttemptReservation> {
 		const store = this.getStore();
 		const keys = this.keys(token, userKey);
-		const ttl = Math.max(1, tokenTtlMs);
 
 		const user = await store.increment(keys.user, this.windowMs);
 		if (user.count > this.perUser) {
-			await store.decrement?.(keys.user);
 			return { allowed: false, reason: 'user', retryAfterMs: Math.max(0, user.resetAt - Date.now()) };
 		}
 		if (await store.get(keys.used)) {
-			await store.decrement?.(keys.user);
 			return { allowed: false, reason: 'challenge', retryAfterMs: 0 };
 		}
-		const answers = await store.increment(keys.token, ttl);
+		const answers = await store.increment(keys.token, tokenWindow(tokenTtlMs));
 		if (answers.count > this.perChallenge) {
-			await store.decrement?.(keys.token);
-			await store.decrement?.(keys.user);
 			return { allowed: false, reason: 'challenge', retryAfterMs: 0 };
 		}
 		return { allowed: true };
@@ -99,7 +96,7 @@ export class ChallengeAttemptLimiter {
 	async recordSuccess(token: string, userKey: string, tokenTtlMs: number = this.windowMs): Promise<boolean> {
 		const store = this.getStore();
 		const keys = this.keys(token, userKey);
-		const used = await store.increment(keys.used, Math.max(1, tokenTtlMs));
+		const used = await store.increment(keys.used, tokenWindow(tokenTtlMs));
 		if (used.count > 1) return false;
 		await store.reset(keys.user);
 		return true;
@@ -113,6 +110,14 @@ export class ChallengeAttemptLimiter {
 			used: `${this.prefix}:used:${hash}`,
 		};
 	}
+}
+
+/**
+ * A token's counts outlive the token by a minute: an instance whose clock is behind still
+ * accepts the token after another instance's clock says it expired.
+ */
+function tokenWindow(tokenTtlMs: number): number {
+	return Math.ceil(Math.max(1, tokenTtlMs)) + 60_000;
 }
 
 function positive(value: number | undefined, fallback: number): number {

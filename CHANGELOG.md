@@ -13,8 +13,12 @@ A security and consistency release driven by running KratosJs in production. All
   instance behind a load balancer allowed the full limit, and two right answers sent to two
   instances at once both signed in. They are now counted in `panel.http({ rateLimitStore })`
   like password sign-ins; with several instances, give the panel a shared store (Redis). A
-  token can be answered correctly only once, on any instance. If the shared store fails,
+  token can be answered correctly only once, on any instance (its mark outlives it by a
+  minute, for instances whose clocks differ). A refused answer stays counted (a fixed window
+  keeps its end). `panel.getRateLimitStore()` now returns the panel's wrapper around the store
+  you gave, not that object. If the shared store fails,
   the panel logs it and counts in this process until it answers (`withMemoryFallback()`),
+  then adds what it counted meanwhile to the store's counts until that window ends,
   so a Redis outage neither fails every sign-in nor turns the limits off; route limits,
   which let requests through, now count in memory too. `ChallengeAttemptLimiter` now
   takes the store (`new ChallengeAttemptLimiter(limits, store, prefix)`); `reserve()` and
@@ -677,9 +681,10 @@ text/html`, or a client-router visit), with the error's status: a `404` renders
 
 - **The Redis rate-limit store example** (HTTP adapters, "Rate-limit store") ran `INCR` and
   `PEXPIRE` as two calls: a crash between them left a count with no expiry, which blocked
-  that sign-in or IP for good, and its `decrement` could create such a key. It now sets the
-  expiry and counts in one `MULTI`, and decrements only an open window. Apps that copied it
-  update their store.
+  that sign-in or IP for good, and its `decrement` could create such a key or go below 0. It
+  now counts in one Lua script that also gives a count without expiry its window (so keys the
+  old example left behind end on their next hit), decrements only above 0, and lets Redis
+  errors throw instead of reading as a count of 0. Apps that copied it update their store.
 - `docs/resources/hooks.md`: the `beforeDelete` examples read `ctx.input.data`, which delete
   hooks don't get; they now load the records from `ctx.input.ids`.
 
