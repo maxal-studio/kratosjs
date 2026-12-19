@@ -19,7 +19,7 @@ export type {
 
 // Login challenge attempt limits
 export { ChallengeAttemptLimiter } from './ChallengeAttemptLimiter';
-export type { ChallengeAttemptLimits } from './ChallengeAttemptLimiter';
+export type { ChallengeAttemptLimits, ChallengeAttemptReservation } from './ChallengeAttemptLimiter';
 
 // Base provider
 export { AuthProvider } from './AuthProvider';

@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { MemoryRateLimitStore, type RateLimitStore } from '../http/rateLimit';
 
 /** Limits on failed challenge answers (one-time codes, TOTP, …). */
 export interface ChallengeAttemptLimits {
@@ -10,10 +11,19 @@ export interface ChallengeAttemptLimits {
 	windowSeconds?: number;
 }
 
-interface Counter {
-	count: number;
-	expiresAt: number;
-}
+/** The answer to {@link ChallengeAttemptLimiter.reserve}. */
+export type ChallengeAttemptReservation =
+	| { allowed: true }
+	| {
+			allowed: false;
+			/**
+			 * `'user'`: too many wrong answers for the user in the window (wait `retryAfterMs`).
+			 * `'challenge'`: too many on this token, or it was already answered (sign in again).
+			 */
+			reason: 'user' | 'challenge';
+			/** Milliseconds until the user's window ends (0 for `'challenge'`). */
+			retryAfterMs: number;
+	  };
 
 /**
  * Counts failed challenge answers so a stolen password cannot be paired with a
@@ -21,102 +31,90 @@ interface Counter {
  * in again needs the password), and a user is refused for the rest of the window after
  * `perUser` failures across tokens.
  *
- * Counters live in this process's memory: a restart or another instance starts from zero,
- * which only loosens the limit. Expired counters are swept as new ones are written.
+ * The counts live in a {@link RateLimitStore}: the panel's (`panel.http({ rateLimitStore })`)
+ * when core uses it, so instances that share a store (Redis, say) share the limits. Every
+ * check is an `increment`, which the store does atomically, so parallel answers on several
+ * instances can't slip past a limit, and a token can be answered correctly only once.
+ *
+ * Keys: `<prefix>:user:<userKey>`, `<prefix>:token:<sha256>` and `<prefix>:used:<sha256>`
+ * (the token itself is never stored).
  */
 export class ChallengeAttemptLimiter {
 	readonly perChallenge: number;
 	readonly perUser: number;
 	readonly windowMs: number;
-	private readonly tokens = new Map<string, Counter>();
-	private readonly users = new Map<string, Counter>();
+	private readonly getStore: () => RateLimitStore;
+	private readonly prefix: string;
 
-	constructor(limits: ChallengeAttemptLimits = {}) {
+	/**
+	 * @param store where counts live, or a function that returns it (read on every call, so
+	 *   a store set later is picked up). Default: a store in this process's memory.
+	 * @param prefix the start of every key, so several limiters can share one store.
+	 */
+	constructor(
+		limits: ChallengeAttemptLimits = {},
+		store: RateLimitStore | (() => RateLimitStore) = new MemoryRateLimitStore(),
+		prefix = 'challenge',
+	) {
 		this.perChallenge = positive(limits.perChallenge, 5);
 		this.perUser = positive(limits.perUser, 10);
 		this.windowMs = positive(limits.windowSeconds, 900) * 1000;
+		this.getStore = typeof store === 'function' ? store : () => store;
+		this.prefix = prefix;
 	}
 
 	/**
-	 * Which limit refuses another answer: `'user'` (too many wrong answers for the user in
-	 * the window: wait), `'challenge'` (too many on this token, or it was used: sign in
-	 * again), or null.
+	 * Check the limits and count this answer before it is verified. The answer stays counted
+	 * as a failure unless {@link recordSuccess} follows. A refused answer counts nothing (on a
+	 * store with `decrement`). `tokenTtlMs` keeps the token's count until the token expires.
 	 */
-	blockedBy(token: string, userKey: string, now = Date.now()): 'user' | 'challenge' | null {
-		if ((read(this.users, userKey, now)?.count ?? 0) >= this.perUser) return 'user';
-		if ((read(this.tokens, tokenKey(token), now)?.count ?? 0) >= this.perChallenge) return 'challenge';
-		return null;
-	}
+	async reserve(token: string, userKey: string, tokenTtlMs: number): Promise<ChallengeAttemptReservation> {
+		const store = this.getStore();
+		const keys = this.keys(token, userKey);
+		const ttl = Math.max(1, tokenTtlMs);
 
-	/** Milliseconds until the user's counter ends (0 when there is none). */
-	userRetryAfterMs(userKey: string, now = Date.now()): number {
-		const counter = read(this.users, userKey, now);
-		return counter ? Math.max(0, counter.expiresAt - now) : 0;
-	}
-
-	/** Whether another answer may be checked for this token and user. */
-	isBlocked(token: string, userKey: string, now = Date.now()): boolean {
-		return (
-			(read(this.tokens, tokenKey(token), now)?.count ?? 0) >= this.perChallenge ||
-			(read(this.users, userKey, now)?.count ?? 0) >= this.perUser
-		);
+		const user = await store.increment(keys.user, this.windowMs);
+		if (user.count > this.perUser) {
+			await store.decrement?.(keys.user);
+			return { allowed: false, reason: 'user', retryAfterMs: Math.max(0, user.resetAt - Date.now()) };
+		}
+		if (await store.get(keys.used)) {
+			await store.decrement?.(keys.user);
+			return { allowed: false, reason: 'challenge', retryAfterMs: 0 };
+		}
+		const answers = await store.increment(keys.token, ttl);
+		if (answers.count > this.perChallenge) {
+			await store.decrement?.(keys.token);
+			await store.decrement?.(keys.user);
+			return { allowed: false, reason: 'challenge', retryAfterMs: 0 };
+		}
+		return { allowed: true };
 	}
 
 	/**
-	 * Check the limits and count this answer in one synchronous step, before it is verified,
-	 * so parallel requests can't all pass the check before any failure is recorded. The
-	 * answer stays counted as a failure unless {@link recordSuccess} follows. Returns false
-	 * (and counts nothing) when the token or the user is blocked, or the token was used.
+	 * A correct answer clears the user's count and uses up the token until it expires
+	 * (`tokenTtlMs`). Returns false when the token had already been answered correctly
+	 * (two right answers raced): the caller must refuse this one.
 	 */
-	reserve(token: string, userKey: string, tokenTtlMs: number, now = Date.now()): boolean {
-		if (this.isBlocked(token, userKey, now)) return false;
-		this.recordFailure(token, userKey, tokenTtlMs, now);
+	async recordSuccess(token: string, userKey: string, tokenTtlMs: number = this.windowMs): Promise<boolean> {
+		const store = this.getStore();
+		const keys = this.keys(token, userKey);
+		const used = await store.increment(keys.used, Math.max(1, tokenTtlMs));
+		if (used.count > 1) return false;
+		await store.reset(keys.user);
 		return true;
 	}
 
-	/** Record a wrong answer. `tokenTtlMs` keeps the token counter until the token expires. */
-	recordFailure(token: string, userKey: string, tokenTtlMs: number, now = Date.now()): void {
-		this.sweep(now);
-		bump(this.tokens, tokenKey(token), now + tokenTtlMs, now);
-		bump(this.users, userKey, now + this.windowMs, now);
-	}
-
-	/**
-	 * A correct answer clears the user's counter and uses up the token until it expires
-	 * (`tokenTtlMs`): a challenge token can't be answered twice.
-	 */
-	recordSuccess(token: string, userKey: string, tokenTtlMs = this.windowMs, now = Date.now()): void {
-		this.sweep(now);
-		this.tokens.set(tokenKey(token), { count: Number.POSITIVE_INFINITY, expiresAt: now + tokenTtlMs });
-		this.users.delete(userKey);
-	}
-
-	private sweep(now: number): void {
-		for (const map of [this.tokens, this.users]) {
-			for (const [key, counter] of map) if (counter.expiresAt <= now) map.delete(key);
-		}
+	private keys(token: string, userKey: string) {
+		const hash = crypto.createHash('sha256').update(token).digest('base64url');
+		return {
+			user: `${this.prefix}:user:${userKey}`,
+			token: `${this.prefix}:token:${hash}`,
+			used: `${this.prefix}:used:${hash}`,
+		};
 	}
 }
 
 function positive(value: number | undefined, fallback: number): number {
 	return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback;
-}
-
-function tokenKey(token: string): string {
-	return crypto.createHash('sha256').update(token).digest('base64url');
-}
-
-function read(map: Map<string, Counter>, key: string, now: number): Counter | undefined {
-	const counter = map.get(key);
-	if (counter && counter.expiresAt <= now) {
-		map.delete(key);
-		return undefined;
-	}
-	return counter;
-}
-
-function bump(map: Map<string, Counter>, key: string, expiresAt: number, now: number): void {
-	const counter = read(map, key, now);
-	if (counter) counter.count += 1;
-	else map.set(key, { count: 1, expiresAt });
 }

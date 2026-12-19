@@ -142,8 +142,31 @@ panel.auth({
 });
 ```
 
-The counters live in the server process's memory. With several instances, each counts on
-its own; put a rate limit in front of `POST /auth/challenge` too if that matters to you.
+The counts live in the panel's rate-limit store, with password sign-ins: this process's
+memory by default. Several instances behind a load balancer must share one store (Redis, see
+[Rate-limit store](/backend/http-adapters#rate-limit-store)), or each allows the full limit.
+Every check is one `increment` in the store, so answers sent to several instances at once
+can't pass a limit, and a challenge token can be answered correctly only once anywhere.
+
+A plugin that checks codes of its own (plugin-2fa's turn-on and turn-off codes) can use the
+same limiter over the panel's store:
+
+```typescript
+import { ChallengeAttemptLimiter } from '@maxal_studio/kratosjs';
+
+const attempts = new ChallengeAttemptLimiter(
+	{ perUser: 5, windowSeconds: 900 },
+	() => panel.getRateLimitStore(),
+	'my-plugin',
+);
+
+const reservation = await attempts.reserve(attemptId, userId, 60_000);
+if (!reservation.allowed) {
+	// reason 'user': wait reservation.retryAfterMs; 'challenge': this token is used up
+}
+// ... check the code; on success:
+await attempts.recordSuccess(attemptId, userId, 60_000); // false: already answered elsewhere
+```
 
 ## Notes
 

@@ -5,6 +5,8 @@ export type { PanelHttpOptions } from './Panel';
 export type { UploadMediaOptions, UploadMediaResult } from './panel/mediaUpload';
 export type { DriverKind, OrmOptions } from './panel/OrmManager';
 export { idProps } from './orm/idProps';
+export { sqlDialect, sqlSchema } from './orm/sqlSchema';
+export type { SqlDialect, SqlSchema, SqlMigrationContext } from './orm/sqlSchema';
 export { BaseResource } from './BaseResource.js';
 export type { ResourceClass } from './BaseResource.js';
 export type { KratosJsRequest, KratosJsResponse, KratosJsRequestHandler } from './panel/request';

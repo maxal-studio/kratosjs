@@ -28,6 +28,7 @@ The full guide is the docs site's "Migrating to v4". The changes agents trip on:
 - [ ] No seeded `admin@example.com` / `password`: seed from `ADMIN_SEED_EMAIL` / `ADMIN_SEED_PASSWORD` (see getting-started).
 - [ ] `recordTitleAttribute` functions that returned HTML now show the tags (titles render as text); identity HTML belongs in `stripHtml(false)` columns.
 - [ ] Table cells that show a media variant other than `thumbnail` resolve it on the server (`references/media.md`).
+- [ ] Several instances behind a load balancer: give the panel a shared `panel.http({ rateLimitStore })` (Redis). Sign-in, two-factor and route limits all count there; with the memory default each instance allows the full limit. A Redis store must set the expiry in the same `MULTI` as the count (`set key 0 PX ms NX` + `incr`; the docs' HTTP adapters page has it): a count without an expiry blocks that key for good.
 
 ## 0. v2: HTTP adapter is required; handlers are framework-neutral
 
@@ -162,3 +163,7 @@ A view route that throws answers a browser an HTML page (not the JSON error): `p
 ## 17. JSON columns in forms: use a Repeater; no dotted field names
 
 There is no JSON field. For a list of objects use `Repeater.make('items').schema([...])` on a `{ type: 'json' }` column: the server keeps only each row's declared fields (nested repeaters too) and answers `400` to anything but a list of objects. A `Textarea` on a JSON column saves a JSON **string**; parse it in `beforeCreate`/`beforeUpdate` if you need an object. Dotted names (`TextInput.make('settings.theme')`) are not saved; use a separate column, or a hook that builds the object from plain fields.
+
+## 18. MySQL migrations must be safe to run again
+
+MySQL and MariaDB commit each `create`/`alter`/`drop` at once: a migration that fails half-way keeps its first changes, is not recorded, and its rerun fails with `Duplicate column name` / `Table already exists`. Write `create table if not exists` (indexes inside the statement on MySQL), and guard each `alter` with `sqlSchema(this)` from `@maxal_studio/kratosjs`: `if (!(await schema.hasColumn('log', 'ip'))) this.addSql(\`alter table ${schema.q('log')} add column ${schema.q('ip')} varchar(64) null;\`)`. One change per statement. Recovering a database a failed run left behind: rerun once the migration is guarded, or undo the kept change by hand and rerun.

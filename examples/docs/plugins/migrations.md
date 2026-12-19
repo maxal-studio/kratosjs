@@ -70,25 +70,18 @@ each name once, at the place the app gave it.
 
 Migrations extend MikroORM's `Migration` class and use raw SQL. An app may run on MySQL,
 MariaDB, PostgreSQL or SQLite, and their SQL differs (auto-increment, quoting, JSON and
-date types), so write each statement per database. Read the database from
-`this.driver.getPlatform()`:
+date types), so write each statement per database. `sqlSchema(this)` from
+`@maxal_studio/kratosjs` names the database (`dialect`: `'mysql'` for MySQL and MariaDB,
+`'postgresql'` or `'sqlite'`; any other database throws) and quotes names for it (`q()`):
 
 ```typescript
 // src/migrations/sql/Migration20250101000000CreateCmsTables.ts
 import { Migration } from '@mikro-orm/migrations';
-
-type Dialect = 'mysql' | 'postgresql' | 'sqlite';
-
-function dialectOf(platform: object): Dialect {
-	const name = platform.constructor.name.toLowerCase();
-	if (name.includes('postgre')) return 'postgresql';
-	if (name.includes('sqlite') || name.includes('libsql')) return 'sqlite';
-	if (name.includes('mysql') || name.includes('mariadb')) return 'mysql';
-	throw new Error(`This plugin's migrations don't support ${platform.constructor.name}.`);
-}
+import { sqlSchema } from '@maxal_studio/kratosjs';
 
 export class Migration20250101000000CreateCmsTables extends Migration {
 	async up(): Promise<void> {
+		const { dialect } = sqlSchema(this);
 		const sql = {
 			mysql: `create table if not exists \`category\` (
 				\`id\` int unsigned not null auto_increment primary key,
@@ -106,18 +99,62 @@ export class Migration20250101000000CreateCmsTables extends Migration {
 				\`created_at\` datetime not null
 			);`,
 		};
-		this.addSql(sql[dialectOf(this.driver.getPlatform())]);
+		this.addSql(sql[dialect]);
 	}
 
 	async down(): Promise<void> {
-		const q = dialectOf(this.driver.getPlatform()) === 'postgresql' ? '"' : '`';
-		this.addSql(`drop table if exists ${q}category${q};`);
+		const { q } = sqlSchema(this);
+		this.addSql(`drop table if exists ${q('category')};`);
 	}
 }
 ```
 
+### Migrations that can run again
+
+MySQL and MariaDB commit every schema change (`create`, `alter`, `drop`) at once, outside
+the migration's transaction. A migration that fails half-way (a lost connection, a
+statement that fails on the database's version) keeps the changes it made but is not
+recorded as run, and the next start runs it again, which then fails on what is already there
+(`Duplicate column name`). PostgreSQL and SQLite undo the failed migration's schema changes.
+
+So write each change so a rerun finishes the job:
+
+- create tables with `create table if not exists`, with their indexes in the same statement
+  on MySQL (`index ... (...)` inside the table);
+- before an `alter`, check the schema with `sqlSchema(this)`, one change per statement:
+
+```typescript
+import { Migration } from '@mikro-orm/migrations';
+import { sqlSchema } from '@maxal_studio/kratosjs';
+
+export class Migration20250201000000AddCategorySlug extends Migration {
+	async up(): Promise<void> {
+		const schema = sqlSchema(this);
+		for (const column of ['slug', 'description']) {
+			if (await schema.hasColumn('category', column)) continue;
+			this.addSql(`alter table ${schema.q('category')} add column ${schema.q(column)} varchar(255) null;`);
+		}
+	}
+
+	async down(): Promise<void> {
+		const schema = sqlSchema(this);
+		for (const column of ['description', 'slug']) {
+			if (!(await schema.hasColumn('category', column))) continue;
+			this.addSql(`alter table ${schema.q('category')} drop column ${schema.q(column)};`);
+		}
+	}
+}
+```
+
+`hasTable(table)` and `hasColumn(table, column)` query the database at once, in the
+migration's transaction (in the current database on MySQL, the current schema on
+PostgreSQL); `this.addSql()` statements run after `up()` returns. `q()` accepts plain names
+only (letters, digits, `_`) and throws on anything else. The checks also let a migration run
+on a table that `updateSchema` already changed in development.
+
 Test the migrations on every database you support: run `up()`, write and read a row through
-the plugin's entity, then `down()`. The official plugins (2fa, logging, permissions) do this in
+the plugin's entity, then `down()`; and run them again after a change they make is already
+there, as a failed MySQL run leaves it. The official plugins (2fa, logging, permissions) do this in
 `src/migrations/sql/migrations.test.ts` on SQLite always, and on PostgreSQL and MySQL when
 `TEST_POSTGRES_URL` / `TEST_MYSQL_URL` are set.
 
@@ -155,10 +192,15 @@ Use the `boot()` hook for idempotent sample data on MongoDB. Standalone MongoDB 
 
 ## App-Level Migrations
 
-Apps scaffolded with the CLI include a `src/migrations/` folder and use `updateSchema: true` on first boot. When you are ready for versioned migrations in your app (not a plugin), generate them with:
+Apps scaffolded with the CLI include a `src/migrations/` folder. In development the schema
+follows the entities (`updateSchema`); in production it changes only through migrations.
+Create the first one before the first production start, then one per change:
 
 ```bash
-npx mikro-orm migration:create
+npm run migration:create -- --initial   # the first: every table
+npm run migration:create                # each change after that
 ```
 
-Then register them on the panel with `.registerMigrations([...])` the same way plugins do.
+List each new class in `src/migrations/index.ts` (the app's `test/migrations.test.ts` fails
+until you do). The advice above applies to app migrations too: on MySQL, check with
+`sqlSchema(this)` before each `alter` you write by hand.

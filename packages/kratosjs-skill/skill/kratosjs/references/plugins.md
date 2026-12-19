@@ -82,7 +82,7 @@ Rules for plugin routes that touch users or files:
 - Encrypt/sign plugin data with `panel.deriveKey(purpose)` (32 bytes from the JWT secret, one per purpose; throws without `auth({ jwt })`; a JWT secret rotation changes it, so offer a key option for data that must survive one).
 - Store files with `req.uploadMedia(file, { path, filename, contentType, resourceSlug, fieldName })` (hooks, access check, random name) and accept a key from a later request only with its receipt: `verifyUploadReceipt(panel.getMediaSigner(), receipt, { userId, bucket, key })`.
 - Big JSON bodies need a per-route `{ bodyLimit }` (default 1mb).
-- SQL migrations must run on MySQL, MariaDB, PostgreSQL and SQLite: branch per dialect (see `references/entities.md`). The official plugins' migrations do since 4.0. Export them: an app whose migration scripts run without the panel lists them in its own `migrationsList` too, and the panel skips names already listed.
+- SQL migrations must run on MySQL, MariaDB, PostgreSQL and SQLite, and run again after a failed MySQL run: branch on `sqlSchema(this).dialect` and guard each `alter` with `hasColumn()` (see `references/entities.md` and gotchas §18). The official plugins' migrations do since 4.0. Export them: an app whose migration scripts run without the panel lists them in its own `migrationsList` too, and the panel skips names already listed.
 - Client components that render HTML from records use `SafeHtml` / `sanitizeHtml` from `@maxal_studio/kratosjs-react` (DOMPurify), never raw `dangerouslySetInnerHTML`; render titles and labels as text.
 - Let unexpected errors throw: the panel logs them and answers a generic 500. Throw `ForbiddenError`/`NotFoundError`/... for expected ones.
 

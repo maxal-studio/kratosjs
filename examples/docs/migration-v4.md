@@ -71,7 +71,8 @@ npx @maxal_studio/kratosjs-skill@latest --force
 | pass an OAuth `redirect_uri` to another origin                                         | list it in `auth({ oauthRedirectOrigins: [...] })`                                                                                                                  |
 | read the navigation from `GET /meta` before sign-in                                    | read it after sign-in (anonymous `/meta` has the branding only)                                                                                                     |
 | use a token lifetime other than `s`/`m`/`h`/`d` (or a typo)                            | check it: `'2w'`, `'1y'` and `'90 days'` work, unknown units fail at start                                                                                          |
-| run several instances                                                                  | share sign-in attempt counts with `panel.http({ rateLimitStore })`                                                                                                  |
+| run several instances                                                                  | share sign-in, two-factor and route limit counts with `panel.http({ rateLimitStore })`                                                                              |
+| make a `ChallengeAttemptLimiter` yourself                                              | pass it the store (`new ChallengeAttemptLimiter(limits, () => panel.getRateLimitStore(), 'prefix')`) and `await` its async `reserve()` / `recordSuccess()`          |
 | throw from `panel.route()` routes that browsers visit (pages)                          | add `panel.errorView('errors/Error')`: browsers now get an HTML error page                                                                                          |
 | cache views pages in a CDN or proxy                                                    | set `Cache-Control` in those routes: views pages default to `private, no-cache`                                                                                     |
 | import `virtual:kratos-client` in `src/views/entry-*.tsx`                              | import `pluginViews` from `virtual:kratos-views` (keeps admin code out of the views bundle)                                                                         |
@@ -354,5 +355,7 @@ plugins need KratosJs 3. The 4.0 plugins also close security gaps, and some chan
 | `csv-export`  | Text starting with `=`, `+`, `-` or `@` is written with a leading `'`.                                                                                                                          |
 
 The plugins that own tables (permissions, 2fa, logging) ship migrations for MySQL/MariaDB,
-PostgreSQL and SQLite, so `{ migrate: true }` works on all three. See
-[Official Plugins](/plugins/official).
+PostgreSQL and SQLite, so `{ migrate: true }` works on all three, and their migrations can
+run again after a run that failed half-way on MySQL. Write your own the same way with
+`sqlSchema(this)` ([Migrations that can run again](/plugins/migrations#migrations-that-can-run-again)).
+See [Official Plugins](/plugins/official).

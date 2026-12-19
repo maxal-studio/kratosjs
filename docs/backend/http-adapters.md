@@ -238,36 +238,54 @@ panel's routes only; your app's own responses keep your policy.
 
 ### Rate-limit store
 
-Failed sign-ins are counted (see [Authentication](/authentication/overview#sign-in-attempt-limits)).
+Failed sign-ins are counted (see [Authentication](/authentication/overview#sign-in-attempt-limits)),
+and so are sign-in step answers (two-factor codes, see
+[Attempt limits](/authentication/extending-login#attempt-limits)) and route rate limits.
 The counts live in this process by default. Several instances behind a load balancer must share
-them: give the panel a store with `increment`, `get`, `reset` and, optionally, `decrement`
+them, or each allows the full limit: give the panel a store with `increment`, `get`, `reset` and, optionally, `decrement`
 (a sign-in is counted before the password check and a successful one is taken back; without
 `decrement` it keeps counting toward its IP's limit until the window ends):
 
 ```typescript
+import type { Redis } from 'ioredis';
 import type { RateLimitStore } from '@maxal_studio/kratosjs';
 
 const redisStore = (redis: Redis): RateLimitStore => ({
 	async increment(key, windowMs) {
-		const count = await redis.incr(key);
-		if (count === 1) await redis.pexpire(key, windowMs);
-		const ttl = await redis.pttl(key);
-		return { count, resetAt: Date.now() + Math.max(ttl, 0) };
+		// One MULTI: the window's expiry is set with its first hit. A count without an expiry
+		// (a crash between two calls) would block that key for good.
+		const [, [, count], [, ttl]] = (await redis
+			.multi()
+			.set(key, 0, 'PX', windowMs, 'NX')
+			.incr(key)
+			.pttl(key)
+			.exec())!;
+		return { count: Number(count), resetAt: Date.now() + Math.max(Number(ttl), 0) };
 	},
 	async get(key) {
-		const [count, ttl] = await Promise.all([redis.get(key), redis.pttl(key)]);
-		return count === null ? null : { count: Number(count), resetAt: Date.now() + Math.max(ttl, 0) };
+		const [[, count], [, ttl]] = (await redis.multi().get(key).pttl(key).exec())!;
+		return count === null ? null : { count: Number(count), resetAt: Date.now() + Math.max(Number(ttl), 0) };
 	},
 	async reset(key) {
 		await redis.del(key);
 	},
 	async decrement(key) {
-		await redis.decr(key);
+		// Only in an open window: DECR on a missing key would make one with no expiry
+		await redis.eval(
+			"if redis.call('EXISTS', KEYS[1]) == 1 then return redis.call('DECR', KEYS[1]) end return 0",
+			1,
+			key,
+		);
 	},
 });
 
 panel.http({ rateLimitStore: redisStore(redis) });
 ```
+
+Every operation must be atomic in the store: the limits count with `increment`, and the
+count it returns decides. Key names start with `login:`, `challenge:`, `rl:` and plugin
+prefixes (`2fa-manage:`); give the store its own Redis database or a key prefix (ioredis
+`keyPrefix`) if other data shares it.
 
 ### Deploying behind a proxy
 

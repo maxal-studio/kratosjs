@@ -8,6 +8,17 @@ A security and consistency release driven by running KratosJs in production. All
 
 ### Action needed
 
+- **Two-factor attempt counts live in the rate-limit store.** Wrong sign-in step answers (and
+  plugin-2fa's turn-on/turn-off codes) were counted in each process's memory, so every
+  instance behind a load balancer allowed the full limit, and two right answers sent to two
+  instances at once both signed in. They are now counted in `panel.http({ rateLimitStore })`
+  like password sign-ins; with several instances, give the panel a shared store (Redis). A
+  token can be answered correctly only once, on any instance. `ChallengeAttemptLimiter` now
+  takes the store (`new ChallengeAttemptLimiter(limits, store, prefix)`); `reserve()` and
+  `recordSuccess()` are async, `reserve()` answers `{ allowed, reason, retryAfterMs }`, and
+  `blockedBy()`, `isBlocked()`, `userRetryAfterMs()` and `recordFailure()` are gone. Only
+  code that made its own limiter changes.
+
 - **Sign-in step answers say what to do next.** Too many wrong answers on one challenge token
   now answer `429 { code: 'challenge_locked' }` ("go back and sign in again"; was
   `too_many_attempts`); too many for the user stay `too_many_attempts`, with `Retry-After`
@@ -344,6 +355,12 @@ text/html` (a browser navigation) to a route that throws gets an HTML page with 
 - **`panel.deriveKey(purpose)`**: a 32-byte key per purpose, derived from the JWT secret, for
   plugins that encrypt or sign their own data.
 
+- **`sqlSchema(this)` and `sqlDialect(platform)` for migrations.** MySQL and MariaDB commit
+  each schema change at once, so a migration that failed half-way kept its first changes and
+  its rerun failed (`Duplicate column`). `sqlSchema(this)` in `up()`/`down()` gives
+  `hasTable()`, `hasColumn()`, `q()` (quote a name) and `dialect`, so a migration checks
+  before each change and can be run again. The official plugins' column migrations (2fa,
+  logging) now do.
 - **Official plugin migrations for every SQL dialect**: permissions, logging and 2fa ship
   migrations for MySQL/MariaDB, PostgreSQL and SQLite (tested on all three), so
   `{ migrate: true }` works everywhere. The plugin migration docs show how to branch on
@@ -655,6 +672,11 @@ text/html`, or a client-router visit), with the error's status: a `404` renders
 
 ### Documentation
 
+- **The Redis rate-limit store example** (HTTP adapters, "Rate-limit store") ran `INCR` and
+  `PEXPIRE` as two calls: a crash between them left a count with no expiry, which blocked
+  that sign-in or IP for good, and its `decrement` could create such a key. It now sets the
+  expiry and counts in one `MULTI`, and decrements only an open window. Apps that copied it
+  update their store.
 - `docs/resources/hooks.md`: the `beforeDelete` examples read `ctx.input.data`, which delete
   hooks don't get; they now load the records from `ctx.input.ids`.
 

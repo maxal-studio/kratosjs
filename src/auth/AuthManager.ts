@@ -141,7 +141,7 @@ export class AuthManager {
 	constructor(jwtConfig: JWTConfig, options: AuthManagerOptions = {}) {
 		this.jwtConfig = jwtConfig;
 		this.options = options;
-		this.challengeLimiter = new ChallengeAttemptLimiter(options.challengeAttempts);
+		this.challengeLimiter = new ChallengeAttemptLimiter(options.challengeAttempts, () => this.rateLimitStore);
 		this.loginLimits = options.loginAttempts === false ? null : resolveLoginAttemptLimits(options.loginAttempts);
 		this.rateLimitStore = options.rateLimitStore ?? new MemoryRateLimitStore();
 		// A lifetime typo fails here, not as a token and a cookie with different lives
@@ -429,10 +429,11 @@ export class AuthManager {
 		// limit), and a token answered correctly can't be used again.
 		const userKey = `${decoded.userId}:${type}`;
 		const ttlMs = Math.max(0, (decoded.exp ?? 0) * 1000 - Date.now()) || 5 * 60 * 1000;
-		if (!this.challengeLimiter.reserve(challengeToken, userKey, ttlMs)) {
-			if (this.challengeLimiter.blockedBy(challengeToken, userKey) === 'user') {
+		const reservation = await this.challengeLimiter.reserve(challengeToken, userKey, ttlMs);
+		if (!reservation.allowed) {
+			if (reservation.reason === 'user') {
 				// Signing in again won't help: say how long to wait
-				const retryAfter = Math.ceil(this.challengeLimiter.userRetryAfterMs(userKey) / 1000);
+				const retryAfter = Math.ceil(reservation.retryAfterMs / 1000);
 				throw new TooManyRequestsError(
 					t('core:auth.challenge_wait', { minutes: Math.max(1, Math.ceil(retryAfter / 60)) }),
 					{ code: 'too_many_attempts', retryAfter },
@@ -452,7 +453,10 @@ export class AuthManager {
 		if (!ok) {
 			throw new UnauthorizedError(t('core:auth.verification_failed'));
 		}
-		this.challengeLimiter.recordSuccess(challengeToken, userKey, ttlMs);
+		if (!(await this.challengeLimiter.recordSuccess(challengeToken, userKey, ttlMs))) {
+			// Another request answered this token first (two right answers at once)
+			throw new ChallengeAttemptsExceededError(t('core:auth.challenge_locked'));
+		}
 
 		const remaining = decoded.pending.slice(1);
 		if (remaining.length === 0) {

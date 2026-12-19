@@ -80,7 +80,7 @@ panel.resources([PostResource, CategoryResource]);
 if (driver === 'sql') panel.registerMigrations([CreateCmsTables]); // Mongo: rely on updateSchema
 ```
 
-Plugin SQL migrations run on whatever database the app uses (MySQL, MariaDB, PostgreSQL, SQLite): write each statement per dialect, chosen from `this.driver.getPlatform().constructor.name`, and test `up()`/`down()` on each (see the official plugins' `src/migrations/sql/dialect.ts` and `migrations.test.ts`). MySQL-only SQL (backticks, `auto_increment`, `engine = InnoDB`) fails on PostgreSQL.
+Plugin SQL migrations run on whatever database the app uses (MySQL, MariaDB, PostgreSQL, SQLite): write each statement per dialect from `sqlSchema(this).dialect` (`'mysql'` also for MariaDB, `'postgresql'`, `'sqlite'`; import `sqlSchema` from `@maxal_studio/kratosjs`), quote names with `sqlSchema(this).q(name)`, and test `up()`/`down()` on each (see the official plugins' `src/migrations/sql/migrations.test.ts`). MySQL-only SQL (backticks, `auto_increment`, `engine = InnoDB`) fails on PostgreSQL. Make every migration safe to run again (MySQL keeps the changes of a run that failed half-way): `create table if not exists`, and before each `alter`, `if (await sqlSchema(this).hasColumn(table, column))` / `hasTable(table)`, one change per statement.
 
 Published examples of this pattern: `@maxal_studio/kratosjs-plugin-logging` (`src/entities/Log.ts`) and `@maxal_studio/kratosjs-plugin-2fa` (`src/entities/UserTwoFactor.ts`). For a relation between two
 factory-built entities, **pass the built related `EntitySchema` into the other factory**
