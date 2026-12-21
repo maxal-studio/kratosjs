@@ -116,6 +116,52 @@ describe('auth store registration: KratosJs builds the ORM', () => {
 		}
 	});
 
+	// MikroORM reads a migrations folder only while no migrationsList is set: the panel's list
+	// must not hide the app's folder from the app's own migrator
+	it("runs its migrations with an app that keeps its own in a folder, and leaves the folder to the app's migrator", async () => {
+		const dbName = tempDb();
+		const dir = path.dirname(dbName);
+		fs.writeFileSync(
+			path.join(dir, 'Migration20250101000000App.mjs'),
+			`export class Migration20250101000000App {
+				constructor(driver, config) { this.queries = []; }
+				reset() { this.queries = []; }
+				isTransactional() { return true; }
+				setTransactionContext(ctx) { this.ctx = ctx; }
+				addSql(sql) { this.queries.push(sql); }
+				getQueries() { return this.queries; }
+				async up() { this.addSql('create table app_table (id integer primary key)'); }
+				async down() { this.addSql('drop table app_table'); }
+			}`,
+		);
+		const manager = new OrmManager();
+		manager.configure(
+			{
+				driver: SqliteDriver,
+				dbName,
+				entities: [Note],
+				allowGlobalContext: true,
+				extensions: [Migrator],
+				migrations: { path: dir, glob: '*.mjs', snapshot: false },
+			},
+			{ migrate: true },
+		);
+		registerAuthStore(manager);
+		await manager.initialize([]);
+		const orm = manager.getOrm();
+		try {
+			expect(await tableNames(orm)).toEqual(AUTH_TABLE_NAMES);
+			expect((await orm.migrator.getPending()).map(m => m.name)).toEqual(['Migration20250101000000App.mjs']);
+			await orm.migrator.up();
+			const rows = await orm.em
+				.getConnection()
+				.execute(`select name from sqlite_master where name = 'app_table'`);
+			expect(rows).toHaveLength(1);
+		} finally {
+			await orm.close(true);
+		}
+	});
+
 	it('without @mikro-orm/migrations, refuses to start unless updateSchema creates the tables', async () => {
 		const log = queryLog();
 		const manager = new OrmManager();
@@ -285,7 +331,18 @@ describe('auth store registration: panel.orm(existingOrm)', () => {
 const databases = [
 	{ name: 'sqlite', options: { driver: SqliteDriver, dbName: ':memory:' } },
 	...(process.env.TEST_MYSQL_URL
-		? [{ name: 'mysql', options: { driver: MySqlDriver, clientUrl: process.env.TEST_MYSQL_URL } }]
+		? [
+				{
+					name: 'mysql',
+					// a database of its own (made by MikroORM): these tests drop the auth tables, and
+					// test/authStore.sqlite.test.ts runs the contract on TEST_MYSQL_URL at the same time
+					options: {
+						driver: MySqlDriver,
+						clientUrl: process.env.TEST_MYSQL_URL,
+						dbName: `${new URL(process.env.TEST_MYSQL_URL).pathname.slice(1)}_registration`,
+					},
+				},
+			]
 		: []),
 ];
 
@@ -320,6 +377,21 @@ describe.each(databases)('auth migrations on $name', ({ name, options }) => {
 			await orm.migrator.down({ to: 0 });
 			await expect(orm.em.fork().find(authEntities('sql')[0] as any, {})).rejects.toThrow();
 		} finally {
+			await orm.schema.drop({ dropMigrationsTable: true }).catch(() => undefined);
+			await orm.close(true);
+		}
+	});
+
+	// Else updateSchema would alter the tables at every start, and a schema-diff migration:create
+	// would propose changes to them
+	it('makes the tables the entities describe: no schema diff after it', async () => {
+		const orm = await initOrm();
+		try {
+			await orm.migrator.up();
+			const generator: any = orm.schema;
+			expect((await generator.getUpdateSchemaSQL({ wrap: false })).trim()).toBe('');
+		} finally {
+			await orm.migrator.down({ to: 0 }).catch(() => undefined);
 			await orm.schema.drop({ dropMigrationsTable: true }).catch(() => undefined);
 			await orm.close(true);
 		}

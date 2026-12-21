@@ -90,6 +90,48 @@ describe.each(databases)('MikroOrmAuthStore on $name', ({ options }) => {
 		expect((await em.find(Counter as any, {})).map((row: any) => row.key)).toEqual(['kept']);
 	});
 
+	// prune selects expired keys, then deletes them: a row renewed in between (a counter window
+	// that restarted, a code put again) must stay, or the rate limit would start over
+	it('prune keeps a row renewed between its select and its delete', async () => {
+		await empty(orm);
+		const store = new MikroOrmAuthStore(orm);
+		await store.counters.increment('renewed', 1);
+		await store.counters.increment('renewed', 1);
+		await new Promise(resolve => setTimeout(resolve, 20));
+		const fork = (store as any).em.bind(store);
+		let renewed = false;
+		(store as any).em = () => {
+			const em = fork();
+			const find = em.find.bind(em);
+			em.find = async (...args: any[]) => {
+				const rows = await find(...args);
+				if (!renewed && rows.length > 0) {
+					renewed = true;
+					await store.counters.increment('renewed', 60_000); // a new window starts
+				}
+				return rows;
+			};
+			return em;
+		};
+		expect(await store.prune(new Date())).toMatchObject({ counters: 0 });
+		expect(renewed).toBe(true);
+		expect(await store.counters.get('renewed')).toMatchObject({ count: 1 });
+	});
+
+	// MySQL: the auth migration makes the tables binary-collated (the default collation ignores
+	// case and accents, so 'Abc' and 'abc' would be one OAuth subject)
+	it('makes tables whose strings compare exactly', async () => {
+		const store = new MikroOrmAuthStore(orm);
+		await empty(orm);
+		const at = new Date(Math.floor(Date.now() / 1000) * 1000);
+		const base = { userSource: 'players', provider: 'oidc', userId: '1', emailAtLink: null, createdAt: at };
+		await store.identities.create({ ...base, subject: 'Abc' });
+		await store.identities.create({ ...base, subject: 'abc', userId: '2' });
+		await store.identities.create({ ...base, subject: 'abé', userId: '3' });
+		await store.identities.create({ ...base, subject: 'abe', userId: '4' });
+		expect((await store.identities.listForUser('players', '2')).map(i => i.subject)).toEqual(['abc']);
+	});
+
 	it('names every table and column explicitly (the migrations match whatever naming strategy)', async () => {
 		const tables = [...orm.getMetadata()].map(meta => meta.tableName).sort();
 		expect(tables).toEqual([

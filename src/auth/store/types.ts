@@ -25,6 +25,11 @@ export interface StoredSession {
 	ip?: string;
 	userAgent?: string;
 	data: Record<string, unknown>; // pending challenges, afterAuthenticate output, flow state
+	/**
+	 * Set by `sessions.rotate()` on the old row (absent otherwise): the old id works only until
+	 * its shortened `expiresAt` (the grace), and the store never rotates or touches it again.
+	 */
+	rotatedAt?: Date;
 }
 
 export interface StoredToken {
@@ -55,9 +60,11 @@ export interface AuthStore {
 	sessions: {
 		create(s: StoredSession): Promise<void>;
 		find(idHash: string): Promise<StoredSession | null>;
-		touch(idHash: string, now: Date, expiresAt: Date): Promise<void>; // conditional: only if lastSeenAt < now - 60s
+		touch(idHash: string, now: Date, expiresAt: Date): Promise<void>; // conditional: only if lastSeenAt < now - 60s and not rotated
 		update(idHash: string, patch: Partial<StoredSession>): Promise<void>;
-		rotate(oldIdHash: string, next: StoredSession, graceMs: number): Promise<void>; // keeps absoluteExpiresAt, confirmations
+		// keeps absoluteExpiresAt, confirmations; atomic: of parallel rotations of one session one
+		// succeeds, the others throw (a rotated or missing session is refused)
+		rotate(oldIdHash: string, next: StoredSession, graceMs: number): Promise<void>;
 		delete(idHash: string): Promise<void>;
 		deleteForUser(
 			userSource: string,

@@ -123,7 +123,9 @@ export function createTableSql(dialect: SqlDialect, table: AuthTable): string[] 
 			lines.push(`${index.unique ? 'unique key' : 'key'} ${q(index.name)} (${columns})`);
 		}
 	}
-	const tail = dialect === 'mysql' ? ' default character set utf8mb4 engine = InnoDB' : '';
+	// MySQL: binary collation, so hashes, token ids, OAuth subjects and counter keys compare
+	// exactly (the default `utf8mb4_0900_ai_ci` ignores case and accents)
+	const tail = dialect === 'mysql' ? ' default character set utf8mb4 collate utf8mb4_bin engine = InnoDB' : '';
 	const statements = [`create table if not exists ${q(table.table)} (\n\t${lines.join(',\n\t')}\n)${tail};`];
 	if (dialect !== 'mysql') {
 		for (const index of table.indexes) {

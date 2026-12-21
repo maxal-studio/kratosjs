@@ -67,22 +67,33 @@ function relationTarget(prop: any): unknown {
  * plugin patches `User.role` once per process, and builds a fresh `AdminPermissions` schema at
  * every register). MikroORM then discovers the stale target next to this panel's own schema for
  * the same table, and fails with "Duplicate table names are not allowed". Point such relations
- * at this panel's schema of that name. MikroORM copies a schema's metadata at discovery, so an
- * ORM that is already running keeps what it discovered.
+ * at this panel's schema of that name and table. MikroORM copies a schema's metadata at
+ * discovery, so an ORM that is already running keeps what it discovered.
+ *
+ * Only a target that is not itself in `entities` and has the class name AND the table of
+ * exactly one listed schema is re-pointed: MikroORM allows two entities with one class name
+ * (from two modules), and a relation to one of them must not move to the other's table.
  */
 export function relinkStaleRelations(entities: any[]): void {
-	const byName = new Map<string, EntitySchema<any>>();
-	for (const entity of entities) {
-		if (EntitySchema.is(entity)) byName.set(entity.meta.className, entity);
-	}
+	const tableOf = (schema: EntitySchema<any>) => {
+		const meta: any = schema.meta;
+		return `${meta.className}\0${meta.schema ?? ''}\0${meta.tableName ?? meta.collection ?? ''}`;
+	};
+	const listed = new Set<EntitySchema<any>>();
+	const byTable = new Map<string, EntitySchema<any> | null>(); // null: two listed schemas, ambiguous
 	for (const entity of entities) {
 		if (!EntitySchema.is(entity)) continue;
+		listed.add(entity);
+		const key = tableOf(entity);
+		byTable.set(key, byTable.has(key) ? null : entity);
+	}
+	for (const entity of listed) {
 		for (const prop of Object.values(entity.meta.properties ?? {}) as any[]) {
 			if (!prop || !prop.kind || prop.kind === 'scalar' || prop.kind === 'embedded') continue;
 			const target = relationTarget(prop);
-			if (!EntitySchema.is(target)) continue;
-			const current = byName.get(target.meta.className);
-			if (current && current !== target) prop.entity = () => current;
+			if (!EntitySchema.is(target) || listed.has(target)) continue;
+			const current = byTable.get(tableOf(target));
+			if (current) prop.entity = () => current;
 		}
 	}
 }
@@ -312,6 +323,7 @@ export class OrmManager {
 			: [];
 		const allMigrations = [...contributionMigrations, ...this._pluginMigrations];
 
+		let runOnlyList: Array<{ name: string }> | undefined;
 		if (!this._orm && this._config) {
 			// Collect entities: explicit config + resource entities + plugin entities
 			const entities = new Set<any>([
@@ -340,21 +352,24 @@ export class OrmManager {
 			// migrations list. An app may list them itself (for migration scripts that run
 			// without the panel): each name runs once, in the app's position.
 			if (allMigrations.length > 0) {
-				const existingList: Array<{ name: string }> = config.migrations?.migrationsList || [];
-				const listed = new Set(existingList.map(m => m.name));
-				config.migrations = {
-					...config.migrations,
-					migrationsList: [
-						...existingList,
-						...allMigrations
-							.filter(MigrationClass => {
-								if (listed.has(MigrationClass.name)) return false;
-								listed.add(MigrationClass.name);
-								return true;
-							})
-							.map(MigrationClass => ({ name: MigrationClass.name, class: MigrationClass })),
-					],
-				};
+				const appList: Array<{ name: string }> | undefined = config.migrations?.migrationsList;
+				const listed = new Set((appList ?? []).map(m => m.name));
+				const merged = [
+					...(appList ?? []),
+					...allMigrations
+						.filter(MigrationClass => {
+							if (listed.has(MigrationClass.name)) return false;
+							listed.add(MigrationClass.name);
+							return true;
+						})
+						.map(MigrationClass => ({ name: MigrationClass.name, class: MigrationClass })),
+				];
+				// With a migrations folder (`path`/`pathTs`, no list), MikroORM reads the folder only
+				// while no `migrationsList` is set: the list is set just for the run below, so the
+				// app's own `orm.migrator` (and `migration:up`) still sees its folder afterwards
+				const folder = !appList && !!(config.migrations?.path || config.migrations?.pathTs);
+				if (folder) runOnlyList = merged;
+				else config.migrations = { ...config.migrations, migrationsList: merged };
 			}
 
 			this._orm = await MikroORM.init(config as any);
@@ -365,12 +380,21 @@ export class OrmManager {
 		// Run pending migrations when migrations are configured
 		const hasMigrations = allMigrations.length > 0 || !!orm.config.get('migrations')?.migrationsList?.length;
 		if (this._options.migrate !== false && hasMigrations) {
+			const migrationOptions: any = orm.config.get('migrations');
+			const previousList = migrationOptions?.migrationsList;
 			try {
 				const migrator = orm.migrator;
+				if (runOnlyList) {
+					// The migrator resolves its folder once, on first use: before the list is set
+					await migrator.getExecuted();
+					migrationOptions.migrationsList = runOnlyList;
+				}
 				await migrator.up();
 			} catch (error) {
 				getLogger().error('Error running migrations', { error });
 				throw error;
+			} finally {
+				if (runOnlyList) migrationOptions.migrationsList = previousList;
 			}
 		}
 

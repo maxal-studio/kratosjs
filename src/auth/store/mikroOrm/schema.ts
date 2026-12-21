@@ -72,6 +72,8 @@ export const AUTH_TABLES: readonly AuthTable[] = [
 			{ property: 'ip', field: 'ip', kind: 'string', length: 64, nullable: true },
 			{ property: 'userAgent', field: 'user_agent', kind: 'text', nullable: true },
 			{ property: 'data', field: 'data', kind: 'text' },
+			// Set on the old row by `rotate()`: a rotated session is never rotated again or touched
+			datetime('rotatedAt', 'rotated_at', true),
 		],
 		indexes: [
 			{ name: 'kratos_sessions_user_idx', properties: ['userSource', 'userId'] },

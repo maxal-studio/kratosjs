@@ -12,7 +12,7 @@
  * This module must NOT import vitest itself (it ships compiled to CommonJS): the calling test
  * file passes its own `describe`, `it` and `expect`, as for the HTTP contract suite.
  */
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { AuthStore, StoredIdentity, StoredSession, StoredToken } from './types.js';
 
 /** The test-runner primitives the suite needs, injected by the calling test file. */
@@ -203,6 +203,8 @@ export function runAuthStoreContract(
 				const graced = await store.sessions.find(old.idHash);
 				expect(graced).not.toBeNull();
 				expect(graced!.userId).toBe(old.userId);
+				expect(graced!.rotatedAt).toBeInstanceOf(Date);
+				expect((await store.sessions.find(next.idHash))!.rotatedAt).toBeUndefined();
 				expect(graced!.expiresAt.getTime()).toBeGreaterThanOrEqual(before + 10_000 - 1000);
 				expect(graced!.expiresAt.getTime()).toBeLessThanOrEqual(after + 10_000 + 1000);
 
@@ -219,6 +221,48 @@ export function runAuthStoreContract(
 				await store.sessions.rotate(old.idHash, next, 0);
 				expect(await store.sessions.find(old.idHash)).toBeNull();
 				expect((await store.sessions.find(next.idHash))!.absoluteExpiresAt).toEqual(old.absoluteExpiresAt);
+			});
+
+			it('rotates once: of parallel rotations of one session, one makes a successor', async store => {
+				const old = session();
+				await store.sessions.create(old);
+				const successors = Array.from({ length: 5 }, () => session());
+				const results = await Promise.allSettled(
+					successors.map(next => store.sessions.rotate(old.idHash, next, 10_000)),
+				);
+				expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+				const live = [];
+				for (const next of successors) {
+					if (await store.sessions.find(next.idHash)) live.push(next.idHash);
+				}
+				expect(live).toHaveLength(1);
+				expect(live[0]).toBe(successors[results.findIndex(r => r.status === 'fulfilled')].idHash);
+			});
+
+			it('refuses to rotate a session that was already rotated (its grace makes no second successor)', async store => {
+				const old = session();
+				await store.sessions.create(old);
+				await store.sessions.rotate(old.idHash, session(), 10_000);
+				const again = session();
+				await expect(store.sessions.rotate(old.idHash, again, 10_000)).rejects.toThrow();
+				expect(await store.sessions.find(again.idHash)).toBeNull();
+				// the successor can rotate in turn
+				const next = (await store.sessions.listForUser(old.userSource, old.userId!)).find(
+					s => s.idHash !== old.idHash,
+				)!;
+				await store.sessions.rotate(next.idHash, again, 0);
+				expect(await store.sessions.find(again.idHash)).not.toBeNull();
+			});
+
+			it('never touches a rotated session: the old id ends with its grace', async store => {
+				const old = session({ lastSeenAt: later(wholeSecond(), -50_000) });
+				await store.sessions.create(old);
+				await store.sessions.rotate(old.idHash, session(), 10_000);
+				const graced = await store.sessions.find(old.idHash);
+				await store.sessions.touch(old.idHash, later(wholeSecond(), 15_000), later(wholeSecond(), 2 * HOUR));
+				const after = await store.sessions.find(old.idHash);
+				expect(after!.expiresAt).toEqual(graced!.expiresAt);
+				expect(after!.lastSeenAt).toEqual(graced!.lastSeenAt);
 			});
 
 			it('refuses to rotate a session that does not exist (it was signed out)', async store => {
@@ -325,6 +369,30 @@ export function runAuthStoreContract(
 				expect(await store.identities.find(i.userSource, 'google', i.subject)).toBeNull();
 			});
 
+			it('compares subjects, token ids and session ids exactly (case and accents count)', async store => {
+				const upper = identity({ subject: `Sub${id('X')}` });
+				const lower = identity({ subject: upper.subject.toLowerCase(), userId: '2' });
+				await store.identities.create(upper);
+				expect(await store.identities.find(lower.userSource, lower.provider, lower.subject)).toBeNull();
+				await store.identities.create(lower);
+				expect((await store.identities.find(upper.userSource, upper.provider, upper.subject))!.userId).toBe(
+					'1',
+				);
+				expect((await store.identities.find(lower.userSource, lower.provider, lower.subject))!.userId).toBe(
+					'2',
+				);
+				const accented = identity({ subject: `e${id('s')}` });
+				await store.identities.create(accented);
+				expect(await store.identities.find('admins', 'github', `é${accented.subject.slice(1)}`)).toBeNull();
+
+				const t = token({ id: `Tok${id('T')}` });
+				await store.tokens.create(t);
+				expect(await store.tokens.find(t.id.toLowerCase())).toBeNull();
+				const s = session({ idHash: `Sess${id('S')}` });
+				await store.sessions.create(s);
+				expect(await store.sessions.find(s.idHash.toLowerCase())).toBeNull();
+			});
+
 			it('allows the same provider and subject in two user sources', async store => {
 				const admin = identity({ emailAtLink: null });
 				const player = identity({ userSource: 'players', subject: admin.subject, userId: '9' });
@@ -397,6 +465,29 @@ export function runAuthStoreContract(
 				await store.codes.put(second);
 				expect(await store.codes.consume(first.purpose, first.keyHash, first.codeHash, now)).toBe('wrong');
 				expect(await store.codes.consume(first.purpose, first.keyHash, second.codeHash, now)).toBe('locked');
+			});
+
+			it('keeps a lock when a new code is put before the locked one expired', async store => {
+				const c = code({ maxAttempts: 2 });
+				await store.codes.put(c);
+				const now = new Date();
+				for (let i = 0; i < 2; i++) await store.codes.consume(c.purpose, c.keyHash, id('wrong'), now);
+				const fresh = { ...c, codeHash: id('code'), expiresAt: new Date(Date.now() + 20 * MINUTE) };
+				await store.codes.put(fresh);
+				expect(await store.codes.consume(c.purpose, c.keyHash, fresh.codeHash, now)).toBe('locked');
+			});
+
+			// The bound on guessing over time: maxAttempts per code lifetime. Limits across codes are
+			// the guards' (store.counters), not the codes'.
+			it('starts the failure count over once the code expired', async store => {
+				const c = code({ maxAttempts: 2, expiresAt: new Date(Date.now() + 300) });
+				await store.codes.put(c);
+				for (let i = 0; i < 2; i++) await store.codes.consume(c.purpose, c.keyHash, id('wrong'), new Date());
+				expect(await store.codes.consume(c.purpose, c.keyHash, c.codeHash, new Date())).toBe('locked');
+				await sleep(400);
+				const fresh = { ...c, codeHash: id('code'), expiresAt: new Date(Date.now() + 10 * MINUTE) };
+				await store.codes.put(fresh);
+				expect(await store.codes.consume(c.purpose, c.keyHash, fresh.codeHash, new Date())).toBe('ok');
 			});
 
 			it('replaces the code: only the latest one is right', async store => {
@@ -505,6 +596,22 @@ export function runAuthStoreContract(
 				await store.counters.increment(`${long}x`, MINUTE);
 				expect((await store.counters.get(long))!.count).toBe(2);
 				expect((await store.counters.get(`${long}x`))!.count).toBe(1);
+			});
+
+			it('keeps a key that looks like a hashed key apart from the long key it hashes', async store => {
+				const long = 'k'.repeat(600);
+				const lookalike = `sha256:${createHash('sha256').update(long).digest('hex')}`;
+				await store.counters.increment(long, MINUTE);
+				await store.counters.increment(lookalike, MINUTE);
+				await store.counters.increment(lookalike, MINUTE);
+				expect((await store.counters.get(long))!.count).toBe(1);
+				expect((await store.counters.get(lookalike))!.count).toBe(2);
+			});
+
+			it('keeps keys that differ only in case apart', async store => {
+				const key = id('Login');
+				await store.counters.increment(key, MINUTE);
+				expect(await store.counters.get(key.toLowerCase())).toBeNull();
 			});
 		});
 

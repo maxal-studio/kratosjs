@@ -88,8 +88,8 @@ Not read by `Panel`. A plugin package declares `"kratosjs": { "client": "<specif
 - Only when the panel builds the ORM from a config object (`if (!this._orm && this._config)`, :315).
 - Entities: `new Set([...config.entities, ...resourceEntities, ...pluginEntities, ...core schema entities])` (:317-322), then `relinkStaleRelations` (:323, Gamnoid #48: a relation of a shared schema that targets a stale plugin schema of the same name is pointed at this panel's).
 - Mongo without explicit `migrations.transactional` → set to `false` (:332-337).
-- `migrationsList = [...app migrationsList, ...plugin migrations]`, each plugin class mapped to `{ name: Class.name, class }`, **skipping any name already listed** (by the app or an earlier plugin) (:342-358). Core's own migrations (the auth store, [auth-store](./auth-store.md)) come before the plugins'. Test: `test/pluginMigrationsMerge.test.ts`.
-- `migrator.up()` runs when `migrate !== false` and there are plugin migrations or a non-empty `migrationsList` (:366-375); errors are logged and rethrown (start fails).
+- `migrationsList = [...app migrationsList, ...plugin migrations]`, each plugin class mapped to `{ name: Class.name, class }`, **skipping any name already listed** (by the app or an earlier plugin) (:351-375). Core's own migrations (the auth store, [auth-store](./auth-store.md)) come before the plugins'. An app that keeps its migrations in a folder (`migrations.path`/`pathTs`, no list) gets the list only for the start's `migrator.up()` (MikroORM ignores the folder while a list is set), so its own migrator still reads the folder. Tests: `test/pluginMigrationsMerge.test.ts`, `test/authStoreRegistration.test.ts`.
+- `migrator.up()` runs when `migrate !== false` and there are plugin/core migrations or a non-empty `migrationsList` (:380-399); errors are logged and rethrown (start fails).
 - `updateSchema: true` → `schema.update({ safe: true })` (never drops), plus `ensureIndexes()` on Mongo (:380-394). Core schema contributions' `afterInitialize` runs last (:398).
 
 ## Gotchas

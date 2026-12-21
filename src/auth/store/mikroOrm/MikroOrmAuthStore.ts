@@ -3,10 +3,15 @@
  * its own fork of the EntityManager (no identity map shared with the request), and the
  * operations that must not race are single conditional statements:
  *
- * - `sessions.touch` / `tokens.touch`: `update … where last_seen_at < now - 60 s`;
+ * - `sessions.touch` / `tokens.touch`: `update … where last_seen_at < now - 60 s` (never a rotated session);
  * - `codes.consume`: the right code is a conditional `delete` (one caller gets `ok`), a wrong
  *   one a conditional increment of `failures` (never past `maxAttempts`);
- * - `counters.increment`: an atomic `hits = hits + 1` (`$inc` on MongoDB).
+ * - `counters.increment`: an atomic `hits = hits + 1` (`$inc` on MongoDB);
+ * - `sessions.rotate`: the old row is claimed by a conditional update (`rotated_at is null`), so
+ *   of parallel rotations of one session exactly one makes a successor.
+ *
+ * Lookups compare the keys again in JavaScript: a MySQL table made by `updateSchema` (not by
+ * the auth migration, which makes them `utf8mb4_bin`) compares strings without case or accents.
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { raw, UniqueConstraintViolationException, type EntityManager, type MikroORM } from '@mikro-orm/core';
@@ -35,6 +40,7 @@ const TOUCH_INTERVAL_MS = 60_000;
 const RACE_RETRIES = 10;
 /** Counter keys longer than the column are stored by their hash. */
 const MAX_KEY_LENGTH = AUTH_TABLE.KratosAuthCounter.columns[0].length!;
+const HASHED_KEY_PREFIX = 'sha256:';
 
 const json = (value: unknown): string => JSON.stringify(value ?? {});
 const parse = <T>(value: unknown, fallback: T): T => {
@@ -116,7 +122,9 @@ export class MikroOrmAuthStore implements AuthStore {
 			const em = this.em();
 			const rows: any[] = await em.find(entity, where, { fields: [pk] as any, limit: this.batchSize });
 			if (rows.length === 0) break;
-			total += await em.nativeDelete(entity, { [pk]: { $in: rows.map(row => row[pk]) } });
+			// Delete by key AND still expired: a row renewed since the select (a counter whose
+			// window restarted, a code put again) stays
+			total += await em.nativeDelete(entity, { $and: [{ [pk]: { $in: rows.map(row => row[pk]) } }, where] });
 			if (rows.length < this.batchSize) break;
 		}
 		return total;
@@ -140,6 +148,7 @@ export class MikroOrmAuthStore implements AuthStore {
 		};
 		if (row.ip !== null && row.ip !== undefined) session.ip = row.ip;
 		if (row.userAgent !== null && row.userAgent !== undefined) session.userAgent = row.userAgent;
+		if (row.rotatedAt !== null && row.rotatedAt !== undefined) session.rotatedAt = date(row.rotatedAt);
 		return session;
 	}
 
@@ -151,6 +160,7 @@ export class MikroOrmAuthStore implements AuthStore {
 		}
 		if ('ip' in s && s.ip === undefined) row.ip = null;
 		if ('userAgent' in s && s.userAgent === undefined) row.userAgent = null;
+		if ('rotatedAt' in s && s.rotatedAt === undefined) row.rotatedAt = null;
 		return row;
 	}
 
@@ -159,17 +169,19 @@ export class MikroOrmAuthStore implements AuthStore {
 			await this.em().insert(this.entity('KratosSession'), {
 				ip: null,
 				userAgent: null,
+				rotatedAt: null,
 				...this.sessionRow(s),
 			});
 		},
 		find: async idHash => {
-			const row = await this.em().findOne(this.entity('KratosSession'), { idHash });
-			return row ? this.toSession(row) : null;
+			const row: any = await this.em().findOne(this.entity('KratosSession'), { idHash });
+			return row && row.idHash === idHash ? this.toSession(row) : null;
 		},
 		touch: async (idHash, now, expiresAt) => {
+			// A rotated row keeps the end of its grace: a touch must not make the old id live again
 			await this.em().nativeUpdate(
 				this.entity('KratosSession'),
-				{ idHash, lastSeenAt: { $lt: new Date(now.getTime() - TOUCH_INTERVAL_MS) } },
+				{ idHash, rotatedAt: null, lastSeenAt: { $lt: new Date(now.getTime() - TOUCH_INTERVAL_MS) } },
 				{ lastSeenAt: now, expiresAt },
 			);
 		},
@@ -181,31 +193,55 @@ export class MikroOrmAuthStore implements AuthStore {
 		},
 		rotate: async (oldIdHash, next, graceMs) => {
 			const entity = this.entity('KratosSession');
-			const run = async (em: EntityManager) => {
+			const refused = () =>
+				new Error('[kratosjs] sessions.rotate: the session does not exist or was already rotated.');
+			const read = async (em: EntityManager): Promise<StoredSession> => {
 				const old: any = await em.findOne(entity, { idHash: oldIdHash });
-				if (!old) throw new Error('[kratosjs] sessions.rotate: the session to rotate does not exist.');
-				const current = this.toSession(old);
+				if (!old || old.idHash !== oldIdHash || (old.rotatedAt !== null && old.rotatedAt !== undefined)) {
+					throw refused();
+				}
+				return this.toSession(old);
+			};
+			const successor = (current: StoredSession) => {
 				const confirmations = { ...current.confirmations };
 				for (const [method, at] of Object.entries(next.confirmations ?? {})) {
 					confirmations[method] = Math.max(confirmations[method] ?? 0, at);
 				}
-				await em.insert(entity, {
+				return {
 					ip: null,
 					userAgent: null,
 					...this.sessionRow({ ...next, absoluteExpiresAt: current.absoluteExpiresAt, confirmations }),
-				});
-				const until = Date.now() + Math.max(0, graceMs);
-				if (graceMs <= 0) {
-					await em.nativeDelete(entity, { idHash: oldIdHash });
-				} else if (until < current.expiresAt.getTime()) {
-					// The old id keeps working for parallel requests until the grace ends
-					await em.nativeUpdate(entity, { idHash: oldIdHash }, { expiresAt: new Date(until) });
-				}
+					rotatedAt: null,
+				};
 			};
-			// MongoDB without a replica set has no transactions: the new row is written first, so
-			// a failure leaves the old session as it was
-			if (this.context().mongo) await run(this.em());
-			else await this.em().transactional(run);
+			// One conditional statement claims the old row: of parallel rotations, one wins
+			const claim = async (em: EntityManager, current: StoredSession): Promise<boolean> => {
+				const unrotated = { idHash: oldIdHash, rotatedAt: null };
+				if (graceMs <= 0) return (await em.nativeDelete(entity, unrotated)) === 1;
+				const at = new Date();
+				const until = new Date(Math.min(current.expiresAt.getTime(), at.getTime() + graceMs));
+				// The old id keeps working for parallel requests until the grace ends
+				return (await em.nativeUpdate(entity, unrotated, { rotatedAt: at, expiresAt: until })) === 1;
+			};
+			if (this.context().mongo) {
+				// MongoDB without a replica set has no transactions: the new row is written first
+				// and taken back when the claim fails, so a failure leaves the old session as it was
+				const em = this.em();
+				const current = await read(em);
+				await em.insert(entity, successor(current));
+				if (!(await claim(em, current))) {
+					await em.nativeDelete(entity, { idHash: next.idHash });
+					throw refused();
+				}
+				return;
+			}
+			// SQL: the claim locks the old row first; a parallel rotation waits for this
+			// transaction, then finds the row rotated (or gone) and rolls back
+			await this.em().transactional(async em => {
+				const current = await read(em);
+				if (!(await claim(em, current))) throw refused();
+				await em.insert(entity, successor(current));
+			});
 		},
 		delete: async idHash => {
 			await this.em().nativeDelete(this.entity('KratosSession'), { idHash });
@@ -222,7 +258,9 @@ export class MikroOrmAuthStore implements AuthStore {
 				{ userSource, userId },
 				{ orderBy: { createdAt: 'asc' } as any },
 			);
-			return rows.map(row => this.toSession(row));
+			return rows
+				.filter((row: any) => row.userSource === userSource && row.userId === userId)
+				.map(row => this.toSession(row));
 		},
 	};
 
@@ -255,8 +293,8 @@ export class MikroOrmAuthStore implements AuthStore {
 			});
 		},
 		find: async id => {
-			const row = await this.em().findOne(this.entity('KratosAccessToken'), { tokenId: id });
-			return row ? this.toToken(row) : null;
+			const row: any = await this.em().findOne(this.entity('KratosAccessToken'), { tokenId: id });
+			return row && row.tokenId === id ? this.toToken(row) : null;
 		},
 		touch: async (id, now) => {
 			await this.em().nativeUpdate(
@@ -282,7 +320,9 @@ export class MikroOrmAuthStore implements AuthStore {
 				{ userSource, userId },
 				{ orderBy: { createdAt: 'asc' } as any },
 			);
-			return rows.map(row => this.toToken(row));
+			return rows
+				.filter((row: any) => row.userSource === userSource && row.userId === userId)
+				.map(row => this.toToken(row));
 		},
 		countForUser: async (userSource, userId) => {
 			return this.em().count(this.entity('KratosAccessToken'), { userSource, userId });
@@ -304,8 +344,9 @@ export class MikroOrmAuthStore implements AuthStore {
 
 	readonly identities: AuthStore['identities'] = {
 		find: async (userSource, provider, subject) => {
-			const row = await this.em().findOne(this.entity('KratosIdentity'), { userSource, provider, subject });
-			return row ? this.toIdentity(row) : null;
+			const row: any = await this.em().findOne(this.entity('KratosIdentity'), { userSource, provider, subject });
+			const same = row && row.userSource === userSource && row.provider === provider && row.subject === subject;
+			return same ? this.toIdentity(row) : null;
 		},
 		create: async i => {
 			// A duplicate (userSource, provider, subject) throws the ORM's unique-constraint error
@@ -317,7 +358,9 @@ export class MikroOrmAuthStore implements AuthStore {
 				{ userSource, userId },
 				{ orderBy: { createdAt: 'asc' } as any },
 			);
-			return rows.map(row => this.toIdentity(row));
+			return rows
+				.filter((row: any) => row.userSource === userSource && row.userId === userId)
+				.map(row => this.toIdentity(row));
 		},
 		delete: async (userSource, provider, subject) => {
 			await this.em().nativeDelete(this.entity('KratosIdentity'), { userSource, provider, subject });
@@ -363,13 +406,19 @@ export class MikroOrmAuthStore implements AuthStore {
 			for (let attempt = 0; attempt < RACE_RETRIES; attempt++) {
 				const em = this.em();
 				const row: any = await em.findOne(entity, key);
-				if (!row) return 'missing';
+				if (!row || row.purpose !== purpose || row.keyHash !== keyHash) return 'missing';
 				if (row.failures >= row.maxAttempts) return 'locked';
 				if (date(row.expiresAt).getTime() <= now.getTime()) return 'expired';
-				const live = { ...key, expiresAt: { $gt: now }, failures: { $lt: row.maxAttempts } };
+				// The row as read: a code replaced in between is looked at again, not counted against
+				const live = {
+					...key,
+					codeHash: row.codeHash,
+					expiresAt: { $gt: now },
+					failures: { $lt: row.maxAttempts },
+				};
 				if (sameHash(row.codeHash, codeHash)) {
 					// One caller deletes the row: the others find it gone ('missing')
-					const deleted = await em.nativeDelete(entity, { ...live, codeHash });
+					const deleted = await em.nativeDelete(entity, live);
 					if (deleted === 1) return 'ok';
 				} else {
 					const counted = await em.nativeUpdate(entity, live, this.increment(em, 'failures') as any);
@@ -383,8 +432,13 @@ export class MikroOrmAuthStore implements AuthStore {
 
 	// ---------------------------------------------------------------- counters
 
+	/**
+	 * The stored key: a key longer than the column, or one that could pass for a hashed key
+	 * (`sha256:…`), is stored as `sha256:<hex>` of it, so no two keys share a row.
+	 */
 	private counterKey(key: string): string {
-		return key.length <= MAX_KEY_LENGTH ? key : `sha256:${createHash('sha256').update(key).digest('hex')}`;
+		if (key.length <= MAX_KEY_LENGTH && !key.startsWith(HASHED_KEY_PREFIX)) return key;
+		return `${HASHED_KEY_PREFIX}${createHash('sha256').update(key).digest('hex')}`;
 	}
 
 	readonly counters: RateLimitStore = {

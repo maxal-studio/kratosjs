@@ -235,6 +235,13 @@ unique and TTL indexes). How they get there depends on who owns the schema:
     The migration (`Migration20261221000000KratosAuthStore`) creates tables and indexes only
     when missing, so it can run over tables an earlier `updateSchema` made.
 
+- **MySQL / MariaDB**: let the migration create the tables. It makes them `utf8mb4_bin`, so
+  token ids, OAuth subjects and rate-limit keys compare exactly; tables made by
+  `updateSchema` take the database's default collation, which ignores case and accents.
+- **Your migrations in a folder** (`migrations.path` / `pathTs` and no `migrationsList`):
+  KratosJs runs its migration at start through a list it sets only for that run (MikroORM
+  ignores the folder while a list is set), so your own `orm.migrator` still reads your folder.
+
 - If `npm run migration:create` diffs your entities against the database, list
   `...authEntities('sql')` in `mikro-orm.config.ts` too, or the generated migration may drop the
   `kratos_*` tables.
