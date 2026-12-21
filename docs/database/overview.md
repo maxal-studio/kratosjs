@@ -48,6 +48,7 @@ Entities are defined with MikroORM `EntitySchema` (no decorators required). This
 import { EntitySchema } from '@mikro-orm/core';
 
 export interface IUser {
+	_id: any; // MongoDB ObjectId
 	id: string;
 	name: string;
 	email: string;
@@ -64,11 +65,11 @@ export const User = new EntitySchema<IUser>({
 		email: { type: 'string' },
 		active: { type: 'boolean', default: true },
 		createdAt: { type: 'Date', onCreate: () => new Date() },
-	} as any,
+	},
 });
 ```
 
-For SQL databases, use a numeric auto-increment primary key instead:
+For SQL databases, use a numeric auto-increment primary key instead (and `id: number` in `IUser`, without `_id`):
 
 ```typescript
 export const User = new EntitySchema<IUser>({
@@ -79,9 +80,19 @@ export const User = new EntitySchema<IUser>({
 		email: { type: 'string' },
 		active: { type: 'boolean', default: true },
 		createdAt: { type: 'Date', onCreate: () => new Date() },
-	} as any,
+	},
 });
 ```
+
+Type `EntitySchema<Row>` against the row interface and do not cast `properties` (`as any`):
+MikroORM 7 then rejects a misspelt option or a wrong `kind` at compile time. A
+self-referencing entity (a `parent` of the same entity) needs an annotation on the constant:
+`export const Category: EntitySchema<ICategory> = new EntitySchema<ICategory>({ ... })`.
+
+With UUID keys, `onCreate: () => randomUUID()` fills the key on `em.create()` + `flush()` only;
+`em.insert()`, `em.insertMany()` and raw SQL skip it. Give the column a database default as
+well (`defaultRaw: 'gen_random_uuid()'` on PostgreSQL, `'(UUID())'` on MySQL/MariaDB; what
+`kratosjs new --id uuid` writes), or pass the id yourself on native inserts.
 
 ### Defining relations
 
@@ -90,7 +101,13 @@ Relations are declared with the `kind` (`m:1`, `1:m`, `m:n`, `1:1`) and `entity`
 ```typescript
 // src/entities/Post.ts
 import { EntitySchema } from '@mikro-orm/core';
-import { User } from './User';
+import { User, type IUser } from './User';
+
+export interface IPost {
+	id: number;
+	title: string;
+	author?: IUser | null;
+}
 
 export const Post = new EntitySchema<IPost>({
 	name: 'Post',
@@ -99,7 +116,7 @@ export const Post = new EntitySchema<IPost>({
 		title: { type: 'string' },
 		// many Posts → one User; reference the entity, not the string 'User'
 		author: { kind: 'm:1', entity: () => User, nullable: true },
-	} as any,
+	},
 });
 ```
 

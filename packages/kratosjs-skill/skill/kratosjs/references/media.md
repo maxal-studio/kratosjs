@@ -30,6 +30,8 @@ Security (v4):
 
 ## S3
 
+Install the AWS SDK in the app first: `npm install @aws-sdk/client-s3 @aws-sdk/s3-request-presigner` (optional peers since 5.0; KratosJs loads them on the adapter's first use, and that use fails naming them when they are missing).
+
 ```ts
 import { S3MediaAdapter } from '@maxal_studio/kratosjs';
 
@@ -44,7 +46,7 @@ new S3MediaAdapter({
 });
 ```
 
-Signed URLs (private files) are reused for half their lifetime (`signedUrlCacheSize`, default 1000; `0` = sign every time).
+Signed URLs (private files) are reused for half their lifetime (`signedUrlCacheSize`, default 1000; `0` = sign every time). For other S3 operations, `const client = await adapter.getClient()` (async since 5.0).
 
 **List rows** (every adapter) carry a URL for the value and its `thumbnail` variant only — other variants come as `{ key, bucket }` with no `url`; forms/record views resolve every variant. A table cell that shows another variant must resolve it on the server: `.formatStateUsing(async (_, row) => panel.resolveMediaUrl(row.image?.variants?.medium))`.
 

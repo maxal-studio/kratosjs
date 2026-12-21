@@ -3,8 +3,9 @@
 ## Purpose
 
 The `kratosjs` binary. It scaffolds new apps (`new`), standalone plugin packages (`plugin`), the
-admin-client entry of an existing app (`init`), and an entity plus resource pair (`make resource`).
-It has no runtime link to core. It renders text templates with `{{token}}` replacement.
+admin-client entry of an existing app (`init`), and an entity plus resource pair (`make resource`),
+and builds the admin client (`build-admin`). Only `build-admin` touches core at runtime: it loads the
+app's installed core builder. It renders text templates with `{{token}}` replacement.
 
 ## Location & layout
 
@@ -15,6 +16,7 @@ It has no runtime link to core. It renders text templates with `{{token}}` repla
 | `src/commands/plugin.ts`                        | `runPlugin` (`:101`): plugin scaffold plus generated `package.json`/`LICENSE`                                                                                                                                                                                                        |
 | `src/commands/init.ts`                          | `runInit` (`:10`): renders `templates/admin-client` into cwd and never overwrites                                                                                                                                                                                                    |
 | `src/commands/make.ts`                          | `runMakeResource` (`:30`): entity + resource for an existing app                                                                                                                                                                                                                     |
+| `src/commands/buildAdmin.ts`                    | `runBuildAdmin`: resolves the app's `@maxal_studio/kratosjs/package.json`, imports its `vite/buildAdmin.mjs` and runs `buildAdminClient({ root: cwd, outDir, configFile })` (5.0, Gamnoid #34)                                                                                       |
 | `src/drivers.ts`                                | `DRIVERS` (mysql, postgresql, mariadb, sqlite, mongo) with deps, connection lines and env vars. `MIKRO_ORM_VERSION='^7.2.14'` (`:22`). `detectDriver(deps)` (`:103`).                                                                                                                |
 | `src/adapters.ts`                               | `ADAPTERS` (express (default), fastify, hapi, koa): package name, import line, `new XAdapter()` (`:18-51`)                                                                                                                                                                           |
 | `src/ids.ts`                                    | `IdKind = 'increment' \| 'uuid'`, `idTokens(driver, id)` (`:18`)                                                                                                                                                                                                                     |
@@ -40,7 +42,20 @@ kratosjs new [name|.] [--driver mysql|postgresql|mariadb|sqlite|mongo] [--http e
 kratosjs plugin [name] [--no-client]
 kratosjs init
 kratosjs make resource <name> [--id increment|uuid]
+kratosjs build-admin [--out-dir <dir>] [--config <file> | --no-config]
 ```
+
+### `build-admin` (`src/commands/buildAdmin.ts`)
+
+- Builds the admin client with the app's KratosJs, whose own `vite` and `@vitejs/plugin-react` do the work, so the app
+  needs neither (Gamnoid #34). Plugin clients are composed into `virtual:kratos-client` as in development. Details:
+  `buildAdminClient()` in `pkg-react.md` (it lives in core's `vite/`).
+- Refuses without an installed core, and with a core that has no `vite/buildAdmin.mjs` (before 5.0).
+- The builder is loaded with `import(<absolute path>)`, which the CommonJS build turns into `require()` of an ES module
+  (Node >= 20.19 / 22.12).
+- commander gives `config: true` when neither `--config` nor `--no-config` is passed; `index.ts` maps it to `undefined`
+  (use the app's `vite.config.*` if any).
+- The same build runs from core's bin, `npx kratosjs-build-admin`, which new apps use as `build:admin`.
 
 ### `new` (`src/commands/new.ts`)
 
@@ -50,7 +65,7 @@ kratosjs make resource <name> [--id increment|uuid]
 - **`--id`.** The default is `increment`. An unknown value exits. `--id uuid` with mongo exits with an error (`:327-335`).
 - **Files left out.** Without SQL: `src/mikro-orm.config.ts`, `src/entities/index.ts`, `src/migrations` and `test/migrations.test.ts`. With `--no-views`: `views.html`, `vite.views.config.mts` and `src/views` (`:361-363`).
 - **Dependencies** (`:34-67`): core, the chosen adapter package only, `@mikro-orm/core`, the driver packages and `dotenv`. Dev dependencies: `kratosjs-react`, react, vite, vitest, tsx, eslint, and `@mikro-orm/cli` for SQL.
-- **Scripts** (`:69-94`): `dev` (tsx watch), `build` (server + admin, + views), `start`, `test`, `lint`, and `migration:create|up|down` for SQL.
+- **Scripts** (`:69-94`): `dev` (tsx watch), `build` (server + admin, + views), `build:admin` = `kratosjs-build-admin` (core's bin; 5.0), `start`, `test`, `lint`, and `migration:create|up|down` for SQL.
 - **ORM setup** (`:105-144`):
     - SQL: `.orm(ormConfig, { migrate: true, updateSchema: !isProduction }).registerMigrations(migrations)`, plus a warning in production when the migration list is empty.
     - Mongo: an inline config and `{ migrate: true, updateSchema: true }`.
@@ -66,15 +81,17 @@ kratosjs make resource <name> [--id increment|uuid]
 | Case                       | `idProps`                                                                                        | Interface field        | Extra import                           |
 | -------------------------- | ------------------------------------------------------------------------------------------------ | ---------------------- | -------------------------------------- |
 | SQL, `increment` (default) | `id: { type: 'number', primary: true, autoincrement: true }`                                     | `id: number`           | –                                      |
-| SQL, `--id uuid`           | `id: { type: 'uuid', primary: true, onCreate: () => randomUUID() }`                              | `id: string`           | `import { randomUUID } from 'crypto';` |
+| SQL, `--id uuid`           | `id: { type: 'uuid', primary: true, defaultRaw: …, onCreate: () => randomUUID() }`               | `id: string`           | `import { randomUUID } from 'crypto';` |
 | mongo (any `--id`)         | `_id: { type: 'ObjectId', primary: true }`, `id: { type: 'string', serializedPrimaryKey: true }` | `_id: any; id: string` | –                                      |
 
-These tokens fill `templates/app/src/entities/User.ts.tmpl` and `templates/resource/src/entities/{{Name}}.ts.tmpl`. Both are `EntitySchema`s whose `properties` object is cast `as any` (`User.ts.tmpl:30`, `{{Name}}.ts.tmpl:15`). User columns are: firstname, lastname?, email (unique), password (hidden), phone?, profileMediaImage (json), active (default true), and createdAt.
+`defaultRaw` (`UUID_DEFAULT_RAW`, 5.0, Gamnoid #23): `'gen_random_uuid()'` on postgresql, `'(UUID())'` on mysql and mariadb, none on sqlite. `onCreate` covers `em.create` + `flush` (all KratosJs writes); the column default covers the app's own `em.insert` / `insertMany` and raw SQL, which skip `onCreate`.
+
+These tokens fill `templates/app/src/entities/User.ts.tmpl` and `templates/resource/src/entities/{{Name}}.ts.tmpl`. Both are `EntitySchema<Row>`s typed against their interface, with no `as any` on `properties` (5.0, Gamnoid #22); `make.test.ts` type-checks the generated files for sqlite, postgresql/uuid, mysql/uuid and mongo. User columns are: firstname, lastname?, email (unique), password (hidden), phone?, profileMediaImage (json), active (default true), and createdAt.
 
 ### `make resource <name>` (`src/commands/make.ts`)
 
 - **Where it runs.** It must run in an app root. It needs `package.json` with a MikroORM driver dependency, or it exits (`:32-40`). The name is PascalCased and must match `^[A-Z][A-Za-z0-9]*$` (`:42-45`).
-- **Default id.** The default `--id` is `uuid` if `src/entities/User.ts` contains `type: 'uuid'`, otherwise `increment` (`:47-52`).
+- **Default id.** The default `--id` is `uuid` if `src/entities/User.ts` contains `type: 'uuid'`, otherwise `increment` (`:47-52`). `--id uuid` in a mongo app exits with the same error as `new` (5.0, Gamnoid #23).
 - **Overwrites.** It refuses if either target file exists (`:57-61`).
 - **Generated resource.**
     - Slug: a naive plural of the kebab-cased name (`pluralize`, `:14-18`).
@@ -109,7 +126,6 @@ These tokens fill `templates/app/src/entities/User.ts.tmpl` and `templates/resou
 
 - **Keep the admin-client templates in sync with core.** `templates/admin-client/*` must be byte-identical to core's runtime scaffold (`src/scaffold/adminClient.ts`, which says "keep in sync" at `:9`) and to the same files in `templates/app/`. `test/adminClient.test.ts:24-47` enforces this. That test imports core **source** by relative path (`../../../src/scaffold/adminClient`), so it only runs inside the monorepo.
 - **The views templates are not checked.** No test compares the views templates with core's `src/scaffold/viewsClient.ts`, and they already differ. `templates/app/views.html` has a `<style>` reset block that `VIEWS_HTML` in `src/scaffold/viewsClient.ts:9-21` lacks. Check it before relying on the views templates.
-- **`--id uuid` on mongo.** `make resource --id uuid` on a mongo app silently emits ObjectId keys (`ids.ts:19` wins). `new` rejects the same combination (`new.ts:332-335`).
 - **`--local` assumes a fixed location.** Its links are fixed relative paths (`file:..`, `file:../packages/kratosjs-*`, `versions.ts:33-58`), and `npm install` runs in the monorepo root (`new.ts:29-32,425`). So a `--local` app only works as a direct child folder of the repo root. `plugin` never uses `--local` (`plugin.ts:143` passes `false`).
 - **Dependency ranges follow the CLI version.** They are `^<CLI package version>` (`versions.ts:27-28`), so a release must bump the CLI in lockstep. If the version can't be read, the range falls back to `'latest'`.
 - **Doubled plugin prefix.** `plugin kratosjs-plugin-foo` produces `kratosjs-plugin-kratosjs-plugin-foo`, because the prefix is always prepended (`plugin.ts:110,115`).
@@ -127,4 +143,4 @@ Run one test file:
 cd packages/kratosjs-cli && npx vitest run test/make.test.ts
 ```
 
-Test files: `new.test.ts` (flags, `--merge`/`--force`, `.`), `scaffold.test.ts` (secrets, migrations, Docker, `--no-views`, `--id uuid`, plugin), `make.test.ts`, `adminClient.test.ts`, `versions.test.ts`. The tests call `runNew` etc. directly with `install: false`. They stub `process.exit` by throwing (`test/new.test.ts:16`).
+Test files: `new.test.ts` (flags, `--merge`/`--force`, `.`), `scaffold.test.ts` (secrets, migrations, Docker, `--no-views`, `--id uuid` and its `defaultRaw` per driver, plugin), `make.test.ts` (incl. the Mongo `--id uuid` refusal and the tsc check of generated entities), `buildAdmin.test.ts` (`build-admin` against a fake core), `adminClient.test.ts`, `versions.test.ts`. The tests call `runNew` etc. directly with `install: false`. They stub `process.exit` by throwing (`test/new.test.ts:16`).

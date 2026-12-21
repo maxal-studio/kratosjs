@@ -282,6 +282,8 @@ export class Panel {
 	private _trustProxyFn?: TrustProxyFn;
 	/** Whether to serve the admin SPA client (disable for headless / API-only usage) */
 	private _serveAdminClient = true;
+	/** Folder of the production admin bundle (`adminClient({ distDir })`) */
+	private _adminClientDistDir?: string;
 	private _adminSpa?: AdminSpaService;
 	/** Views system config (optional; views are enabled by default) */
 	private _viewsConfig?: ViewsConfig;
@@ -1008,11 +1010,20 @@ export class Panel {
 	}
 
 	/**
-	 * Disable (or re-enable) serving the admin SPA client.
-	 * Useful for headless / API-only deployments and tests.
+	 * Configure the admin SPA client. `false` disables serving it (headless / API-only
+	 * deployments and tests); `true` re-enables it. With options, `distDir` is the folder of
+	 * the production bundle, absolute or relative to `process.cwd()` (default
+	 * `dist/admin-client`, else `dist/admin`), as built by `kratosjs build-admin --out-dir`.
+	 *
+	 * @example panel.adminClient({ distDir: path.join(__dirname, '../dist/admin-client') })
 	 */
-	adminClient(enabled: boolean): this {
-		this._serveAdminClient = enabled;
+	adminClient(options: boolean | { enabled?: boolean; distDir?: string }): this {
+		if (typeof options === 'boolean') {
+			this._serveAdminClient = options;
+			return this;
+		}
+		this._serveAdminClient = options.enabled ?? true;
+		if (options.distDir !== undefined) this._adminClientDistDir = options.distDir;
 		return this;
 	}
 
@@ -1739,7 +1750,10 @@ export class Panel {
 		// even when the admin client is disabled.
 		const viewsNeedDevServer = this._viewService !== undefined && viewsMode === 'development';
 		if (this._serveAdminClient || viewsNeedDevServer) {
-			this._adminSpa = new AdminSpaService(this, { spaEnabled: this._serveAdminClient });
+			this._adminSpa = new AdminSpaService(this, {
+				spaEnabled: this._serveAdminClient,
+				distDir: this._adminClientDistDir,
+			});
 			await adapter.serveAdminSpa(this._adminSpa);
 			if (viewsNeedDevServer) {
 				this._viewService!.bindDevServer(await this._adminSpa.createDevServer());

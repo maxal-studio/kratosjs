@@ -15,6 +15,7 @@ Create a MikroORM entity with `EntitySchema`:
 import { EntitySchema } from '@mikro-orm/core';
 
 export interface IUser {
+	_id: any; // MongoDB ObjectId
 	id: string;
 	name: string;
 	email: string;
@@ -31,7 +32,7 @@ export const User = new EntitySchema<IUser>({
 		email: { type: 'string' },
 		active: { type: 'boolean', default: true },
 		createdAt: { type: 'Date', onCreate: () => new Date() },
-	} as any,
+	},
 });
 ```
 

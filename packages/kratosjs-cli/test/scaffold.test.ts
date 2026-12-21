@@ -271,9 +271,26 @@ describe('--no-views and --id uuid', () => {
 	it('--id uuid gives the User entity a UUID primary key', async () => {
 		await scaffold({ driver: 'mysql', id: 'uuid' });
 		const user = read('src', 'entities', 'User.ts');
-		expect(user).toContain("id: { type: 'uuid', primary: true, onCreate: () => randomUUID() }");
+		expect(user).toContain(
+			"id: { type: 'uuid', primary: true, defaultRaw: '(UUID())', onCreate: () => randomUUID() }",
+		);
 		expect(user).toContain("import { randomUUID } from 'crypto';");
 		expect(user).toMatch(/interface IUser \{\n\tid: string;/);
+	});
+
+	it('--id uuid also gives the key a database default, per driver, for native inserts (Gamnoid #23)', async () => {
+		const expected: Record<string, string> = {
+			postgresql:
+				"id: { type: 'uuid', primary: true, defaultRaw: 'gen_random_uuid()', onCreate: () => randomUUID() }",
+			mysql: "id: { type: 'uuid', primary: true, defaultRaw: '(UUID())', onCreate: () => randomUUID() }",
+			mariadb: "id: { type: 'uuid', primary: true, defaultRaw: '(UUID())', onCreate: () => randomUUID() }",
+			sqlite: "id: { type: 'uuid', primary: true, onCreate: () => randomUUID() }",
+		};
+		for (const [driver, idProp] of Object.entries(expected)) {
+			fs.rmSync(path.join(cwd, 'app'), { recursive: true, force: true });
+			await scaffold({ driver, id: 'uuid' });
+			expect([driver, read('src', 'entities', 'User.ts')]).toEqual([driver, expect.stringContaining(idProp)]);
+		}
 	});
 
 	it('--id defaults to an auto-increment number', async () => {

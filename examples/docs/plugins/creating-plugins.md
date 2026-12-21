@@ -160,7 +160,7 @@ export function createLogEntity(driver: DriverKind) {
 			resource: { type: 'string' },
 			operation: { type: 'string' },
 			timestamp: { type: 'Date', onCreate: () => new Date() },
-		} as any,
+		},
 	});
 }
 ```

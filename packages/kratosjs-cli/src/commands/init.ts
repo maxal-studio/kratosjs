@@ -31,13 +31,14 @@ export async function runInit(): Promise<void> {
 
 	console.log('');
 	console.log('Ensure these dev dependencies are installed in your app:');
-	console.log(pc.dim('  @maxal_studio/kratosjs-react react react-dom react-hook-form vite'));
+	console.log(pc.dim('  @maxal_studio/kratosjs-react react react-dom react-hook-form'));
+	console.log(pc.dim("  (and vite for the views build; the admin client builds with KratosJs's own vite)"));
 	console.log('');
 	console.log('Recommended package.json scripts:');
 	console.log(pc.dim('  "dev": "tsx watch src/index.ts"'));
 	console.log(pc.dim('  "build": "npm run build:server && npm run build:admin && npm run build:views"'));
 	console.log(pc.dim('  "build:server": "tsc"'));
-	console.log(pc.dim('  "build:admin": "vite build"'));
+	console.log(pc.dim('  "build:admin": "kratosjs-build-admin"'));
 	console.log(
 		pc.dim(
 			'  "build:views": "vite build -c vite.views.config.mts && vite build -c vite.views.config.mts --ssr src/views/entry-server.tsx"',

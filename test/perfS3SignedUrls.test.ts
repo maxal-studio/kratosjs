@@ -60,7 +60,7 @@ describe('S3 signed URL reuse (F5)', () => {
 
 	it('keys the cache by expiry, is bounded, and forgets deleted files', async () => {
 		const s3 = make({ signedUrlCacheSize: 2 });
-		(s3 as any).client.send = async () => ({});
+		(await s3.getClient()).send = async () => ({});
 		await s3.getUrl('uploads/a.png');
 		await s3.getUrl('uploads/a.png', { expiresIn: 60 });
 		expect(signed.count).toBe(2);
@@ -81,7 +81,7 @@ describe('S3 signed URL reuse (F5)', () => {
 
 	it('reuses no longer than half the life of temporary credentials', async () => {
 		const s3 = make({ signedUrlExpiration: 3600 });
-		(s3 as any).client.config.credentials = async () => ({
+		((await s3.getClient()).config as any).credentials = async () => ({
 			accessKeyId: 'ASIATEST',
 			secretAccessKey: 'secret',
 			sessionToken: 'token',

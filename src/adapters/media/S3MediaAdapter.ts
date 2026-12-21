@@ -1,13 +1,7 @@
 import { BadRequestError } from '../../http/HttpError';
 import { contentTypeFor, untrustedFileHeaders } from '../../http/staticFiles';
-import {
-	S3Client,
-	PutObjectCommand,
-	DeleteObjectCommand,
-	GetObjectCommand,
-	PutObjectCommandInput,
-} from '@aws-sdk/client-s3';
-import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+// Types only: the SDK is an optional peer, loaded on first use (see loadS3Sdk).
+import type { S3Client, S3ClientConfig, PutObjectCommandInput } from '@aws-sdk/client-s3';
 import {
 	MediaAdapter,
 	MediaUploadResult,
@@ -15,6 +9,35 @@ import {
 	MediaDeleteOptions,
 	MediaUrlOptions,
 } from './MediaAdapter';
+
+interface S3Sdk {
+	s3: typeof import('@aws-sdk/client-s3');
+	presigner: typeof import('@aws-sdk/s3-request-presigner');
+}
+
+let s3Sdk: Promise<S3Sdk> | undefined;
+
+/**
+ * Load the AWS SDK on first use, once per process. `@aws-sdk/client-s3` and
+ * `@aws-sdk/s3-request-presigner` are optional peers: an app without S3 storage does not
+ * install them, and the core barrel must load without them (Gamnoid #26).
+ */
+function loadS3Sdk(): Promise<S3Sdk> {
+	s3Sdk ??= Promise.all([import('@aws-sdk/client-s3'), import('@aws-sdk/s3-request-presigner')]).then(
+		([s3, presigner]) => ({ s3, presigner }),
+		(error: unknown) => {
+			s3Sdk = undefined;
+			const missing = new Error(
+				'[kratosjs] S3MediaAdapter needs @aws-sdk/client-s3 and @aws-sdk/s3-request-presigner. ' +
+					'Install them: npm install @aws-sdk/client-s3 @aws-sdk/s3-request-presigner ' +
+					`(${error instanceof Error ? error.message : String(error)})`,
+			);
+			(missing as Error & { cause?: unknown }).cause = error;
+			throw missing;
+		},
+	);
+	return s3Sdk;
+}
 
 /**
  * Configuration for S3MediaAdapter
@@ -97,7 +120,7 @@ export interface S3MediaAdapterConfig {
  * ```
  */
 export class S3MediaAdapter extends MediaAdapter<S3MediaAdapterConfig> {
-	private client: S3Client;
+	private client?: Promise<S3Client>;
 	private _name: string;
 	/** Signed URLs by `key|expiresIn`, in insertion order (oldest first) for eviction */
 	private signedUrls = new Map<string, { url: string; reuseUntil: number }>();
@@ -108,30 +131,6 @@ export class S3MediaAdapter extends MediaAdapter<S3MediaAdapterConfig> {
 			isDefault: config.isDefault || false,
 		});
 		this._name = config.name;
-
-		const clientConfig: any = {
-			region: config.region,
-		};
-
-		// Add credentials if provided
-		if (config.accessKeyId && config.secretAccessKey) {
-			clientConfig.credentials = {
-				accessKeyId: config.accessKeyId,
-				secretAccessKey: config.secretAccessKey,
-			};
-		}
-
-		// Add custom endpoint for S3-compatible services
-		if (config.endpoint) {
-			clientConfig.endpoint = config.endpoint;
-		}
-
-		// Force path style for S3-compatible services
-		if (config.forcePathStyle) {
-			clientConfig.forcePathStyle = true;
-		}
-
-		this.client = new S3Client(clientConfig);
 	}
 
 	/**
@@ -183,7 +182,9 @@ export class S3MediaAdapter extends MediaAdapter<S3MediaAdapterConfig> {
 		}
 
 		// Upload to S3
-		await this.client.send(new PutObjectCommand(commandInput));
+		const { s3 } = await loadS3Sdk();
+		const client = await this.getClient();
+		await client.send(new s3.PutObjectCommand(commandInput));
 
 		// Generate URL
 		const url = await this.getUrl(key, { visibility });
@@ -220,8 +221,10 @@ export class S3MediaAdapter extends MediaAdapter<S3MediaAdapterConfig> {
 		for (const cached of [...this.signedUrls.keys()]) {
 			if (cached.startsWith(`${key}|`)) this.signedUrls.delete(cached);
 		}
-		await this.client.send(
-			new DeleteObjectCommand({
+		const { s3 } = await loadS3Sdk();
+		const client = await this.getClient();
+		await client.send(
+			new s3.DeleteObjectCommand({
 				Bucket: this.config.bucket,
 				Key: key,
 			}),
@@ -264,17 +267,19 @@ export class S3MediaAdapter extends MediaAdapter<S3MediaAdapterConfig> {
 			this.signedUrls.delete(cacheKey);
 		}
 
-		const command = new GetObjectCommand({
+		const { s3, presigner } = await loadS3Sdk();
+		const client = await this.getClient();
+		const command = new s3.GetObjectCommand({
 			Bucket: this.config.bucket,
 			Key: key,
 		});
-		const url = await getSignedUrl(this.client, command, { expiresIn });
+		const url = await presigner.getSignedUrl(client, command, { expiresIn });
 
 		if (cacheSize > 0) {
 			// The URL stops working at the end of expiresIn or when the (temporary) credentials
 			// that signed it expire, whichever is first: reuse it for half of that
 			let lifetime = expiresIn * 1000;
-			const credentials: any = await this.credentials();
+			const credentials: any = await this.credentials(client);
 			if (credentials?.expiration instanceof Date) {
 				lifetime = Math.min(lifetime, credentials.expiration.getTime() - now);
 			}
@@ -289,9 +294,9 @@ export class S3MediaAdapter extends MediaAdapter<S3MediaAdapterConfig> {
 	}
 
 	/** The client's current credentials (cached by the SDK), or undefined */
-	private async credentials(): Promise<unknown> {
+	private async credentials(client: S3Client): Promise<unknown> {
 		try {
-			const provider: any = (this.client.config as any).credentials;
+			const provider: any = (client.config as any).credentials;
 			return typeof provider === 'function' ? await provider() : provider;
 		} catch {
 			return undefined;
@@ -313,10 +318,32 @@ export class S3MediaAdapter extends MediaAdapter<S3MediaAdapterConfig> {
 	}
 
 	/**
-	 * Get the S3 client instance for advanced operations
+	 * The S3 client, for advanced operations. Async since 5.0: the AWS SDK is loaded (and the
+	 * client created) on first use. Rejects when `@aws-sdk/client-s3` or
+	 * `@aws-sdk/s3-request-presigner` is not installed.
 	 */
-	getClient(): S3Client {
+	getClient(): Promise<S3Client> {
+		if (!this.client) {
+			const client = loadS3Sdk().then(({ s3 }) => new s3.S3Client(this.clientConfig()));
+			// A failed load is retried on the next call
+			client.catch(() => {
+				if (this.client === client) this.client = undefined;
+			});
+			this.client = client;
+		}
 		return this.client;
+	}
+
+	private clientConfig(): S3ClientConfig {
+		const { region, accessKeyId, secretAccessKey, endpoint, forcePathStyle } = this.config;
+		return {
+			region,
+			// Credentials when both are given; otherwise the SDK's default provider chain
+			...(accessKeyId && secretAccessKey ? { credentials: { accessKeyId, secretAccessKey } } : {}),
+			// Custom endpoint and path-style URLs for S3-compatible services (MinIO, Spaces)
+			...(endpoint ? { endpoint } : {}),
+			...(forcePathStyle ? { forcePathStyle: true } : {}),
+		};
 	}
 
 	/**

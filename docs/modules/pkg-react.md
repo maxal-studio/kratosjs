@@ -35,7 +35,8 @@ plus the HTTP API.
 
 Core-side files this package depends on (they live in the repo root, not in this package):
 
-- `vite/index.mjs`: `kratosAdminVite` (`:83`), `kratosViewsVite` (`:186`), `ssrConfig` (`:22`);
+- `vite/index.mjs`: `kratosAdminVite` (`:147`), `kratosViewsVite` (`:257`), `ssrConfig` (`:83`), `optimizeDepsInclude` (`:46`); re-exports `buildAdminClient`;
+- `vite/buildAdmin.mjs`: `buildAdminClient` (production admin build with core's vite); `vite/buildAdminCli.mjs`: the `kratosjs-build-admin` bin;
 - `vite/kratosClient.mjs`: the `virtual:kratos-client` / `virtual:kratos-views` plugin (`:127`);
 - `src/http/adminSpa.ts`: HTML injection (`transformAdminIndexHtml` `:250`);
 - `src/scaffold/adminClient.ts`: the default `index.html` / `main.tsx`.
@@ -117,24 +118,26 @@ Tokens live only in HTTP-only cookies. Every request is sent with `credentials: 
 | `rootElementId`                                                                    | `'root'` (`:152`)                                                           |
 | `accentColor`                                                                      | — (when set, writes `--kratos-accent`, `-hover`, `-soft`, `-fg`; `:98-108`) |
 
-`kratosAdminVite(options)` (`vite/index.mjs:83-156`):
+`kratosAdminVite(options)` (`vite/index.mjs:147-247`):
 
 - `outDir`: `'dist/admin-client'`. `base`: `'./'`, which the server rewrites; `vite.base` wins over it.
 - Plugins: `@vitejs/plugin-react` and `kratosClientPlugin(options.client)`.
-- `resolve.dedupe`: `react`, `react-dom`, `react-hook-form`. `ssr.noExternal`: kratosjs-react plus every discovered plugin package (`:22-33`).
+- `resolve.dedupe`: `react`, `react-dom`, `react-hook-form`. `ssr.noExternal`: kratosjs-react plus every discovered plugin package (`ssrConfig`, `:83`).
 - `server`: `allowedHosts: true`, `fs.strict: false`.
-- **`optimizeDeps.include` is resolved here** (`:114-125`): `react`, `react-dom`, `react-hook-form`, `@maxal_studio/kratosjs/dist/validation`, `@maxal_studio/kratosjs/dist/i18n`.
+- **`optimizeDeps.include`**: `react`, `react-dom`, `react-hook-form`, `@maxal_studio/kratosjs/dist/validation`, `@maxal_studio/kratosjs/dist/i18n`, each resolved for the app root (`options.root`, else `vite.root`, else `process.cwd()`) by `optimizeDepsInclude()` (5.0, Gamnoid #34): an id the app cannot find in its own `node_modules` chain (pnpm puts `react-hook-form` under kratosjs-react only) becomes Vite's nested form `@maxal_studio/kratosjs-react > react-hook-form` (or `@maxal_studio/kratosjs > …`), and one nothing provides is dropped (no "Failed to resolve dependency" warning). The app's `vite.optimizeDeps.include` is **added** to these; the rest of `vite.optimizeDeps` is spread as before.
 - `build`: `chunkSizeWarningLimit: 2000`. `commonjsOptions.include` adds `dist/validation` and `dist/i18n` (`:140`). `manualChunks` puts React and friends in `react-vendor` (`:45-51`).
 
 `kratosViewsVite` (`:186-246`) returns a config **function**:
 
 - Client build: `views.html` → `dist/views/client` with a manifest, `base: '/views/'`.
 - SSR build: `src/views/entry-server.tsx` → `dist/views/server`. It is detected via `env.isSsrBuild` or `--ssr` in argv (`:200`).
-- Its `optimizeDeps.include` is only the three React packages (`:221`).
+- Its `optimizeDeps.include` is the three React packages, resolved and merged the same way.
+
+`buildAdminClient({ root, outDir, configFile, mode, logLevel })` (`vite/buildAdmin.mjs`, exported from `./vite` too; 5.0, Gamnoid #34) runs a production build with **core's own** `vite` (a lazy `import('vite')` resolved from core's directory) and `@vitejs/plugin-react`, so the app needs neither. It uses the root's `vite.config.*` when present (that file must not import `vite` itself; the scaffolded one does not), else the `kratosAdminVite({ root })` defaults (`configFile: false` forces them). Plugin clients are composed by the same `kratosClientPlugin`, so `virtual:kratos-client` matches development. Returns `{ outDir }` (absolute, read from the resolved config). No `index.html` → an error pointing at `kratosjs init`; a config that imports a missing `vite` → an error naming the three ways out. The `kratosjs-build-admin` bin (`vite/buildAdminCli.mjs`, flags `--out-dir`, `--config`, `--no-config`) and `kratosjs build-admin` (CLI) call it. There is no prebuilt bundle on purpose: it could not contain the app's plugin clients.
 
 ## Gotchas
 
-- **`options.vite` merges are shallow.** `optimizeDeps: { include: [...] }`, `resolve`, `server` and `ssr` passed in `options.vite` _replace_ the defaults rather than extending them (`vite/index.mjs:102,112,124`; `ssr` `:31`). An app that adds one `optimizeDeps.include` entry loses the validation and i18n pre-bundle, and the dev SPA then fails on named exports. Copy the defaults when overriding.
+- **`options.vite` merges are shallow, except `optimizeDeps.include`.** `resolve`, `server` and `ssr` passed in `options.vite` _replace_ the defaults rather than extending them (`ssr` in `ssrConfig()`). `optimizeDeps.include` is appended to the defaults since 5.0 (before, one app entry dropped the validation and i18n pre-bundle and the dev SPA failed on named exports).
 - **Core is a hard runtime dependency.** It is declared an _optional_ peer (`package.json` `peerDependenciesMeta`), but `app.tsx:11` imports `ValidationEngine` at runtime from the deep path `@maxal_studio/kratosjs/dist/validation`. That is why `optimizeDeps` and `commonjsOptions` name core's `dist/` (core is CommonJS).
 - **Tests resolve core through the workspace symlink** to the repo root `dist/` (`node_modules/@maxal_studio/kratosjs -> ../..`). Changes to core `src/validation` or `src/i18n` are invisible to this package's tests until core is rebuilt.
 - **`authenticatedFetch` drops `Headers` instances.** It spreads `options.headers` into `new Headers({...})` (`authenticatedFetch.ts:16-20`). A `Headers` object (or an array of tuples) passed by a caller is silently lost; only plain objects work. It also always sets `Content-Type: application/json`. Uploads therefore send base64 JSON (`FileUploadField.tsx:353`), never `FormData`.
@@ -157,4 +160,4 @@ From `packages/kratosjs-react/` (`package.json` scripts):
 - `npm run build`: `clean && tsc && node scripts/esm-extensions.mjs && vite build && node scripts/check-node-import.mjs`. From the repo root: `npm run build:react`.
 - `npm test` (`vitest run`), `npm run test:watch`, `npm run lint` (`eslint ./src`), `npm run dev` (`tsc --watch`).
 - One test file: `cd packages/kratosjs-react && npx vitest run src/auth/authApiClient.test.ts`. Other useful files are `src/auth/authFlow.test.tsx`, `src/views/router.test.tsx` and `src/app.test.tsx`.
-- Vite factory tests live in core: `npx vitest run test/adminSpaDist.test.ts` from the repo root.
+- Vite factory tests live in core: `npx vitest run test/adminSpaDist.test.ts test/adminClientBuild.test.ts` from the repo root (`adminClientBuild` covers the `optimizeDeps` merge and resolution, `distDir`, and real `buildAdminClient()` builds of a fixture app with no vite, through its config and without one).

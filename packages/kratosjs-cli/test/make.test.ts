@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -72,7 +73,7 @@ describe('kratosjs make resource', () => {
 		await app({ driver: 'postgresql', id: 'uuid' });
 		await runMakeResource('Tag');
 		expect(read('src', 'entities', 'Tag.ts')).toContain(
-			"id: { type: 'uuid', primary: true, onCreate: () => randomUUID() }",
+			"id: { type: 'uuid', primary: true, defaultRaw: 'gen_random_uuid()', onCreate: () => randomUUID() }",
 		);
 		fs.rmSync(path.join(cwd), { recursive: true, force: true });
 		fs.mkdirSync(cwd);
@@ -82,6 +83,42 @@ describe('kratosjs make resource', () => {
 		expect(read('src', 'entities', 'Tag.ts')).toContain("_id: { type: 'ObjectId', primary: true }");
 		expect(logs.join('\n')).not.toContain('migration:create');
 	});
+
+	it('refuses --id uuid in a MongoDB app, as `new` does (Gamnoid #23)', async () => {
+		await app({ driver: 'mongo' });
+		await expect(runMakeResource('Tag', { id: 'uuid' })).rejects.toThrow(ExitError);
+		expect(errors.join('\n')).toMatch(/--id uuid is for SQL databases/);
+		expect(fs.existsSync(path.join(cwd, 'src', 'entities', 'Tag.ts'))).toBe(false);
+	});
+
+	it('generates entities that type-check against MikroORM without an `as any` cast (Gamnoid #22)', async () => {
+		const repoModules = path.resolve(__dirname, '..', '..', '..', 'node_modules');
+		for (const [driver, id] of [
+			['sqlite', 'increment'],
+			['postgresql', 'uuid'],
+			['mysql', 'uuid'],
+			['mongo', 'increment'],
+		]) {
+			fs.rmSync(cwd, { recursive: true, force: true });
+			fs.mkdirSync(cwd);
+			await app({ driver, id });
+			await runMakeResource('Tag');
+			const entities = ['src/entities/User.ts', 'src/entities/Tag.ts'];
+			for (const file of entities)
+				expect([driver, file, read(file)]).toEqual([driver, file, expect.not.stringContaining('as any')]);
+			fs.symlinkSync(repoModules, path.join(cwd, 'node_modules'), 'dir');
+			const args = [
+				'--noEmit',
+				'--strict',
+				'--skipLibCheck',
+				'--module',
+				'NodeNext',
+				'--moduleResolution',
+				'NodeNext',
+			];
+			execFileSync(path.join(repoModules, '.bin', 'tsc'), [...args, '--target', 'ES2020', ...entities], { cwd });
+		}
+	}, 60_000);
 
 	it('never overwrites existing files', async () => {
 		await app({ driver: 'sqlite' });

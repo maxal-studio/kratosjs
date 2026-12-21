@@ -94,7 +94,7 @@ FormBuilder, …) current.
 
 ## Gotchas
 
-- **The `as any` cast in `references/entities.md`.** Line 33 applies it to the whole `properties` object, with the comment "`as any` on properties avoids TS friction with EntitySchema generics". The plugin factory example repeats it at `:69`. It hides every property typo from the type checker, and agents copy it everywhere. Change both places together if the recommended entity style changes.
+- **No `as any` in the skill's code.** `references/entities.md` types `EntitySchema<Row>` without casting `properties` (5.0, Gamnoid #22; the cast hid every property typo and agents copied it everywhere), shows the annotation a self-referencing entity needs, and its `// src/entities/*.ts` blocks are type-checked by `test/skillReferences.test.ts`. The same test fails on any `as any` in a skill code block without a `// why:` comment on that line or the line above.
 - **Primary keys are documented incompletely.** "Primary keys per driver" in `references/entities.md:35-46` shows only SQL autoincrement and Mongo `_id` + `serializedPrimaryKey`. The CLI's `--id uuid` (mentioned at `SKILL.md:25` and `references/getting-started.md:10`) emits a uuid primary key with `onCreate: () => randomUUID()` (see `pkg-cli.md`, `packages/kratosjs-cli/src/ids.ts`), but no reference file shows that entity shape.
 - **The help text leaves out `copilot`.** `printHelp` (`bin/install.mjs:65`) lists `claude, agents, cursor, codex, vscode, gemini`, but the `TOOLS` map also accepts `copilot` (`:36`).
 - **`--dir` with no value crashes.** It reads `argv[++i]` (`:46`), which is `undefined`, and `resolve(undefined)` then throws a raw `TypeError` instead of the friendly `fail()` message.

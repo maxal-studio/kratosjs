@@ -73,7 +73,8 @@ function buildScripts(driver: DriverDescriptor, views: boolean): Record<string, 
 			? 'npm run build:server && npm run build:admin && npm run build:views'
 			: 'npm run build:server && npm run build:admin',
 		'build:server': 'tsc',
-		'build:admin': 'vite build',
+		// KratosJs's own vite builds the admin client (Gamnoid #34)
+		'build:admin': 'kratosjs-build-admin',
 		...(views
 			? {
 					'build:views':
@@ -154,7 +155,7 @@ function viewsTokens(views: boolean, appTitle: string): TokenMap {
 			landingPageNote: '',
 			viewsStructure: '',
 			viewsRootStructure: '',
-			buildDescription: 'compiles the server (tsc) and the admin client (vite build)',
+			buildDescription: 'compiles the server (tsc) and the admin client (kratosjs-build-admin)',
 			dockerDistComment: 'dist/ holds the server and the admin client (dist/admin-client)',
 			viewsViteNote: '',
 			viewsPluginNote: '',

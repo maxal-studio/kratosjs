@@ -82,12 +82,14 @@ export const orderItemHooks: ResourceHooks = {
 		async ctx => {
 			const em = ctx.em!;
 			const items = await em.find(OrderItem, { id: { $in: ctx.input.ids ?? [] } }, { populate: ['order'] });
+			// why: the hook context has no typed slot for app data; `__` keeps the key clear of KratosJs's
 			(ctx as any).__orderIds = [...new Set(items.map(i => i.order?.id).filter(Boolean))];
 		},
 	],
 	afterDelete: [
 		async ctx => {
 			const em = ctx.em!;
+			// why: read back what beforeDelete stashed on the same context
 			for (const orderId of (ctx as any).__orderIds ?? []) {
 				await recomputeOrderTotal(em, orderId);
 			}

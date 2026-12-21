@@ -14,6 +14,17 @@ export interface IdTokens {
 	idInterfaceFields: string;
 }
 
+/**
+ * The database default of a UUID key, per driver. `onCreate` fills the key for `em.create` +
+ * `flush` (every KratosJs write path), but `em.insert` / `em.insertMany` and raw SQL skip it
+ * (Gamnoid #23): the column default covers them. SQLite has no UUID function.
+ */
+const UUID_DEFAULT_RAW: Partial<Record<DriverDescriptor['key'], string>> = {
+	postgresql: 'gen_random_uuid()',
+	mysql: '(UUID())',
+	mariadb: '(UUID())',
+};
+
 /** The primary-key pieces of an entity for a driver and id style. */
 export function idTokens(driver: DriverDescriptor, id: IdKind): IdTokens {
 	if (driver.kind === 'mongo') {
@@ -24,9 +35,10 @@ export function idTokens(driver: DriverDescriptor, id: IdKind): IdTokens {
 		};
 	}
 	if (id === 'uuid') {
+		const defaultRaw = UUID_DEFAULT_RAW[driver.key];
 		return {
 			entityImports: "import { randomUUID } from 'crypto';\n",
-			idProps: `id: { type: 'uuid', primary: true, onCreate: () => randomUUID() },`,
+			idProps: `id: { type: 'uuid', primary: true, ${defaultRaw ? `defaultRaw: '${defaultRaw}', ` : ''}onCreate: () => randomUUID() },`,
 			idInterfaceFields: `id: string;`,
 		};
 	}

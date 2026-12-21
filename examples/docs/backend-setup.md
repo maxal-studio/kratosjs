@@ -268,6 +268,14 @@ Mounts the React admin panel and statically imports plugin client manifests so c
 
 Production (`NODE_ENV=production`) **requires** a built admin bundle at `dist/admin-client/` — run `npm run build` before `npm run start`. The server throws a clear error if the build is missing.
 
+The admin bundle is built by `kratosjs-build-admin` (a bin of `@maxal_studio/kratosjs`, also
+`npx @maxal_studio/kratosjs-cli build-admin`) with KratosJs's own vite, so the app needs no vite for
+it. It uses the app's `vite.config.*` (which must not import `vite`) or the defaults
+(`--no-config`); `--out-dir <dir>` builds elsewhere. Serve a bundle from another folder, for
+example when the server does not start in the app's root, with
+`panel.adminClient({ distDir: path.join(__dirname, '../dist/admin-client') })` (absolute, or
+relative to `process.cwd()`).
+
 `src/admin/` is the admin client's own folder; you may keep server code there too: `tsc`
 compiles it to `dist/admin/`, and the admin bundle goes to its own `dist/admin-client/`, which
 Vite empties on every build. (Before 4.0 both used `dist/admin`, so `vite build` deleted the
@@ -293,7 +301,7 @@ mountAdminPanel({
 | `dev`          | Runs `src/index.ts`; the server embeds Vite (middleware mode) to serve the admin client with HMR |
 | `build`        | Builds backend and front end                                                                     |
 | `build:server` | `tsc` — compiles `src/index.ts` and server code to `dist/`                                       |
-| `build:admin`  | `vite build` — bundles the admin client to `dist/admin-client/`                                  |
+| `build:admin`  | `kratosjs-build-admin` — bundles the admin client to `dist/admin-client/` with KratosJs's vite   |
 | `start`        | `NODE_ENV=production node dist/index.js` — serves the static admin bundle                        |
 
 See [Getting Started](/getting-started) for the full walkthrough and [Custom Components](/plugins/custom-components) for plugin client manifests.
