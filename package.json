@@ -56,7 +56,7 @@
 		"build:cli": "npm run build -w @maxal_studio/kratosjs-cli",
 		"lint": "eslint ./src",
 		"format": "prettier --write 'src/**/*.{ts,js,json,md}'",
-		"precommit": "npm run lint && npm run format:check && npm run audit:prod && npm test && npm run test --workspaces --if-present && npm run build",
+		"precommit": "npm run lint && npm run format:check && npm run audit:prod && npm run build && npx vitest run && npm run test --workspaces --if-present",
 		"format:check": "prettier --check \"**/*.{js,jsx,ts,tsx,json,md}\"",
 		"format:fix": "prettier --write \"**/*.{js,jsx,ts,tsx,json,md}\"",
 		"prepublishOnly": "npm run lint && npm test",

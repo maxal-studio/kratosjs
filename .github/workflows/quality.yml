@@ -28,5 +28,7 @@ jobs:
         run: npx tsc --noEmit
       - name: Build
         run: npm run build # produces dist/ that workspace tests import
-      - name: Test
+      - name: Core tests
+        run: npx vitest run
+      - name: Package tests
         run: npm run test --workspaces --if-present

@@ -66,9 +66,12 @@ or they test the old build.
 
 ## Rules that bite
 
-- **The pre-commit hook runs everything**: `.husky/pre-commit` → `npm run precommit` = lint +
-  format check + `npm audit` + all tests + full build. A commit takes minutes. The machine has
-  crashed from overload: before a commit, a full suite or a build, take the shared lock
+- **The pre-commit hook runs everything**: `.husky/pre-commit` → `npm run precommit` = lint + format
+  check + `npm audit` + full build + core tests + every workspace's tests (build first: package
+  tests and `test/optionalPeers.test.ts` load `dist/`). A commit takes minutes. In a git worktree,
+  link the hook shims first (`ln -s <main>/.husky/_ <worktree>/.husky/_`, they are gitignored) or
+  the hook silently does not run. The machine has crashed from overload: before a commit, a full
+  suite or a build, take the shared lock
   (`mkdir /private/tmp/claude-501/s/785654544148/scratchpad/suite.lock`; if it exists, wait and
   retry; never remove a lock you did not create), wait until `uptime` load < 20, then `rmdir`.
 - **Nothing is pushed, tagged or published without the owner's explicit OK.** Commit locally.
