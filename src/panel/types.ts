@@ -5,17 +5,25 @@ import { ResourceHooks } from '../resource/types';
 import { Widget } from '../widgets/Widget';
 import type { AuthUser } from '../auth/types';
 import type { EntityManager } from '@mikro-orm/core';
+import type { ActionDownload } from './actionDownload';
 
 /**
  * Action execution response
  */
 export interface ActionResponse {
 	redirect?: string;
-	success: boolean;
+	/** `false` answers 400 with `message`; leaving it out (or returning nothing) is a success */
+	success?: boolean;
 	message?: string;
 	data?: any;
 	/** When true, the frontend will refetch navigation badges after the action completes */
 	refreshBadges?: boolean;
+	/**
+	 * A file for the browser to save (at most 10 MB, sent inline as base64). The file name
+	 * is sanitized; a content type outside the allowlist (csv, json, txt, pdf, zip, png) is
+	 * sent as `application/octet-stream`. The admin client always saves it as a download.
+	 */
+	download?: ActionDownload;
 }
 
 /**
@@ -28,7 +36,7 @@ export interface ActionResponse {
  * Use getRequestContext() from the package to get request context inside the handler
  * Return refreshBadges: true to trigger navigation badge refresh when the action finishes.
  */
-export type ActionHandler = (data: ActionHandlerData) => Promise<ActionResponse>;
+export type ActionHandler = (data: ActionHandlerData) => Promise<ActionResponse | void>;
 
 /** What an action handler receives. */
 export interface ActionHandlerData {

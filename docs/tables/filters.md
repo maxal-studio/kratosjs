@@ -34,6 +34,23 @@ SelectFilter.make('role').options({
 });
 ```
 
+Options can also come from an `async` function, resolved on the server per request when
+the table schema is served (the signed-in user and the request's entity manager):
+
+```typescript
+SelectFilter.make('lookupId')
+	.label('My open lookups')
+	.options(async ({ user, em }) => {
+		const lookups = await em!.find(Lookup, { owner: user?.id, closed: false });
+		return Object.fromEntries(lookups.map(l => [String(l.id), l.title]));
+	});
+```
+
+Any function is called per request (an `async` one, one returning a promise, or one
+returning the options), never when the table is built. The filter's values are not checked against its options on
+the server (any value of the filtered field may be sent); scope what a user may list with
+the resource's `scope` hook. The admin client caches table schemas per session.
+
 ### Placeholder
 
 Set placeholder text:

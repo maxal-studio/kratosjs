@@ -20,6 +20,7 @@ const en = {
 	'action.no_permission': 'You do not have permission to perform this action',
 	'action.no_permission_bulk': 'You do not have permission to act on these records',
 	'action.no_valid_records': 'No valid records found',
+	'action.not_available': 'This action is not available for this record',
 
 	// Records / access.
 	'record.not_found': 'Record not found',
@@ -58,6 +59,8 @@ const en = {
 	// Pages.
 	'page.not_found': 'Page "{slug}" not found',
 	'page.access_denied': 'Access denied to this page',
+	'page.block_not_found': 'Form "{block}" not found on this page',
+	'page.form_submitted': 'Submitted',
 
 	// Resource resolution.
 	'resource.not_found': 'Resource "{slug}" not found',

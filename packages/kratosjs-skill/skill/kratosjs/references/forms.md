@@ -70,7 +70,9 @@ TextInput.make('verifyReason')
 	.hidden(c => !c.get('isVerified')); // depends on another field's value
 ```
 
-`c.operation` is `'create' | 'edit' | 'view'`; `c.get('field')` reads a sibling field's current value.
+`c.operation` is `'create' | 'edit' | 'view'`; `c.get('field')` reads a sibling field's current value. `.visible(pred)` / `.enabled(pred)` are the negated forms (fixed in 5.0; before, a predicate there never worked). Predicates are serialized as source and run in the browser and on the server: they cannot use variables from the surrounding code.
+
+Select and radio options may be per request: `.options(async ({ user, em }) => ({ value: label }))` (an `async` function) is resolved on the server in the schema endpoints and before validation; the value must be one of that request's options (none resolved → no value accepted).
 
 ## Custom fields
 

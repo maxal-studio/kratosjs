@@ -1,4 +1,5 @@
 import { Constructor, Resolvable } from '../types';
+import { negateCondition } from '../../formbuilder/negateCondition.js';
 
 /**
  * Mixin that adds visibility control to a column
@@ -14,11 +15,8 @@ export function CanBeHidden<TBase extends Constructor>(Base: TBase): TBase & Con
 
 		visible(condition: Resolvable<boolean> = true): this {
 			if (typeof condition === 'function') {
-				// Create a function that negates the result
-				this._isHidden = ((get?: any) => {
-					const result = (condition as any)(get);
-					return !result;
-				}) as any;
+				// Negated, and still a working predicate once serialized with toString()
+				this._isHidden = negateCondition(condition as (...args: any[]) => boolean) as any;
 			} else {
 				this._isHidden = !condition;
 			}

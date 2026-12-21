@@ -40,24 +40,25 @@ Editable columns: `beforeStateUpdated/afterStateUpdated((newValue, record) => �
 ### Filters
 
 - `Filter.make(name).label(s).default(v)` (`filters/Filter.ts`). The filter **name is the entity field** filtered.
-- `SelectFilter.options(Record<string,string>)` — **static object only** (no function, no async, `SelectFilter.ts:15-18`); `multiple()`, `placeholder()`. To vary options per user/locale compute them inside `table()` (it runs per request) — but `table()` is synchronous, so no async loading.
+- `SelectFilter.options(Record<string,string> | async ({ user, em }) => Record)` (Gamnoid #43): any function (async, returning a promise, or sync: transpiled async code is not an `AsyncFunction`) is kept (`_optionsFn`), never called at build time, and serialized as `options: {}, asyncOptions: true`; `SchemaController.handleTableSchema` fills it per request (`resolveTableOptions`, `src/panel/perRequestOptions.ts`). `multiple()`, `placeholder()`.
 - `TernaryFilter` (`nullable` default `true`, true/false labels), `DateFilter` (sends `{from, to}`), `CustomFilter.component(name).componentProps({})` (client component; structured value allowed if it has no `$` keys, `listQuery.ts:46-62`), `QueryBuilderFilter.constraints([...])`.
 - Server semantics (`MikroOrmAdapter.ts:310-352`): `{from,to}` → `$gte from`, `$lte to` with `to` set to 23:59:59.999 **server local time**; array → `$in`; scalar → equality. Values are not checked against `SelectFilter` options.
 
 ### Actions (`actions/Action.ts`, `BulkAction.ts`)
 
-`Action.make(name)` (row action) / `BulkAction.make(name)`; `label`, `icon`, `color`, `requiresConfirmation()`, `modalHeading()`/`modalDescription()` (both force confirmation, `Action.ts:67-80`), `form(FormBuilder)`, `exportsTo(format)` (client calls `POST /:resource/export` instead), `BulkAction.deselectRecordsAfterCompletion(bool=true)`. Header actions are plain `Action`s passed to `headerActions()`. **No `visible`/`hidden`/`disabled` callbacks exist on actions**; per-user hiding is done by the `tableSchemaFilter` panel hook.
-Serialized: `{type:'action'|'bulk-action', name, label, icon, color, requiresConfirmation, modalHeading, modalDescription, form, export?, deselectAfterCompletion?}`; `SchemaController` adds `hasHandler` (`SchemaController.ts:72-95`).
+`Action.make(name)` (row action) / `BulkAction.make(name)`; `label`, `icon`, `color`, `requiresConfirmation()`, `modalHeading()`/`modalDescription()` (both force confirmation), `form(FormBuilder)` (keeps the builder too: `getFormBuilder()`, for per-request select options), `exportsTo(format)` (client calls `POST /:resource/export` instead), `visible(cond)` / `hidden(cond)` / `disabled(cond)` with `cond = boolean | ({ record, user }) => boolean | Promise<boolean>` (Gamnoid #7; `stateFor(ctx)` evaluates them, a throwing condition = hidden), `writes()` (needs `canEdit`), `BulkAction.deselectRecordsAfterCompletion(bool=true)`. Header actions are plain `Action`s passed to `headerActions()`. Per-user hiding of a whole action is also possible with the `tableSchemaFilter` panel hook.
+Serialized: `{type:'action'|'bulk-action', name, label, icon, color, requiresConfirmation, modalHeading, modalDescription, form, export?, writes?, deselectAfterCompletion?}` — conditions are **not** serialized (server-only); `SchemaController` adds `hasHandler`, removes `writes` actions without `canEdit`, and drops/marks (`disabled: true`) header actions by their condition.
 
 **Execution** — `POST ${basePath}/:resource/actions` (`basePath` = `panel.getBasePath()`) (`src/http/pipeline.ts:348`) → `CrudController.handleAction` (`CrudController.ts:650-776`):
 
 1. body `{ action, data: { recordIds: [], formData? } }`; missing `action` or `data` → 400.
 2. handler = `registered.actions[action]` from the resource's `static actions(): Record<string, ActionHandler>` (read once at registration, `src/Panel.ts:2487`); none → 404.
-3. read access; the action must appear in the (tableSchemaFilter-ed) `actions`/`bulkActions`/`headerActions` → else 403; `actionAccessCheck` hook → 403.
-4. `formData` validated with `SchemaValidator.validateCreate(definition.form, …)` (required enforced).
-5. `recordIds` authorized for **`update`** and loaded whole; empty after auth → 404.
+3. read access; the action must appear in the (tableSchemaFilter-ed) `actions`/`bulkActions`/`headerActions` → else 403; `actionAccessCheck` hook → 403; `.writes()` → `update` access → else 403.
+4. `formData` validated with `SchemaValidator.validateCreate(form, …)` after the form's per-request select options are resolved (required enforced).
+5. `recordIds` authorized for **`action`** (`dataFilter('action', { action })`) and loaded whole; empty after auth → 404; the builder's `visible`/`disabled` must hold for every record (header: with no record) → else 403 `core:action.not_available`.
 6. `resourceInstance.runAction` runs `beforeAction` → handler → `afterAction` resource hooks (`src/Resource.ts:515-545`).
-7. Handler gets `ActionHandlerData = { records, formData, user, request, em }` and returns `ActionResponse = { success, message?, data?, redirect?, refreshBadges? }` (`src/panel/types.ts:12-45`). `success:true` → 200 `{ redirect?, message (default t('core:action.completed')), data, refreshBadges? }` (+ `X-KratosJs-Refresh-Badges` header); `success:false` → 400 with `message`.
+7. Handler gets `ActionHandlerData = { records, formData, user, request, em }` and returns `ActionResponse = { success?, message?, data?, redirect?, refreshBadges?, download? }` or nothing (`src/panel/types.ts`). Anything but `success:false` → 200 `{ redirect?, message (default t('core:action.completed')), data, download?, refreshBadges? }` (+ `X-KratosJs-Refresh-Badges` header); `success:false` → 400 with `message`. `download: { filename, contentType?, body }` (≤ 10 MB) is answered as `{ filename (sanitized), contentType (allowlist: csv, json, txt, pdf, zip, png; else octet-stream), base64, size }` (Gamnoid #6, `src/panel/actionDownload.ts`).
+8. List answers carry per-row `__actions` state for conditional row/bulk actions (see `controllers.md`).
 
 ## Extension points & hooks
 
@@ -68,7 +69,7 @@ Serialized: `{type:'action'|'bulk-action', name, label, icon, color, requiresCon
 
 ## Serialization: static vs per-request
 
-`Resource.table()` is rebuilt once per request (`Panel.resourceTable`, `src/Panel.ts:2543-2550`, cached per request context); labels/options using `t()` localize. Column function values (`label(fn)`, `color(fn)`, `sortable(fn)`) are called with no args at `toJSON()`. Row-dependent callbacks are stringified for the browser: `hiddenFn`, `disabledFn`, `iconFn`, `iconColorFn`, `deeplink.idFn`, `mediaTypeFn`, `thumbnailFn`, state-update callbacks. Formatters run on the server.
+`Resource.table()` is rebuilt once per request (`Panel.resourceTable`, `src/Panel.ts:2543-2550`, cached per request context); labels/options using `t()` localize. Column function values (`label(fn)`, `color(fn)`, `sortable(fn)`) are called with no args at `toJSON()`. Action `visible`/`disabled` conditions and `SelectFilter` async options run on the server per request (never serialized). Row-dependent callbacks are stringified for the browser: `hiddenFn`, `disabledFn`, `iconFn`, `iconColorFn`, `deeplink.idFn`, `mediaTypeFn`, `thumbnailFn`, state-update callbacks. Formatters run on the server.
 
 ## Config / defaults (`TableBuilder.ts:17-43`)
 
@@ -87,10 +88,10 @@ Search text is split on whitespace; **every term must match at least one `contai
 5. SQL `$like` is case-sensitive on PostgreSQL; the "case-insensitive" comment at `MikroOrmAdapter.ts:291` only holds for Mongo/SQLite/MySQL default collations.
 6. `TableBuilder.searchable()` is a UI flag only; the server searches whenever a `search` string is sent and searchable fields exist (`listQuery.ts:123-125`).
 7. **`Action.action(handler)` and `ActionRegistry` are dead code**: `TableBuilder.actions()` registers handlers into the global `ActionRegistry` by bare name (`TableBuilder.ts:82-123`), but no code reads the registry or `getHandler()`; only `static actions()` handlers run. Names would also collide across resources.
-8. Column `visible(fn)`/`enabled(fn)` store a closure over `condition` that cannot survive `toString()` (`concerns/CanBeHidden.ts:15-21`, `concerns/CanBeDisabled.ts:15-21`) — same bug as the formbuilder; use `hidden(fn)`/`disabled(fn)`.
+8. Column `visible(fn)`/`enabled(fn)` negate through `negateCondition` (`src/formbuilder/negateCondition.ts`): the stored function's `toString()` is a self-contained `(...args) => !((<source>)(...args))` (fixed in 5.0; it was a closure that never worked).
 9. `Column`'s outermost `evaluate` (from `CanBeDisabled`, `Column.ts:211-217`) returns `false` for functions; only mixins that call the function themselves (`HasLabel`, `HasColor`, `CanBeSortable`, `CanBeSearchable`, `CanBeToggled`) support `fn` values. `sortable(fn)` is serialized as `sortable: true` whatever it returns, because `toJSON` tests the raw field (`Column.ts:171`).
 10. `Column.make()` does `new Column(name)` (`Column.ts:225-229`), not `new this`: a plugin subclass must override `make`, or it gets a plain `Column`.
-11. Row/bulk actions require **update** permission on the records even if the action only reads (`CrudController.ts:719-729`); header actions must still send `data: {}` (missing `data` → 400, `:660-663`). The success reply has no `success` field — success is the 200 status.
+11. Row/bulk action records go through `dataFilter('action')` (5.0; it was `'update'`); header actions must still send `data: {}` (missing `data` → 400). The success reply has no `success` field — success is the 200 status.
 12. `Action.form(builder)` serializes immediately (`Action.ts:85-88`), so `Field.configureUsing` never reaches action-form fields, and labels must already be resolved.
 13. Filter values are not restricted to a `SelectFilter`'s options, and `DateFilter`'s `to` end-of-day uses server-local `setHours` (`MikroOrmAdapter.ts:333-334`).
 
@@ -100,6 +101,7 @@ Search text is split on whitespace; **every term must match at least one `contai
 - `test/listQuerySecurity.test.ts` — sanitizeListQuery (filters/sort/tabs/perPage).
 - `test/writeAuthorization.test.ts`, `test/controllerErrors.test.ts`, `test/findManyIds.test.ts` — action endpoint authorization/records.
 - `test/exportVisibleColumns.test.ts` — export + hidden columns; `test/relationSearchAccess.test.ts` — search/relations.
+- `test/actionVisibility.test.ts` (visible/disabled per row, record, header; enforcement; `.writes()`), `test/actionDownload.test.ts` (download shape, sanitizing, allowlist, cap; undefined result), `test/asyncSelectOptions.test.ts` (async filter and action-form options), `test/builderConditionFixes.test.ts` (column `visible(fn)`/`enabled(fn)`).
 - `test/perfBatchFormatter.test.ts` (formatStatesUsing), `test/perfListProjection.test.ts` (listedFields/extraFields), `test/perfSimplePagination.test.ts`, `test/perfTableWidgets.test.ts`, `test/moneyColumn.test.ts`, `test/jsonColumns.test.ts`, `test/builderMixinChaining.test.ts`.
 
 Run one: `npx vitest run test/listQuerySecurity.test.ts`.

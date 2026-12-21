@@ -224,6 +224,10 @@ export type {
 	ActionResponse,
 	NavigationBadge,
 } from './panel/types';
+export type { ActionDownload, SerializedActionDownload } from './panel/actionDownload';
+export { ACTION_DOWNLOAD_CONTENT_TYPES, MAX_ACTION_DOWNLOAD_BYTES } from './panel/actionDownload';
+export type { ActionCondition, ActionConditionContext, ActionState } from './tablebuilder/table/actions/Action';
+export type { OptionsContext, PerRequestOptions } from './formbuilder/perRequestOptions';
 
 // Types
 export type {
@@ -399,7 +403,7 @@ export type {
 export { Widget } from './widgets/Widget';
 export { StatsWidget } from './widgets/StatsWidget';
 export { ChartWidget } from './widgets/ChartWidget';
-export type { SerializedWidget } from './widgets/Widget';
+export type { SerializedWidget, WidgetColor, WidgetColorContext } from './widgets/Widget';
 export type { SerializedStatsWidget } from './widgets/StatsWidget';
 export type { SerializedChartWidget, ChartDataPoint } from './widgets/ChartWidget';
 
@@ -415,7 +419,12 @@ export { TableBlock } from './blocks/TableBlock';
 export { TabsBlock } from './blocks/TabsBlock';
 export type { SerializedBlock } from './blocks/Block';
 export type { SerializedWidgetBlock } from './blocks/WidgetBlock';
-export type { SerializedFormBlock } from './blocks/FormBlock';
+export type {
+	SerializedFormBlock,
+	FormBlockSubmitContext,
+	FormBlockSubmitResult,
+	FormBlockSubmitHandler,
+} from './blocks/FormBlock';
 export type { SerializedTableBlock } from './blocks/TableBlock';
 export type { SerializedTabsBlock, SerializedTab } from './blocks/TabsBlock';
 

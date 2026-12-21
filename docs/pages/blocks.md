@@ -46,6 +46,21 @@ TableBlock.make(table)
 - **`subtitle`**: Block subtitle
 - **`columns`**: Number of columns to span (1-12)
 
+### A resource's own table
+
+`TableBlock.forResource(slug)` shows a resource's table as on its own page: the schema,
+rows and row actions come from the resource's endpoints, with all of its access checks.
+`recordIds(ids)` limits it to some records (the key filter `id`, or `_id` with
+`recordIds(ids, '_id')`):
+
+```typescript
+TableBlock.forResource('accounts').recordIds([account.id]).title('Account');
+```
+
+`recordIds([])` shows an empty table. The list is the resource's own, so the user sees
+only rows the resource lets them list (its `scope` hook, `dataFilter`); `recordIds` narrows
+what is shown, it grants nothing.
+
 ## FormBlock
 
 Display forms that submit to custom endpoints:
@@ -67,10 +82,52 @@ FormBlock.make(form)
 
 ### FormBlock Properties
 
-- **`submitUrl`**: API endpoint to submit form data (relative to `apiBaseUrl`)
+- **`submitUrl`**: API endpoint to submit form data (relative to `apiBaseUrl`), for your own route
+- **`name`**: the block's name on its page (required with `onSubmit`)
+- **`onSubmit`**: a server-side submit handler (below)
 - **`title`**: Block title
 - **`subtitle`**: Block subtitle
 - **`columns`**: Number of columns to span (1-12)
+
+### Handling the submit on the server: `onSubmit`
+
+Give the block a `name` and an `onSubmit` handler; the panel serves
+`POST <api>/pages/:page/blocks/:name/submit` for it and points the form there:
+
+```typescript
+FormBlock.make(
+	FormBuilder.make().schema([TextInput.make('email').email().required(), TextInput.make('ticket').required()]),
+)
+	.name('lookup')
+	.title('Find an account')
+	.onSubmit(async ({ data, user, em, request }) => {
+		const account = await em!.findOne(Account, { email: data.email });
+		if (!account) return { message: 'No account with that address' };
+		return {
+			message: 'Found',
+			// Rendered under the form; the row actions run on the accounts resource
+			blocks: [TableBlock.forResource('accounts').recordIds([account.id])],
+		};
+	});
+```
+
+What the route does, in order:
+
+1. Auth like every panel API route (cookie-authenticated writes pass the panel's
+   cross-site check).
+2. The page's `pageAccessCheck` hook (403), and the block must still be on the page after
+   the `pageBlocksFilter` hook (404 otherwise, as for an unknown block or one without
+   `onSubmit`).
+3. The data is validated with the block's form (required fields, rules, select options
+   resolved per request); only the form's fields reach the handler. A validation error
+   answers 400 with the field.
+4. The handler returns `{ message?, redirect?, blocks? }` (or nothing). `blocks` are
+   serialized, passed through `pageBlocksFilter`, and widget blocks among them get their
+   data; the client renders them under the form. A `redirect` navigates.
+
+Build the block inside the page's `blocks()` (it runs per request), so its form can depend
+on the user. The `name` of a block with `onSubmit` must be unique on its page (tabs
+included): two such blocks of one name make the page and the submit answer 500.
 
 ## TabsBlock
 

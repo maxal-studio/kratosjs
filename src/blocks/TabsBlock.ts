@@ -40,6 +40,10 @@ export class TabsBlock extends Block {
 		return this;
 	}
 
+	getChildBlocks(): Block[] {
+		return this._tabs.flatMap(tab => tab.blocks);
+	}
+
 	/**
 	 * Create a TabsBlock
 	 */

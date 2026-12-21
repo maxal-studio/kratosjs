@@ -23,9 +23,18 @@ function toEnvelope<T = any>(result: any): RecordEnvelope<T> {
 	return { data: result as T };
 }
 
-/** GET /:slug/:id */
-export async function getRecord(apiBaseUrl: string, slug: string, id: string | number): Promise<RecordEnvelope> {
-	return toEnvelope(await apiGet(`${apiBaseUrl}/${slug}/${id}`, apiBaseUrl));
+/**
+ * GET /:slug/:id. With `{ actions: true }` (the record view) the answer's `metadata.actions`
+ * carries the visible/disabled state of the conditional row actions for the record.
+ */
+export async function getRecord(
+	apiBaseUrl: string,
+	slug: string,
+	id: string | number,
+	options: { actions?: boolean } = {},
+): Promise<RecordEnvelope> {
+	const query = options.actions ? '?actions=1' : '';
+	return toEnvelope(await apiGet(`${apiBaseUrl}/${slug}/${id}${query}`, apiBaseUrl));
 }
 
 /** POST /:slug */

@@ -66,6 +66,7 @@ export function GridCard({
 						<TableActionsDropdown
 							schema={schema}
 							rowId={rowId}
+							row={row}
 							rowIndex={rowIndex}
 							totalRows={totalRows}
 							isOpen={openActionsRowId === rowId}

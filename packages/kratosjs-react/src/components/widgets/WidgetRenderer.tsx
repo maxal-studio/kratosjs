@@ -11,6 +11,8 @@ import { translate } from '../../i18n/activeLocale';
 export interface WidgetRendererProps {
 	widgets?: any[];
 	widgetData?: Record<string, any>;
+	/** Colours the server computed from each widget's data (override `widget.color`) */
+	widgetColors?: Record<string, string>;
 	className?: string;
 	/** When set, controlled mode: no internal toggle, use this value and callback */
 	expanded?: boolean;
@@ -20,6 +22,7 @@ export interface WidgetRendererProps {
 export function WidgetRenderer({
 	widgets,
 	widgetData,
+	widgetColors,
 	className,
 	expanded: controlledExpanded,
 	onExpandedChange,
@@ -94,7 +97,14 @@ export function WidgetRenderer({
 							return (
 								<div key={widget.name} className="min-w-0">
 									<ErrorBoundary label={`widget "${widget.name}"`}>
-										<WidgetComponent widget={widget} data={data} />
+										<WidgetComponent
+											widget={
+												widgetColors?.[widget.name]
+													? { ...widget, color: widgetColors[widget.name] }
+													: widget
+											}
+											data={data}
+										/>
 									</ErrorBoundary>
 								</div>
 							);

@@ -1,4 +1,16 @@
 import type { EntityManager, EntityName } from '@mikro-orm/core';
+import type { AuthUser } from '../auth/types';
+
+/** What a widget's colour function receives besides the value. */
+export interface WidgetColorContext {
+	/** The widget's name */
+	name: string;
+	/** The signed-in user */
+	user?: AuthUser;
+}
+
+/** A widget colour: fixed, or computed on the server from the widget's data. */
+export type WidgetColor<TData = any> = string | ((value: TData, context: WidgetColorContext) => string | undefined);
 
 export interface SerializedWidget {
 	type: 'stats' | 'chart' | string;
@@ -17,7 +29,7 @@ export abstract class Widget<TData = any> {
 	protected _name: string;
 	protected _label?: string;
 	protected _icon?: string;
-	protected _color?: string;
+	protected _color?: WidgetColor<TData>;
 	protected abstract widgetType: 'stats' | 'chart' | string;
 
 	constructor(name: string) {
@@ -41,11 +53,25 @@ export abstract class Widget<TData = any> {
 	}
 
 	/**
-	 * Set widget color/theme
+	 * Set the widget's colour: a fixed value, or a function of the widget's data resolved
+	 * on the server with the data (`(value, { name, user }) => colour`). The client uses it
+	 * as a CSS class name on the widget (e.g. `text-red-600`).
+	 * @example StatsWidget.make('pending').color(value => (value > 0 ? 'text-red-600' : 'text-green-600'))
 	 */
-	color(color: string): this {
+	color(color: WidgetColor<TData>): this {
 		this._color = color;
 		return this;
+	}
+
+	/** The colour for this data (a colour function runs; one that throws gives no colour). */
+	resolveColor(value: TData, context: WidgetColorContext): string | undefined {
+		if (typeof this._color !== 'function') return this._color;
+		try {
+			const color = this._color(value, context);
+			return typeof color === 'string' ? color : undefined;
+		} catch {
+			return undefined;
+		}
 	}
 
 	/**
@@ -73,7 +99,8 @@ export abstract class Widget<TData = any> {
 			name: this._name,
 			label: this._label,
 			icon: this._icon,
-			color: this._color,
+			// A colour function is resolved with the data (widgets and page answers)
+			color: typeof this._color === 'string' ? this._color : undefined,
 		};
 	}
 }

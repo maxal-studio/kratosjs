@@ -4,6 +4,7 @@ import { FormRenderer } from '../../FormRenderer';
 import { authenticatedFetch } from '../../api/authenticatedFetch';
 import { handleRedirect } from '../../utils/redirectHandler';
 import { translate } from '../../i18n/activeLocale';
+import { BlockRenderer } from './BlockRenderer';
 
 export interface FormBlockRendererProps {
 	block: any;
@@ -16,6 +17,8 @@ export function FormBlockRenderer({ block, apiBaseUrl }: FormBlockRendererProps)
 	const [successMessage, setSuccessMessage] = useState<string | null>(null);
 	const [initialData, setInitialData] = useState<Record<string, any>>(block.initialData || {});
 	const [loading, setLoading] = useState<boolean>(!!block.dataUrl);
+	// Blocks a FormBlock.onSubmit returned (rendered under the form) and their widget data
+	const [result, setResult] = useState<{ blocks: any[]; widgetData?: Record<string, any> } | null>(null);
 
 	// Fetch initial data from dataUrl if provided
 	useEffect(() => {
@@ -87,6 +90,7 @@ export function FormBlockRenderer({ block, apiBaseUrl }: FormBlockRendererProps)
 	const handleSubmit = async (data: Record<string, any>) => {
 		setError(null);
 		setSuccessMessage(null);
+		setResult(null);
 
 		try {
 			if (!apiBaseUrl) {
@@ -129,6 +133,10 @@ export function FormBlockRenderer({ block, apiBaseUrl }: FormBlockRendererProps)
 			// Extract success message from backend response
 			const successMsg = responseData.message || translate('core:form.submitted');
 			setSuccessMessage(successMsg);
+
+			if (Array.isArray(responseData.blocks) && responseData.blocks.length > 0) {
+				setResult({ blocks: responseData.blocks, widgetData: responseData.widgetData });
+			}
 		} catch (err: any) {
 			setError(err.message || translate('core:error.generic'));
 		}
@@ -154,6 +162,18 @@ export function FormBlockRenderer({ block, apiBaseUrl }: FormBlockRendererProps)
 					onSubmit={handleSubmit}
 					apiBaseUrl={apiBaseUrl}
 				/>
+			)}
+			{result && (
+				<div className="mt-6" data-testid="form-block-result">
+					{result.blocks.map((resultBlock, index) => (
+						<BlockRenderer
+							key={`${resultBlock.type}-${index}`}
+							block={resultBlock}
+							blockData={result.widgetData}
+							apiBaseUrl={apiBaseUrl}
+						/>
+					))}
+				</div>
 			)}
 		</>
 	);

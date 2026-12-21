@@ -1,4 +1,5 @@
 import { Constructor, Resolvable } from '../types';
+import { negateCondition } from '../negateCondition.js';
 
 /**
  * Mixin that adds disabled state control to a component
@@ -14,11 +15,8 @@ export function CanBeDisabled<TBase extends Constructor>(Base: TBase): TBase & C
 
 		enabled(condition: Resolvable<boolean> = true): this {
 			if (typeof condition === 'function') {
-				// Create a function that negates the result
-				this._isDisabled = ((get?: any) => {
-					const result = (condition as any)(get);
-					return !result;
-				}) as any;
+				// Negated, and still a working predicate once serialized with toString()
+				this._isDisabled = negateCondition(condition as (...args: any[]) => boolean) as any;
 			} else {
 				this._isDisabled = !condition;
 			}

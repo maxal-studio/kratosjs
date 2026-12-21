@@ -267,12 +267,18 @@ export abstract class BaseResource {
 	}
 
 	/**
-	 * Get display label (singular)
+	 * Get display label (singular): `label`, or else the slug capitalized and made singular
+	 * by its English plural ending (`users` → `User`, `categories` → `Category`,
+	 * `addresses` → `Address`, `staff` → `Staff`). Set `label` for anything else.
 	 */
 	static getLabel(): string {
 		if (this.label) return this.label;
-		// Capitalize first letter of slug
-		return this.slug.charAt(0).toUpperCase() + this.slug.slice(1, -1);
+		const slug = this.slug;
+		let singular = slug;
+		if (/ies$/i.test(slug)) singular = slug.slice(0, -3) + 'y';
+		else if (/(ss|x|z|ch|sh)es$/i.test(slug)) singular = slug.slice(0, -2);
+		else if (/[^s]s$/i.test(slug)) singular = slug.slice(0, -1);
+		return singular.charAt(0).toUpperCase() + singular.slice(1);
 	}
 
 	/**

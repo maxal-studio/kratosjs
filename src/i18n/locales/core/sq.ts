@@ -11,6 +11,7 @@ const sq = {
 	'action.no_permission': 'Nuk keni leje për të kryer këtë veprim',
 	'action.no_permission_bulk': 'Nuk keni leje për të vepruar mbi këto regjistrime',
 	'action.no_valid_records': 'Nuk u gjetën regjistrime të vlefshme',
+	'action.not_available': 'Ky veprim nuk është i disponueshëm për këtë regjistrim',
 
 	// Records / access.
 	'record.not_found': 'Regjistrimi nuk u gjet',
@@ -45,6 +46,8 @@ const sq = {
 
 	'page.not_found': 'Faqja "{slug}" nuk u gjet',
 	'page.access_denied': 'Qasja në këtë faqe u refuzua',
+	'page.block_not_found': 'Formulari "{block}" nuk u gjet në këtë faqe',
+	'page.form_submitted': 'U dërgua',
 
 	'resource.not_found': 'Burimi "{slug}" nuk u gjet',
 
