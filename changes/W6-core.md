@@ -8,10 +8,10 @@
 
 ### Added
 
-- `oauth.google()` is a step-up confirm method for users with a Google identity: `POST /auth/confirm/start { method: 'google', redirect }` answers `{ status: 'redirect', url }` (Google with `prompt=login&max_age=0`, bound to the session that started it); the callback checks the account is the user's own (`confirm_identity_mismatch`) and that the ID token's `auth_time` is after the start (`reauthentication_required`), both counted in the factor budget, then comes back with `?kratos_auth=confirmed`. `POST /auth/confirm` refuses it with `400 confirm_use_start`. GitHub has no re-login parameter and is not a confirm method: GitHub-only users need `emailCode()`. The admin's confirm dialog shows such a method as a "Sign in with Google" button. (Gamnoid #8, #3, #16)
+- `oauth.google()` is a step-up confirm method for users with a Google identity: `POST /auth/confirm/start { method: 'google', redirect }` answers `{ status: 'redirect', url }` (Google with `prompt=login&max_age=0`, bound to the session that started it); the callback checks the account is the user's own (`confirm_identity_mismatch`) and that the ID token's `auth_time` is after the start (`reauthentication_required`), both counted in the factor budget, then gives the session that started it a new id (as `POST /auth/confirm` does: the callback sets the new session cookie, the old id stays unconfirmed for its grace period) and comes back with `?kratos_auth=confirmed`. `POST /auth/confirm` refuses it with `400 confirm_use_start`. GitHub has no re-login parameter and is not a confirm method: GitHub-only users need `emailCode()`. The admin's confirm dialog shows such a method as a "Sign in with Google" button. (Gamnoid #8, #3, #16)
 - `ConfirmMethod.label` and `ConfirmMethod.redirect`, `ConfirmMethodContext.reply`; `GET /auth/confirm` and `fresh_auth_required` list `label` and `redirect: true`; `AuthApiClient.startRedirectConfirm(method, redirect)` in the React client. (Gamnoid #8)
 - A production `start()` warns for each OAuth method without `redirectUri` (its callback URL is otherwise built from the request's `Host` header); the docs now say to set it in production. (Gamnoid #3)
-- `"engines": { "node": ">=22.17.0" }` in every published package (MikroORM 7's own floor).
+- `"engines": { "node": ">=22.17.0" }` in every published package (MikroORM 7's own floor); a test checks each range is a `>=` floor that Node 24.11.0 and the running Node satisfy.
 
 ### Fixed
 

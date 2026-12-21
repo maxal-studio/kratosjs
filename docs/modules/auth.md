@@ -202,9 +202,11 @@ options | name)`, `isFresh`, `registerConfirmMethod`, `listConfirmMethods`, `sta
   a link, then: the subject must be an identity of that user (`confirm_identity_mismatch`), and
   the ID token's `auth_time` must be after the flow's creation (60 s skew) and not in the
   future (`reauthentication_required`); both spend the method's factor budget. On success it
-  stamps `confirmations[<method>]` on the initiator row (`stampSessionConfirmation`), **without
-  a new id** (the provider's redirect does not carry the SameSite=Strict session cookie), and
-  redirects with `?kratos_auth=confirmed`. Available to users with an identity of that provider.
+  stamps `confirmations[<method>]` and rotates the initiator row like `POST /auth/confirm`
+  (`confirmSessionByRedirect`: the provider's redirect does not carry the SameSite=Strict
+  session cookie, so the row is found by the flow's `initiator` hash; the new id's cookie is set
+  on the callback's 302, the old id stays unconfirmed for its 10 s grace, so a copy of it is
+  never made fresh; review fix), and redirects with `?kratos_auth=confirmed`. Available to users with an identity of that provider.
   GitHub is not one (no re-login parameter): a GitHub-only user without `emailCode()` still gets
   `enrolment_required`. The admin's confirm dialog shows a redirect method as a button that
   goes to the provider and comes back to the page.

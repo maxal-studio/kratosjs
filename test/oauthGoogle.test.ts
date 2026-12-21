@@ -420,6 +420,33 @@ describe('oauth.google(): a confirm method for fresh auth (wave 6)', () => {
 		expect(linked.body.url).toBeTruthy();
 	});
 
+	it('rotates the session id like POST /auth/confirm: a copy of the old id is not made fresh', async () => {
+		await link('admins', '1');
+		const client = await stale();
+		const before = client.cookie('kratos_admin_session')!;
+		const beforeCsrf = await client.csrfToken();
+		const { location } = await confirmTrip(client);
+		expect(location.searchParams.get('kratos_auth')).toBe('confirmed');
+		const after = client.cookie('kratos_admin_session');
+		expect(after).toBeDefined();
+		expect(after).not.toBe(before);
+		// The confirming browser is fresh; the old id (in its grace period) is not
+		expect((await client.post('/auth/identities/google/link', {})).status).toBe(200);
+		// Someone else holding a copy of the old id and its CSRF token (what step-up guards against)
+		const theirs = await fetch(`${client.apiUrl}/auth/identities/google/link`, {
+			method: 'POST',
+			headers: {
+				'content-type': 'application/json',
+				cookie: `kratos_admin_session=${before}`,
+				'x-kratos-csrf': beforeCsrf,
+				origin: client.baseUrl,
+			},
+			body: '{}',
+		});
+		expect(theirs.status).toBe(403);
+		expect(((await theirs.json()) as { code?: string }).code).toBe('fresh_auth_required');
+	});
+
 	it('refuses an auth_time from before the flow (no re-login) and spends the budget', async () => {
 		await link('admins', '1');
 		const old = stub.idClaims;

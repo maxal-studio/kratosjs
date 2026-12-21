@@ -418,7 +418,7 @@ export class OAuthFlows {
 			throw await refuse('reauthentication_required');
 		}
 		await this.auth.factors.succeeded(oauth.name, userSource, userId);
-		await this.auth.stampSessionConfirmation(initiator.idHash, oauth.name);
+		await this.auth.confirmSessionByRedirect(req, reply, initiator.idHash, oauth.name);
 		await this.auth.events.emit('fresh_auth_passed', who);
 		return this.redirect(reply, flow.data.redirect, { kratos_auth: 'confirmed' });
 	}

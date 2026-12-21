@@ -75,8 +75,9 @@ A confirmation gives the session a **new id** and a new CSRF token. A wrong answ
 A method with `redirect: true` (`google`, from [`oauth.google()`](/authentication/oauth#confirming-with-google-step-up))
 is confirmed at the provider: start it, send the browser to `url`, and it comes back to
 `redirect` (a path of your site) with `?kratos_auth=confirmed`. `POST /auth/confirm` refuses it
-with `400 confirm_use_start`. The session keeps its id in that case: the provider's redirect
-does not carry the session cookie, so the confirmation is stored on the session that started it.
+with `400 confirm_use_start`. The session that started it is confirmed and gets a new id, as
+with `POST /auth/confirm`: the callback's answer sets the new session cookie (the admin reloads
+the page and learns the new CSRF token).
 
 **Attempts** are counted per user and per factor (method), together with sign-in: 10 wrong
 answers in 15 minutes (`auth({ factorAttempts: { max, windowSeconds } })`) lock that factor with

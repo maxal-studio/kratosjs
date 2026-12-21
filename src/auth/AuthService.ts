@@ -1407,17 +1407,39 @@ export class AuthService {
 	}
 
 	/**
-	 * Stamp a stored session as freshly confirmed with `method` (an OAuth confirmation: the
-	 * provider's callback does not carry the SameSite=Strict session cookie, so the session that
-	 * started the flow is stamped by its id, without a new id). @internal
+	 * Stamp a stored session as freshly confirmed with `method` and give it a new id, as
+	 * `POST /auth/confirm` does (an OAuth confirmation: the provider's callback does not carry
+	 * the SameSite=Strict session cookie, so the session that started the flow is found by its
+	 * id; the flow cookie proved it is this browser). The new id's cookie is set on the
+	 * callback's answer; the old id keeps working unconfirmed for the rotation grace, so a copy
+	 * of it held elsewhere is never made fresh. @internal
 	 */
-	async stampSessionConfirmation(idHash: string, method: string): Promise<void> {
-		const row = await this.options.store.sessions.find(idHash);
-		if (!row) throw new HttpError(401, t('core:auth.unauthorized_no_token'), { code: 'missing_credentials' });
-		await this.options.store.sessions.update(idHash, {
-			confirmations: { ...row.confirmations, [method]: this.now() },
-		});
+	async confirmSessionByRedirect(
+		req: KratosRequest,
+		reply: KratosReply,
+		idHash: string,
+		method: string,
+	): Promise<void> {
+		const store = this.options.store;
+		const row = await store.sessions.find(idHash);
+		if (!row || row.stage !== 'active' || row.rotatedAt) {
+			throw new HttpError(401, t('core:auth.unauthorized_no_token'), { code: 'missing_credentials' });
+		}
+		const guard = this.sessionGuard(row.guard);
+		const now = this.now();
+		const raw = newSessionId();
+		const next: StoredSession = {
+			...row,
+			idHash: this.options.keys.mac('auth:sessions', raw),
+			lastSeenAt: new Date(now),
+			expiresAt: new Date(Math.min(now + guard.idleMs, row.absoluteExpiresAt.getTime())),
+			confirmations: { ...row.confirmations, [method]: now },
+		};
+		delete next.rotatedAt;
+		// Throws when another request rotated it first: the confirmation is then not kept
+		await store.sessions.rotate(idHash, next, ROTATION_GRACE_MS);
 		this.cache.delete(idHash);
+		this.setSessionCookie(req, reply, guard, raw, next.absoluteExpiresAt.getTime() - now);
 	}
 
 	private async confirmMethodNamed(req: KratosRequest, methodName: unknown): Promise<ConfirmMethod> {
