@@ -83,23 +83,23 @@ Not read by `Panel`. A plugin package declares `"kratosjs": { "client": "<specif
 - `configureUsing` callbacks run in registration order (configurable.ts:24-28), form/table container callbacks before leaf callbacks (applyGlobalConfiguration.ts:29-43).
 - Client manifests: package.json dependency order, independent of the server `plugins()` order (kratosClient.mjs:53-66).
 
-## Migrations merge (OrmManager.ts:187-251)
+## Migrations merge (OrmManager.ts:285-400)
 
-- Only when the panel builds the ORM from a config object (`if (!this._orm)`, :188).
-- Entities: `new Set([...config.entities, ...resourceEntities, ...pluginEntities])` (:196-200).
-- Mongo without explicit `migrations.transactional` → set to `false` (:209-214).
-- `migrationsList = [...app migrationsList, ...plugin migrations]`, each plugin class mapped to `{ name: Class.name, class }`, **skipping any name already listed** (by the app or an earlier plugin) (:219-235). Test: `test/pluginMigrationsMerge.test.ts`.
-- `migrator.up()` runs when `migrate !== false` and there are plugin migrations or a non-empty `migrationsList` (:241-251); errors are logged and rethrown (start fails).
-- `updateSchema: true` → `schema.update({ safe: true })` (never drops), plus `ensureIndexes()` on Mongo (:256-271).
+- Only when the panel builds the ORM from a config object (`if (!this._orm && this._config)`, :315).
+- Entities: `new Set([...config.entities, ...resourceEntities, ...pluginEntities, ...core schema entities])` (:317-322), then `relinkStaleRelations` (:323, Gamnoid #48: a relation of a shared schema that targets a stale plugin schema of the same name is pointed at this panel's).
+- Mongo without explicit `migrations.transactional` → set to `false` (:332-337).
+- `migrationsList = [...app migrationsList, ...plugin migrations]`, each plugin class mapped to `{ name: Class.name, class }`, **skipping any name already listed** (by the app or an earlier plugin) (:351-375). Core's own migrations (the auth store, [auth-store](./auth-store.md)) come before the plugins'. An app that keeps its migrations in a folder (`migrations.path`/`pathTs`, no list) gets the list only for the start's `migrator.up()` (MikroORM ignores the folder while a list is set), so its own migrator still reads the folder. Tests: `test/pluginMigrationsMerge.test.ts`, `test/authStoreRegistration.test.ts`.
+- `migrator.up()` runs when `migrate !== false` and there are plugin/core migrations or a non-empty `migrationsList` (:380-399); errors are logged and rethrown (start fails).
+- `updateSchema: true` → `schema.update({ safe: true })` (never drops), plus `ensureIndexes()` on Mongo (:380-394). Core schema contributions' `afterInitialize` runs last (:398).
 
 ## Gotchas
 
 - **Hooks duplicate across plugins**: a second `registerResourceHooks` on an already-registered resource re-adds the first call's handlers (merges the accumulated set onto the already-merged one, Panel.ts:2578-2587). Typical trigger: two plugins hooking the same app resource during `start()`.
 - **Single-slot permission hooks clobber each other** (Panel.ts:2654-2746): two plugins that both call e.g. `registerDataFilterHook` → only the last one is active, silently.
 - **Plugin resources overwrite app resources with the same slug** without error (Panel.ts:2498); duplicate pages throw (:2456).
-- **Migration names must be globally unique**: dedupe is by `Class.name` (OrmManager.ts:228) — two plugins shipping a class named `Migration20240101000000` → the second never runs. Minified/bundled class names break this too.
-- **Plugin migrations disable file-based app migrations**: once `migrationsList` is set (:222), MikroORM stops discovering `migrations.path`/`glob` (node_modules/@mikro-orm/core/utils/AbstractMigrator.js:410). Conversely a path-only app config with no plugin migrations is never auto-run (OrmManager.ts:241-243).
-- **Pre-initialised ORM**: with `panel.orm(mikroOrmInstance)`, `registerEntities`/`registerMigrations` throw ("Cannot register … after the ORM has been initialized", OrmManager.ts:144-146, :156-158) because `configure()` stores the instance as `_orm` (:72-73). Such plugins fail `register()` → `start()` rejects.
+- **Migration names must be globally unique**: dedupe is by `Class.name` (OrmManager.ts:351) — two plugins shipping a class named `Migration20240101000000` → the second never runs. Minified/bundled class names break this too.
+- **Plugin migrations disable file-based app migrations**: once `migrationsList` is set (:345), MikroORM stops discovering `migrations.path`/`glob` (node_modules/@mikro-orm/core/utils/AbstractMigrator.js:410). Conversely a path-only app config with no plugin migrations is never auto-run (OrmManager.ts:366).
+- **Pre-initialised ORM**: with `panel.orm(mikroOrmInstance)`, `registerEntities`/`registerMigrations` throw ("Cannot register … after the ORM has been initialized", OrmManager.ts:225-227, :237-239) because `configure()` stores the instance as `_orm` (:153-154). Such plugins fail `register()` → `start()` rejects.
 - **`register()` fails closed, `boot()` fails open** (Panel.ts:1624-1634 vs :1918-1920). A seeding/boot failure leaves the panel running.
 - **Entities/migrations must be registered in `register()`**, not `boot()` (ORM already initialised → throw). Resources registered in `boot()` get an adapter immediately (:2482-2484) but their entity was never in the ORM config.
 - **Routes registered in `boot()` are tagged `source: 'app'`** (the flag is reset at :1636) — they still mount, after earlier plugin routes.
