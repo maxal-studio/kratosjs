@@ -171,8 +171,9 @@ or for every row matching the current search and filters (at most 10,000). Text 
 spreadsheet would run as a formula (starting with `=`, `+`, `-`, `@`, also after spaces or in
 full-width form) is prefixed with `'`.
 Server-only, no configuration. `table().exportable(false)` removes the buttons and makes
-the table impossible to export (`403`); with the permissions plugin, a role exports with the
-resource's `export: true` grant.
+the table impossible to export as CSV (`403 export_disabled`; core does not refuse other
+formats' exporters); with the permissions plugin, a role exports with the resource's
+`export: true` grant.
 
 ```bash
 npm install @maxal_studio/kratosjs-plugin-csv-export
