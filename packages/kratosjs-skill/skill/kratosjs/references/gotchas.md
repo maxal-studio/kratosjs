@@ -86,8 +86,7 @@ Local media is served from `uploadPath/<key>`. Seeding image URLs alone isn't en
 To reset tables (and auto-increment ids) in a seeder, disable FK checks and truncate children-first. Backtick reserved table names:
 
 ```ts
-// why: `em` is typed driver-agnostic; getConnection() exists on the SQL drivers only
-const conn = (em as any).getConnection();
+const conn = em.getConnection(); // the driver's connection: execute() runs raw SQL
 await conn.execute('SET FOREIGN_KEY_CHECKS = 0');
 for (const table of ['order_item', '`order`', 'product', 'brand']) {
 	await conn.execute(`TRUNCATE TABLE ${table}`);

@@ -272,18 +272,21 @@ describe('--no-views and --id uuid', () => {
 		await scaffold({ driver: 'mysql', id: 'uuid' });
 		const user = read('src', 'entities', 'User.ts');
 		expect(user).toContain(
-			"id: { type: 'uuid', primary: true, defaultRaw: '(UUID())', onCreate: () => randomUUID() }",
+			"id: { type: 'uuid', primary: true, defaultRaw: '(UUID())', ignoreSchemaChanges: ['default'], onCreate: () => randomUUID() }",
 		);
 		expect(user).toContain("import { randomUUID } from 'crypto';");
 		expect(user).toMatch(/interface IUser \{\n\tid: string;/);
 	});
 
 	it('--id uuid also gives the key a database default, per driver, for native inserts (Gamnoid #23)', async () => {
+		// MySQL/MariaDB: without ignoreSchemaChanges every schema diff re-emits the default
+		// (MySQL 9.6 + MikroORM 7.2: `alter table … modify id varchar(36) … default (UUID())`)
 		const expected: Record<string, string> = {
 			postgresql:
 				"id: { type: 'uuid', primary: true, defaultRaw: 'gen_random_uuid()', onCreate: () => randomUUID() }",
-			mysql: "id: { type: 'uuid', primary: true, defaultRaw: '(UUID())', onCreate: () => randomUUID() }",
-			mariadb: "id: { type: 'uuid', primary: true, defaultRaw: '(UUID())', onCreate: () => randomUUID() }",
+			mysql: "id: { type: 'uuid', primary: true, defaultRaw: '(UUID())', ignoreSchemaChanges: ['default'], onCreate: () => randomUUID() }",
+			mariadb:
+				"id: { type: 'uuid', primary: true, defaultRaw: '(UUID())', ignoreSchemaChanges: ['default'], onCreate: () => randomUUID() }",
 			sqlite: "id: { type: 'uuid', primary: true, onCreate: () => randomUUID() }",
 		};
 		for (const [driver, idProp] of Object.entries(expected)) {

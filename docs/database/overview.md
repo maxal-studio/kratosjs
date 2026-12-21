@@ -91,8 +91,10 @@ self-referencing entity (a `parent` of the same entity) needs an annotation on t
 
 With UUID keys, `onCreate: () => randomUUID()` fills the key on `em.create()` + `flush()` only;
 `em.insert()`, `em.insertMany()` and raw SQL skip it. Give the column a database default as
-well (`defaultRaw: 'gen_random_uuid()'` on PostgreSQL, `'(UUID())'` on MySQL/MariaDB; what
-`kratosjs new --id uuid` writes), or pass the id yourself on native inserts.
+well (`defaultRaw: 'gen_random_uuid()'` on PostgreSQL; `defaultRaw: '(UUID())'` plus
+`ignoreSchemaChanges: ['default']` on MySQL/MariaDB, whose reported default MikroORM never
+matches, so each schema diff would alter the column again; what `kratosjs new --id uuid`
+writes), or pass the id yourself on native inserts.
 
 ### Defining relations
 

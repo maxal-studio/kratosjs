@@ -57,9 +57,15 @@ const adminPanel = Panel.make('admin').mediaAdapters([
 async since 5.0, because the SDK is loaded on first use:
 
 ```typescript
-const client = await s3Adapter.getClient();
+import { ListObjectsV2Command, type S3Client } from '@aws-sdk/client-s3';
+
+const client = await s3Adapter.getClient<S3Client>();
 await client.send(new ListObjectsV2Command({ Bucket: s3Adapter.getBucket() }));
 ```
+
+Without the type argument the client is typed as KratosJs's `S3ClientLike` (`send`, `config`,
+`destroy`, loosely typed). KratosJs's own type declarations do not import the SDK, so an app
+without it type-checks even with `skipLibCheck: false`.
 
 ## Signed URLs
 

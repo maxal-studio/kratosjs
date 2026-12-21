@@ -91,13 +91,15 @@ export const Category: EntitySchema<ICategory> = new EntitySchema<ICategory>({
 - **SQL with UUID keys** (`kratosjs new --id uuid` / `make resource --id uuid`):
     ```ts
     id: { type: 'uuid', primary: true, defaultRaw: 'gen_random_uuid()', onCreate: () => randomUUID() } // postgresql
-    id: { type: 'uuid', primary: true, defaultRaw: '(UUID())', onCreate: () => randomUUID() }          // mysql, mariadb
-    id: { type: 'uuid', primary: true, onCreate: () => randomUUID() }                                  // sqlite
+    id: { type: 'uuid', primary: true, defaultRaw: '(UUID())', ignoreSchemaChanges: ['default'], onCreate: () => randomUUID() } // mysql, mariadb
+    id: { type: 'uuid', primary: true, onCreate: () => randomUUID() } // sqlite
     ```
     `onCreate` runs only on `em.create()` + `flush()` (every KratosJs write path uses it).
     **`em.insert()`, `em.insertMany()` and raw SQL skip `onCreate`**: without a column default
     the key is `NULL` (Postgres answers `23502`, not-null violation). The `defaultRaw` covers
-    them on PostgreSQL, MySQL and MariaDB; on SQLite pass `id: randomUUID()` yourself.
+    them on PostgreSQL, MySQL and MariaDB; on SQLite pass `id: randomUUID()` yourself. On
+    MySQL/MariaDB keep `ignoreSchemaChanges: ['default']`: the database reports the default as
+    `'uuid()'`, which MikroORM never matches, so every `migration:create` would re-alter the column.
 - **MongoDB**:
     ```ts
     _id: { type: 'ObjectId', primary: true },

@@ -118,9 +118,12 @@ All paths are under the panel `basePath`.
 - **The AWS SDK is loaded lazily** (5.0, Gamnoid #26): `S3MediaAdapter.ts` has only `import type` from `@aws-sdk/*`; `loadS3Sdk()`
   `await import()`s both packages once per process on the first upload, delete or signed URL (a public URL needs no SDK). Without
   them it rejects with an error naming both packages (and retries on the next call). The client is created on first use too, so
-  `getClient()` is async (`Promise<S3Client>`). Both packages are optional peers only (and devDependencies for the repo's own tests),
+  `getClient()` is async. It is declared `getClient<TClient = S3ClientLike>(): Promise<TClient>` (the value is the SDK's
+  `S3Client`; `S3ClientLike` is a local structural interface, exported) so no `.d.ts` of core names an `@aws-sdk/*` module
+  and apps without the SDK type-check with `skipLibCheck: false`; internal code uses the private `sdkClient()`. Both packages are optional peers only (and devDependencies for the repo's own tests),
   no longer `dependencies`. Never add a static value import of `@aws-sdk/*`: the core barrel re-exports the adapter
-  (`src/index.ts`) and must load without the SDK (`test/optionalPeers.test.ts` mocks both packages as missing). Tests that stub
+  (`src/index.ts`) and must load without the SDK (`test/optionalPeers.test.ts`: the barrel with both packages mocked as missing, `dist/index.js` in a child Node with a
+  resolve hook that makes `@aws-sdk/*` unresolvable, and the emitted `.d.ts` naming no `@aws-sdk` module). Tests that stub
   the client use `(await s3.getClient()).send = …`.
 
 ## Config

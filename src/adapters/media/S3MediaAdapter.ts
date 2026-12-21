@@ -40,6 +40,20 @@ function loadS3Sdk(): Promise<S3Sdk> {
 }
 
 /**
+ * What `S3MediaAdapter.getClient()` is typed as: the members of the AWS SDK's `S3Client` that
+ * apps use, declared here so KratosJs's types do not import `@aws-sdk/client-s3`, an optional
+ * peer (Gamnoid #26). The value is the SDK's `S3Client`: `getClient<S3Client>()` types it so.
+ */
+export interface S3ClientLike {
+	/** Send an SDK command (`new ListObjectsV2Command({ ... })`); resolves with its output */
+	send(command: any, options?: any): Promise<any>;
+	/** The resolved client config (region, credentials provider, endpoint, ...) */
+	config: any;
+	/** Close the client's sockets */
+	destroy(): void;
+}
+
+/**
  * Configuration for S3MediaAdapter
  */
 export interface S3MediaAdapterConfig {
@@ -183,7 +197,7 @@ export class S3MediaAdapter extends MediaAdapter<S3MediaAdapterConfig> {
 
 		// Upload to S3
 		const { s3 } = await loadS3Sdk();
-		const client = await this.getClient();
+		const client = await this.sdkClient();
 		await client.send(new s3.PutObjectCommand(commandInput));
 
 		// Generate URL
@@ -222,7 +236,7 @@ export class S3MediaAdapter extends MediaAdapter<S3MediaAdapterConfig> {
 			if (cached.startsWith(`${key}|`)) this.signedUrls.delete(cached);
 		}
 		const { s3 } = await loadS3Sdk();
-		const client = await this.getClient();
+		const client = await this.sdkClient();
 		await client.send(
 			new s3.DeleteObjectCommand({
 				Bucket: this.config.bucket,
@@ -268,7 +282,7 @@ export class S3MediaAdapter extends MediaAdapter<S3MediaAdapterConfig> {
 		}
 
 		const { s3, presigner } = await loadS3Sdk();
-		const client = await this.getClient();
+		const client = await this.sdkClient();
 		const command = new s3.GetObjectCommand({
 			Bucket: this.config.bucket,
 			Key: key,
@@ -321,11 +335,20 @@ export class S3MediaAdapter extends MediaAdapter<S3MediaAdapterConfig> {
 	 * The S3 client, for advanced operations. Async since 5.0: the AWS SDK is loaded (and the
 	 * client created) on first use. Rejects when `@aws-sdk/client-s3` or
 	 * `@aws-sdk/s3-request-presigner` is not installed.
+	 *
+	 * The value is the SDK's `S3Client`. The declared type is the structural
+	 * {@link S3ClientLike}, so KratosJs's published types name no `@aws-sdk/*` module (apps
+	 * without the SDK type-check with `skipLibCheck: false`); pass the SDK's type for the full
+	 * one: `const client = await adapter.getClient<S3Client>()`.
 	 */
-	getClient(): Promise<S3Client> {
+	getClient<TClient = S3ClientLike>(): Promise<TClient> {
+		return this.sdkClient() as Promise<unknown> as Promise<TClient>;
+	}
+
+	/** The SDK client, created once the SDK has loaded; a failed load is retried on the next call */
+	private sdkClient(): Promise<S3Client> {
 		if (!this.client) {
 			const client = loadS3Sdk().then(({ s3 }) => new s3.S3Client(this.clientConfig()));
-			// A failed load is retried on the next call
 			client.catch(() => {
 				if (this.client === client) this.client = undefined;
 			});

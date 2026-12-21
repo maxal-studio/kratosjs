@@ -51,8 +51,10 @@ kratosjs build-admin [--out-dir <dir>] [--config <file> | --no-config]
   needs neither (Gamnoid #34). Plugin clients are composed into `virtual:kratos-client` as in development. Details:
   `buildAdminClient()` in `pkg-react.md` (it lives in core's `vite/`).
 - Refuses without an installed core, and with a core that has no `vite/buildAdmin.mjs` (before 5.0).
-- The builder is loaded with `import(<absolute path>)`, which the CommonJS build turns into `require()` of an ES module
-  (Node >= 20.19 / 22.12).
+- The builder is loaded with `import(<absolute path>)`, which the CommonJS build turns into `require()` of an ES module.
+  The CLI needs require(esm) anyway (commander 15 and `@inquirer/prompts` are ESM-only; commander needs Node >= 22.12,
+  where require(esm) is on by default). So `vite/buildAdmin.mjs` and its static imports must have no top-level await;
+  `vite` is imported lazily inside `buildAdminClient()`. `buildAdmin.test.ts` runs the TS source (real `import()`).
 - commander gives `config: true` when neither `--config` nor `--no-config` is passed; `index.ts` maps it to `undefined`
   (use the app's `vite.config.*` if any).
 - The same build runs from core's bin, `npx kratosjs-build-admin`, which new apps use as `build:admin`.
@@ -84,7 +86,7 @@ kratosjs build-admin [--out-dir <dir>] [--config <file> | --no-config]
 | SQL, `--id uuid`           | `id: { type: 'uuid', primary: true, defaultRaw: …, onCreate: () => randomUUID() }`               | `id: string`           | `import { randomUUID } from 'crypto';` |
 | mongo (any `--id`)         | `_id: { type: 'ObjectId', primary: true }`, `id: { type: 'string', serializedPrimaryKey: true }` | `_id: any; id: string` | –                                      |
 
-`defaultRaw` (`UUID_DEFAULT_RAW`, 5.0, Gamnoid #23): `'gen_random_uuid()'` on postgresql, `'(UUID())'` on mysql and mariadb, none on sqlite. `onCreate` covers `em.create` + `flush` (all KratosJs writes); the column default covers the app's own `em.insert` / `insertMany` and raw SQL, which skip `onCreate`.
+`defaultRaw` (`UUID_DEFAULT`, 5.0, Gamnoid #23): `'gen_random_uuid()'` on postgresql, `'(UUID())'` plus `ignoreSchemaChanges: ['default']` on mysql and mariadb, none on sqlite. MySQL reports that default as the string `'uuid()'` and MikroORM 7.2 never matches it, so without `ignoreSchemaChanges` every schema diff re-emits `alter table … modify id … default (UUID())` (checked on MySQL 9.6). `onCreate` covers `em.create` + `flush` (all KratosJs writes); the column default covers the app's own `em.insert` / `insertMany` and raw SQL, which skip `onCreate`.
 
 These tokens fill `templates/app/src/entities/User.ts.tmpl` and `templates/resource/src/entities/{{Name}}.ts.tmpl`. Both are `EntitySchema<Row>`s typed against their interface, with no `as any` on `properties` (5.0, Gamnoid #22); `make.test.ts` type-checks the generated files for sqlite, postgresql/uuid, mysql/uuid and mongo. User columns are: firstname, lastname?, email (unique), password (hidden), phone?, profileMediaImage (json), active (default true), and createdAt.
 

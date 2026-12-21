@@ -44,7 +44,10 @@ export async function runBuildAdmin(options: BuildAdminOptions = {}): Promise<vo
 	}
 
 	// An absolute path, not a URL: this package compiles to CommonJS, where import() becomes
-	// require(), which loads ES modules on Node >= 20.19.
+	// require() of an ES module. The CLI already needs that at startup (commander 15 and
+	// @inquirer/prompts are ESM-only; commander requires Node >= 22.12, where it is on by
+	// default). The builder's static graph must stay free of top-level await (vite itself is
+	// imported lazily inside buildAdminClient).
 	const { buildAdminClient } = (await import(builder)) as CoreBuilder;
 	const { outDir } = await buildAdminClient({
 		root: cwd,
