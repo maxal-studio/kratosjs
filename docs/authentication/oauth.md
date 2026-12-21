@@ -34,8 +34,10 @@ panel.auth({
 
 Register the **callback URL** with the provider:
 `https://<your host><basePath>/auth/oauth/<name>/callback`, for example
-`https://example.com/kratosjs/api/auth/oauth/github/callback`. Pass `redirectUri` when the
-app runs behind a proxy that changes the host. KratosJs uses `fetch` only (no SDK).
+`https://example.com/kratosjs/api/auth/oauth/github/callback`. Set `redirectUri` to that URL
+in production: without it the callback URL is built from each request's `Host` header, which a
+proxy may change, and a production `start()` warns for each method that has none. KratosJs
+uses `fetch` only (no SDK).
 
 ## Options
 
@@ -103,6 +105,18 @@ started it, and needs a [recent confirmation](/authentication/step-up) (`identit
 | `GET /auth/identities`                   | `{ identities: [{ provider, emailAtLink, createdAt }] }` of the signed-in user                |
 | `POST /auth/identities/:provider/link`   | `{ redirect? }` → `{ url }`: send the browser there; it comes back with `?kratos_auth=linked` |
 | `POST /auth/identities/:provider/unlink` | → `{ status: 'unlinked' }`                                                                    |
+
+## Confirming with Google (step-up)
+
+`oauth.google()` is also a [confirm method](/authentication/step-up) for users who have a
+Google identity: the dialog's "Sign in with Google" sends the browser to Google with
+`prompt=login&max_age=0`, so Google asks for the password again, and the callback accepts it
+only when the ID token's `auth_time` is after the confirmation started and the Google account
+is the one linked to the user. The browser comes back to the page with `?kratos_auth=confirmed`
+and the request can be sent again. GitHub has no way to ask for a new sign-in, so
+`oauth.github()` is not a confirm method: give GitHub-only users `emailCode()` (or a password),
+or they get `403 enrolment_required` on routes that need a recent confirmation, linking and
+unlinking included.
 
 An account already linked to another user answers `identity_in_use`. The callback checks that
 the session which started the link is still the browser's session, so a link started in one

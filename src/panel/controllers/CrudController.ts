@@ -473,6 +473,13 @@ export class CrudController {
 				return;
 			}
 
+			// A table that opted out (`exportable(false)`) is never exported, whichever exporter
+			// is asked: the exporters need not check it themselves
+			if (!this.panel.resourceTable(registered).isExportable()) {
+				sendError(reply, new ForbiddenError(t('core:export.disabled'), { code: 'export_disabled' }));
+				return;
+			}
+
 			const format = (req.body.format as string) || 'csv';
 			const exporter = this.panel.getExporter(format);
 			if (!exporter) {
@@ -487,17 +494,27 @@ export class CrudController {
 			// The action the export runs as: one of this table's header or bulk actions that
 			// exports to this format (`exportsTo(format)`), else 'export'. Any other name is
 			// refused: a client could otherwise name an action it holds (e.g. 'edit') to pass
-			// the per-action check of the export.
+			// the per-action check of the export. When the table has export actions for the
+			// format, the name is required: a plain 'export' would skip their visible/disabled
+			// conditions and their requireFreshAuth() (the admin client always sends it).
+			const exportActions = [...(tableSchema.headerActions ?? []), ...(tableSchema.bulkActions ?? [])].filter(
+				(a: any) => a?.export === format,
+			);
 			let actionName = 'export';
 			if (typeof req.body.action === 'string' && req.body.action !== '') {
-				const exportActions = [...(tableSchema.headerActions ?? []), ...(tableSchema.bulkActions ?? [])].filter(
-					(a: any) => a?.export === format,
-				);
 				if (!exportActions.some((a: any) => a.name === req.body.action)) {
 					sendError(reply, new ForbiddenError(t('core:export.no_permission')));
 					return;
 				}
 				actionName = req.body.action;
+			} else if (exportActions.length > 0) {
+				sendError(
+					reply,
+					new BadRequestError(t('core:export.action_required', { format }), {
+						code: 'export_action_required',
+					}),
+				);
+				return;
 			}
 
 			// Authorize the export action itself (plugins may gate it independently of read access)
@@ -883,6 +900,14 @@ export class CrudController {
 					sendError(reply, new NotFoundError(t('core:action.no_valid_records')));
 					return;
 				}
+			}
+
+			// A row or bulk action acts on records: without any it is refused (its conditions
+			// would otherwise be evaluated without a record). Only a header action of that name
+			// runs on none.
+			if (records.length === 0 && !sameName.some(a => table.getHeaderActions().includes(a))) {
+				sendError(reply, new BadRequestError(t('core:action.records_required'), { code: 'records_required' }));
+				return;
 			}
 
 			// visible/disabled conditions hold for every target record (a header action:

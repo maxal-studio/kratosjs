@@ -362,3 +362,98 @@ describe('oauth.google(): callback rules', () => {
 		expect((await start(client, { redirect: 'https://app.example/after' })).status).toBe(200);
 	});
 });
+
+describe('oauth.google(): a confirm method for fresh auth (wave 6)', () => {
+	type Methods = { code: string; details: { methods: Array<{ name: string; redirect?: boolean; label?: string }> } };
+	afterEach(async () => {
+		for (const key of ctx.store.counterKeys()) await ctx.store.counters.reset(key);
+	});
+	/** A signed-in admin whose session is not fresh (actingAs never counts). */
+	const stale = async () => {
+		const client = createTestClient(ctx.panel);
+		await client.actingAs({ id: 1 });
+		return client;
+	};
+	/** Start the confirmation, approve at the stub provider, come back. */
+	const confirmTrip = async (client: TestClient) => {
+		const started = await client.post<{ status: string; url: string }>('/auth/confirm/start', {
+			method: 'google',
+			redirect: '/admin/profile',
+		});
+		expect(started.status).toBe(200);
+		expect(started.body.status).toBe('redirect');
+		const { code, state } = stub.approve(started.body.url);
+		const res = await client.get('/auth/oauth/google/callback', { query: { code, state } });
+		return { started, res, location: new URL(res.headers.get('location') ?? '', 'http://localhost') };
+	};
+
+	it('is offered to a user with a Google identity, as a redirect method', async () => {
+		await link('admins', '1');
+		const refused = await (await stale()).post<Methods>('/auth/identities/google/unlink', {});
+		expect(refused.status).toBe(403);
+		expect(refused.body.code).toBe('fresh_auth_required');
+		expect(refused.body.details.methods).toContainEqual({
+			name: 'google',
+			label: 'Sign in with Google',
+			redirect: true,
+		});
+		// Not to a user without one
+		const bob = createTestClient(ctx.panel);
+		await bob.actingAs({ id: 2 });
+		const theirs = await bob.get<{ methods: Array<{ name: string }> }>('/auth/confirm');
+		expect(theirs.body.methods.map(m => m.name)).not.toContain('google');
+	});
+
+	it('forces a re-login (prompt=login, max_age=0) and stamps the session that started it', async () => {
+		await link('admins', '1');
+		const client = await stale();
+		const { started, res, location } = await confirmTrip(client);
+		const url = new URL(started.body.url);
+		expect(url.searchParams.get('prompt')).toBe('login');
+		expect(url.searchParams.get('max_age')).toBe('0');
+		expect(res.status).toBe(302);
+		expect(location.pathname).toBe('/admin/profile');
+		expect(location.searchParams.get('kratos_auth')).toBe('confirmed');
+		// The session is fresh now: the fresh-auth step of a link passes
+		const linked = await client.post<{ url?: string; code?: string }>('/auth/identities/google/link', {});
+		expect(linked.status).toBe(200);
+		expect(linked.body.url).toBeTruthy();
+	});
+
+	it('refuses an auth_time from before the flow (no re-login) and spends the budget', async () => {
+		await link('admins', '1');
+		const old = stub.idClaims;
+		stub.idClaims = params => ({ ...old(params), auth_time: Math.floor(Date.now() / 1000) - 3600 });
+		const client = await stale();
+		const { location } = await confirmTrip(client);
+		expect(location.searchParams.get('kratos_auth_error')).toBe('reauthentication_required');
+		expect(ctx.store.counterKeys()).toContain('factor:google:admins:1');
+		expect((await client.post('/auth/identities/google/link', {})).status).toBe(403);
+		// No auth_time at all is refused too
+		stub.idClaims = params => {
+			const { auth_time: _drop, ...claims } = old(params) as Record<string, unknown>;
+			return claims;
+		};
+		expect((await confirmTrip(client)).location.searchParams.get('kratos_auth_error')).toBe(
+			'reauthentication_required',
+		);
+	});
+
+	it("refuses a Google account that is not one of the user's identities", async () => {
+		await link('admins', '1');
+		const old = stub.idClaims;
+		stub.idClaims = params => ({ ...old(params), sub: 'someone-else' });
+		const client = await stale();
+		const { location } = await confirmTrip(client);
+		expect(location.searchParams.get('kratos_auth_error')).toBe('confirm_identity_mismatch');
+		expect((await client.post('/auth/identities/google/link', {})).status).toBe(403);
+	});
+
+	it('is not a payload method: POST /auth/confirm refuses it without spending the budget', async () => {
+		await link('admins', '1');
+		const res = await (await stale()).post<{ code: string }>('/auth/confirm', { method: 'google', payload: {} });
+		expect(res.status).toBe(400);
+		expect(res.body.code).toBe('confirm_use_start');
+		expect(ctx.store.counterKeys()).not.toContain('factor:google:admins:1');
+	});
+});

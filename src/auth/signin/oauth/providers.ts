@@ -39,6 +39,12 @@ export interface OAuthProviderSpec {
 	name: string;
 	/** OIDC (an ID token with `email_verified`): only these may link by verified email. */
 	oidc: boolean;
+	/**
+	 * Whether the provider can be made to ask for the person's credentials again and says when
+	 * they last did (`prompt=login&max_age=0`, the ID token's `auth_time`): such a provider is a
+	 * confirm method for fresh auth. GitHub has no such parameter.
+	 */
+	reauthenticates: boolean;
 	/** The `iss` of RFC 9207 authorization responses. */
 	issuer: string;
 	defaultScopes: string[];
@@ -49,7 +55,7 @@ export interface OAuthProviderSpec {
 		state: string;
 		nonce: string;
 		challenge: string;
-		/** Ask the person to sign in again (a confirmation). */
+		/** Ask the person to sign in again (a confirmation; only when `reauthenticates`). */
 		reauthenticate?: boolean;
 	}): string;
 	exchange(params: {
@@ -122,9 +128,12 @@ export function githubSpec(endpoints: GitHubEndpoints = {}): OAuthProviderSpec {
 	return {
 		name: 'github',
 		oidc: false,
+		// GitHub keeps its own session and has no re-login parameter (`prompt=select_account`
+		// only picks an account): it cannot prove a recent sign-in
+		reauthenticates: false,
 		issuer: 'https://github.com/login/oauth',
 		defaultScopes: ['read:user', 'user:email'],
-		authorizeUrl: ({ clientId, redirectUri, scopes, state, challenge, reauthenticate }) =>
+		authorizeUrl: ({ clientId, redirectUri, scopes, state, challenge }) =>
 			authorize(urls.authorize, {
 				client_id: clientId,
 				redirect_uri: redirectUri,
@@ -132,7 +141,6 @@ export function githubSpec(endpoints: GitHubEndpoints = {}): OAuthProviderSpec {
 				state,
 				code_challenge: challenge,
 				code_challenge_method: 'S256',
-				...(reauthenticate ? { prompt: 'select_account' } : {}),
 			}),
 		async exchange({ code, verifier, redirectUri, clientId, clientSecret, fetch: fetchFn }) {
 			const tokens = await exchangeCode(fetchFn, urls.token, {
@@ -206,6 +214,7 @@ export function googleSpec(
 	return {
 		name: 'google',
 		oidc: true,
+		reauthenticates: true,
 		issuer,
 		defaultScopes: ['openid', 'email', 'profile'],
 		authorizeUrl: ({ clientId, redirectUri, scopes, state, nonce, challenge, reauthenticate }) =>

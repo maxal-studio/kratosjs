@@ -150,6 +150,9 @@ this record`. Hiding in the UI is not the only check.
   list shows the merged state (hidden if one hides, greyed if one disables).
 - An export action (`exportsTo('csv')`) runs on the export endpoint; its conditions are
   enforced there too (for each selected record, or without a record for a header action).
+- Row and bulk actions need records: a request without `recordIds` (or with an empty list) is
+  refused with `400 records_required`, so a row action's conditions can't be skipped by sending
+  no record. Only header actions run without records.
 
 #### Actions that change records: `writes()`
 

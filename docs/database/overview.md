@@ -195,6 +195,28 @@ Plugins register their own migrations the same way; see
 [Entities & Migrations](/plugins/migrations). MongoDB has no schema to migrate: keep
 `updateSchema: true` for its indexes.
 
+### The first migration
+
+`npm run migration:create -- --initial` writes the first migration from your entities. Run it
+on a database that has never booted the app. The first boot records KratosJs's own migration
+(the `kratos_*` tables) and any plugin's in `mikro_orm_migrations`, and from then on MikroORM
+refuses `--initial` ("Initial migration cannot be created, as some migrations already exist").
+A plain `migration:create` does not help either: with `updateSchema` on, your tables already
+exist, so it finds nothing to write.
+
+The order that works:
+
+1. Create the app and its entities.
+2. `npm run migration:create -- --initial`, then add the class to `src/migrations/index.ts`.
+3. `npm run dev` (or `start`): the boot runs KratosJs's migration, then yours.
+
+If the app has already booted, point the CLI at an empty database for step 2 (with the
+template, `DATABASE_NAME=scratch npm run migration:create -- --initial`; for SQLite that is a new
+file), or drop the development database (for SQLite, delete the file) and boot again after
+step 2. A database that already has the tables (made by `updateSchema`) does not need the
+migration run on it: delete it and let the boot recreate it, or insert the migration's name into
+`mikro_orm_migrations` by hand.
+
 ## Tables KratosJs keeps in your database (5.0)
 
 The 5.0 sign-in state lives in your database, next to your tables, so a restart or a second

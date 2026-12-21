@@ -5,7 +5,8 @@
  * - Pinned to RS256: `none`, `HS*` and anything else are refused (no algorithm confusion).
  * - The key is picked by `kid`. The JWKS is cached as its `Cache-Control: max-age` says (5
  *   minutes without one, at most a day); an unknown `kid` refetches it, at most once a minute
- *   (a key rotation is picked up, a flood of made-up kids is not a flood of requests).
+ *   (a key rotation is picked up, a flood of made-up kids is not a flood of requests); an
+ *   expired cache fetched for the token is not fetched again for its unknown kid.
  * - `iss` in the allowed issuers, `aud` the client id (with several audiences, `azp` must be
  *   the client id; a present `azp` must always be), `exp` and `iat` with 60 s of skew, the
  *   flow's `nonce`, a `sub`.
@@ -65,9 +66,12 @@ export class JwksCache {
 
 	/** The RS256 key `kid`, or null. */
 	async key(kid: string): Promise<KeyObject | null> {
-		if (this.now() >= this.expiresAt) await this.refresh();
+		// An expired (or cold) cache is fetched once: that fetch already has every current key,
+		// so an unknown kid is not fetched for a second time in the same call
+		const expired = this.now() >= this.expiresAt;
+		if (expired) await this.refresh();
 		let key = this.keys.get(kid);
-		if (!key && this.now() - this.lastUnknownKidFetch >= UNKNOWN_KID_REFETCH_MS) {
+		if (!key && !expired && this.now() - this.lastUnknownKidFetch >= UNKNOWN_KID_REFETCH_MS) {
 			this.lastUnknownKidFetch = this.now();
 			await this.refresh();
 			key = this.keys.get(kid);

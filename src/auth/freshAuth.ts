@@ -9,11 +9,13 @@
  * answers 403 `enrolment_required` and never passes. Tokens are never fresh.
  *
  * `POST /auth/confirm { method, payload }` checks a password, an email code or a registered
- * confirm method (`panel.registerConfirmMethod`, the 2FA plugin's TOTP), counts failures on one
+ * confirm method (`panel.registerConfirmMethod`, the 2FA plugin's TOTP); an OIDC sign-in method
+ * (`oauth.google()`) confirms by a forced re-login at the provider (`POST /auth/confirm/start`
+ * answers the URL, the callback checks `auth_time`). Failures count on one
  * budget per user and factor (`factor:<method>:<source>:<id>` on `store.counters`, shared with
  * sign-in and the 2FA plugin's routes), stamps the session and rotates its id.
  */
-import type { KratosMiddleware, KratosRequest } from '../http/types.js';
+import type { KratosMiddleware, KratosReply, KratosRequest } from '../http/types.js';
 import type { Panel } from '../Panel.js';
 import { HttpError, UnauthorizedError } from '../http/HttpError.js';
 import { sendError } from '../http/errors.js';
@@ -73,6 +75,8 @@ export interface FreshAuthConfig {
 /** What a confirm method gets. */
 export interface ConfirmMethodContext {
 	req: KratosRequest;
+	/** The reply, on `start` (a redirect method sets its flow cookie). */
+	reply?: KratosReply;
 	guard: string;
 	userSource: string;
 	/** The user source (load the raw user: `users.findById(user.id)`). */
@@ -93,6 +97,14 @@ export interface ConfirmMethod {
 	 * and the admin's confirm dialog renders that challenge's component.
 	 */
 	challengeTypes?: string[];
+	/** The name the admin's confirm dialog shows (default: the known names, else `name`). */
+	label?: string;
+	/**
+	 * The answer comes back through a redirect (an OAuth provider's re-login): `start` answers
+	 * `{ status: 'redirect', url }`, the browser goes there, and the provider's callback stamps
+	 * the session. `POST /auth/confirm` refuses such a method (400 `confirm_use_start`).
+	 */
+	redirect?: boolean;
 	/** Whether the user can use this method (has 2FA set up, has a password). */
 	isAvailable(user: AuthUser, ctx: ConfirmMethodContext): boolean | Promise<boolean>;
 	/** Check the answer. */

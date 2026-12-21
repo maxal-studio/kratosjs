@@ -113,6 +113,13 @@ export interface ConfirmMethodInfo {
 	 * challenge component registered for it (`AuthChallengeProps`).
 	 */
 	challengeType?: string;
+	/** The name to show (an OAuth method's button label). */
+	label?: string;
+	/**
+	 * Confirmed through a redirect (an OAuth provider's re-login, `oauth.google()`): the dialog
+	 * sends the browser to the provider, which comes back to this page.
+	 */
+	redirect?: boolean;
 }
 
 /** What a 403 `fresh_auth_required` asks for. */

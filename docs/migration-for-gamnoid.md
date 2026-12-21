@@ -371,11 +371,13 @@ exist and runs no DDL.
 
 ## Theme E1: plugin-permissions and plugin-csv-export 5.0 (pending)
 
-### #29 PermissionsPlugin needs `role` on the serialized user — **pending (E1)**
+### #29 PermissionsPlugin needs `role` on the serialized user — **built (E1)**
 
-- Planned: the plugin adds `role` through the user source's `extendUser` and warns at start
-  when the serialized user has none.
-- Keep until then: `extendUser` returning `role` in `apps/backend/src/admin/panel.ts`.
+- The plugin puts the role id on the signed-in user itself: it wraps the serializer of each
+  auth user source of the user entity (`BoundUserSource.serialize`) and adds `role` when the
+  app's `serializeUser`/`extendUser` result has none. Users without a role are denied and logged.
+- Can go: `extendUser` returning `role` in `apps/backend/src/admin/panel.ts` (an app's own
+  `role` still wins if you keep it).
 
 ### #30 Fields and columns denied unless named — **pending (E1)**
 

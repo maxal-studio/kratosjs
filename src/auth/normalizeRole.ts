@@ -26,8 +26,9 @@ export function normalizeRoleId(role: unknown): string | undefined {
 /**
  * Return the user with its `role` normalized to an id — but only when a role is present.
  *
- * `role` is not a core concept (base apps are role-free; the permissions plugin adds it via
- * `extendUser`). So this leaves a role-less user untouched instead of stamping on a
+ * `role` is not a core concept (base apps are role-free; the permissions plugin adds it by
+ * wrapping the user source's `serialize`, an app through `extendUser`). So this leaves a
+ * role-less user untouched instead of stamping on a
  * `role: undefined` key, while still reducing a relation reference to its id when a role
  * exists.
  */

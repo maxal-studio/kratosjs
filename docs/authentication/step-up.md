@@ -63,19 +63,25 @@ other names are for plugins (2FA, profile, permissions) to check with `assertFre
 
 ## Confirming
 
-| Route                      | Does                                                                                              |
-| -------------------------- | ------------------------------------------------------------------------------------------------- |
-| `GET /auth/confirm`        | `{ methods: [{ name, challengeType? }] }` the user can use                                        |
-| `POST /auth/confirm/start` | `{ method }`: a first step (`emailCode` mails a code)                                             |
-| `POST /auth/confirm`       | `{ method, payload }` (`{ password }`, `{ code }`) → `{ status: 'confirmed', method, csrfToken }` |
+| Route                      | Does                                                                                                             |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `GET /auth/confirm`        | `{ methods: [{ name, challengeType?, label?, redirect? }] }` the user can use                                    |
+| `POST /auth/confirm/start` | `{ method, redirect? }`: a first step (`emailCode` mails a code; `google` answers `{ status: 'redirect', url }`) |
+| `POST /auth/confirm`       | `{ method, payload }` (`{ password }`, `{ code }`) → `{ status: 'confirmed', method, csrfToken }`                |
 
 A confirmation gives the session a **new id** and a new CSRF token. A wrong answer is
 `401 verification_failed`.
 
+A method with `redirect: true` (`google`, from [`oauth.google()`](/authentication/oauth#confirming-with-google-step-up))
+is confirmed at the provider: start it, send the browser to `url`, and it comes back to
+`redirect` (a path of your site) with `?kratos_auth=confirmed`. `POST /auth/confirm` refuses it
+with `400 confirm_use_start`. The session keeps its id in that case: the provider's redirect
+does not carry the session cookie, so the confirmation is stored on the session that started it.
+
 **Attempts** are counted per user and per factor (method), together with sign-in: 10 wrong
 answers in 15 minutes (`auth({ factorAttempts: { max, windowSeconds } })`) lock that factor with
 `429 too_many_attempts`, for password sign-in (when `loginAttempts` is on), confirmations and the
-sign-in challenge of the same factor alike. A right answer resets the count.
+sign-in challenge of the same factor alike. A right answer resets the count. A `verify` that throws counts as a wrong answer.
 
 Events: `fresh_auth_passed { method }`, `fresh_auth_failed { method, reason }` (`reason`:
 `verification_failed`, `rate_limited`, `unavailable`).
@@ -95,6 +101,12 @@ panel.registerConfirmMethod({
 	verify: async (user, payload, { users }) => checkPin(await users.findById(user.id), (payload as any)?.pin),
 });
 ```
+
+`verify` returns `true` or `false`. If it throws, the attempt still counts against the budget:
+an `HttpError` is answered as it is, any other error as `401 verification_failed` (and logged).
+`label` names the method in the dialog; `redirect: true` with a `start` that returns
+`{ status: 'redirect', url }` makes a provider-confirmed method (`ctx.reply` is there to set a
+cookie).
 
 ## Next Steps
 

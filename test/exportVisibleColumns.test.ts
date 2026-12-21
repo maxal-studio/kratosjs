@@ -25,6 +25,26 @@ class AuthorResource extends BaseResource {
 	}
 }
 
+/** Its record title is a column the user's table hides. */
+class ContactResource extends BaseResource {
+	static slug = 'contacts';
+	static entity = Author;
+	static recordTitleAttribute = 'email';
+	static globallySearchableAttributes = ['name'];
+	static form() {
+		return FormBuilder.make().schema([TextInput.make('name'), TextInput.make('email')]);
+	}
+	static table() {
+		return TableBuilder.make().columns([TextColumn.make('name'), TextColumn.make('email')]);
+	}
+}
+
+/** A title function reading a hidden column. */
+class PersonResource extends ContactResource {
+	static slug = 'people';
+	static recordTitleAttribute = (record: any) => `${record.name} <${record.email ?? '?'}>`;
+}
+
 let panel: Panel;
 let baseUrl: string;
 let exported: { columns: string[]; keys: string[] } | undefined;
@@ -38,7 +58,7 @@ beforeAll(async () => {
 			{ driver: SqliteDriver, dbName: ':memory:', entities: [Author], allowGlobalContext: true },
 			{ migrate: false, updateSchema: true },
 		)
-		.resources([AuthorResource]);
+		.resources([AuthorResource, ContactResource, PersonResource]);
 	panel.registerTableSchemaFilterHook(async schema => ({
 		...schema,
 		columns: schema.columns.filter((c: any) => c.name !== 'email'),
@@ -93,5 +113,18 @@ describe('search leaves out columns hidden from the user', () => {
 		const res = await post('/global-search', { query: 'ann@x' });
 		expect(res.status).toBe(200);
 		expect(JSON.stringify(await res.json())).not.toContain('Ann');
+	});
+});
+
+describe('global search titles leave out columns hidden from the user (wave 6)', () => {
+	it('a recordTitleAttribute that names a hidden column is not used', async () => {
+		const body = await (await post('/global-search', { query: 'Ann' })).json();
+		expect(body.contacts.results).toHaveLength(1);
+		expect(JSON.stringify(body.contacts)).not.toContain('ann@x.io');
+	});
+
+	it('a title function does not get the hidden column', async () => {
+		const body = await (await post('/global-search', { query: 'Ann' })).json();
+		expect(body.people.results[0].title).toBe('Ann <?>');
 	});
 });

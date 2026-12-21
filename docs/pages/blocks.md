@@ -20,6 +20,11 @@ const widget = StatsWidget.make('totalUsers')
 WidgetBlock.make(widget).columns(3).title('User Statistics');
 ```
 
+The data comes from the resource widget with the same name. A user who can't read that
+resource, or whose permissions hide that widget, doesn't get the block at all. The render
+function runs its own query, without the resource's `scope` hooks: filter by the signed-in user
+yourself (`getRequestContext().auth`) when the numbers must differ per user or tenant.
+
 ## TableBlock
 
 Display tables with data from custom endpoints:

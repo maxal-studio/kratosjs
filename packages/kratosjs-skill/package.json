@@ -4,6 +4,9 @@
 	"description": "Portable Agent Skill that teaches AI coding assistants (Claude Code, Cursor, Codex, VS Code/Copilot, Gemini CLI, and 40+ others) how to build KratosJs admin panels.",
 	"type": "module",
 	"license": "MIT",
+	"engines": {
+		"node": ">=22.17.0"
+	},
 	"author": "MaxAl",
 	"repository": {
 		"type": "git",

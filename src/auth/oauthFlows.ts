@@ -4,8 +4,8 @@
  * answers with redirects.
  *
  * A flow row (stage `flow`, at most 10 minutes) holds the provider, `state`, `nonce`, the PKCE
- * verifier, the intent (`signin` or `link`), the redirect target and, for a link, the session
- * that started it. Its id is in the HttpOnly, SameSite=Lax `kratos_oauth_flow` cookie
+ * verifier, the intent (`signin`, `link`, or `confirm`: a forced re-login for fresh auth), the
+ * redirect target and, for a link or a confirmation, the session that started it. Its id is in the HttpOnly, SameSite=Lax `kratos_oauth_flow` cookie
  * (`__Host-` on https): Lax, so the provider's top-level redirect back carries it. A flow is
  * used once: the callback deletes it before anything else.
  */
@@ -23,6 +23,7 @@ import { emailCodeInternals } from './signin/emailCode.js';
 import { createPkce, OAuthError, randomValue, sameValue } from './signin/oauth/pkce.js';
 import { oauthInternals, OAUTH_USER, type OAuthInternals } from './signin/oauth/index.js';
 import type { OAuthProfile } from './signin/oauth/providers.js';
+import type { ConfirmMethod } from './freshAuth.js';
 
 export const OAUTH_FLOW_COOKIE = 'kratos_oauth_flow';
 const FLOW_TTL_MS = 10 * 60_000;
@@ -35,12 +36,15 @@ interface FlowData {
 	state: string;
 	nonce: string;
 	verifier: string;
-	intent: 'signin' | 'link';
+	intent: 'signin' | 'link' | 'confirm';
 	redirect: string;
 	redirectUri: string;
-	/** The keyed hash of the session that started a link. */
+	/** The keyed hash of the session that started a link or a confirmation. */
 	initiator?: string;
 }
+
+/** How far before the flow's start an OIDC `auth_time` may be (clock skew), in ms. */
+const AUTH_TIME_SKEW_MS = 60_000;
 
 /** The OAuth routes' work. @internal */
 export class OAuthFlows {
@@ -95,10 +99,13 @@ export class OAuthFlows {
 		reply: KratosReply,
 		guard: string,
 		oauth: OAuthInternals,
-		intent: 'signin' | 'link',
+		intent: 'signin' | 'link' | 'confirm',
 		redirect: string,
 		initiator?: { idHash: string; userSource: string; userId: string },
 	): Promise<string> {
+		if (intent === 'confirm' && !oauth.spec.reauthenticates) {
+			throw new Error(`[kratosjs] OAuth: "${oauth.name}" cannot force a re-login (no confirm method).`);
+		}
 		const store = this.auth.getStore();
 		await this.dropFlow(req, reply);
 		const raw = randomValue();
@@ -143,7 +150,38 @@ export class OAuthFlows {
 			state: data.state,
 			nonce: data.nonce,
 			challenge,
+			...(intent === 'confirm' ? { reauthenticate: true } : {}),
 		});
+	}
+
+	/**
+	 * The confirm method of an OAuth method whose provider can force a re-login (Google): named
+	 * like the method, available to users with an identity of that provider. Its `start` begins
+	 * a `confirm` flow bound to the session; the callback stamps that session.
+	 */
+	confirmMethod(oauth: OAuthInternals): ConfirmMethod {
+		return {
+			name: oauth.name,
+			label: oauth.label,
+			redirect: true,
+			isAvailable: async (user, ctx) =>
+				(await this.auth.getStore().identities.listForUser(ctx.userSource, String(user.id))).some(
+					identity => identity.provider === oauth.name,
+				),
+			// The answer comes through the provider's callback, never as a payload
+			verify: () => false,
+			start: async (user, ctx) => {
+				const idHash = this.auth.sessionIdHashOf(ctx.req);
+				if (!idHash || !ctx.reply) throw new Error('[kratosjs] OAuth confirm: no session or reply.');
+				const redirect = this.checkRedirect((ctx.req.body as Record<string, unknown> | undefined)?.redirect);
+				const url = await this.start(ctx.req, ctx.reply, ctx.guard, oauth, 'confirm', redirect, {
+					idHash,
+					userSource: ctx.userSource,
+					userId: String(user.id),
+				});
+				return { status: 'redirect', url };
+			},
+		};
 	}
 
 	/** Delete this browser's flow (row and cookie). */
@@ -228,6 +266,7 @@ export class OAuthFlows {
 		}
 		try {
 			if (flow.data.intent === 'link') return await this.linkCallback(req, reply, flow, oauth, profile);
+			if (flow.data.intent === 'confirm') return await this.confirmCallback(req, reply, flow, oauth, profile);
 			return await this.signInCallback(req, reply, flow, oauth, profile);
 		} catch (error) {
 			if (error instanceof OAuthError) return fail(error.code);
@@ -304,10 +343,31 @@ export class OAuthFlows {
 	): Promise<void> {
 		const store = this.auth.getStore();
 		const { guard, userSource, userId } = flow.row;
-		// The session that started the link must still be the browser's (link-CSRF): it exists,
-		// is active, and is the session cookie sent here (a SameSite=Strict cookie is not sent on
-		// the provider's redirect: then the flow cookie and the live session are the proof)
-		const initiator = flow.data.initiator ? await store.sessions.find(flow.data.initiator) : null;
+		await this.initiatorOf(req, flow);
+		const existing = await store.identities.find(userSource, oauth.name, profile.subject);
+		if (existing) {
+			if (existing.userId !== userId) throw new OAuthError('identity_in_use');
+			return this.redirect(reply, flow.data.redirect, { kratos_auth: 'linked' });
+		}
+		const source = this.auth.getUserSource(userSource)!;
+		const entity = await source.findById(userId!);
+		if (!entity) throw new OAuthError('link_session_mismatch');
+		await this.linkIdentity(req, guard, userSource, userId!, oauth, profile, entity);
+		return this.redirect(reply, flow.data.redirect, { kratos_auth: 'linked' });
+	}
+
+	/**
+	 * The session that started a link or a confirmation, which must still be the browser's
+	 * (link-CSRF): it exists, is active, and is the session cookie sent here (a SameSite=Strict
+	 * cookie is not sent on the provider's redirect: then the flow cookie and the live session
+	 * are the proof).
+	 */
+	private async initiatorOf(
+		req: KratosRequest,
+		flow: { row: StoredSession; data: FlowData },
+	): Promise<StoredSession> {
+		const { guard, userId } = flow.row;
+		const initiator = flow.data.initiator ? await this.auth.getStore().sessions.find(flow.data.initiator) : null;
 		if (
 			!initiator ||
 			initiator.stage !== 'active' ||
@@ -321,16 +381,46 @@ export class OAuthFlows {
 		if (cookie !== undefined && !this.auth.sessionHashesOf(cookie).includes(initiator.idHash)) {
 			throw new OAuthError('link_session_mismatch');
 		}
-		const existing = await store.identities.find(userSource, oauth.name, profile.subject);
-		if (existing) {
-			if (existing.userId !== userId) throw new OAuthError('identity_in_use');
-			return this.redirect(reply, flow.data.redirect, { kratos_auth: 'linked' });
+		return initiator;
+	}
+
+	/**
+	 * A `confirm` flow's callback: the provider re-authenticated one of the user's identities
+	 * after the flow started (`auth_time`), so the session that started it counts as fresh for
+	 * this method. Wrong identity or stale `auth_time` spend the method's attempt budget.
+	 */
+	private async confirmCallback(
+		req: KratosRequest,
+		reply: KratosReply,
+		flow: { row: StoredSession; data: FlowData },
+		oauth: OAuthInternals,
+		profile: OAuthProfile,
+	): Promise<void> {
+		const { guard, userSource } = flow.row;
+		const userId = flow.row.userId!;
+		const initiator = await this.initiatorOf(req, flow);
+		const who = { guard, userSource, userId, method: oauth.name, ip: req.ip };
+		if ((await this.auth.factors.blocked(oauth.name, userSource, userId)) !== null) {
+			await this.auth.events.emit('fresh_auth_failed', { ...who, reason: 'rate_limited' });
+			throw new OAuthError('too_many_attempts');
 		}
-		const source = this.auth.getUserSource(userSource)!;
-		const entity = await source.findById(userId!);
-		if (!entity) throw new OAuthError('link_session_mismatch');
-		await this.linkIdentity(req, guard, userSource, userId!, oauth, profile, entity);
-		return this.redirect(reply, flow.data.redirect, { kratos_auth: 'linked' });
+		const refuse = async (code: string) => {
+			await this.auth.factors.failed(oauth.name, userSource, userId);
+			await this.auth.events.emit('fresh_auth_failed', { ...who, reason: 'verification_failed' });
+			return new OAuthError(code);
+		};
+		const identity = await this.auth.getStore().identities.find(userSource, oauth.name, profile.subject);
+		if (!identity || identity.userId !== userId) throw await refuse('confirm_identity_mismatch');
+		// The provider asked for the credentials again: its sign-in is after this flow began
+		const authTime = typeof profile.authTime === 'number' ? profile.authTime * 1000 : NaN;
+		const now = Date.now();
+		if (!(authTime >= flow.row.createdAt.getTime() - AUTH_TIME_SKEW_MS) || authTime > now + AUTH_TIME_SKEW_MS) {
+			throw await refuse('reauthentication_required');
+		}
+		await this.auth.factors.succeeded(oauth.name, userSource, userId);
+		await this.auth.stampSessionConfirmation(initiator.idHash, oauth.name);
+		await this.auth.events.emit('fresh_auth_passed', who);
+		return this.redirect(reply, flow.data.redirect, { kratos_auth: 'confirmed' });
 	}
 
 	private async linkIdentity(

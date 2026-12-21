@@ -71,6 +71,7 @@ import type { BoundUserSource } from './auth/users.js';
 import { resolveGuard, type ResolvedGuard } from './auth/guards.js';
 import { authStep, guardList } from './auth/middleware.js';
 import { MemoryAuthStore } from './auth/store/memory.js';
+import { oauthInternals } from './auth/signin/oauth/index.js';
 import { scheduleAuthStorePrune, type AuthStorePruneSchedule } from './auth/store/prune.js';
 import { registerAuthStore, AUTH_STORE_SCHEMA } from './auth/store/mikroOrm/register.js';
 import type { MikroOrmAuthStore } from './auth/store/mikroOrm/MikroOrmAuthStore.js';
@@ -1789,6 +1790,22 @@ export class Panel {
 				'[kratosjs] auth({ store: new MemoryAuthStore() }) is for tests and development (NODE_ENV=development or test): ' +
 					'every restart would sign everyone out. Leave `store` out to keep sessions in the database.',
 			);
+		}
+
+		// OAuth without redirectUri builds the callback URL from the request's Host header:
+		// behind a proxy that rewrites it, or with a forged Host, the provider gets the wrong one
+		if (this._auth && process.env.NODE_ENV === 'production') {
+			for (const method of this._auth.getMethods()) {
+				const internals = oauthInternals(method);
+				if (internals && !internals.redirectUri) {
+					this.getLogger().warn(
+						`[kratosjs] NODE_ENV=production and the OAuth method "${internals.name}" has no redirectUri: ` +
+							'its callback URL is built from the Host header of each request. Set redirectUri to the ' +
+							'callback URL registered at the provider (https://<your host><basePath>/auth/oauth/' +
+							`${internals.name}/callback).`,
+					);
+				}
+			}
 		}
 
 		// Build the merged server i18n instance (core → plugins → app) now that all
