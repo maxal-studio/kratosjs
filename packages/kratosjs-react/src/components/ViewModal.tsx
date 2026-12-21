@@ -5,6 +5,7 @@ import { ModalDrawer } from './ModalDrawer';
 import { ActionFormModal } from './ActionFormModal';
 import { RelationCreateModal } from './modals/RelationCreateModal';
 import { useRecordView } from './modals/view/useRecordView';
+import { actionsForRecord } from '../table/actionState';
 import { RecordDetails } from './modals/view/RecordDetails';
 import { RecordActions } from './modals/view/RecordActions';
 import { Slot } from '../slots/Slot';
@@ -184,9 +185,12 @@ export function ViewModal({
 		}
 	};
 
-	// Only actions with a backend handler (and not bulk-only) are shown
-	const filteredActions = (formSchema.actions?.filter((action: any) => !action.bulk && action.hasHandler) ||
-		[]) as any[];
+	// Only actions with a backend handler (and not bulk-only) are shown, minus those a
+	// server-side condition hides for this record (disabled ones are greyed out)
+	const filteredActions = actionsForRecord(
+		(formSchema.actions?.filter((action: any) => !action.bulk && action.hasHandler) || []) as any[],
+		view.actionStates,
+	);
 	const hasActionBar = canEdit || canDelete || filteredActions.length > 0;
 
 	const grouped = groupRelations(view.relations);

@@ -33,7 +33,9 @@ export interface TableQueryApi extends TableQueryState {
  * tabs, and pagination — plus the handlers that keep them consistent
  * (changing any criterion resets to page 1; manual filtering clears the tab).
  */
-export function useTableQuery(schema: SerializedTable): TableQueryApi {
+export function useTableQuery(schema: SerializedTable, fixedFilters?: Record<string, any>): TableQueryApi {
+	// Filters always sent on top of the user's (e.g. a TableBlock's recordIds); compared by value
+	const fixedKey = fixedFilters ? JSON.stringify(fixedFilters) : '';
 	// Filter defaults come from the schema
 	const initialFilters = useMemo(() => {
 		const defaults: Record<string, any> = {};
@@ -159,10 +161,11 @@ export function useTableQuery(schema: SerializedTable): TableQueryApi {
 			search: debouncedSearch || undefined,
 			sort: sortColumn,
 			sortDirection,
-			filters,
+			filters: fixedKey ? { ...filters, ...JSON.parse(fixedKey) } : filters,
 			queryBuilders: Object.keys(finalQueryBuilders).length > 0 ? finalQueryBuilders : undefined,
 		};
 	}, [
+		fixedKey,
 		queryBuilders,
 		schema.tabs,
 		activeTab,

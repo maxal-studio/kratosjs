@@ -1,6 +1,7 @@
 import { ApiError, apiPost } from './http';
 import { deriveApiBaseUrl } from './urls';
 import { translate } from '../i18n/activeLocale';
+import { saveActionDownload } from './actionDownload';
 
 export interface ActionResult {
 	success: boolean;
@@ -27,6 +28,8 @@ async function runAction(
 			},
 			deriveApiBaseUrl(apiUrl),
 		);
+		// A file the action returned is saved right away (as a download, never opened)
+		if (result?.download) saveActionDownload(result.download);
 		return {
 			...result,
 			success: result.success !== false,

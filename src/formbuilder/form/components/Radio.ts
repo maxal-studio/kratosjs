@@ -30,9 +30,14 @@ class BaseRadio extends Field {
 		const json = super.toJSON();
 		json.type = 'radio';
 
-		const options = (this as any).getOptions?.();
-		if (options) {
-			json.options = options;
+		// Options from an async function are filled in per request by the server
+		if ((this as any).hasPerRequestOptions?.()) {
+			json.asyncOptions = true;
+		} else {
+			const options = (this as any).getOptions?.();
+			if (options) {
+				json.options = options;
+			}
 		}
 
 		if (this.isInline()) {

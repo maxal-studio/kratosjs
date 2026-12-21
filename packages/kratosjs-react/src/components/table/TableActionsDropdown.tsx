@@ -4,10 +4,13 @@ import { SerializedTable } from '@maxal_studio/kratosjs';
 import { Icon } from '../utils/Icon';
 import { cn } from '../../utils/classNames';
 import { translate } from '../../i18n/activeLocale';
+import { actionsForRecord, statesOfRow } from '../../table/actionState';
 
 interface TableActionsDropdownProps {
 	schema: SerializedTable;
 	rowId: any;
+	/** The row: its `__actions` hide or disable conditional actions for it */
+	row?: any;
 	rowIndex: number;
 	totalRows: number;
 	isOpen: boolean;
@@ -18,13 +21,16 @@ interface TableActionsDropdownProps {
 export function TableActionsDropdown({
 	schema,
 	rowId,
+	row,
 	rowIndex,
 	totalRows,
 	isOpen,
 	onToggle,
 	onAction,
 }: TableActionsDropdownProps) {
-	if (!schema.actions || schema.actions.length === 0) {
+	// Actions a server-side condition hides for this row are left out, disabled ones greyed
+	const actions = actionsForRecord(schema.actions, statesOfRow(row));
+	if (actions.length === 0) {
 		return null;
 	}
 
@@ -88,15 +94,19 @@ export function TableActionsDropdown({
 									transform: dropdownPosition.opensUpward ? 'translateY(-100%)' : 'none',
 								}}>
 								<div className="py-1">
-									{schema.actions.map(action => (
+									{actions.map(action => (
 										<button
 											key={action.name}
+											disabled={action.disabled}
+											aria-disabled={action.disabled || undefined}
 											onClick={() => {
+												if (action.disabled) return;
 												onToggle();
 												onAction(action.name, rowId);
 											}}
 											className={cn(
-												'flex w-full items-center gap-2 px-4 py-2 text-left text-sm transition-colors hover:bg-hover/70',
+												'flex w-full items-center gap-2 px-4 py-2 text-left text-sm transition-colors',
+												action.disabled ? 'cursor-not-allowed opacity-50' : 'hover:bg-hover/70',
 												action.color || 'text-fg',
 											)}>
 											{action.icon && <Icon name={action.icon} size={16} />}

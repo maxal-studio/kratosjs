@@ -2,13 +2,22 @@ import { ForbiddenError, NotFoundError } from '../../http/HttpError';
 import { handleError, sendError } from '../../http/errors';
 import type { KratosRequest, KratosReply } from '../../http/types';
 import type { Panel } from '../../Panel';
+import type { Page } from '../../Page';
+import type { Block } from '../../blocks/Block';
+import { FormBlock } from '../../blocks/FormBlock';
 import { t } from '../../i18n/serverT';
 import type { Widget } from '../../widgets/Widget';
 import type { RegisteredResource } from '../types';
+import type { AuthUser } from '../../auth/types';
 import { getLogger } from '../../http/logger';
+import { SchemaValidator } from '../../validators/SchemaValidator';
+import { resolveFormOptions } from '../../formbuilder/perRequestOptions';
+import { optionsContextOf } from '../perRequestOptions';
+import { getRequestContext } from '../../RequestContextStorage';
 
 /**
- * Page endpoint: returns the serialized page definition with executed widget data.
+ * Page endpoints: the serialized page definition with executed widget data
+ * (`GET /pages/:page`), and form block submits (`POST /pages/:page/blocks/:block/submit`).
  */
 export class PageController {
 	constructor(private panel: Panel) {}
@@ -19,21 +28,8 @@ export class PageController {
 	async handlePageData(req: KratosRequest, reply: KratosReply): Promise<void> {
 		try {
 			const pageSlug = req.params.page as string;
-			const PageClass = this.panel.getPages().get(pageSlug);
-
-			if (!PageClass) {
-				sendError(reply, new NotFoundError(t('core:page.not_found', { slug: pageSlug })));
-				return;
-			}
-
-			// Check page access if hook is registered
-			if (this.panel.hooks.pageAccessCheck) {
-				const hasAccess = await this.panel.hooks.pageAccessCheck(pageSlug, req.authUser);
-				if (!hasAccess) {
-					sendError(reply, new ForbiddenError(t('core:page.access_denied')));
-					return;
-				}
-			}
+			const PageClass = await this.openPage(pageSlug, req.authUser, reply);
+			if (!PageClass) return;
 
 			// Serialize page (blocks() can use Page.getContext() inside)
 			let pageData = await PageClass.toJSON();
@@ -46,74 +42,226 @@ export class PageController {
 				};
 			}
 
-			// Collect widget execution promises
-			const widgetPromises: Array<Promise<{ name: string; data: any }>> = [];
+			// Form blocks with onSubmit post to their core route
+			const blocks = withSubmitUrls(pageData.blocks ?? [], pageSlug);
+			const { blocks: shown, widgetData } = await this.withWidgetData(blocks, req.authUser);
 
-			// The resource defining each widget name: every resource's widgets() runs at most
-			// once for the whole page (not once per widget block), the first resource wins
-			let widgetIndex: Map<string, { widget: Widget; registered: RegisteredResource }> | undefined;
-			const findWidget = (name: string) => {
-				if (!widgetIndex) {
-					widgetIndex = new Map();
-					for (const [, registered] of this.panel.getResources()) {
-						for (const [widgetName, widget] of this.panel.buildResourceWidgets(registered)) {
-							if (!widgetIndex.has(widgetName)) widgetIndex.set(widgetName, { widget, registered });
-						}
-					}
-				}
-				return widgetIndex.get(name);
-			};
-
-			const collectWidgets = (blocks: any[]): void => {
-				for (const block of blocks) {
-					if (block.type === 'widget' && block.widget) {
-						const found = findWidget(block.widget.name);
-						if (found) {
-							widgetPromises.push(
-								found.widget
-									.execute(this.panel.getEm(), found.registered.resourceClass.entity)
-									.then(data => ({ name: block.widget.name, data }))
-									.catch((error: any) => {
-										getLogger().error(`Error rendering widget data for ${block.widget.name}`, {
-											error,
-										});
-										return { name: block.widget.name, data: null };
-									}),
-							);
-						} else {
-							getLogger().warn(`Widget "${block.widget.name}" not found in any resource`);
-							widgetPromises.push(Promise.resolve({ name: block.widget.name, data: null }));
-						}
-					} else if (block.type === 'tabs' && block.tabs) {
-						// Recursively collect widgets from tabs
-						for (const tab of block.tabs) {
-							if (tab.blocks) {
-								collectWidgets(tab.blocks);
-							}
-						}
-					}
-				}
-			};
-
-			// Collect all widgets from blocks
-			collectWidgets(pageData.blocks);
-
-			// Execute all widgets in parallel
-			const widgetResults = await Promise.all(widgetPromises);
-
-			// Build widget data object
-			const widgetData: Record<string, any> = {};
-			for (const result of widgetResults) {
-				widgetData[result.name] = result.data;
-			}
-
-			// Return page data with widget data
 			reply.json({
-				page: pageData,
+				page: { ...pageData, blocks: shown },
 				widgetData: Object.keys(widgetData).length > 0 ? widgetData : undefined,
 			});
 		} catch (error: any) {
 			handleError(reply, error);
 		}
 	}
+
+	/**
+	 * `POST /pages/:page/blocks/:block/submit`: run a form block's `onSubmit` with the data
+	 * validated by its form. The page's access check applies, and the block must still be on
+	 * the page after `pageBlocksFilter`. Answers `{ message, redirect?, blocks?, widgetData? }`.
+	 */
+	async handleBlockSubmit(req: KratosRequest, reply: KratosReply): Promise<void> {
+		try {
+			const pageSlug = req.params.page as string;
+			const blockName = req.params.block as string;
+			const PageClass = await this.openPage(pageSlug, req.authUser, reply);
+			if (!PageClass) return;
+
+			const instances = await PageClass.blocks();
+			const block = findFormBlock(instances, blockName);
+			const notFound = () =>
+				sendError(reply, new NotFoundError(t('core:page.block_not_found', { block: blockName })));
+			const handler = block?.getSubmitHandler();
+			if (!block || !handler) {
+				notFound();
+				return;
+			}
+
+			// A block a plugin removed from this user's page cannot be submitted either
+			if (this.panel.hooks.pageBlocksFilter) {
+				const shown = await this.panel.hooks.pageBlocksFilter(
+					instances.map(b => b.toJSON()),
+					pageSlug,
+					req.authUser,
+				);
+				if (!hasFormBlockNamed(shown, blockName)) {
+					notFound();
+					return;
+				}
+			}
+
+			// The block's form validates the data (per-request select options resolved first);
+			// only the form's own fields reach the handler
+			const form = (await resolveFormOptions(block.getFormBuilder(), block.getForm(), optionsContextOf(req)))!;
+			const data = SchemaValidator.validateCreate(form, isPlainObject(req.body) ? req.body : {});
+
+			const result =
+				(await handler({
+					data,
+					user: req.authUser,
+					request: req,
+					get em() {
+						return getRequestContext()?.em;
+					},
+				})) ?? {};
+
+			let resultBlocks: any[] | undefined;
+			let widgetData: Record<string, any> = {};
+			if (Array.isArray(result.blocks) && result.blocks.length > 0) {
+				let serialized = result.blocks.map(b => b.toJSON());
+				if (this.panel.hooks.pageBlocksFilter) {
+					serialized = await this.panel.hooks.pageBlocksFilter(serialized, pageSlug, req.authUser);
+				}
+				const withData = await this.withWidgetData(withSubmitUrls(serialized, pageSlug), req.authUser);
+				resultBlocks = withData.blocks;
+				widgetData = withData.widgetData;
+			}
+
+			reply.json({
+				message: result.message ?? t('core:page.form_submitted'),
+				...(result.redirect ? { redirect: result.redirect } : {}),
+				...(resultBlocks ? { blocks: resultBlocks } : {}),
+				...(Object.keys(widgetData).length > 0 ? { widgetData } : {}),
+			});
+		} catch (error: any) {
+			handleError(reply, error);
+		}
+	}
+
+	/** The page class, or a 404/403 answer (and `undefined`). */
+	private async openPage(
+		pageSlug: string,
+		user: AuthUser | undefined,
+		reply: KratosReply,
+	): Promise<typeof Page | undefined> {
+		const PageClass = this.panel.getPages().get(pageSlug);
+		if (!PageClass) {
+			sendError(reply, new NotFoundError(t('core:page.not_found', { slug: pageSlug })));
+			return undefined;
+		}
+		if (this.panel.hooks.pageAccessCheck) {
+			const hasAccess = await this.panel.hooks.pageAccessCheck(pageSlug, user);
+			if (!hasAccess) {
+				sendError(reply, new ForbiddenError(t('core:page.access_denied')));
+				return undefined;
+			}
+		}
+		return PageClass;
+	}
+
+	/**
+	 * Run the widgets of serialized blocks (tabs included). Each widget's data comes from
+	 * the resource widget of the same name (every resource's widgets() runs at most once,
+	 * the first resource wins); a colour function of that widget is resolved with the data
+	 * onto the block.
+	 */
+	private async withWidgetData(
+		blocks: any[],
+		user: AuthUser | undefined,
+	): Promise<{ blocks: any[]; widgetData: Record<string, any> }> {
+		let widgetIndex: Map<string, { widget: Widget; registered: RegisteredResource }> | undefined;
+		const findWidget = (name: string) => {
+			if (!widgetIndex) {
+				widgetIndex = new Map();
+				for (const [, registered] of this.panel.getResources()) {
+					for (const [widgetName, widget] of this.panel.buildResourceWidgets(registered)) {
+						if (!widgetIndex.has(widgetName)) widgetIndex.set(widgetName, { widget, registered });
+					}
+				}
+			}
+			return widgetIndex.get(name);
+		};
+
+		const runs = new Map<string, Promise<any>>();
+		const run = (name: string): Promise<any> => {
+			if (!runs.has(name)) {
+				const found = findWidget(name);
+				runs.set(
+					name,
+					found
+						? found.widget
+								.execute(this.panel.getEm(), found.registered.resourceClass.entity)
+								.catch((error: any) => {
+									getLogger().error(`Error rendering widget data for ${name}`, { error });
+									return null;
+								})
+						: (getLogger().warn(`Widget "${name}" not found in any resource`), Promise.resolve(null)),
+				);
+			}
+			return runs.get(name)!;
+		};
+
+		const widgetData: Record<string, any> = {};
+		const visit = async (list: any[]): Promise<any[]> =>
+			Promise.all(
+				list.map(async block => {
+					if (block?.type === 'widget' && block.widget?.name) {
+						const name = block.widget.name as string;
+						const data = await run(name);
+						widgetData[name] = data;
+						const color = findWidget(name)?.widget.resolveColor(data, { name, user });
+						return color !== undefined ? { ...block, widget: { ...block.widget, color } } : block;
+					}
+					if (block?.type === 'tabs' && Array.isArray(block.tabs)) {
+						return {
+							...block,
+							tabs: await Promise.all(
+								block.tabs.map(async (tab: any) =>
+									Array.isArray(tab.blocks) ? { ...tab, blocks: await visit(tab.blocks) } : tab,
+								),
+							),
+						};
+					}
+					return block;
+				}),
+			);
+
+		return { blocks: await visit(blocks), widgetData };
+	}
+}
+
+/** The form block of that name among blocks (tabs included). */
+function findFormBlock(blocks: Block[], name: string): FormBlock | undefined {
+	for (const block of blocks) {
+		if (block instanceof FormBlock && block.getName() === name) return block;
+		const nested = findFormBlock(block.getChildBlocks(), name);
+		if (nested) return nested;
+	}
+	return undefined;
+}
+
+/** Whether serialized blocks (tabs included) hold a form block of that name. */
+function hasFormBlockNamed(blocks: any[], name: string): boolean {
+	return blocks.some(
+		block =>
+			(block?.type === 'form' && block.name === name) ||
+			(block?.type === 'tabs' &&
+				Array.isArray(block.tabs) &&
+				block.tabs.some((tab: any) => Array.isArray(tab.blocks) && hasFormBlockNamed(tab.blocks, name))),
+	);
+}
+
+/** Point form blocks with an `onSubmit` (and no own submit URL) at their core route. */
+function withSubmitUrls(blocks: any[], pageSlug: string): any[] {
+	return blocks.map(block => {
+		if (block?.type === 'form' && block.handlesSubmit && block.name && !block.submitUrl) {
+			return {
+				...block,
+				submitUrl: `pages/${encodeURIComponent(pageSlug)}/blocks/${encodeURIComponent(block.name)}/submit`,
+			};
+		}
+		if (block?.type === 'tabs' && Array.isArray(block.tabs)) {
+			return {
+				...block,
+				tabs: block.tabs.map((tab: any) =>
+					Array.isArray(tab.blocks) ? { ...tab, blocks: withSubmitUrls(tab.blocks, pageSlug) } : tab,
+				),
+			};
+		}
+		return block;
+	});
+}
+
+function isPlainObject(value: unknown): value is Record<string, any> {
+	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

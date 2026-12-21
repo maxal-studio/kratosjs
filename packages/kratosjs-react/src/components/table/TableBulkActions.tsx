@@ -3,10 +3,13 @@ import { SerializedTable } from '@maxal_studio/kratosjs';
 import { Icon } from '../utils/Icon';
 import { cn } from '../../utils/classNames';
 import { translate } from '../../i18n/activeLocale';
+import { actionsForSelection } from '../../table/actionState';
 
 interface TableBulkActionsProps {
 	schema: SerializedTable;
 	selectedCount: number;
+	/** The selected rows: their `__actions` hide or disable conditional bulk actions */
+	selectedRows?: any[];
 	onBulkAction: (actionName: string, selectedIds: any[]) => void;
 	onClearSelection: () => void;
 	canDelete?: boolean;
@@ -15,6 +18,7 @@ interface TableBulkActionsProps {
 export function TableBulkActions({
 	schema,
 	selectedCount,
+	selectedRows = [],
 	onBulkAction,
 	onClearSelection,
 	canDelete = true,
@@ -23,7 +27,7 @@ export function TableBulkActions({
 		return null;
 	}
 
-	const visibleBulkActions = schema.bulkActions.filter(action => {
+	const visibleBulkActions = actionsForSelection(schema.bulkActions, selectedRows).filter(action => {
 		if ((action.name === 'delete' || action.name === 'bulkDelete') && !canDelete) {
 			return false;
 		}
@@ -43,9 +47,11 @@ export function TableBulkActions({
 				{visibleBulkActions.map(action => (
 					<button
 						key={action.name}
-						onClick={() => onBulkAction(action.name, [])}
+						disabled={action.disabled}
+						onClick={() => !action.disabled && onBulkAction(action.name, [])}
 						className={cn(
 							'inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-sm font-medium transition-colors',
+							action.disabled && 'cursor-not-allowed opacity-50',
 							action.color
 								? `${action.color} hover:opacity-90`
 								: 'text-fg-secondary hover:bg-hover/70 hover:text-fg',

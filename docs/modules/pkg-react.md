@@ -104,6 +104,13 @@ Tokens live only in HTTP-only cookies. Every request is sent with `credentials: 
 - **Login challenges**: `login()` returns `authenticated` or `challenge` (`:118-130`). The challenge is answered via `verifyChallenge` → `POST /auth/challenge`, whose error carries `code` (`authApiClient.ts:57-74`). An OAuth challenge arrives in the URL hash (`takeChallengeFromHash`, `AuthContext.tsx:28`).
 - `login()` and `logout()` clear the schema cache because schemas carry per-user capability flags (`authApiClient.ts:37,128`).
 
+## Actions, blocks and widgets (5.0, theme C)
+
+- **Action downloads** (Gamnoid #6): `api/actionsApi.ts` `runAction` saves `result.download` with `saveActionDownload` (`api/actionDownload.ts`): base64 → Blob typed **`application/octet-stream`** (never the declared type) → temporary `<a download>` click → removed, URL revoked. It never navigates to the blob URL nor calls `window.open`. Every action path (row, bulk, header, form modal, view modal) goes through `runAction`. Test: `api/actionDownload.test.ts`.
+- **Per-record action state** (Gamnoid #7): `table/actionState.ts` (`ROW_ACTIONS_KEY = '__actions'`, `actionsForRecord`, `actionsForSelection`). `TableActionsDropdown` (gets `row` from `TableRow`/`GridCard`) leaves out hidden actions and disables disabled ones; `TableBulkActions` (gets `selectedRows`) does it for a selection; the view modal asks `getRecord(…, { actions: true })` (`?actions=1`) and filters with `metadata.actions`; header actions with `disabled: true` render disabled. Display only: the server enforces. Test: `table/actionState.test.tsx`.
+- **Widget colours** (Gamnoid #10): `useTableWidgets({ onColors })` hands over the answer's `colors`; `WidgetRenderer` `widgetColors` overrides `widget.color`. Page answers come with the colour already on the block. Test: `components/widgets/WidgetRenderer.colors.test.tsx`.
+- **Form blocks** (Gamnoid #5): `FormBlockRenderer` renders the submit answer's `blocks` (with `widgetData`) under the form via `BlockRenderer`. `TableBlockRenderer` with `block.resource` loads the resource's table schema and renders `TableRenderer` on the resource's endpoints with `fixedFilters` (`{ [recordKey]: recordIds }`, merged into every list query by `useTableQuery(schema, fixedFilters)`). Tests: `components/blocks/{FormBlockRenderer,TableBlockRenderer}.test.tsx`.
+
 ## Config (options + defaults)
 
 `MountAdminPanelOptions` (`app.tsx:15-75`):

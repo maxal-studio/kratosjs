@@ -104,7 +104,9 @@ Action.make('delete').modalDescription('Are you sure you want to delete this rec
 
 #### Form
 
-Add a form to collect data before executing the action:
+Add a form to collect data before executing the action (select options may come from an
+`async ({ user, em }) => options` function, resolved per request: see
+[Select](../forms/select.md)):
 
 ```typescript
 Action.make('verify').form(
@@ -113,6 +115,45 @@ Action.make('verify').form(
 		TextInput.make('reason').label('Reason').required(),
 	]),
 );
+```
+
+#### Per-record visibility: `visible` / `hidden` / `disabled`
+
+Hide or grey out an action per record and per user. The condition gets `{ record, user }`
+and may be `async`; it runs **on the server**, never in the browser:
+
+```typescript
+Action.make('approve')
+	// Not offered to the admin who asked for the hold
+	.visible(({ record, user }) => record.requestedBy !== user?.id);
+
+Action.make('reopen')
+	// Shown, but greyed out until the hold is closed
+	.disabled(({ record }) => record.status !== 'closed');
+```
+
+- Row and bulk actions are evaluated for every row of a list answer (rows carry
+  `__actions: { approve: { visible, disabled } }`), and for the record in the record view.
+  The row menu leaves hidden actions out and shows disabled ones greyed; the bulk bar does
+  the same when any selected row hides or disables the action.
+- Header actions are evaluated without a record (`record` is undefined) when the table
+  schema is served: hidden ones are left out, disabled ones are greyed.
+- The same conditions are **enforced when the action runs**: if one target record hides or
+  disables the action, the request is refused with 403 `This action is not available for
+this record`. Hiding in the UI is not the only check.
+- `record` is the stored row: on lists only the table's columns plus `extraFields`. Put the
+  fields a condition reads (`requestedBy`, `status`) in a column or in `extraFields`. When
+  the action runs, the records are loaded whole.
+- A condition that throws counts as hidden.
+
+#### Actions that change records: `writes()`
+
+By default an action needs only read access (`canView`) to the resource. Declare an action
+that changes records with `writes()`: running it then also needs `canEdit` (and the resource
+must not be `readOnly`), and it is not offered to users who cannot edit.
+
+```typescript
+Action.make('recalculate').writes();
 ```
 
 ## Bulk Actions
@@ -210,26 +251,63 @@ The action handler receives an object (`ActionHandlerData`) with:
   in `table()`, still present after the panel's `tableSchemaFilter` (the permissions
   plugin's action permissions). A handler in `actions()` that no table action names
   cannot be run; declare it, for example as a header action.
-- The user may read the resource, and the panel's `actionAccessCheck` hook allows the action.
-- Each target record is one the user can open (the resource's find hooks) and may
-  update (the panel's `dataFilter` hook with `'update'`). An id the user cannot open is
-  skipped; a record `dataFilter` refuses refuses the action (403).
+- The user may read the resource (and edit it, for a `writes()` action), and the panel's
+  `actionAccessCheck` hook allows the action.
+- Each target record is one the user can open (the resource's find hooks) and may run
+  the action on (the panel's `dataFilter` hook with `'action'` and `{ action }`). An id the
+  user cannot open is skipped; a record `dataFilter` refuses refuses the action (403).
+- The action's `visible` / `disabled` conditions hold for every target record (403
+  otherwise; for a header action, evaluated without a record).
 - `formData` passes the action form's validation (required fields, rules, types). Only
   the form's own fields reach the handler, and fields hidden for the submitted values
   are left out.
 
 ### Action Handler Return Value
 
-Action handlers should return:
+Action handlers return (every field is optional; returning nothing is a success):
 
 ```typescript
 {
 	redirect?: string; // Path where to redirect
-	success: boolean;
+	success?: boolean; // false answers 400 with `message`
 	message?: string;
 	data?: any;
+	refreshBadges?: boolean; // refetch the navigation badges
+	download?: { filename: string; contentType?: string; body: Buffer | Uint8Array | string };
 }
 ```
+
+### File downloads
+
+Return `download` to hand the user a file (at most 10 MB; it travels inline, base64 in the
+JSON answer):
+
+```typescript
+static actions(): Record<string, ActionHandler> {
+	return {
+		exportKeys: async ({ records = [] }) => ({
+			message: 'Key record ready',
+			download: {
+				filename: `keys-${Date.now()}.csv`,
+				contentType: 'text/csv',
+				body: records.map(r => `${r.id},${r.fingerprint}`).join('\n'),
+			},
+		}),
+	};
+}
+```
+
+- The file name is sanitized (last path segment, no control characters, quotes or
+  reserved characters, no leading dots, at most 200 characters).
+- `contentType` must be one of `text/csv`, `application/json`, `text/plain`,
+  `application/pdf`, `application/zip`, `image/png`; anything else is sent as
+  `application/octet-stream`.
+- The admin client always saves the file through a Blob typed `application/octet-stream`
+  and a temporary `<a download>`; it never opens it (an HTML file cannot run in the admin
+  origin).
+- A body over 10 MB is a server error (500). For larger files, serve them from your own
+  route (`panel.route()`) and return a `redirect` to it; signed one-time download URLs are
+  planned for 5.1.
 
 ## Complete Example
 

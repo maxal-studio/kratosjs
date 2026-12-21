@@ -45,6 +45,8 @@ static widgets(): Widget[] {
 
 `StatsWidget.make(name)` → `.label(text)`, `.icon(lucideName)`, `.color(color)`, `.prefix(text)`, `.suffix(text)`, `.currency(code)`, `.precision(n)`, `.format('number' | 'currency' | 'percentage')`, `.render(async (em, entity) => number)`. The render returns a scalar.
 
+`.color(value)` is a CSS class name (e.g. `text-red-600`, it must exist in the admin CSS), or a function of the data computed on the server: `.color((value, { name, user }) => (value > 0 ? 'text-red-600' : 'text-green-600'))`. The widgets answer carries it in `colors: { [name]: class }`; page answers set it on the widget block.
+
 ## ChartWidget
 
 `ChartWidget.make(name)` → `.label(text)`, `.icon(lucideName)`, `.color(color)`, `.type('pie' | 'bar' | 'line')`, `.showLegend()`, `.render(async (em, entity) => ChartDataPoint[])`. The render returns `{ label: string; value: number }[]`.
@@ -53,7 +55,7 @@ static widgets(): Widget[] {
 
 ## Table widgets and list filters
 
-A resource's widgets show above its table and load with their own request, `POST /:slug/widgets` (same body as `/:slug/list`, plus optional `names: [...]` to compute only some; answers `{ widgets: { [name]: data } }`), not with the rows: paging and sorting don't recompute them, filter/search/tab changes and saves do. To follow the table's filters, read `getRequestContext()` in `render`: `ctx.databaseAdapter.buildFiltersQuery(ctx.listParams)` gives the list's `where` (after `beforeList` hooks). The list answer has no `widgets` key any more.
+A resource's widgets show above its table and load with their own request, `POST /:slug/widgets` (same body as `/:slug/list`, plus optional `names: [...]` to compute only some; answers `{ widgets: { [name]: data }, colors? }`), not with the rows: paging and sorting don't recompute them, filter/search/tab changes and saves do. To follow the table's filters, read `getRequestContext()` in `render`: `ctx.databaseAdapter.buildFiltersQuery(ctx.listParams)` gives the list's `where` (after `beforeList` hooks). The list answer has no `widgets` key any more.
 
 ## Where widgets appear
 

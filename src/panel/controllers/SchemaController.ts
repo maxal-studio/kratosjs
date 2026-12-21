@@ -3,6 +3,9 @@ import type { Panel } from '../../Panel';
 import { getFilteredCapabilities } from '../access';
 import { enrichFormSchemaRelationships } from '../enrichFormSchema';
 import { getPanelResource } from './utils';
+import { applyHeaderActionStates, withoutWritingActions } from '../actionState';
+import { optionsContextOf, resolveActionForm, resolveTableOptions } from '../perRequestOptions';
+import { resolveFormOptions } from '../../formbuilder/perRequestOptions';
 
 /**
  * Serves the form and table schemas of a resource (GET /:resource/schema/*).
@@ -54,6 +57,22 @@ export class SchemaController {
 
 		// Get filtered capabilities (includes plugin permissions)
 		const capabilities = await getFilteredCapabilities(this.panel, resource, req.authUser);
+
+		// Actions that write are not offered to a user who cannot edit
+		if (!capabilities.canEdit && schema.actions) schema = withoutWritingActions(schema);
+
+		// Per-request options: the form's own selects and the row actions' forms
+		const optionsContext = optionsContextOf(req);
+		schema = (await resolveFormOptions(this.panel.resourceForm(resource), schema, optionsContext)) ?? schema;
+		if (Array.isArray(schema.actions)) {
+			const rowActions = this.panel.resourceTable(resource).getActions();
+			schema = {
+				...schema,
+				actions: await Promise.all(
+					schema.actions.map(action => resolveActionForm(rowActions, action, optionsContext)),
+				),
+			};
+		}
 
 		reply.json({
 			resource: resource.resourceClass.getSlug(),
@@ -109,6 +128,15 @@ export class SchemaController {
 
 		// Get filtered capabilities (includes plugin permissions)
 		const capabilities = await getFilteredCapabilities(this.panel, resource, req.authUser);
+
+		// Actions that write are not offered to a user who cannot edit
+		if (!capabilities.canEdit) schema = withoutWritingActions(schema);
+
+		// Header actions' visible/disabled conditions (without a record), then the
+		// per-request options of the select filters and the actions' forms
+		const table = this.panel.resourceTable(resource);
+		schema = await applyHeaderActionStates(table, schema, req.authUser);
+		schema = await resolveTableOptions(table, schema, optionsContextOf(req));
 
 		reply.json({
 			resource: resource.resourceClass.getSlug(),

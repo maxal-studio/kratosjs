@@ -1,6 +1,24 @@
 import { SerializedAction } from '../../types';
 import { FormBuilder, SerializedForm } from '../../../formbuilder';
 import { makeConfigurable } from '../../../utils/configurable';
+import type { AuthUser } from '../../../auth/types';
+
+/** What an action's `visible` / `disabled` condition receives. */
+export interface ActionConditionContext {
+	/** The row the action is offered for (none for a header action) */
+	record?: any;
+	/** The signed-in user */
+	user?: AuthUser;
+}
+
+/** A per-record, per-user condition: evaluated on the server, never sent to the browser. */
+export type ActionCondition = boolean | ((context: ActionConditionContext) => boolean | Promise<boolean>);
+
+/** The state of one action for one record. */
+export interface ActionState {
+	visible: boolean;
+	disabled: boolean;
+}
 
 export type ActionHandler = (row: any) => Promise<{ success: boolean; message?: string; data?: any }>;
 export type ActionCallback = (record?: any) => void | Promise<void>;
@@ -19,7 +37,11 @@ export class Action {
 	protected _actionCallback?: ActionCallback;
 	protected _handler?: ActionHandler;
 	protected _form?: SerializedForm;
+	protected _formBuilder?: FormBuilder;
 	protected _export?: string;
+	protected _visible?: ActionCondition;
+	protected _disabled?: ActionCondition;
+	protected _writes: boolean = false;
 
 	constructor(name: string) {
 		this._name = name;
@@ -83,8 +105,75 @@ export class Action {
 	 * Set form schema for the action
 	 */
 	form(formBuilder: FormBuilder): this {
+		this._formBuilder = formBuilder;
 		this._form = formBuilder.toJSON();
 		return this;
+	}
+
+	/**
+	 * Show the action only where the condition holds, per record and per user. The
+	 * condition runs on the server: for every row of a list answer and for the record of a
+	 * record answer (the client hides the action there), and again when the action runs
+	 * (403 when it does not hold for a target record). A header action has no record.
+	 * @example Action.make('approve').visible(({ record, user }) => record.requestedBy !== user?.id)
+	 */
+	visible(condition: ActionCondition = true): this {
+		this._visible = condition;
+		return this;
+	}
+
+	/** Hide the action where the condition holds (the opposite of {@link visible}). */
+	hidden(condition: ActionCondition = true): this {
+		this._visible = typeof condition === 'function' ? async context => !(await condition(context)) : !condition;
+		return this;
+	}
+
+	/**
+	 * Show the action greyed out where the condition holds, per record and per user;
+	 * evaluated and enforced on the server like {@link visible}.
+	 * @example Action.make('reopen').disabled(({ record }) => record.status !== 'closed')
+	 */
+	disabled(condition: ActionCondition = true): this {
+		this._disabled = condition;
+		return this;
+	}
+
+	/**
+	 * Declare that the action changes records: running it then needs `canEdit` on the
+	 * resource, as well as `canView` (the default for actions).
+	 */
+	writes(condition: boolean = true): this {
+		this._writes = condition;
+		return this;
+	}
+
+	isWriting(): boolean {
+		return this._writes;
+	}
+
+	/** True when the action has a `visible` or `disabled` condition. */
+	hasConditions(): boolean {
+		return this._visible !== undefined || this._disabled !== undefined;
+	}
+
+	/**
+	 * The action's state for a record and a user. A condition that throws counts as
+	 * hidden (fail closed).
+	 */
+	async stateFor(context: ActionConditionContext): Promise<ActionState> {
+		const check = async (condition: ActionCondition | undefined, fallback: boolean): Promise<boolean> => {
+			if (condition === undefined) return fallback;
+			if (typeof condition !== 'function') return condition;
+			return !!(await condition(context));
+		};
+		try {
+			return {
+				visible: await check(this._visible, true),
+				disabled: await check(this._disabled, false),
+			};
+		} catch {
+			return { visible: false, disabled: true };
+		}
 	}
 
 	/**
@@ -163,6 +252,11 @@ export class Action {
 		return this._form;
 	}
 
+	/** The action's form builder (to resolve per-request select options). */
+	getFormBuilder(): FormBuilder | undefined {
+		return this._formBuilder;
+	}
+
 	toJSON(): SerializedAction {
 		return {
 			type: 'action',
@@ -175,6 +269,7 @@ export class Action {
 			modalDescription: this._modalDescription,
 			form: this._form,
 			...(this._export ? { export: this._export } : {}),
+			...(this._writes ? { writes: true } : {}),
 		};
 	}
 

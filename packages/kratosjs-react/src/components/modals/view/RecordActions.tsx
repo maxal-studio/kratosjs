@@ -49,7 +49,8 @@ export function RecordActions({
 				{actions.map(action => (
 					<PillButton
 						key={action.name}
-						onClick={() => onAction(action)}
+						disabled={action.disabled === true}
+						onClick={() => action.disabled !== true && onAction(action)}
 						className={cn('shrink-0', action.color)}
 						icon={action.icon ? <Icon name={action.icon} size={16} /> : undefined}>
 						{action.label}

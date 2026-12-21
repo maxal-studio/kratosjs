@@ -50,6 +50,8 @@ export interface QueryResult {
  */
 export interface WidgetsResult {
 	widgets: Record<string, any>;
+	/** Each widget's colour for its data, when the widget's colour is a function */
+	colors?: Record<string, string>;
 }
 
 /**

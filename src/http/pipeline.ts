@@ -280,6 +280,10 @@ export function buildPanelRouteTable(panel: Panel): RouteDefinition[] {
 
 	// Page routes (before resource routes to avoid conflicts)
 	add('GET', '/pages/:page', pageController.handlePageData.bind(pageController), { auth: 'required' });
+	// A form block's onSubmit (FormBlock.onSubmit): page access, the block's form validates
+	add('POST', '/pages/:page/blocks/:block/submit', pageController.handleBlockSubmit.bind(pageController), {
+		auth: 'required',
+	});
 
 	// Global search endpoint (before resource routes)
 	add('POST', '/global-search', searchController.handleGlobalSearch.bind(searchController), { auth: 'required' });

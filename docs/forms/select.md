@@ -18,6 +18,26 @@ SelectInput.make('role').options({
 });
 ```
 
+## Options per request
+
+Give `options()` an `async` function to compute the options on the server for each request
+(the signed-in user and the request's entity manager):
+
+```typescript
+SelectInput.make('lookup').options(async ({ user, em }) => {
+	const lookups = await em!.find(Lookup, { owner: user?.id, closed: false });
+	return Object.fromEntries(lookups.map(l => [String(l.id), l.title]));
+});
+```
+
+- The options are resolved in the schema endpoints (resource forms, action forms) and
+  before a write, an action's form data or a form block's submit is validated: the value
+  must be one of the options resolved for that request. When the function returns no
+  options, no value is accepted.
+- Only an `async` function (or one returning a promise) is resolved per request; a plain
+  function is still called once when the form is built.
+- The admin client caches schemas per session: new options show after a reload.
+
 ## Multiple Selection
 
 Allow users to select multiple options:

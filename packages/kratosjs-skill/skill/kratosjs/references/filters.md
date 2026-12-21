@@ -29,6 +29,8 @@ static table() {
 
 `QueryBuilderFilter` and `CustomFilter` have matching client components (`QueryBuilderFilterComponent`, `CustomFilterComponent`) exported from `@maxal_studio/kratosjs-react` when you need to customize rendering.
 
+`SelectFilter.options(async ({ user, em }) => ({ value: label }))` computes the options on the server per request (in the table schema endpoint), e.g. "my open lookups". Only an `async` function is accepted. Values are not checked against the options: scope what the user may list with the resource's `scope` hook.
+
 ## Notes
 
 - Filters are declarative and serialize to the client; the server applies them to the MikroORM query.

@@ -1,4 +1,5 @@
 import { BadRequestError, ForbiddenError, NotFoundError } from '../../http/HttpError';
+import { actionStatesFor, conditionalRecordActions, ROW_ACTIONS_KEY } from '../actionState';
 import { handleError, sendError } from '../../http/errors';
 import type { KratosRequest, KratosReply } from '../../http/types';
 import type { Panel } from '../../Panel';
@@ -182,6 +183,13 @@ export class RelationController {
 			// The related rows were read for this user and are about to be sent (metering, audit)
 			await relatedResourceInstance.runOnRead('relation', result.data);
 
+			// Per-row visible/disabled state of the related resource's conditional actions
+			const actionStates = await actionStatesFor(
+				conditionalRecordActions(this.panel.resourceTable(relatedResource), visibleSchema),
+				result.data,
+				req.authUser,
+			);
+
 			// Apply column formatters and media transform
 			if (tableSchema && result.data.length > 0) {
 				// Apply column formatters if any columns have formatters
@@ -196,6 +204,12 @@ export class RelationController {
 
 			// Only the related table's columns leave
 			result.data = relatedResourceInstance.tableColumns(result.data);
+			if (actionStates) {
+				result.data = result.data.map((row: any, index: number) => ({
+					...row,
+					[ROW_ACTIONS_KEY]: actionStates[index],
+				}));
+			}
 
 			reply.json(result);
 		} catch (error: any) {

@@ -91,7 +91,7 @@ The resource methods return **stored rows** (Gamnoid #32). The controllers cut a
 
 ### Actions
 
-`ActionHandler = (data: ActionHandlerData) => Promise<ActionResponse>` (`src/panel/types.ts:31`; exported with `ActionHandlerData`, `ActionResponse`, `ActionRequest`, `RegisteredResource` at `index.ts:213-224`). `ActionHandlerData` is `{ records?, formData?, user?, request?, em? }` and `ActionResponse` is `{ success, message?, data?, redirect?, refreshBadges? }` (`types.ts:12-45`). The handler map comes from `ResourceClass.actions()` and is **captured once at registration** (`Panel.ts:2487`). Row, bulk and header actions all go through `Resource.runAction`. For which records are loaded and which access checks apply, see `controllers.md`.
+`ActionHandler = (data: ActionHandlerData) => Promise<ActionResponse | void>` (`src/panel/types.ts:31`; exported with `ActionHandlerData`, `ActionResponse`, `ActionRequest`, `RegisteredResource` at `index.ts:213-224`). `ActionHandlerData` is `{ records?, formData?, user?, request?, em? }` and `ActionResponse` is `{ success?, message?, data?, redirect?, refreshBadges?, download? }` (nothing returned = success) (`types.ts:12-45`). The handler map comes from `ResourceClass.actions()` and is **captured once at registration** (`Panel.ts:2487`). Row, bulk and header actions all go through `Resource.runAction`. For which records are loaded and which access checks apply, see `controllers.md`.
 
 ## findById / findManyById
 
@@ -104,7 +104,7 @@ The resource methods return **stored rows** (Gamnoid #32). The controllers cut a
 ## Config / defaults
 
 - `canCreate/canEdit/canDelete/canView`: each is true unless explicitly `false` (or `readOnly` for the first three). A panel `capabilitiesFilter` hook may override all four per user (`src/panel/access.ts`), except that `readOnly` keeps create/edit/delete off.
-- Labels: `getLabel()` returns `label`, or else the slug capitalised **with its last character cut off** (`:253`). `getPluralLabel()` returns `pluralLabel`, or `label + 's'`, or the capitalised slug (`:259-264`).
+- Labels: `getLabel()` returns `label`, or else the slug capitalised and made singular by its English ending (`ies`→`y`, `sses/xes/zes/ches/shes`→drop `es`, a final `s` not after `s`→dropped; `staff` stays; fixed in 5.0: it cut the last character whatever it was). `getPluralLabel()` returns `pluralLabel`, or `label + 's'`, or the capitalised slug (`:259-264`).
 - `getRelations()`: `type` is always `'hasMany'`. Label, plural label and icon default to the related resource's. `relatedKey` defaults to `'_id'` (`:402`).
 - `getSearchableFields()`: columns with `searchable: true`, using `searchColumns` when it is set, de-duplicated (`:342-361`).
 - `QueryParams` (`types.ts`): `page, perPage, search, searchFields, searchModes, sort, sortDirection, filters, queryBuilders, populate, select, skipCount, grouping, scope`. The client-side limits are applied in `listQuery.ts` (see `controllers.md`).

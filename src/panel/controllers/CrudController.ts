@@ -2,7 +2,7 @@ import { sendError } from '../../http/errors';
 import { BadRequestError, ForbiddenError, NotFoundError } from '../../http/HttpError';
 import type { KratosRequest, KratosReply } from '../../http/types';
 import type { Panel } from '../../Panel';
-import { ActionRequest } from '../types';
+import { ActionRequest, ActionResponse } from '../types';
 import { applyColumnFormatters, applyFieldFormatters } from '../../utils/dataFormatters';
 import {
 	getFileUploadFields,
@@ -19,6 +19,16 @@ import { listedFields, needsSearchAnswer, sanitizeListQuery, searchGiven, search
 import { t } from '../../i18n/serverT';
 import { getRequestContext } from '../../RequestContextStorage';
 import { getLogger } from '../../http/logger';
+import {
+	actionAllowedFor,
+	actionStatesFor,
+	conditionalRecordActions,
+	hasConditionalRecordActions,
+	ROW_ACTIONS_KEY,
+} from '../actionState';
+import { serializeActionDownload } from '../actionDownload';
+import { actionBuilderFor, optionsContextOf } from '../perRequestOptions';
+import { resolveFormOptions } from '../../formbuilder/perRequestOptions';
 
 /** The searchable fields of a table's columns (`searchUsing` columns, else the name). */
 function searchFieldsOf(schema: any): string[] {
@@ -166,6 +176,22 @@ export class CrudController {
 			// The record was read for this user and is about to be sent (metering, audit)
 			await resourceInstance.runOnRead('view', [result]);
 
+			// `?actions=1` (the record view): the visible/disabled state of the row actions
+			// that have conditions (asked for, since it builds the table)
+			const wantsActions = req.query?.actions === '1' || req.query?.actions === 'true';
+			const tableBuilder = wantsActions ? this.panel.resourceTable(registered) : undefined;
+			const [actionStates] =
+				tableBuilder && hasConditionalRecordActions(tableBuilder)
+					? ((await actionStatesFor(
+							conditionalRecordActions(
+								tableBuilder,
+								await this.visibleTable(registered, resourceInstance, authUser),
+							),
+							[result],
+							authUser,
+						)) ?? [])
+					: [];
+
 			// Apply field formatters if any fields have formatters
 			const formBuilder = this.panel.resourceForm(registered);
 			result = await applyFieldFormatters(result, formBuilder);
@@ -185,6 +211,7 @@ export class CrudController {
 				data: resourceInstance.formFields(transformedResult),
 				metadata: {
 					...(recordTitle ? { recordTitle } : {}),
+					...(actionStates ? { actions: actionStates } : {}),
 				},
 			});
 		} catch (error: any) {
@@ -251,9 +278,17 @@ export class CrudController {
 			// The rows were read for this user and are about to be sent (metering, audit)
 			await resourceInstance.runOnRead('list', result.data ?? []);
 
+			// Per-row visible/disabled state of the actions that have conditions, from the
+			// stored rows (before formatters)
+			const tableBuilder = this.panel.resourceTable(registered);
+			const actionStates = await actionStatesFor(
+				conditionalRecordActions(tableBuilder, filteredTableSchema),
+				result.data ?? [],
+				authUser,
+			);
+
 			// Apply column formatters if any columns have formatters
 			if (result.data && result.data.length > 0) {
-				const tableBuilder = this.panel.resourceTable(registered);
 				result.data = await applyColumnFormatters(result.data, tableBuilder);
 			}
 
@@ -266,6 +301,12 @@ export class CrudController {
 
 			// Only the table's columns leave (hooks, dataFilter and formatters saw the rows as loaded)
 			result.data = resourceInstance.tableColumns(result.data ?? []);
+			if (actionStates) {
+				result.data = result.data.map((row: any, index: number) => ({
+					...row,
+					[ROW_ACTIONS_KEY]: actionStates[index],
+				}));
+			}
 
 			// Widgets have their own request (POST /:resource/widgets): paging, sorting and
 			// refreshing the table do not recompute them
@@ -322,6 +363,7 @@ export class CrudController {
 				.filter(name => !requested || requested.has(name));
 
 			const widgets: Record<string, any> = {};
+			const colors: Record<string, string> = {};
 			if (names.length > 0) {
 				// The list query the widgets filter by, as the list would run it
 				await resourceInstance.prepareList(this.buildListParams(req, tableSchema, visibleSchema));
@@ -338,13 +380,23 @@ export class CrudController {
 				);
 				names.forEach((name, index) => {
 					widgets[name] = results[index];
+					const color = resourceWidgets.get(name)!.resolveColor(results[index], { name, user: req.authUser });
+					if (color !== undefined) colors[name] = color;
 				});
 			}
 
-			reply.json({ widgets });
+			// The colour of each widget for its data (color(fn) is resolved here)
+			reply.json({ widgets, ...(Object.keys(colors).length > 0 ? { colors } : {}) });
 		} catch (error: any) {
 			handleError(reply, error);
 		}
+	}
+
+	/** The table this user sees: the resource's table after the panel's `tableSchemaFilter`. */
+	private async visibleTable(registered: any, resourceInstance: any, user: any): Promise<any> {
+		const schema = resourceInstance.getTableSchema();
+		if (!this.panel.hooks.tableSchemaFilter) return schema;
+		return this.panel.hooks.tableSchemaFilter({ ...schema }, registered.resourceClass.getSlug(), user);
 	}
 
 	/**
@@ -743,11 +795,29 @@ export class CrudController {
 				}
 			}
 
+			// The action's builder: its visible/disabled conditions and its form's options
+			const builder = actionBuilderFor(this.panel.resourceTable(registered), definition);
+
+			// An action that declares .writes() changes records: it needs canEdit too
+			if (definition.writes === true || builder?.isWriting()) {
+				const editAccess = await checkOperationAccess(this.panel, registered, 'update', req.authUser);
+				if (!editAccess.allowed) {
+					sendError(reply, new ForbiddenError(editAccess.message));
+					return;
+				}
+			}
+
 			// The action's form data is validated against its form like any record form:
-			// required fields, rules, types, and only the form's own fields reach the handler
+			// required fields, rules, types, and only the form's own fields reach the handler.
+			// Selects with per-request options are checked against this request's options.
+			const actionForm = await resolveFormOptions(
+				builder?.getFormBuilder(),
+				definition.form,
+				optionsContextOf(req),
+			);
 			const formData =
-				definition.form && Array.isArray(definition.form.components)
-					? SchemaValidator.validateCreate(definition.form, data.formData ?? {})
+				actionForm && Array.isArray(actionForm.components)
+					? SchemaValidator.validateCreate(actionForm, data.formData ?? {})
 					: (data.formData ?? {});
 
 			// The target records: ids the user can open (find hooks) and may run this action on
@@ -778,6 +848,13 @@ export class CrudController {
 				}
 			}
 
+			// visible/disabled conditions hold for every target record (a header action:
+			// without a record), not only in the UI
+			if (!(await actionAllowedFor(builder, records, req.authUser))) {
+				sendError(reply, new ForbiddenError(t('core:action.not_available')));
+				return;
+			}
+
 			// Always pass { records, formData } - records will be an array with one item for single actions
 			const handlerData = {
 				records,
@@ -791,9 +868,14 @@ export class CrudController {
 
 			// Execute the action handler through the hook pipeline (beforeAction/afterAction/onError).
 			// Handler can still use getRequestContext() if needed.
-			const result = await resourceInstance.runAction(action, handler, handlerData);
+			// A handler that returns nothing succeeded
+			const result = ((await resourceInstance.runAction(action, handler, handlerData)) ?? {
+				success: true,
+			}) as ActionResponse;
 
-			if (result.success) {
+			if (result.success !== false) {
+				// A file to save: checked (size, name, type) before anything is answered
+				const download = result.download ? serializeActionDownload(result.download) : undefined;
 				// The action may have changed this resource's records (or, when it asks for a
 				// badge refresh, any): drop the cached badges that may be stale
 				this.panel.invalidateNavigationBadges(result.refreshBadges ? undefined : slug);
@@ -805,6 +887,7 @@ export class CrudController {
 					...(result.redirect ? { redirect: result.redirect } : {}),
 					message: result.message || t('core:action.completed'),
 					data: result.data,
+					...(download ? { download } : {}),
 					...(result.refreshBadges ? { refreshBadges: true } : {}),
 				});
 			} else {

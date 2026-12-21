@@ -314,9 +314,14 @@ export class SchemaValidator {
 		const c = component as any;
 		if (c.creatable || c.relationship) return;
 		const options = c.options;
-		if (!options || typeof options !== 'object' || Array.isArray(options)) return;
-		const allowed = new Set(Object.keys(options));
-		if (allowed.size === 0) return;
+		// Per-request options (`options(async …)`) are checked even when there are none:
+		// an empty or unresolved list accepts no value (fail closed)
+		const perRequest = c.asyncOptions === true;
+		if (!perRequest && (!options || typeof options !== 'object' || Array.isArray(options))) return;
+		const allowed = new Set(
+			options && typeof options === 'object' && !Array.isArray(options) ? Object.keys(options) : [],
+		);
+		if (allowed.size === 0 && !perRequest) return;
 		for (const v of values) {
 			if (v === null || v === '' || v === undefined) continue;
 			if (!allowed.has(String(v))) {
