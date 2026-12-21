@@ -47,13 +47,24 @@ panel
 
 - The plugin adds a `role` relation (by id) to the user entity named `User`; pass
   `{ userEntityName: 'Account' }` for another name. Add a **Role** select to your user form
-  (`SelectInput.make('role').relationship('role', 'name', 'admin-roles')`) and return the role
-  from `auth({ extendUser: user => ({ role: user.role }) })`.
+  (`SelectInput.make('role').relationship('role', 'name', 'admin-roles')`). Since 5.0 the plugin
+  puts the role id on the signed-in user itself (no `extendUser` needed for `entityUsers`
+  sources).
+- **Everything is denied unless granted**: resources, fields and columns (per name, or
+  `'all'` / `'readonly'` / `'editable'` for all at once), actions, widgets (a denied widget
+  answers `403 widget_denied`) and exports (`export: true`, which also covers every action
+  that `exportsTo(format)`). Tabs and page blocks show unless hidden.
 - **Super admins** bypass every check: a role whose slug is `admin`, or ids in
   `{ superAdminRoleIds: [...] }` / `PermissionsPlugin.markSuperAdminRole(id)`.
 - Only a super admin can open the **Permissions** page, create, edit or delete roles, or set a
   user's `role`, whatever a role was granted: a role that could do any of these could grant
   itself anything.
+- A role's slug never changes after create, a role users still have cannot be deleted, and
+  `{ fixedRoles: true }` stops roles being created, deleted or renamed at all. The editor's save
+  runs the `admin-roles` resource hooks, and `{ requireFreshAuth: true }` makes it ask for a
+  fresh sign-in confirmation.
+- Apps that run their own migrations import `entities`, `migrations` and
+  `roleColumnMigration({ table: 'user' })` (the `role_id` column on your user table).
 
 Full guide: the plugin's
 [README](https://www.npmjs.com/package/@maxal_studio/kratosjs-plugin-permissions).
@@ -159,7 +170,9 @@ table. The file has the table's columns (formatted as in the table) for the sele
 or for every row matching the current search and filters (at most 10,000). Text that a
 spreadsheet would run as a formula (starting with `=`, `+`, `-`, `@`, also after spaces or in
 full-width form) is prefixed with `'`.
-Server-only, no configuration.
+Server-only, no configuration. `table().exportable(false)` removes the buttons and makes
+the table impossible to export (`403`); with the permissions plugin, a role exports with the
+resource's `export: true` grant.
 
 ```bash
 npm install @maxal_studio/kratosjs-plugin-csv-export

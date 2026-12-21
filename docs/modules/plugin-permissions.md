@@ -1,127 +1,147 @@
 # plugin-permissions — `@maxal_studio/kratosjs-plugin-permissions`
 
-Repo: `/Users/dajanvulaj/Sites/kratosjs-plugin-permissions` (its own git repo, a sibling of this one). Version 4.0.0. Paths are relative to that repo unless prefixed "core".
+Repo: `/Users/dajanvulaj/Sites/kratosjs-plugin-permissions` (its own git repo, a sibling of this one). Version 5.0.0 (branch `v5`; `main` is 4.0.0). Paths are relative to that repo unless prefixed "core".
 
 ## Purpose
 
-Role-based access control for a KratosJs panel. Roles are `AdminPermissions` rows; the plugin attaches a nullable `role` **m:1 relation** (`User → AdminPermissions`) to the app's user entity, so users reference a role by **id** (`src/PermissionsPlugin.ts:149-158`, `:472-501`). It filters metadata, form/table schemas, page blocks, records, capabilities and actions through core's panel filter hooks, and ships a super-admin-only Permissions editor page.
+Role-based access control for a KratosJs panel. Roles are `AdminPermissions` rows; the plugin attaches a nullable `role` **m:1 relation** (`User → AdminPermissions`) to the app's user entity, so users reference a role by **id** (`patchUserEntity`, `src/PermissionsPlugin.ts:632-662`), and puts the role id on the signed-in user (`addRoleToUsers`, `:583-625`). It filters metadata, form/table schemas, page blocks, records, capabilities and actions through core's panel filter hooks, and ships a super-admin-only Permissions editor page.
 
 ## Location & layout
 
-| Path                                                                  | Role                                                                                                                                                                                                                                   |
-| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/index.ts`                                                        | Barrel                                                                                                                                                                                                                                 |
-| `src/PermissionsPlugin.ts`                                            | Plugin: options, user-entity patch, all filter hooks, `/permissions/*` routes, `superAdminOnly`, `roleAssignmentHooks`                                                                                                                 |
-| `src/permissionsHelper.ts`                                            | The rules: `isSuperAdmin`, `getPermissionsForRole`, `normalizeFieldPermission`, `hasResourceAccess`, `hasPageAccess`, `canRunAction`, `filterFormSchema`, `filterTableSchema`, `filterPageBlocks`, `filterRecords`, super-admin id set |
-| `src/permissionsController.ts`                                        | Route handlers `getPermissions`, `savePermissions`, `getAllRoles`, `getStructure` + (de)normalisation                                                                                                                                  |
-| `src/structureHelper.ts`                                              | `getPanelStructureData(panel)`: every resource's fields/columns/actions/widgets/tabs and every page's blocks, for the editor                                                                                                           |
-| `src/AdminPermissionsResource.ts`                                     | Resource `admin-roles` (CRUD of roles + `editPermissions` row action)                                                                                                                                                                  |
-| `src/adminPermissionsHooks.ts`                                        | `beforeCreate`/`beforeUpdate`: derive `role` slug from `name`                                                                                                                                                                          |
-| `src/entities/AdminPermissions.ts`                                    | Entity + `ResourcePermission` / `PagePermission` types                                                                                                                                                                                 |
-| `src/migrations/sql/Migration20250103000002CreateAdminPermissions.ts` | Creates `admin_permissions`                                                                                                                                                                                                            |
-| `src/PermissionsPage.ts`, `src/PermissionsEditorBlock.ts`             | Hidden page `permissions` with block `permissions-editor` (`?role=` → `initialRole`)                                                                                                                                                   |
-| `src/customFields/*`                                                  | Server field classes `SetAll`, `ToggleAll`, `ToggleFullAccess`                                                                                                                                                                         |
-| `src/db.ts`                                                           | `getPermissionsEm()`, `getPermissionsEntity()` (module-level panel/entity)                                                                                                                                                             |
-| `src/client/*`                                                        | React: editor block, resource/page cards, custom fields; `src/client/index.ts` manifest (fields `set-all`, `toggle-all`, `toggle-full-access`; block `permissions-editor`)                                                             |
+| Path                                                                  | Role                                                                                                                                                                                                                                                                                             |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/index.ts`                                                        | Barrel                                                                                                                                                                                                                                                                                           |
+| `src/PermissionsPlugin.ts`                                            | Plugin: options, user-entity patch, role on the user, all filter hooks, widget 403, `/permissions/*` routes, fresh-auth step, `superAdminOnly`, `roleAssignmentHooks`                                                                                                                            |
+| `src/permissionsHelper.ts`                                            | The rules: `isSuperAdmin`, `isSuperAdminRole`, `getPermissionsForRole`, `normalizeFieldPermission`, `hasResourceAccess`, `hasPageAccess`, `canRunAction`, `exportActionNames`, `grantedWidgets`, `filterFormSchema`, `filterTableSchema`, `blockIdentifier`, `filterPageBlocks`, `filterRecords` |
+| `src/permissionsController.ts`                                        | Route handlers `getPermissions`, `savePermissions`, `getAllRoles`, `getStructure`, `editorUrl` + (de)normalisation                                                                                                                                                                               |
+| `src/structureHelper.ts`                                              | `getPanelStructureData(panel)`: every resource's fields/columns/actions (export actions left out, `exportable` flag)/widgets/tabs and every page's block keys, for the editor                                                                                                                    |
+| `src/AdminPermissionsResource.ts`                                     | Resource `admin-roles` (CRUD of roles + `editPermissions` row action)                                                                                                                                                                                                                            |
+| `src/adminPermissionsHooks.ts`                                        | `admin-roles` hooks: slug at create only, fixed roles, delete guards, editor payload carry (`EDITOR_PERMISSIONS`)                                                                                                                                                                                |
+| `src/entities/AdminPermissions.ts`                                    | Entity + `ResourcePermission` / `PagePermission` / `FieldPermissions` / `FieldLevel` types                                                                                                                                                                                                       |
+| `src/schema.ts`                                                       | `entities(driver)`, `migrations` for apps that run their own migrations                                                                                                                                                                                                                          |
+| `src/migrations/sql/Migration20250103000002CreateAdminPermissions.ts` | Creates `admin_permissions`                                                                                                                                                                                                                                                                      |
+| `src/migrations/sql/roleColumnMigration.ts`                           | `roleColumnMigration({ table, column?, name? })`: `role_id` + FK (+ index on MySQL/SQLite) on the app's user table                                                                                                                                                                               |
+| `src/PermissionsPage.ts`, `src/PermissionsEditorBlock.ts`             | Hidden page `permissions` with block `permissions-editor` (`?role=` → `initialRole`)                                                                                                                                                                                                             |
+| `src/customFields/*`                                                  | Server field classes `SetAll`, `ToggleAll`, `ToggleFullAccess`                                                                                                                                                                                                                                   |
+| `src/db.ts`                                                           | `getPermissionsEm()`, `getPermissionsEntity()`, `getPermissionsPanel()` (module-level panel/entity)                                                                                                                                                                                              |
+| `src/client/*`                                                        | React: editor block, resource/page cards (Export toggle), custom fields; `permissionUtils.ts` `levelOf`/`setFieldLevel` read shorthands as the server does; `src/client/index.ts` manifest                                                                                                       |
+| `test/*.test.ts`, `test/panel.ts`                                     | HTTP tests on a real SQLite panel (`startPanel`, `createTestClient(...).actingAs`)                                                                                                                                                                                                               |
 
-`package.json:23-25` declares `kratosjs.client` → `/client`, bundled by `virtual:kratos-client`.
+`package.json` declares `kratosjs.client` → `/client`, bundled by `virtual:kratos-client`.
 
 ## Public API (`src/index.ts`)
 
-`PermissionsPlugin` (+ static `markSuperAdminRole(id)`, `getPanel()`, `getEntity()`), `superAdminOnly`, `roleAssignmentHooks`, `PermissionsPage`, `PermissionsEditorBlock`, `AdminPermissionsResource`, `createAdminPermissionsEntity`, types `IAdminPermissions`, `ResourcePermission`, `PagePermission`, `SetAll`, `ToggleAll`, `ToggleFullAccess`, `ToggleFullAccessTargets`, `export *` of `permissionsController` and `permissionsHelper` (incl. `ROLE_RESOURCE_SLUG = 'admin-roles'`, `PERMISSIONS_PAGE_SLUG = 'permissions'`), `getPermissionsEm`, `getPermissionsEntity`.
-The migration class is **not** exported from the barrel; it is registered internally on SQL only (`src/PermissionsPlugin.ts:196-198`).
+`PermissionsPlugin` (+ static `markSuperAdminRole(id)`, `getPanel()`, `getEntity()`), type `PermissionsPluginOptions`, `superAdminOnly`, `roleAssignmentHooks`, `PermissionsPage`, `PermissionsEditorBlock`, `AdminPermissionsResource`, `adminPermissionsHooks`, `serializeRole`, `createAdminPermissionsEntity`, types `IAdminPermissions`, `ResourcePermission`, `PagePermission`, `FieldLevel`, `FieldPermissions`, `SetAll`, `ToggleAll`, `ToggleFullAccess`, `ToggleFullAccessTargets`, `export *` of `permissionsController` and `permissionsHelper` (incl. `ROLE_RESOURCE_SLUG = 'admin-roles'`, `PERMISSIONS_PAGE_SLUG = 'permissions'`, `SUPER_ADMIN_SLUG = 'admin'`, `EXPORT_ACTION = 'export'`, `blockIdentifier`, `isSuperAdminRole`), `getPermissionsEm`, `getPermissionsEntity`, `entities`, `migrations`, `Migration20250103000002CreateAdminPermissions`, `roleColumnMigration` + type `RoleColumnMigrationOptions`.
 
 ## Role model & how the role reaches the user
 
-- `patchUserEntity` (`:472-501`) finds the entity named `options.userEntityName ?? 'User'` **among registered resources** and calls `addProperty('role', undefined, { kind: 'm:1', entity: () => AdminPermissions, nullable: true })`. Idempotent via `__kratosRolePatched` / existing `meta.properties.role` (`:489`).
-- **The plugin does NOT add `role` to the serialized user** (no `extendUser`/`serializeUser` in the repo). Core's `defaultSerializeUser` omits `role` (core `src/auth/serializeUser.ts:10-23`). The app must add `panel.auth({ extendUser: (user) => ({ role: user.role }) })` (README "Flow the role into auth"); core then normalises a relation/ref to its id (`withNormalizedRole`, core `src/auth/normalizeRole.ts:34-39`; JWT keeps `role` only when present, core `src/auth/jwt.ts:66-72`). Existing sessions need re-login to get `role` in the JWT.
-- Without `role` on `AuthUser`, **every** hook denies everything — including for intended super admins.
-- The user table's `role_id` column/FK is **not** in the plugin's migration (README "SQL note"): add it in the app's migrations or via `updateSchema`.
+- `patchUserEntity` (`src/PermissionsPlugin.ts:632-662`) finds the entity named `options.userEntityName ?? 'User'` among registered resources, else on the auth user sources (`userEntityFromAuth`, `:665-678`), and calls `addProperty('role', undefined, { kind: 'm:1', entity: () => AdminPermissions, nullable: true })`. Idempotent via `__kratosRolePatched` / existing `meta.properties.role`.
+- **The plugin adds `role` to the serialized user** (`addRoleToUsers`, `:583-625`): for every user source named by a guard (`panel.auth().getGuardNames()` → `getGuard(n).users` → `getUserSource(name)`) whose `entity` is the user entity and that is not `foundIsSerialized`, it wraps `source.serialize` in place so a result without `role` gets `roleIdOf(raw.role)`. An app's own `role` (from `serializeUser`/`extendUser`) wins. Core has no plugin API to extend the user (core `docs/modules/plugins-api.md`), so this wraps core's `BoundUserSource` (core `src/auth/users.ts`); core calls `serialize` per request in `loadUser`, so role changes apply at the next request. Other sources are warned about at register. Core's comments saying plugins must not add `role` (core `src/auth/normalizeRole.ts:29`, `src/auth/serializeUser.ts:11`) are now out of date.
+- A signed-in user without `role` is denied everything and logged once per user id (`hasRole`/`warnWithoutRole`, `:171-196`, capped at 1000 ids).
+- The user table's `role_id` column/FK is **not** in the plugin's own migration: `roleColumnMigration({ table })` adds it, or `updateSchema` does.
 
-## Permission shape (`src/entities/AdminPermissions.ts:4-31`)
+## Permission shape (`src/entities/AdminPermissions.ts:5-45`)
 
 ```ts
-resources[slug] = { access, create, read, update, delete: boolean,
-  fields?:  Record<name,'hidden'|'readonly'|'editable'> | boolean | string,
-  columns?: same, actions?: string[], widgets?: string[], tabs?: string[] }
-pages[slug] = { access: boolean, blocks?: Record<identifier,'hidden'|'visible'|boolean> }
+resources[slug] = { access, create, read, update, delete: boolean, export?: boolean,
+  fields?:  FieldPermissions, columns?: FieldPermissions,   // map | boolean | 'all' | 'none' | level
+  actions?: string[] | Record<name, boolean>, widgets?: same, tabs?: string[] }
+pages[slug] = { access: boolean, blocks?: Record<blockIdentifier,'hidden'|'visible'|boolean> }
 ```
 
-`normalizeFieldPermission` (`src/permissionsHelper.ts:103-141`): `undefined` → `hidden`; `true`/`'all'`/`'true'` → `editable`; `false`/`'none'`/`'false'` → `hidden`; `'hidden'|'readonly'|'editable'` string applies to every field; object → per name, missing name → `hidden`; anything else → `hidden`. `actions`/`widgets` accept an array or a `{ name: true }` object (`:262-337`).
+`normalizeFieldPermission` (`src/permissionsHelper.ts:128-169`): `undefined` → `hidden`; `true`/`'all'`/`'true'` → `editable`; `false`/`'none'`/`'false'` → `hidden`; `'hidden'|'readonly'|'editable'` applies to every field; object → per name, missing name → `hidden`. The client's `levelOf` (`src/client/permissionUtils.ts:17-29`) mirrors it (test `src/client/permissionUtils.test.ts`), and `setFieldLevel` (`:39-53`) expands a shorthand into a map before changing one name.
 
 ## Deny-by-default behaviours
 
-- No user / no `role`: metadata resources+pages emptied, form components `[]`, table columns/actions/bulkActions/widgets `[]`, page blocks `[]`, page access false, records `[]`, all capabilities false (`src/PermissionsPlugin.ts:215-339`, `:353-361`).
-- Unknown role id → `DEFAULT_DENY_PERMISSIONS` (`src/permissionsHelper.ts:17-20`, `:80-97`).
-- Resource missing or `access !== true` → hidden from nav, capabilities false (`src/PermissionsPlugin.ts:234-238`, `:383-390`). Capabilities are ANDed with the resource's own flags (`:394-401`).
-- Fields/columns/actions/widgets: deny when not granted.
-- **Allow-by-default exceptions:** tabs show all when `tabs` is unset (`src/permissionsHelper.ts:563-570`); page blocks are visible unless their identifier is set to hidden/false (`:628-632`); record keys that are not a form field or table column pass through unfiltered (`:791-796`); system keys `_id, id, createdAt, updatedAt, __v` always pass (`:783`).
-- `admin-roles` resource and `permissions` page: never granted to non-super-admins, whatever is saved (`src/PermissionsPlugin.ts:235`, `:242`, `:369-376`; `src/permissionsHelper.ts:201-203`, `:351-353`).
+- No user / no `role`: metadata resources+pages emptied, form components `[]`, table columns/actions/bulkActions/headerActions/widgets `[]`, page blocks `[]`, page access false, records `[]`, all capabilities false (`src/PermissionsPlugin.ts:315-494`).
+- Unknown role id → `DEFAULT_DENY_PERMISSIONS` (`src/permissionsHelper.ts:27-35`).
+- Resource missing or `access !== true` → hidden from nav, capabilities false; capabilities are ANDed with the resource's own flags.
+- Fields/columns/actions/widgets/export: denied unless granted.
+- **Allow-by-default exceptions:** tabs show all when `tabs` is unset; page blocks are visible unless their key is set to hidden/false; record keys that are not a form field or table column pass through unfiltered; system keys `_id, id, createdAt, updatedAt, __v` always pass.
+- `admin-roles` resource and `permissions` page: never granted to non-super-admins, whatever is saved; `filterRecords` also returns `[]` for `admin-roles` to them.
 
-## Data filter (`filterRecords`, `src/permissionsHelper.ts:827-881`)
+## Data filter (`filterRecords`, `src/permissionsHelper.ts:846-`)
 
-Core calls `dataFilter(records, slug, operation, user)` with `DataOperation = 'create'|'read'|'update'|'delete'|'list'|'findById'` (core `src/panel/PanelHooks.ts:4`). Mapping: `list`/`findById` → `read`, others to themselves (`:845-854`); no access → `[]`. Lists use column permissions first, single records use field permissions first (`:799-805`); hidden dotted columns (`author.email`) are removed from populated relations (`:811-818`). **Row/bulk actions authorize their target ids with `'update'`** (core `src/panel/controllers/CrudController.ts:716-727`), so running an action on records needs `update` as well as the action grant. Writes validate against the filtered form (core `src/panel/recordAccess.ts:7-26`), so hidden/readonly fields can't be set.
+Core 5 calls `dataFilter(records, slug, operation, user, details?)` with `DataOperation = 'create'|'read'|'update'|'delete'|'list'|'findById'|'action'|'export'` and `details = { action?, format? }` (core `src/panel/PanelHooks.ts`). `operationAllowed` (`:809-844`): `list`/`findById` → `read`; `'action'` → `read` + `details.action` granted (`hasActionAccess`); `'export'` → `hasExportAccess` (access + read + `export === true`); unknown operations → denied. Lists and exports use column permissions first, single records field permissions first; hidden dotted columns are removed from populated relations. An action declared `.writes()` also needs `canEdit` (core). Writes validate against the filtered form (core `src/panel/recordAccess.ts`).
 
-## Actions
+## Actions and exports
 
-`registerActionAccessCheckHook` → `canRunAction` (`src/PermissionsPlugin.ts:407-411`, `src/permissionsHelper.ts:190-206`) authorizes custom/bulk/header actions and export execution by name; the table filter also strips buttons (`:508-542`).
+`registerActionAccessCheckHook` → `canRunAction` (`src/PermissionsPlugin.ts:497-503`, `src/permissionsHelper.ts:251-273`): an export action (`EXPORT_ACTION = 'export'` for core's plain export, or a header/bulk action with `export` set, found by `exportActionNames(panel, slug)` `:218-232` through `panel.resourceTable(registered).toJSON()`) needs `hasExportAccess`; any other action needs its name granted. `filterTableSchema` (`:500-585`) strips buttons the same way (export actions follow the export grant, also in `headerActions`). The editor's structure lists export actions not as `actions` but as `exportable: true` (`src/structureHelper.ts`).
+
+Core gap: `handleExport` (core `src/panel/controllers/CrudController.ts`) does not check `table.isExportable()`; the csv-export plugin 5.0 refuses non-exportable tables in its exporter. Another exporter registered by an app does not.
+
+## Widgets
+
+The table-schema hook calls `refuseDeniedWidgets` (`src/PermissionsPlugin.ts:210-244`) before filtering, for non-super-admins: only on `POST /:slug/widgets` (read from `getRequestContext().request`: method, path, `params.resource`, body `names`), it throws `ForbiddenError` 403 `widget_denied` when no widget of the table is granted, or a requested `names` entry is denied (`grantedWidgets`, `src/permissionsHelper.ts:484-498`). The thrown error goes through core `handleWidgets` → `sendError`. `GET /:slug/schema/table` keeps filtering silently.
+
+## Page blocks
+
+`blockIdentifier(block)` (`src/permissionsHelper.ts:587-598`) is the one key used by the filter and the editor structure: `title` → widget `label`/`name` → `form.name` → `table.resource` → top-level `resource` (`TableBlock.forResource()`) → `id` → `name` → `block-<type>`. No index fallback (it collided with a form's result blocks, which also pass through `pageBlocksFilter`).
 
 ## Super admin
 
-`isSuperAdmin(user)` (`src/permissionsHelper.ts:64-74`): `user.role` is in the configured id set, **or** the role row's slug `role === 'admin'`. Ids come from `options.superAdminRoleIds` (`setSuperAdminRoleIds`, replaces the set) or `PermissionsPlugin.markSuperAdminRole(id)` (adds). Super admins bypass every filter.
+`isSuperAdminRole(record)` (`src/permissionsHelper.ts:77-85`): the record's id is in the configured id set, or its slug is `SUPER_ADMIN_SLUG` (`admin`). `isSuperAdmin(user)` (`:87-100`) loads the user's role and uses it; every check (hooks, `editPermissions`, `getAllRoles`, save, delete) goes through these — no `=== 'admin'` compares remain. Ids come from `options.superAdminRoleIds` (replaces the set) or `PermissionsPlugin.markSuperAdminRole(id)` (adds). Super admins bypass every filter.
 
-`roleAssignmentHooks(userEntity)` (`src/PermissionsPlugin.ts:88-131`) is attached to **every resource on the user entity**, at `register()` and again in `boot()` (`:509-531`) to cover resources registered by later plugins: non-super-admins may not set `role` on create, change it on update (an unchanged role passes), or update/delete a super-admin user (403 `ForbiddenError`). With no request user (seeders through the resource pipeline) a create with a role is refused too.
+`roleAssignmentHooks(userEntity)` (`src/PermissionsPlugin.ts:95-140`) is attached to every resource on the user entity, at `register()` and again in `boot()` (`:685-707`): non-super-admins may not set `role` on create, change it on update (an unchanged role passes), or update/delete a super-admin user (403). With no request user a create with a role is refused too.
 
-## `admin-roles` resource (`src/AdminPermissionsResource.ts`)
+## `admin-roles` resource (`src/AdminPermissionsResource.ts`, hooks `src/adminPermissionsHooks.ts:79-`)
 
-Form: hidden `role` (+ visible on view), `name` (required, 2–100), `description` (required). Default resource flags → create/edit/delete enabled for super admins. Slug derivation `serializeRole` (`src/adminPermissionsHooks.ts:10-32`): lowercase, spaces→`_`, **digits removed**, non `[a-z_]` removed, `_` collapsed/trimmed. `beforeCreate` derives from `name` when `role` is empty, else re-serialises `role`; `beforeUpdate` the same (`:53-72`). No delete hook. Row action `editPermissions` redirects to `/page/permissions?role=<slug>`, and for slug `admin` just answers a "full access" message (`:79-97`).
+Form: hidden `role` (+ visible on view), `name` (required, 2–100), `description` (required; entity type `text`, as in the migration). `serializeRole`: lowercase, spaces→`_`, digits removed, non `[a-z_]` removed, `_` collapsed/trimmed.
 
-## Routes (all `adminRoute(panel)` + `superAdminOnly`, `src/PermissionsPlugin.ts:418-463`)
+- `beforeCreate`: `fixedRoles` → 403 `roles_fixed`; slug = serialized `role` or `name`; `''` → 400 `role_slug_invalid`.
+- `beforeUpdate`: a `role` other than the stored one → 400 `role_slug_fixed`; otherwise `role` is dropped. Over HTTP the update validator already drops the hidden `role` field, so another slug is ignored (test "an update that sends another slug does not change it"); the 400 is for code that calls the resource with `role`; `fixedRoles` + a name change → 403 `roles_fixed`.
+- `beforeDelete`: `fixedRoles` → 403; a super admin role → 403 `super_admin_role`; `em.count(userEntity, { role: { $in: ids } }) > 0` → 409 `role_in_use` (`ConflictError`, `details.users`).
+- `beforeValidate`/`afterValidate` carry `data[EDITOR_PERMISSIONS]` (a symbol key, so JSON from a client can never set it) past the form validation into `resources`/`pages`: only the editor's save writes permissions through the resource.
+- Capabilities: with `fixedRoles`, `canCreate`/`canDelete` false on `admin-roles` for everyone (`src/PermissionsPlugin.ts:442-494`).
+- Row action `editPermissions` redirects to `editorUrl(slug)` (`/page/permissions?role=<encoded>`), and for a super admin role answers a "full access" message.
+
+## Routes (all `adminRoute(panel)` + `superAdminOnly`, `src/PermissionsPlugin.ts:509-556`)
 
 | Route                          | Handler (`src/permissionsController.ts`)                                                              |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| `GET /permissions/data?role=`  | `getPermissions` `:77-104` — by slug; default role `"editor"`; arrays → `{name:true}` maps for the UI |
-| `POST /permissions/save?role=` | `savePermissions` `:144-201`                                                                          |
-| `GET /permissions/roles`       | `getAllRoles` `:203-227` — all rows except slug `admin`                                               |
+| `GET /permissions/data?role=`  | `getPermissions` `:91-118` — by slug; default role `"editor"`; arrays → `{name:true}` maps for the UI |
+| `POST /permissions/save?role=` | `savePermissions` `:166-226` (+ the fresh-auth step when configured)                                  |
+| `GET /permissions/roles`       | `getAllRoles` `:228-252` — all rows except super admin roles (`isSuperAdminRole`)                     |
 | `GET /permissions/structure`   | `getStructure` → `getPanelStructureData`                                                              |
 
-`savePermissions`: body `{ role, resources, pages }`; 400 `role_required` without `role`; **without `?role=` in the query it answers a redirect** to `/page/permissions?role=…` instead of saving (`:158-163`). Converts `widgets/actions/tabs` maps to arrays of granted names (`normalizePermissions`, `:106-142`), then `em.findOne({ role })` → `em.assign` or `em.create` (new row with `name = role`) and `em.flush()`. **It runs no resource hooks** — no `adminPermissionsHooks` slug serialisation, no logging-plugin row, no `before/afterUpdate`.
+`savePermissions`: body `{ role, resources, pages }`; 400 `role_required`; without `?role=` it answers a redirect to `editorUrl(role)`; body role ≠ query role → 400 `role_mismatch`; unknown slug → 404 `role_not_found` (it no longer creates roles); super admin role → 400 `super_admin_role`. Then `panel.createResourceInstance(admin-roles).update(id, { [EDITOR_PERMISSIONS]: normalized })`, so every `admin-roles` hook runs (the app's, the logging plugin's), with `ctx.user` from the request context.
 
-## Config (`PermissionsPluginOptions`, `src/PermissionsPlugin.ts:136-147`)
+Fresh auth: `requireFreshAuth: true | { within?, methods? }` puts `requireFreshAuth(panel, opts)` from core before the save handler (`freshAuthMiddleware`, `:563-576`); `register()` throws when core has no `requireFreshAuth`. **TODO(G2):** the call signature is a guess until G2 is on core main (test `test/editorSave.test.ts` "requireFreshAuth …" checks only the refusal).
+
+## Config (`PermissionsPluginOptions`, `src/PermissionsPlugin.ts:143-169`)
 
 | Option              | Default                                  |
 | ------------------- | ---------------------------------------- |
 | `superAdminRoleIds` | none; slug `admin` is always super admin |
 | `userEntityName`    | `'User'`                                 |
+| `fixedRoles`        | `false`                                  |
+| `requireFreshAuth`  | off                                      |
+
+## Migrations for apps that run their own
+
+`entities(driver = 'sql')` and `migrations` (`src/schema.ts`), and `roleColumnMigration({ table, column = 'role_id', name })` (`src/migrations/sql/roleColumnMigration.ts:40-`): class `Migration20261221000000PermissionsRoleColumn<PascalTable>`; PostgreSQL `int null` + FK `<table>_role_id_foreign` `on delete set null` (no index, as MikroORM 7 makes it); MySQL `int unsigned null` + index `<table>_role_id_index` + FK; SQLite column with inline FK + index. Test `src/migrations/sql/roleColumn.test.ts` requires an empty `getUpdateSchemaSQL` after the migrations, on SQLite and, with `TEST_POSTGRES_URL` / `TEST_MYSQL_URL`, PostgreSQL and MySQL (files then run one at a time, `vitest.config.ts`).
 
 ## Gotchas
 
-- Register the user resource **before** the plugin, or the role relation isn't patched (warning only, `:480-486`).
-- Module-level state: `panelInstance`, `entityInstance` (`src/PermissionsPlugin.ts:49-52`), `superAdminRoleIds` (`src/permissionsHelper.ts:27`), static `AdminPermissionsResource.entity` (`src/PermissionsPlugin.ts:211`). Two panels in one process share them; `superAdminRoleIds` option _replaces_ the set.
-- Dead legacy checks: `userRole === 'admin'` in `hasFieldAccess`/`hasColumnAccess`/`hasActionAccess`/`hasWidgetAccess`/`filterPageBlocksInternal` (`src/permissionsHelper.ts:221`, `:246`, `:271`, `:311`, `:593`) compare the role **id** to `'admin'`; harmless today (callers check `isSuperAdmin` first) but misleading.
-- `editPermissions` (`src/AdminPermissionsResource.ts:86`) and `getAllRoles` (`src/permissionsController.ts:216`) special-case slug `admin` only, ignoring `superAdminRoleIds`.
-- `serializeRole` can produce `''` (name of digits or non-Latin letters, `src/adminPermissionsHooks.ts:20-23`) → empty slug / unique-constraint clash. An update that sends `name` without `role` re-derives the slug from the name (`:58-61`); renaming the `admin` role that way drops its super-admin status unless its id is configured.
-- `savePermissions` trusts body `role` and only checks the query `role` is present (`src/permissionsController.ts:150-163`); a new slug creates an unserialised role row. Redirect URLs interpolate `role` unencoded (`:159`, `src/AdminPermissionsResource.ts:93`).
-- Page block permissions are keyed by block **title** (then widget label/name, form name, table resource, id, name, index; `src/permissionsHelper.ts:605-623`). Translated titles change with locale, so a block hidden under one locale's title shows under another.
-- `tabs` saved as an object (not via the editor) is ignored → all tabs shown (`:563-569` handles arrays only).
-- The editor reads per-name maps (`src/client/permissionUtils.ts:32`, `:36`): a role stored with a string shorthand (`fields: 'readonly'`) shows as hidden in the editor and saving overwrites it.
-- Deleting a role has no guard: users referencing it hit the FK (SQL) or keep a dangling id (Mongo, then denied).
-- `isSuperAdmin` / `getPermissionsForRole` each `findOne` the role per hook call (`src/permissionsHelper.ts:50-57`); no cache beyond the request EM's identity map.
+- Register the user resource (or an `entityUsers({ entity })` source) before/with the plugin, or the role relation isn't patched (warning only).
+- Module-level state: `panelInstance`, `entityInstance`, the role-hooks `config` (`src/adminPermissionsHooks.ts:51`), `superAdminRoleIds`, static `AdminPermissionsResource.entity`. Two panels in one process share them; `superAdminRoleIds` option _replaces_ the set.
+- The serializer wrap is marked per user source (`Symbol.for('kratosjs.permissions.roleAdded')`): a second panel on the same auth service does not wrap twice.
+- Page block keys from translated titles change with the locale: give restricted blocks an id or name.
+- `tabs` saved as an object (not via the editor) is ignored → all tabs shown (arrays only).
+- `isSuperAdmin` / `getPermissionsForRole` each `findOne` the role per hook call; no cache beyond the request EM's identity map.
 
 ## Dependency on core
 
-Peers (`package.json:37-44`): `@maxal_studio/kratosjs ^4.0.0`, `@maxal_studio/kratosjs-react ^4.0.0`, `@mikro-orm/core ^7.0.0`, `@mikro-orm/migrations ^7.0.0` (optional), `react ^19`, `react-hook-form ^7`.
-Core imports: `Plugin, Panel, AuthUser, PanelMetadata, KratosRequest, KratosReply, adminRoute, t, ForbiddenError, BadRequestError, getLogger, sendError, primaryKeyWhere, HookContext, ResourceHooks, BaseResource, FormBuilder, TableBuilder, TextInput, Textarea, HiddenInput, TextColumn, FormContext, Action, ActionHandler, Page, Block, SerializedBlock, Field, getRequestContext, traverseComponent, idProps, DriverKind, sqlDialect`. Panel hooks used: `registerMetadataFilterHook, registerFormSchemaFilterHook, registerTableSchemaFilterHook, registerPageBlocksFilterHook, registerPageAccessCheckHook, registerDataFilterHook, registerCapabilitiesFilterHook, registerActionAccessCheckHook`, plus `registerResourceHooks, registerCustomField, registerCustomBlock, registerPage, registerResource, route, createResourceInstance, getResources`. Relies on core `normalizeRoleId` (role-as-id) and `Plugin.boot()`.
-Tests use the installed copy in `node_modules/@maxal_studio/kratosjs` (4.0.0), not this repo's `src/`.
+Peers: `@maxal_studio/kratosjs ^5.0.0`, `@maxal_studio/kratosjs-react ^5.0.0`, `@mikro-orm/core ^7.0.0`, `@mikro-orm/migrations ^7.0.0` (optional), `react ^19`, `react-hook-form ^7`.
+Uses core 5: `DataOperation`/`DataFilterDetails`, `panel.auth()` (`getGuardNames`, `getGuard`, `getUserSource`), `getRequestContext`, `panel.resourceTable`, `createResourceInstance(...).update`, `ConflictError`/`NotFoundError`/`BadRequestError`/`ForbiddenError` with `{ code }`, `sqlDialect`, `Plugin.boot()`, and (optional, G2) `requireFreshAuth`.
+Tests use the installed copy in `node_modules/@maxal_studio/kratosjs`: install core's packed build (`npm pack` in core, then `npm install --no-save <tgz>` in the plugin), never `file:`.
 
 ## Build / test
-
-From `package.json:26-30`:
 
 ```sh
 cd /Users/dajanvulaj/Sites/kratosjs-plugin-permissions
 npm run build    # rm -rf dist && tsc -p tsconfig.server.json && tsc -p tsconfig.client.json
-npm test         # vitest run (src/**/*.test.ts)
-npx vitest run src/PermissionsPlugin.test.ts
-npx vitest run src/migrations/sql/migrations.test.ts   # SQLite; TEST_POSTGRES_URL / TEST_MYSQL_URL for others
+npm test         # vitest run (src/**/*.test.ts, test/**/*.test.ts)
+npx vitest run test/dataOperations.test.ts
+TEST_POSTGRES_URL=postgresql://… TEST_MYSQL_URL=mysql://… npx vitest run src/migrations
 ```
