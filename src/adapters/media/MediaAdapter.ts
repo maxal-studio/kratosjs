@@ -122,6 +122,16 @@ export interface ResolvedMediaValue {
 	variants?: Record<string, ResolvedMediaValue>;
 }
 
+/** The origin of an absolute http(s) URL, or undefined for a path or another scheme. */
+export function originOf(url: string | undefined): string | undefined {
+	if (!url || !/^https?:\/\//i.test(url)) return undefined;
+	try {
+		return new URL(url).origin;
+	} catch {
+		return undefined;
+	}
+}
+
 /**
  * Abstract base class for media bucket adapters
  *
@@ -178,6 +188,16 @@ export abstract class MediaAdapter<TConfig = Record<string, any>> {
 	 * @returns Provider name (e.g., 's3', 'local', 'gcs')
 	 */
 	abstract getProviderName(): string;
+
+	/**
+	 * The origins (`https://cdn.example.com`) browsers load this adapter's files from, when
+	 * they are not the panel's own. The panel adds them to the `img-src` of its document
+	 * Content-Security-Policy, so the admin client and views can show the images. Default:
+	 * none (files served by the panel itself).
+	 */
+	getContentOrigins(): string[] {
+		return [];
+	}
 
 	/**
 	 * Format the upload result for database bucket

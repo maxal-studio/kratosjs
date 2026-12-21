@@ -30,10 +30,10 @@ import { NestAdapter } from './NestAdapter.js';
  * ```
  *
  * @remarks
- * On Fastify the panel **API** works, but the admin SPA fallback registers a
- * fastify `setNotFoundHandler`, which can collide with Nest's own — prefer
- * Express for the full admin UI, or serve the built SPA separately and use
- * `panel.adminClient(false)`. See the NestJS integration guide.
+ * On Fastify the admin client's pages are served by `GET <panelPath>/*` routes
+ * (fastify's not-found handler stays Nest's). With the admin client at `/` that
+ * route is `GET /*`: an app with its own `/*` route mounts the panel under a path.
+ * See the NestJS integration guide.
  */
 export async function mountKratos(app: INestApplication, panel: Panel): Promise<void> {
 	const httpAdapter = app.getHttpAdapter();

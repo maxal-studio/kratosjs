@@ -15,15 +15,19 @@ import {
 	adminFileCacheControl,
 	mountCacheControl,
 	resolveStaticFile,
-	NO_CACHE_CONTROL,
 	BodyLimitTable,
 	hasAuthCredentials,
 	adapterErrors,
 	applyServerTimeouts,
 	bodyParserError,
 	missingCredentialsResponse,
+	classifyRequestBody,
+	declaresBodyOver,
+	parseFormBody,
+	FORM_CONTENT_TYPE,
+	NotFoundError,
 } from '@maxal_studio/kratosjs';
-import type { ErrorResponse, ServerOptions } from '@maxal_studio/kratosjs';
+import type { ClientFilter, ErrorResponse, ServerOptions } from '@maxal_studio/kratosjs';
 import { ExpressReplyDriver, toKratosRequest } from './driver.js';
 
 /**
@@ -121,6 +125,11 @@ export class ExpressAdapter extends KratosHttpAdapter {
 	private bodyLimits!: BodyLimitTable;
 	/** One json parser per distinct limit (in bytes) */
 	private readonly jsonParsers = new Map<number, ReturnType<typeof express.json>>();
+	/** One urlencoded (raw text) parser per distinct limit (in bytes) */
+	private readonly formParsers = new Map<number, ReturnType<typeof express.text>>();
+	private clientAllowed?: ClientFilter;
+	/** Requests admit() already let through (headers set, allowIps passed) */
+	private readonly admitted = new WeakSet<Request>();
 
 	constructor(options: ExpressAdapterOptions = {}) {
 		super();
@@ -137,14 +146,14 @@ export class ExpressAdapter extends KratosHttpAdapter {
 		// mount and the SPA fallback. On an app we don't own only when the app asked.
 		this.notFound = ctx.notFound && (this.ownsApp || ctx.customNotFound) ? ctx.notFound : undefined;
 
-		// Security headers on every response of an app we own; on a shared app only on
-		// the panel's routes (the app's own headers policy stays the app's)
+		// Security headers and allowIps on every response of an app we own (routes, files,
+		// the admin client, preflights, 404s); on a shared app only on the panel's own
+		// answers (the app's own policy stays the app's): see panelGate()
 		this.securityHeaders = ctx.securityHeaders ?? {};
-		if (this.ownsApp && Object.keys(this.securityHeaders).length > 0) {
-			const headers = this.securityHeaders;
-			this.app.use((_req: Request, res: Response, next: NextFunction) => {
-				for (const [name, value] of Object.entries(headers)) res.setHeader(name, value);
-				next();
+		this.clientAllowed = ctx.clientAllowed;
+		if (this.ownsApp) {
+			this.app.use((req: Request, res: Response, next: NextFunction) => {
+				if (this.admit(req, res)) next();
 			});
 		}
 
@@ -161,7 +170,9 @@ export class ExpressAdapter extends KratosHttpAdapter {
 		// route table (routes may carry their own bodyLimit; the rest get ctx.bodyLimit).
 		this.bodyLimits = new BodyLimitTable(ctx.bodyLimit);
 		this.app.use((req: Request, res: Response, next: NextFunction) => {
-			const { limit, requiresCredentials } = this.bodyLimits.match(req.method, req.path);
+			const { limit, requiresCredentials, body, matched } = this.bodyLimits.match(req.method, req.path);
+			// A panel route on a shared app: its headers and allowIps before the body is read
+			if (matched && !this.ownsApp && !this.admit(req, res)) return;
 			// Large-body routes that need a user: no credentials, no body read
 			if (requiresCredentials && !hasAuthCredentials(req.headers)) {
 				this.sendErrorResponse(
@@ -172,12 +183,40 @@ export class ExpressAdapter extends KratosHttpAdapter {
 				);
 				return;
 			}
-			let parser = this.jsonParsers.get(limit);
-			if (!parser) {
-				parser = express.json({ limit });
-				this.jsonParsers.set(limit, parser);
+			// The app's own routes (shared app) keep JSON parsing as before
+			if (!matched) {
+				this.jsonParser(limit)(req, res, next);
+				return;
 			}
-			parser(req, res, next);
+			// Panel routes: JSON only, or JSON and urlencoded forms on `body: 'form'` routes
+			const kind = classifyRequestBody(req.method, req.headers, body);
+			if (kind === 'unsupported') {
+				req.resume();
+				this.sendErrorResponse(
+					res,
+					this.panel.errorResponse(adapterErrors.unsupportedMediaType(), toKratosRequest(req, this.panel)),
+				);
+				return;
+			}
+			// A declared body over the limit: 413 now (body-parser would wait for all of it)
+			if (kind !== 'none' && declaresBodyOver(req.headers, limit)) {
+				req.resume();
+				this.sendErrorResponse(
+					res,
+					this.panel.errorResponse(adapterErrors.payloadTooLarge(), toKratosRequest(req, this.panel)),
+				);
+				return;
+			}
+			if (kind === 'none') {
+				next();
+			} else if (kind === 'json') {
+				this.jsonParser(limit)(req, res, next);
+			} else {
+				this.formParser(limit)(req, res, (error?: unknown) => {
+					if (!error) req.body = typeof req.body === 'string' ? parseFormBody(req.body) : undefined;
+					next(error);
+				});
+			}
 		});
 		// Body errors answer JSON like every other panel error
 		this.app.use((error: any, req: Request, res: Response, next: NextFunction) => {
@@ -195,6 +234,56 @@ export class ExpressAdapter extends KratosHttpAdapter {
 		});
 	}
 
+	private jsonParser(limit: number): express.RequestHandler {
+		let parser = this.jsonParsers.get(limit);
+		if (!parser) {
+			parser = express.json({ limit });
+			this.jsonParsers.set(limit, parser);
+		}
+		return parser;
+	}
+
+	/** The raw text of a urlencoded body (parsed flat by core's parseFormBody). */
+	private formParser(limit: number): express.RequestHandler {
+		let parser = this.formParsers.get(limit);
+		if (!parser) {
+			parser = express.text({ type: FORM_CONTENT_TYPE, limit });
+			this.formParsers.set(limit, parser);
+		}
+		return parser;
+	}
+
+	/**
+	 * The panel's security headers, then `allowIps`: false (403 sent) when the client may
+	 * not be served.
+	 */
+	private admit(req: Request, res: Response): boolean {
+		for (const [name, value] of Object.entries(this.securityHeaders)) res.setHeader(name, value);
+		if (!this.clientAllowed || this.clientAllowed(req.socket.remoteAddress, req.headers)) {
+			this.admitted.add(req);
+			return true;
+		}
+		req.resume();
+		this.sendErrorResponse(
+			res,
+			this.panel.errorResponse(adapterErrors.ipNotAllowed(), toKratosRequest(req, this.panel)),
+		);
+		return false;
+	}
+
+	/**
+	 * On a shared app, the panel's own static files and admin client get the panel's
+	 * headers and allowIps (on an app we own, the first middleware did it already).
+	 */
+	private panelGate(): express.RequestHandler[] {
+		if (this.ownsApp) return [];
+		return [
+			(req: Request, res: Response, next: NextFunction) => {
+				if (this.admit(req, res)) next();
+			},
+		];
+	}
+
 	/** Send an error answer built by the panel (`panel.http({ formatError })`). */
 	private sendErrorResponse(res: Response, answer: ErrorResponse): void {
 		for (const [name, value] of Object.entries(answer.headers)) res.setHeader(name, value);
@@ -202,15 +291,17 @@ export class ExpressAdapter extends KratosHttpAdapter {
 	}
 
 	private notFound?: KratosHandler;
+	private notFoundInstalled = false;
 	private securityHeaders: Record<string, string> = {};
 
 	registerRoute(route: RouteDefinition): void {
 		this.bodyLimits.add(route);
 		const method = route.method.toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete';
 		this.app[method](route.path, async (req: Request, res: Response) => {
+			// A shared app: the panel's headers and allowIps (the body middleware did it for
+			// requests with a body)
+			if (!this.ownsApp && !this.admitted.has(req) && !this.admit(req, res)) return;
 			const kratosRequest = toKratosRequest(req, this.panel);
-			if (!this.ownsApp)
-				for (const [name, value] of Object.entries(this.securityHeaders)) res.setHeader(name, value);
 			const reply = createReply(new ExpressReplyDriver(res));
 			await route.handler(kratosRequest, reply);
 		});
@@ -219,7 +310,8 @@ export class ExpressAdapter extends KratosHttpAdapter {
 	useStatic(mount: StaticMount): void {
 		this.app.use(
 			mount.urlPath,
-			staticFiles(mount.directory, {
+			...this.panelGate(),
+			...staticFiles(mount.directory, {
 				untrusted: mount.untrusted,
 				cacheControl: relative => mountCacheControl(mount, relative),
 			}),
@@ -237,7 +329,8 @@ export class ExpressAdapter extends KratosHttpAdapter {
 			// Hashed assets are cached for good, precompressed siblings served when accepted.
 			this.app.use(
 				spa.panelPath,
-				staticFiles(spa.adminDistDir!, { redirect: false, cacheControl: adminFileCacheControl }),
+				...this.panelGate(),
+				...staticFiles(spa.adminDistDir!, { redirect: false, cacheControl: adminFileCacheControl }),
 			);
 
 			// SPA fallback: remaining GET/HEAD requests UNDER the panel path (API routes
@@ -246,8 +339,9 @@ export class ExpressAdapter extends KratosHttpAdapter {
 				if (!spa.shouldFallback(req.method, req.path)) {
 					return next();
 				}
-				// The shell names the current hashed assets: always revalidate it
-				res.set('Cache-Control', NO_CACHE_CONTROL).type('html').send(spa.getIndexHtml());
+				if (!this.ownsApp && !this.admit(req, res)) return;
+				// HTML type, no-cache (it names the current hashed assets) and the document CSP
+				res.set(spa.indexHeaders()).send(spa.getIndexHtml());
 			});
 			return;
 		}
@@ -262,9 +356,10 @@ export class ExpressAdapter extends KratosHttpAdapter {
 			if (!spa.shouldFallback(req.method, pathname)) {
 				return next();
 			}
+			if (!this.ownsApp && !this.admit(req, res)) return;
 			try {
 				const html = await dev.renderIndexHtml(req.originalUrl);
-				res.type('html').send(html);
+				res.set(spa.indexHeaders()).send(html);
 			} catch (error) {
 				next(error);
 			}
@@ -278,7 +373,18 @@ export class ExpressAdapter extends KratosHttpAdapter {
 			this.app.use(async (req: Request, res: Response) => {
 				await notFound(toKratosRequest(req, this.panel), createReply(new ExpressReplyDriver(res)));
 			});
+		} else if (this.ownsApp && !this.notFoundInstalled) {
+			// No panel handler (an adapter driven directly): a JSON 404 in the panel's shape,
+			// not express's HTML page
+			this.app.use((req: Request, res: Response) => {
+				const answer = this.panel.errorResponse(
+					new NotFoundError(`Cannot ${req.method} ${req.path}`),
+					toKratosRequest(req, this.panel),
+				);
+				this.sendErrorResponse(res, answer);
+			});
 		}
+		this.notFoundInstalled = true;
 		await new Promise<void>(resolve => {
 			const onListening = () => {
 				callback?.();

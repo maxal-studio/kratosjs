@@ -19,10 +19,16 @@ the list says what each protects and where to change it.
 ## What the panel does for you
 
 - **Security headers** on every answer: `X-Content-Type-Options: nosniff`,
-  `X-Frame-Options: SAMEORIGIN`, `Content-Security-Policy: frame-ancestors 'self'`,
-  `Referrer-Policy`, `Cross-Origin-Opener-Policy`, and HSTS in production.
-  Change them with `panel.http({ securityHeaders })`; see
-  [Security headers](/backend/http-adapters#security-headers).
+  `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, `Cross-Origin-Opener-Policy:
+same-origin`, HSTS in production, and a Content-Security-Policy: `default-src 'none';
+frame-ancestors 'none'` on API answers and files, and on HTML (the admin client, Views)
+  a policy that runs scripts from this origin only, with no inline script. JSON answers are
+  `Cache-Control: no-store`. Change them with `panel.http({ securityHeaders })` or per route;
+  see [Security headers](/backend/http-adapters#security-headers).
+- **JSON-only bodies**: the panel API, `/auth/*` and your routes answer `415` to any body that
+  is not JSON, so a form on another site can't post one they read. Plain HTML forms opt in per
+  route with `{ body: 'form' }`; see
+  [Request bodies](/backend/http-adapters#request-bodies-json-or-forms-on-opt-in-routes).
 - **Writes from other sites** that sign in with the auth cookie are refused
   (`403 cross_site_request`); views forms carry a signed CSRF token. See
   [Writes from other sites](/backend/http-adapters#writes-from-other-sites-csrf).
@@ -57,9 +63,13 @@ the list says what each protects and where to change it.
   [permissions plugin](/plugins/official) decide what each user may see and change.
 - **Rate limits on your own routes**: `panel.route(..., { rateLimit: { limit, windowSeconds } })`
   ([API Routes](/backend/api-routes)).
-- **A Content-Security-Policy for your views pages**: the default only stops framing; pass a
-  full policy in `securityHeaders.contentSecurityPolicy` once you know your script and image
-  sources.
+- **What your pages load from elsewhere**: the default policy allows this origin and your
+  media adapters only. Add a CDN, fonts or an analytics script with
+  `securityHeaders.adminCsp(base)`, or per route; see
+  [Views → Security headers](/backend/views#security-headers).
+- **Who can reach an internal panel**: a VPN, or the proxy's allow-list, plus
+  [`panel.http({ allowIps })`](/backend/http-adapters#serving-only-some-clients-allowips) as a
+  second line.
 - **Two-factor sign-in** for staff: the [2FA plugin](/plugins/official).
 - **Backups and secrets storage**: outside the framework.
 

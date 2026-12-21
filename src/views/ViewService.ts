@@ -58,19 +58,29 @@ export interface ViewHeadersSet {
  * client-router visit, `X-Kratos-View: true`), so every answer says `Vary: X-Kratos-View`
  * — merged with a `Vary` the route set — or a cache could serve one for the other. By
  * default the JSON is `no-store` (it never replaces the cached HTML the browser's back
- * button shows) and the HTML is `private, no-cache` (it carries the visitor's CSRF token
- * and user, so shared caches must not keep it). A `Cache-Control` the route set wins.
+ * button shows). A page that carries the visitor's user or CSRF token (`personal`) is
+ * `no-store` too and varies on `Cookie`; other HTML is `private, no-cache`. A
+ * `Cache-Control` the route set wins.
  */
-export function setViewCacheHeaders(reply: KratosReply, kind: 'html' | 'json', headersSet: ViewHeadersSet = {}): void {
+export function setViewCacheHeaders(
+	reply: KratosReply,
+	kind: 'html' | 'json',
+	headersSet: ViewHeadersSet = {},
+	personal = false,
+): void {
 	// The route's Vary, or one the framework set (CORS's `Vary: Origin`)
 	const current = headersSet.vary ?? reply.getHeader('vary') ?? '';
 	const vary = current
 		.split(',')
 		.map(part => part.trim())
 		.filter(part => part.length > 0 && part.toLowerCase() !== VIEW_HEADER);
-	reply.header('Vary', [...new Set([...vary, VIEW_RESPONSE_HEADER])].join(', '));
+	const extra = personal ? [VIEW_RESPONSE_HEADER, 'Cookie'] : [VIEW_RESPONSE_HEADER];
+	const merged = [...vary, ...extra].filter(
+		(part, index, all) => all.findIndex(other => other.toLowerCase() === part.toLowerCase()) === index,
+	);
+	reply.header('Vary', merged.join(', '));
 	if (!headersSet.cacheControl) {
-		reply.header('Cache-Control', kind === 'json' ? 'no-store' : 'private, no-cache');
+		reply.header('Cache-Control', kind === 'json' || personal ? 'no-store' : 'private, no-cache');
 	}
 }
 
@@ -174,7 +184,9 @@ export class ViewService {
 	): Promise<void> {
 		const status = options?.status ?? 200;
 		const isView = req.header(VIEW_HEADER) === 'true';
-		setViewCacheHeaders(reply, isView ? 'json' : 'html', headersSet);
+		// The page carries `auth.user` and the CSRF token: no cache may keep it
+		const personal = req.authUser !== undefined || this.config.csrf;
+		setViewCacheHeaders(reply, isView ? 'json' : 'html', headersSet, personal);
 
 		// Mint the CSRF token up front on full loads so it is available in shared props.
 		// A missing or unsigned (planted) cookie is replaced.

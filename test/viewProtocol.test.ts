@@ -98,7 +98,8 @@ describe('ViewService view protocol (JSON path)', () => {
 		const { status, headers, body } = result();
 		expect(status).toBe(200);
 		expect(headers['x-kratos-view']).toBe('true');
-		expect(headers['vary']).toBe('X-Kratos-View');
+		// The page carries the CSRF token (csrf on by default): per-cookie, never stored (#20)
+		expect(headers['vary']).toBe('X-Kratos-View, Cookie');
 		const page = JSON.parse(body!);
 		expect(page.component).toBe('blog/Index');
 		expect(page.url).toBe('/blog?page=1');

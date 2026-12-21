@@ -1,4 +1,11 @@
-import { compileTrustProxy, type TrustProxy, type TrustProxyFn } from './http/clientIp';
+import {
+	compileAddressList,
+	compileClientFilter,
+	compileTrustProxy,
+	trustsEveryAddress,
+	type TrustProxy,
+	type TrustProxyFn,
+} from './http/clientIp';
 import type { ChallengeAttemptLimits } from './auth/ChallengeAttemptLimiter';
 import nodeCrypto from 'crypto';
 import { assertStrongSecret } from './auth/jwt';
@@ -8,7 +15,12 @@ import {
 	type LoginAttemptLimits,
 	type RateLimitStore,
 } from './http/rateLimit';
-import { resolveSecurityHeaders, type SecurityHeadersOptions } from './http/securityHeaders';
+import {
+	resolveDocumentSecurityHeaders,
+	resolveSecurityHeaders,
+	type SecurityHeaderSet,
+	type SecurityHeadersOptions,
+} from './http/securityHeaders';
 import path from 'path';
 import { MikroORM, EntityManager } from '@mikro-orm/core';
 import type {
@@ -164,11 +176,25 @@ export interface PanelHttpOptions {
 	 */
 	rateLimitStore?: RateLimitStore;
 	/**
-	 * Security headers on every response: nosniff, `X-Frame-Options: SAMEORIGIN`,
-	 * `frame-ancestors 'self'`, `Referrer-Policy`, `Cross-Origin-Opener-Policy`, and HSTS
-	 * in production. Change any of them, or `false` to send none.
+	 * Security headers on every response the panel serves (routes, the admin shell, static
+	 * files, errors, 404s): nosniff, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`,
+	 * `Cross-Origin-Opener-Policy: same-origin`, HSTS in production, and a
+	 * Content-Security-Policy: `default-src 'none'; frame-ancestors 'none'` for API answers
+	 * and files, the document policy for HTML (admin shell, views, `reply.html()`; change it
+	 * with `adminCsp: base => …`). JSON answers are `Cache-Control: no-store`. Change any of
+	 * them, or `false` to send none.
 	 */
 	securityHeaders?: SecurityHeadersOptions | false;
+	/**
+	 * Serve only these clients: addresses, CIDRs or keywords (`loopback`, `linklocal`,
+	 * `uniquelocal`), e.g. `['10.0.0.0/8', '203.0.113.7']`. Every other client gets 403
+	 * `ip_not_allowed` on every route the panel serves (API, `/auth/*`, views, static
+	 * files, the admin client, 404s). Checked on the client address resolved with
+	 * `trustProxy`: behind a proxy set a hop count or the proxies' CIDRs (`trustProxy: true`
+	 * is refused, it lets any client pick its address). A VPN or the proxy's own allow-list
+	 * is the stronger fence; this one is a second line. Default: every client.
+	 */
+	allowIps?: string | string[];
 	/**
 	 * Shape every error answer the framework sends (resource and auth routes, your routes'
 	 * thrown errors, unknown paths, body too large, invalid JSON, …). Gets the status,
@@ -280,6 +306,12 @@ export class Panel {
 	private _drained?: () => void;
 	private _openApi?: OpenApiOptions;
 	private _trustProxyFn?: TrustProxyFn;
+	/** Compiled `panel.http({ allowIps })` */
+	private _allowIps?: (address: string) => boolean;
+	/** The security headers resolved at start() (or on first use) */
+	private _securityHeaderSet?: SecurityHeaderSet;
+	/** `viewsOnly()`: no panel API, no admin client */
+	private _viewsOnly = false;
 	/** Whether to serve the admin SPA client (disable for headless / API-only usage) */
 	private _serveAdminClient = true;
 	/** Folder of the production admin bundle (`adminClient({ distDir })`) */
@@ -918,7 +950,15 @@ export class Panel {
 		for (const key of ['bodyLimit', 'uploadBodyLimit'] as const) {
 			if (options[key] !== undefined) parseByteSize(options[key]!); // fail fast on a typo
 		}
-		this._httpOptions = { ...this._httpOptions, ...options };
+		const next = { ...this._httpOptions, ...options };
+		if (next.allowIps !== undefined && trustsEveryAddress(next.trustProxy)) {
+			throw new Error(
+				'[kratosjs] panel.http({ allowIps }) with trustProxy: true (or a /0 range) would let any client pass by sending ' +
+					'X-Forwarded-For. Set trustProxy to the number of proxies in front of the app (e.g. 1) or ' +
+					"their addresses (e.g. ['10.0.0.0/8']).",
+			);
+		}
+		this._httpOptions = next;
 		if (options.rateLimitStore) {
 			// An outage of the shared store must not fail every sign-in: count in this process until it answers
 			this._rateLimitStore = withMemoryFallback(options.rateLimitStore, (error, operation) =>
@@ -932,7 +972,38 @@ export class Panel {
 		if ('trustProxy' in options) {
 			this._trustProxyFn = options.trustProxy === undefined ? undefined : compileTrustProxy(options.trustProxy); // fails fast
 		}
+		if ('allowIps' in options) {
+			this._allowIps =
+				options.allowIps === undefined ? undefined : compileAddressList(options.allowIps, 'allowIps'); // fails fast
+		}
+		if ('securityHeaders' in options) this._securityHeaderSet = undefined;
 		return this;
+	}
+
+	/**
+	 * Whether `panel.http({ allowIps })` lets this (resolved) client address in; true when
+	 * no allow-list is set. @internal
+	 */
+	isClientIpAllowed(ip: string | undefined): boolean {
+		return !this._allowIps || (ip !== undefined && this._allowIps(ip));
+	}
+
+	/**
+	 * The security headers the panel sends: `api` on every response, `document` on HTML
+	 * documents and `admin` on the admin shell on top (`panel.http({ securityHeaders })`). Resolved at start(), when
+	 * NODE_ENV and the media adapters are known. @internal
+	 */
+	getSecurityHeaderSet(): SecurityHeaderSet {
+		if (!this._securityHeaderSet) {
+			const option = this._httpOptions.securityHeaders;
+			const imgOrigins = this.media.getAdapters().flatMap(adapter => adapter.getContentOrigins());
+			this._securityHeaderSet = {
+				api: resolveSecurityHeaders(option),
+				document: resolveDocumentSecurityHeaders(option, { imgOrigins }),
+				admin: resolveDocumentSecurityHeaders(option, { imgOrigins, adminClient: true }),
+			};
+		}
+		return this._securityHeaderSet;
 	}
 
 	/**
@@ -1045,7 +1116,8 @@ export class Panel {
 	 * Serve bundled branding assets when the app has not mounted its own `/assets` directory.
 	 */
 	private mountDefaultAssetsIfNeeded(): void {
-		if (this._staticMounts.some(mount => mount.urlPath === '/assets')) {
+		// The bundled branding is the admin client's; a views-only site has none
+		if (this._viewsOnly || this._staticMounts.some(mount => mount.urlPath === '/assets')) {
 			return;
 		}
 
@@ -1229,6 +1301,9 @@ export class Panel {
 		if (options?.schema) assertRouteSchema(options.schema, where);
 		const limits = options?.rateLimit === undefined ? [] : [options.rateLimit].flat();
 		limits.forEach(rule => assertRateLimit(rule, where));
+		if (options?.body !== undefined && options.body !== 'json' && options.body !== 'form') {
+			throw new Error(`[kratosjs] route('${method}', '${path}'): body must be 'json' or 'form'`);
+		}
 		if (options?.auth !== undefined && options.auth !== 'required' && options.auth !== 'optional') {
 			throw new Error(`[kratosjs] route('${method}', '${path}'): auth must be 'required' or 'optional'`);
 		}
@@ -1718,6 +1793,9 @@ export class Panel {
 
 		this.assertMediaBucketsExist();
 		this.configureLocalPrivateFiles();
+		const allowIps = this._httpOptions.allowIps; // http() refused it with trustProxy: true
+		this._securityHeaderSet = undefined; // NODE_ENV and the media adapters as they are now
+		const securityHeaders = this.getSecurityHeaderSet();
 		this._routeTable = this.getRouteTable();
 
 		await adapter.init({
@@ -1726,7 +1804,8 @@ export class Panel {
 			panelPath: this._panelPath,
 			bodyLimit: this._httpOptions.bodyLimit ?? DEFAULT_BODY_LIMIT,
 			cors: this._httpOptions.cors ?? false,
-			securityHeaders: resolveSecurityHeaders(this._httpOptions.securityHeaders),
+			securityHeaders: securityHeaders.api,
+			...(allowIps !== undefined ? { clientAllowed: compileClientFilter(allowIps, this._trustProxyFn) } : {}),
 			trustProxy: this._httpOptions.trustProxy,
 			notFound: this.buildNotFoundHandler(),
 			customNotFound: this._notFoundRoute !== undefined,
@@ -1749,10 +1828,13 @@ export class Panel {
 		// also needs the shared Vite dev server, so create it (with the SPA fallback off)
 		// even when the admin client is disabled.
 		const viewsNeedDevServer = this._viewService !== undefined && viewsMode === 'development';
-		if (this._serveAdminClient || viewsNeedDevServer) {
+		// viewsOnly(): never the admin client (no shell, no catch-all), only the views dev server
+		const serveAdminClient = this._serveAdminClient && !this._viewsOnly;
+		if (serveAdminClient || viewsNeedDevServer) {
 			this._adminSpa = new AdminSpaService(this, {
-				spaEnabled: this._serveAdminClient,
+				spaEnabled: serveAdminClient,
 				distDir: this._adminClientDistDir,
+				documentHeaders: securityHeaders.admin,
 			});
 			await adapter.serveAdminSpa(this._adminSpa);
 			if (viewsNeedDevServer) {
@@ -2906,12 +2988,50 @@ export class Panel {
 				source: route.source,
 				...(route.options?.bodyLimit ? { bodyLimit: route.options.bodyLimit } : {}),
 				...(route.options?.bodyLimit && authRequired ? { requiresCredentials: true } : {}),
+				...(route.options?.body === 'form' ? { body: 'form' as const } : {}),
 			};
 		});
 
-		return [...routes, ...buildPanelRouteTable(this)].map(route => ({
+		// viewsOnly(): the panel's own API is not served; `/auth/*` stays while auth() is
+		// configured (views sign in through it)
+		// viewsOnly(): sign-in, and the signed private-media links view pages may show
+		const privateFile = `${this.getBasePath()}/media/file/:bucket/:token`;
+		const panelRoutes = buildPanelRouteTable(this).filter(
+			route =>
+				!this._viewsOnly || route.source === 'auth' || (route.method === 'GET' && route.path === privateFile),
+		);
+		return [...routes, ...panelRoutes].map(route => ({
 			...route,
 			handler: withRequestLifecycle(this, route.handler),
 		}));
+	}
+
+	/**
+	 * Serve only views and the app's own routes: no resource API, no admin client (no SPA
+	 * shell, no catch-all, no bundled `/assets`). `/auth/*` stays when `auth()` is
+	 * configured, so view pages can sign in, and so does the signed private-media file
+	 * route (`GET <basePath>/media/file/:bucket/:token`). For a public website on KratosJs:
+	 * `Panel.make('web').viewsOnly()`. Check what is served with {@link printRoutes}.
+	 */
+	viewsOnly(enabled = true): this {
+		this._viewsOnly = enabled;
+		return this;
+	}
+
+	/** True after {@link viewsOnly}. */
+	isViewsOnly(): boolean {
+		return this._viewsOnly;
+	}
+
+	/**
+	 * The route table as text, one `METHOD /path (source)` line per route, in match order:
+	 * what the panel serves (static mounts, the admin client and the not-found handler come
+	 * after these).
+	 *
+	 * @example console.log(panel.printRoutes());
+	 */
+	printRoutes(): string {
+		const table = this._routeTable ?? this.getRouteTable();
+		return table.map(route => `${route.method} ${route.path} (${route.source})`).join('\n');
 	}
 }

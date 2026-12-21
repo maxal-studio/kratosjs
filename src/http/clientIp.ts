@@ -34,6 +34,28 @@ export function compileTrustProxy(value: TrustProxy | undefined): TrustProxyFn {
 		return (_address, hop) => hop < value;
 	}
 
+	const check = compileAddressList(value, 'trustProxy');
+	return address => check(address);
+}
+
+/**
+ * True when a {@link TrustProxy} setting trusts any address as a proxy: `true`, or a list
+ * with a `/0` range (`0.0.0.0/0`, `::/0`). Then the client can pick its own address with
+ * `X-Forwarded-For`, so `allowIps` refuses it.
+ */
+export function trustsEveryAddress(value: TrustProxy | undefined): boolean {
+	if (value === true) return true;
+	if (typeof value !== 'string' && !Array.isArray(value)) return false;
+	const entries = Array.isArray(value) ? value : value.split(',');
+	return entries.some(entry => /\/0+$/.test(entry.trim()));
+}
+
+/**
+ * Compile addresses / CIDRs / keywords (`loopback`, `linklocal`, `uniquelocal`), as an
+ * array or a comma-separated string, into a membership test; throws on an invalid entry
+ * (the message names `option`).
+ */
+export function compileAddressList(value: string | string[], option: string): (address: string) => boolean {
 	const entries = (Array.isArray(value) ? value : value.split(','))
 		.map(entry => entry.trim())
 		.filter(Boolean)
@@ -42,14 +64,14 @@ export function compileTrustProxy(value: TrustProxy | undefined): TrustProxyFn {
 	for (const entry of entries) {
 		const [address, prefix] = entry.split('/');
 		const family = net.isIP(address);
-		if (!family) throw new Error(`[kratosjs] trustProxy: "${entry}" is not an IP address or CIDR`);
+		if (!family) throw new Error(`[kratosjs] ${option}: "${entry}" is not an IP address or CIDR`);
 		const type = family === 4 ? 'ipv4' : 'ipv6';
 		if (prefix === undefined) {
 			list.addAddress(address, type);
 		} else {
 			const bits = Number(prefix);
 			if (!Number.isInteger(bits) || bits < 0 || bits > (family === 4 ? 32 : 128)) {
-				throw new Error(`[kratosjs] trustProxy: "${entry}" has an invalid prefix length`);
+				throw new Error(`[kratosjs] ${option}: "${entry}" has an invalid prefix length`);
 			}
 			list.addSubnet(address, bits, type);
 		}
@@ -58,6 +80,24 @@ export function compileTrustProxy(value: TrustProxy | undefined): TrustProxyFn {
 		const normalized = normalizeAddress(address);
 		const family = net.isIP(normalized);
 		return family !== 0 && list.check(normalized, family === 4 ? 'ipv4' : 'ipv6');
+	};
+}
+
+/**
+ * The `panel.http({ allowIps })` check adapters call for every request
+ * (`AdapterInitContext.clientAllowed`): the client address, resolved from the connecting
+ * socket and `X-Forwarded-For` with `trust`, must be in `allowIps`. A request whose
+ * address can't be resolved is refused.
+ */
+export function compileClientFilter(
+	allowIps: string | string[],
+	trust: TrustProxyFn | undefined,
+): (remoteAddress: string | undefined, headers: Record<string, string | string[] | undefined>) => boolean {
+	const allowed = compileAddressList(allowIps, 'allowIps');
+	const trustFn = trust ?? TRUST_NONE;
+	return (remoteAddress, headers) => {
+		const ip = resolveClientIp(remoteAddress, headers['x-forwarded-for'], trustFn);
+		return ip !== undefined && allowed(ip);
 	};
 }
 

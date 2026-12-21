@@ -23,7 +23,9 @@ panel.route('post', '/reindex', adminRoute(panel), handler);
 ```
 
 - Paths: literal segments and `:name` only (`*`, `?`, `(…)`, `{…}`, `+` are refused). Catch-all answers go in `panel.notFound(handler)`.
-- Routes are buffered and registered at `start()`, before the panel's own routes.
+- Routes are buffered and registered at `start()`, before the panel's own routes. `panel.printRoutes()` (after `start()`) lists what is served, one `GET /v1/status (app)` line per route.
+- Bodies: JSON only; anything else is `415 unsupported_media_type` before the handler runs. `{ body: 'form' }` also reads urlencoded HTML forms (flat strings). JSON answers are `Cache-Control: no-store` unless you set one.
+- `{ securityHeaders: { contentSecurityPolicy, frameOptions, referrerPolicy, extra } }` changes this route's security headers (`contentSecurityPolicy` may be `base => string`); it can add or change, not remove.
 - Inside a handler: `getEm()`, `t()`, `getRequestContext()` work; `req.authUser` is set after `{ auth }`.
 
 ## Schemas, rate limits, OpenAPI
@@ -102,7 +104,7 @@ panel.use(async (req, reply, next) => {
 panel.onResponse((req, reply, { statusCode, durationMs, error }) => metrics.observe(req.path, statusCode, durationMs));
 ```
 
-- `use()` runs after the ORM/locale context, before auth. `panel.middleware([...])` sets panel-scope middleware (replaces).
+- `use()` runs after the ORM/locale context, before auth, on panel API and `panel.route()` answers only (not static files, the admin shell, preflights or the default 404). `panel.middleware([...])` sets panel-scope middleware (replaces).
 - `onResponse` runs after the response is sent; errors in it are logged. `reply.statusCode` and `reply.getHeader(name)` read what was sent.
 
 ## Operations
@@ -117,6 +119,7 @@ panel
 - `/readyz` answers 503 with `{ status: 'error', checks: { redis: 'error' } }` (failures logged, never sent) and `{ status: 'shutting_down' }` during `stop()`.
 - `panel.stop({ timeoutMs = 10000, closeDatabase })`: new requests get 503 `service_unavailable` + `Retry-After: 5` + `Connection: close`; running ones finish; then the server closes.
 - Behind a load balancer set `keepAliveTimeout` above its idle timeout (else random 502s).
+- An internal panel: `panel.http({ allowIps: ['10.0.0.0/8'] })` → every other client gets `403 ip_not_allowed` (files and admin client included). Needs `trustProxy` as a hop count or CIDRs behind a proxy (`true` is refused at `start()`); keep a VPN/proxy allow-list in front.
 
 ## Testing
 
@@ -138,4 +141,4 @@ await panel.stop({ closeDatabase: true });
 
 ## Custom HTTP adapters
 
-Rarely needed (Express/Fastify/Hapi/Koa/NestJS exist). An adapter must build requests and replies with `buildKratosRequest()` / `createReply()`; pass the request to `panel.errorResponse(error, req)` for errors it answers itself (body too large, invalid JSON, missing credentials via `hasAuthCredentials()`/`RouteDefinition.requiresCredentials`, its 404 → `ctx.notFound`) so they carry `requestId`; honour `RouteDefinition.bodyLimit` (`BodyLimitTable`) and `uploadBodyLimit`; serve static mounts with `resolveStaticFile()` (`Cache-Control`, `.br`/`.gz` siblings; the SPA shell `no-cache`). Verify with `runHttpAdapterContractSuite` from `@maxal_studio/kratosjs/testing`.
+Rarely needed (Express/Fastify/Hapi/Koa/NestJS exist). An adapter must build requests and replies with `buildKratosRequest()` / `createReply()`; pass the request to `panel.errorResponse(error, req)` for errors it answers itself (body too large, invalid JSON, missing credentials via `hasAuthCredentials()`/`RouteDefinition.requiresCredentials`, its 404 → `ctx.notFound`) so they carry `requestId`; honour `RouteDefinition.bodyLimit` (`BodyLimitTable`) and `uploadBodyLimit`; answer a body `classifyRequestBody(method, headers, route.body)` calls `'unsupported'` with `adapterErrors.unsupportedMediaType()` (415) before reading it and parse `'form'` bodies with `parseFormBody()`; call `ctx.clientAllowed(remoteAddress, headers)` first (`adapterErrors.ipNotAllowed()`, 403); send `ctx.securityHeaders` on every answer (shared app: the panel's own) and the shell with `spa.indexHeaders()`; serve static mounts with `resolveStaticFile()` (`Cache-Control`, `.br`/`.gz` siblings; the SPA shell `no-cache`). Verify with `runHttpAdapterContractSuite` from `@maxal_studio/kratosjs/testing`.

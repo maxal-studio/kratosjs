@@ -58,8 +58,24 @@ export {
 	rateLimit,
 	hitRateLimit,
 	isStandardSchema,
+	BODY_TOO_LARGE,
+	FORM_CONTENT_TYPE,
+	classifyRequestBody,
+	declaresBodyOver,
+	mediaTypeOf,
+	parseFormBody,
+	readRawBody,
+	requestHasBody,
+	escapeHtml,
+	scriptSafeJson,
+	ADMIN_SETTINGS_ELEMENT_ID,
 } from './http';
 export type {
+	BodyRouteMatch,
+	RequestBodyKind,
+	RouteBodyType,
+	AdminClientSettings,
+	ClientFilter,
 	ErrorFormatter,
 	ErrorInfo,
 	ErrorResponse,
@@ -76,9 +92,9 @@ export type {
 } from './http';
 export type { ResolvedStaticFile } from './http';
 export { serializeCookie, serializeClearCookie, parseCookieHeader } from './http/cookies';
-export { compileTrustProxy, resolveClientIp } from './http/clientIp';
-export { resolveSecurityHeaders } from './http/securityHeaders';
-export type { SecurityHeadersOptions } from './http/securityHeaders';
+export { compileTrustProxy, resolveClientIp, compileAddressList, compileClientFilter } from './http/clientIp';
+export { resolveSecurityHeaders, resolveDocumentSecurityHeaders, documentCsp, API_CSP } from './http/securityHeaders';
+export type { SecurityHeadersOptions, RouteSecurityHeaders, SecurityHeaderSet } from './http/securityHeaders';
 export { MemoryRateLimitStore, withMemoryFallback } from './http/rateLimit';
 export type { RateLimitStore, RateLimitEntry, LoginAttemptLimits } from './http/rateLimit';
 export type { TrustProxy, TrustProxyFn } from './http/clientIp';

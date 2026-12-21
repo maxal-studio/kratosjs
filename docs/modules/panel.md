@@ -32,38 +32,40 @@
 - i18n: `i18n(config)` :455, `registerTranslations([ns], resources)` :479; getters `getLocales` :531, `getDefaultLocale` :536, `resolveLocale` :541, `getClientI18nConfig` :554, `getServerI18n` :526.
 - Middleware/observability: `middleware([...])` :589 (replaces), `use(mw, { scope })` :618, `onResponse(hook)` :682, `logger(logger|false)` :703, `openapi(options)` :653 / `openApiDocument()` :665, `health(options)` :1816, `enableShutdownHooks(options)` :1786.
 - Database: `orm(config|MikroORM, { migrate, updateSchema })` :821, `databaseAdapter(AdapterClass)` :786, `registerEntities` :857, `registerMigrations` :870; `getOrm` :829, `getEm` :837 (context-aware), `getDriverKind` :846.
-- HTTP: `httpAdapter(adapter)` :892, `http(options)` :915, `adminClient(enabled | { enabled?, distDir? })` :1014 (`distDir`: folder of the production bundle, 5.0), `getServer<T>()` :1051 (`getApp` deprecated :1058), `useStatic(path, dir, { untrusted, immutable })` :1305, `notFound(...handlers)` :1074, `errorView(view|false)` :1106, `deriveKey(purpose)` :962, `errorResponse(error, req)` :987.
-- Routes: `route(method, path, [options], ...middleware, handler)` :1200; `registerRoute(...)` :1278 (deprecated = `route(..., adminRoute(panel), ...)`); `getRouteTable()` :2876; `getRegisteredRoutes()` :1481.
+- HTTP: `httpAdapter(adapter)` :925, `http(options)` :948 (compiles `trustProxy` and `allowIps` at once, so a bad address throws here; see `http.md`), `adminClient(enabled | { enabled?, distDir? })` :1082 (`distDir`: folder of the production bundle, 5.0), `viewsOnly(enabled = true)` :3007 / `isViewsOnly()` :3013 (a public site: no resource API, no admin client, no bundled `/assets`; `/auth/*` kept when `auth()` is set), `getServer<T>()` :1125 (`getApp` deprecated :1132), `useStatic(path, dir, { untrusted, immutable })` :1382, `notFound(...handlers)` :1148, `errorView(view|false)` :1180, `deriveKey(purpose)` :1026, `errorResponse(error, req)` :1051. Internal, read by core and adapters: `isClientIpAllowed(ip)` :978, `getSecurityHeaderSet()` :987 (`{ api, document, admin }`, resolved at `start()`).
+- Routes: `route(method, path, [options], ...middleware, handler)` :1274 (options `auth`, `bodyLimit`, `body: 'json'|'form'`, `securityHeaders`, `schema`, `rateLimit`, `openapi`; another `body` value throws :1295); `registerRoute(...)` :1355 (deprecated = `route(..., adminRoute(panel), ...)`); `getRouteTable()` :2970; `printRoutes()` :3024 (`METHOD /path (source)` per line, the started table or one built on the spot); `getRegisteredRoutes()` :1558.
 - Views: `views(config|false)` :1338, `viewShare(fn)` :1383, `publicMetadata(obj|fn)` :1411, `getViewService()` :1471.
 - Auth: `auth(config)` :2129, `registerAuthHook` :2369, `registerAuthChallenge` :2384, `revokeSessions(userId)` :2276, `getAuthMiddleware` :2337, `getOptionalAuthMiddleware` :2348 (details: `auth.md`).
 - Resources/pages: `resources([...])` :2408, `pages([...])` :2419, `registerResource` :2432, `registerPage` :2441, `registerResourceHooks` :2577, `getResource(slug)` :2596, `resourceForm/resourceTable/buildResourceWidgets(registered)` :2530/:2543/:2512, `createResourceInstance` :2621.
 - Media: `mediaAdapters([...])` :2012, `media` getter :2004, `uploadMedia` :2812, `deleteMediaFiles` :2816, `registerMediaHooks` :2760 (details: `media.md`).
 - Plugin-facing registries: `plugins([...])` :1596, `register*Hook` :2653-2747, `registerCustom{Block,Field,Column,Widget}` :1495-1522, `registerValidationRule` :1538, `registerExporter` :1547 (see `plugins-api.md`).
 - Metadata: `getMetadata(user)` :2844, `getBadges(user, selection)` :2852, `invalidateNavigationBadges(slug?)` :2867.
-- Lifecycle: `start(port, cb?)` :1606, `stop({ timeoutMs, closeDatabase })` :1758.
+- Lifecycle: `start(port, cb?)` :1683, `stop({ timeoutMs, closeDatabase })` :1852.
 
-## `start()` sequence (Panel.ts:1606-1750)
+## `start()` sequence (Panel.ts:1683-1844)
 
-1. `requireHttpAdapter()` — throws with install hint if none (:1020).
+1. `requireHttpAdapter()` — throws with install hint if none (:1093).
 2. Plugins: `_registeringPlugins = true`; each plugin (class → `new`) pushed to `_pluginInstances` and `register(this)` awaited **serially in array order**; a throw aborts `start()` with `Plugin "<name>" failed to register` (:1614-1636).
 3. OpenAPI route `GET /openapi.json` added if `openapi()` was called (:1639-1647).
 4. Production warning when no `auth()` but resources exist (:1651).
 5. `buildServerI18n()` — core → plugin → app catalogs, registers global server `t()` (:1660, :495-523).
 6. `initializeOrm()` (:1875): no ORM configured → throws if resources / plugin entities / plugin migrations / `auth({ userEntity })` need one (:1878-1884), else warns and skips plugin `boot()`; otherwise `OrmManager.initialize(resourceEntities)` → create a `DataAdapter` per resource (:1907) → each plugin's `boot(em.fork(), panel)` (errors logged, not thrown :1914-1921).
-7. `mountDefaultAssetsIfNeeded()` — bundled `/assets` unless app mounted one (:1036).
+7. `mountDefaultAssetsIfNeeded()` — bundled `/assets` unless app mounted one or `viewsOnly()` (:1109-1116).
 8. Views: activate if enabled and the client exists (or `views()` explicit) (:1360); prod → `initProd()` + immutable static `/views/assets`; dev → `scaffoldViewsClient` (:1673-1697).
 9. CORS `origin: true + credentials` production warning (:1699).
-10. `assertMediaBucketsExist()` — walks every resource's static `form()`/`table()` for `disk`/`bucket` names with no adapter; throws (:1929).
-11. `configureLocalPrivateFiles()` (:2052); `_routeTable = getRouteTable()` (:1710).
-12. Adapter, in this fixed order (contract: `src/http/KratosHttpAdapter.ts:11-20`): `init({ basePath, panelPath, bodyLimit, cors, securityHeaders, trustProxy, notFound, customNotFound, server })` (:1712) → `useStatic` per mount in registration order (:1730) → `registerRoute` per table entry in order (:1733) → `serveAdminSpa(AdminSpaService)` if `adminClient` enabled or dev views need Vite (:1740-1747) → `listen(port, cb)` (:1749).
+10. `assertMediaBucketsExist()` — walks every resource's static `form()`/`table()` for `disk`/`bucket` names with no adapter; throws (:1785, :2023).
+11. `configureLocalPrivateFiles()` (:1786, :2146).
+12. `allowIps` is compiled into the adapter's client filter (`http()` already refused it with `trustProxy: true`, :952-959: a client could pick its address with `X-Forwarded-For`; the message asks for a hop count or the proxies' CIDRs).
+13. Security headers resolved (`getSecurityHeaderSet()`, :1795-1796): `api` (`resolveSecurityHeaders`), `document` and `admin` (`resolveDocumentSecurityHeaders`, with every media adapter's `getContentOrigins()` in `img-src`; `admin` adds `'unsafe-eval'`). `NODE_ENV` is read here. Then `_routeTable = getRouteTable()` (:1797).
+14. Adapter, in this fixed order (contract: `src/http/KratosHttpAdapter.ts:11-20`): `init({ basePath, panelPath, bodyLimit, cors, securityHeaders: set.api, clientAllowed?, trustProxy, notFound, customNotFound, server })` (:1799; `clientAllowed = compileClientFilter(allowIps, trustProxyFn)` only when `allowIps` is set) → `useStatic` per mount in registration order (:1818) → `registerRoute` per table entry in order (:1821) → `serveAdminSpa(AdminSpaService)` with `documentHeaders: set.admin` if the admin client is on and not `viewsOnly()`, or dev views need Vite (:1825-1841) → `listen(port, cb)` (:1843).
 
-## `stop()` sequence (Panel.ts:1758-1780)
+## `stop()` sequence (Panel.ts:1852-1874)
 
 Sets `_shuttingDown` (new requests → 503 + `Connection: close` via `trackRequest` :735); waits for in-flight requests up to `timeoutMs` (default 10 000 ms, :1761); closes ViewService, AdminSpa (Vite), adapter; with `closeDatabase` closes the ORM. `enableShutdownHooks` = `stop({ closeDatabase: true })` then `process.exit` on `SIGTERM`/`SIGINT` (:1786-1803).
 
 ## Request pipeline
 
-Route table order (`getRouteTable`, Panel.ts:2876-2901): **all `route()` routes first, in registration order** (app routes registered before `start()`, then plugin routes, then the OpenAPI route), **then panel routes** from `buildPanelRouteTable` (`src/http/pipeline.ts:207-351`: `/meta`, `/meta/badges`, `/auth/*`, `/pages/:page`, `/global-search`, `/media/*`, then `/:resource/...`). Every entry is wrapped by `withRequestLifecycle` (:2899). The admin SPA catch-all is mounted after all routes by `serveAdminSpa`; the `notFound` handler is the adapter's last resort (:1128-1138).
+Route table order (`getRouteTable`, Panel.ts:2970-2999): **all `route()` routes first, in registration order** (app routes registered before `start()`, then plugin routes, then the OpenAPI route), **then panel routes** from `buildPanelRouteTable` (`src/http/pipeline.ts:207-351`: `/meta`, `/meta/badges`, `/auth/*`, `/pages/:page`, `/global-search`, `/media/*`, then `/:resource/...`). Under `viewsOnly()` only the `auth`-source panel routes are kept (:2994). Every entry is wrapped by `withRequestLifecycle` (:2995-2998). The admin SPA catch-all is mounted after all routes by `serveAdminSpa`; the `notFound` handler is the adapter's last resort (:1202-1212).
 
 Per request, outermost first:
 
@@ -89,9 +91,13 @@ Per request, outermost first:
 | `panelPath()`                   | `/` (normalised, `normalizePanelPath` adminSpa.ts:299)                     | Panel.ts:241, :428                           |
 | favicon                         | `/assets/icon.png`                                                         | Panel.ts:130, :389                           |
 | `use()` scope                   | `'all'`                                                                    | Panel.ts:619                                 |
-| admin SPA                       | served                                                                     | Panel.ts:284                                 |
-| `bodyLimit` / `uploadBodyLimit` | `'1mb'` / `'50mb'`                                                         | http/bodyLimits.ts:5,8; Panel.ts:1716, :1007 |
-| `cors`                          | `false`                                                                    | Panel.ts:1717                                |
+| admin SPA                       | served (not with `viewsOnly()`)                                            | Panel.ts:315, :1830                          |
+| `bodyLimit` / `uploadBodyLimit` | `'1mb'` / `'50mb'`                                                         | http/bodyLimits.ts:5,8; Panel.ts:1803, :1071 |
+| route `body`                    | `'json'` (any other body → 415)                                            | http/bodies.ts:48-58                         |
+| `cors`                          | `false`                                                                    | Panel.ts:1804                                |
+| `allowIps`                      | unset (every client)                                                       | Panel.ts:966-969, :1806                      |
+| `securityHeaders`               | on (see `http.md`)                                                         | http/securityHeaders.ts; Panel.ts:987-998    |
+| `viewsOnly()`                   | off                                                                        | Panel.ts:313                                 |
 | rate-limit store                | `MemoryRateLimitStore` (custom store wrapped in memory fallback)           | Panel.ts:257, :920-929                       |
 | request id header               | `x-request-id` only when `trustProxy` set                                  | Panel.ts:715-721                             |
 | `orm()` options                 | `migrate` on when migrations detected; `updateSchema` off                  | OrmManager.ts:380-399                        |
@@ -111,7 +117,7 @@ Per request, outermost first:
 - **Duplicate resource slugs silently overwrite** (`_resources.set`, Panel.ts:2498), while duplicate page slugs throw (:2456). A plugin resource with an app slug replaces the app's. The JSDoc at :2428-2430 claims "without overriding existing ones" — it does override.
 - **Panel routes are open without `auth()`**: `auth: 'required'` pushes no step when no AuthManager exists (src/http/pipeline.ts:157); only a production warning (Panel.ts:1651). In contrast `adminRoute()`/`{ auth: 'required' }`/`requireAuth` fail closed with 401 `auth_not_configured` (views/pipeline.ts:231-238, routeMiddleware.ts:64-67).
 - **`panel.middleware()` and `use()` run before auth** — `req.authUser` is not set there (pipeline.ts:153 vs :156). `middleware()` replaces previous calls and does **not** apply to `route()` routes (only `use()` scope `all|routes` does, Panel.ts:628).
-- **Custom routes win over panel routes**: a `route()` or `adminRoute` path like `/meta` or `/:x/list` under the base path shadows the framework endpoint (Panel.ts:2897).
+- **Custom routes win over panel routes**: a `route()` or `adminRoute` path like `/meta` or `/:x/list` under the base path shadows the framework endpoint (Panel.ts:2974).
 - **`orm(existingMikroORM)` breaks plugins**: `configure()` sets `_orm` immediately (OrmManager.ts:152-154), so `registerEntities`/`registerMigrations` throw "after the ORM has been initialized" (:226, :238), and plugin migrations can never be merged (merge only in `if (!this._orm && this._config)`, :315). Core schema contributions (`registerSchema`) still register: the auth store then checks the ORM's metadata has `authEntities()` and fails with what to add.
 - **Core's migrations run first**: contribution migrations (the auth store's, only when `@mikro-orm/migrations` resolves and `migrate !== false`) are merged before plugin migrations (:347). Contributions' `beforeInitialize` runs before `MikroORM.init` (it may refuse the setup without connecting), `afterInitialize` after migrations and `updateSchema`.
 - **Two panels in one process** (Gamnoid #48): `initialize()` re-points relations of long-lived EntitySchemas (an app's `User`) that still target a schema a plugin built for an earlier panel to this panel's schema of that name (`relinkStaleRelations`), else MikroORM discovers both and throws "Duplicate table names are not allowed". Test: `test/secondPanelEntities.test.ts`.
@@ -121,10 +127,11 @@ Per request, outermost first:
 - **Plugin `boot()` failures don't stop start()** — logged only (Panel.ts:1916-1920), unlike `register()` which fails closed.
 - **Without `auth()`, signing keys are random per process**: CSRF (:976-978), media receipts (:2030-2032) and private-file URLs (:2040-2042) are invalidated on restart and differ across instances. `auth()` resets them (:2203-2205).
 - **`auth()` replaces the AuthManager** (:2191): auth hooks/challenges registered before a second `auth()` call are lost; `registerAuthHook`/`registerAuthChallenge` throw before `auth()` (:2370, :2385).
-- **Static files and the SPA bypass `withRequestLifecycle`**: no `X-Request-Id`, no in-flight tracking, no `onResponse`, and they are still served while `stop()` drains (only route-table entries and the notFound handler are wrapped, :2899, :1132).
+- **Static files and the SPA bypass `withRequestLifecycle`**: no `X-Request-Id`, no in-flight tracking, no `onResponse`, and they are still served while `stop()` drains (only route-table entries and the notFound handler are wrapped, :2995-2998, :1206). The adapter still gives them the security headers and the `allowIps` check.
 - **Badges**: `invalidateNavigationBadges(slug)` only drops `resource:` entries; page badges are only dropped by invalidating all (BadgeCache.ts:61-63). With auth configured, `/meta` before sign-in returns only branding and skips `metadataFilter` (metadata.ts:14-25).
 - **Per-request builds are keyed by the RequestContext object** (Panel.ts:2554-2559); `requireAuth`/`optionalAuth` create a new context via `continueWithUser` when the user changed (http/context.ts:45-48), so builds made by route middleware before that step are rebuilt after it.
 - `assertMediaBucketsExist` calls each resource's `form()`/`table()` at startup outside a request; builders that throw without request data are skipped silently (Panel.ts:1950-1955).
+- **`viewsOnly()` drops every panel route but `/auth/*` and `GET /media/file/:bucket/:token`** (signed private-file links, `Panel.ts:2995-3000`): the media upload/delete routes and `/meta` are gone, so a views-only site cannot upload through the panel API.
 - Dead/stale code: `composeCustomRouteHandler` (src/http/pipeline.ts:180) is unused; the class JSDoc still mentions `routes.ts` (Panel.ts:222), which no longer exists.
 
 ## Tests
@@ -135,6 +142,7 @@ Run one with `npx vitest run test/<name>.test.ts`.
 - `requestLifecycle.test.ts` — request ids, logger, `use()` scopes, `onResponse`, `stop()`, `health()`.
 - `routeLayer.test.ts`, `routeSchema.test.ts` — `route()` auth option, `requireAuth`/`optionalAuth`, schemas, rate limits.
 - `panelHttpOptions.test.ts`, `bodyLimitTable.test.ts` — `http()` options, body limits.
+- `panelHttpSecurity.test.ts` — `allowIps` (refused with `trustProxy: true`), document CSP, bodies, `viewsOnly()`.
 - `panelWithoutOrm.test.ts`, `startWarnings.test.ts`, `pluginRegisterFailure.test.ts`, `pluginMigrationsMerge.test.ts` — start() branches.
 - `secondPanelEntities.test.ts` — two panels in one process (Gamnoid #48); `authStoreRegistration.test.ts` — core schema contributions.
 - `perfLazyEntityManager.test.ts` (lazy EM fork), `perfResourceBuilds.test.ts` (per-request builds), `perfNavigationBadges.test.ts` (BadgeCache), `globalConfiguration.test.ts` (`configureUsing`).

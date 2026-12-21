@@ -16,14 +16,9 @@ import type {
 import type { AdminSpaService } from '../adminSpa';
 import { buildKratosRequest, parseByteSize } from '../request';
 import { createReply } from '../reply';
-import {
-	adminFileCacheControl,
-	mountCacheControl,
-	NO_CACHE_CONTROL,
-	resolveStaticFile,
-	type ResolvedStaticFile,
-} from '../staticFiles';
+import { adminFileCacheControl, mountCacheControl, resolveStaticFile, type ResolvedStaticFile } from '../staticFiles';
 import { getLogger } from '../logger';
+import { BODY_TOO_LARGE, classifyRequestBody, parseFormBody, readRawBody } from '../bodies';
 
 interface MatchedRoute {
 	route: RouteDefinition;
@@ -128,6 +123,13 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 		// Security headers on every response (a handler's own value wins)
 		for (const [name, value] of Object.entries(this.ctx.securityHeaders ?? {})) res.setHeader(name, value);
 
+		// panel.http({ allowIps }): before anything else, preflights and files included
+		if (this.ctx.clientAllowed && !this.ctx.clientAllowed(req.socket.remoteAddress, req.headers)) {
+			req.resume();
+			this.sendErrorResponse(res, this.errorResponse(adapterErrors.ipNotAllowed(), req));
+			return;
+		}
+
 		if (this.applyCors(req, res, method)) {
 			return; // preflight handled
 		}
@@ -158,8 +160,7 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 					return;
 				}
 				res.statusCode = 200;
-				res.setHeader('Content-Type', 'text/html; charset=utf-8');
-				res.setHeader('Cache-Control', NO_CACHE_CONTROL);
+				for (const [name, value] of Object.entries(this.spa.indexHeaders())) res.setHeader(name, value);
 				res.end(this.spa.getIndexHtml());
 				return;
 			}
@@ -173,7 +174,7 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 			if (!res.writableEnded) {
 				const html = await dev.renderIndexHtml(url);
 				res.statusCode = 200;
-				res.setHeader('Content-Type', 'text/html; charset=utf-8');
+				for (const [name, value] of Object.entries(this.spa.indexHeaders())) res.setHeader(name, value);
 				res.end(html);
 			}
 			return;
@@ -262,9 +263,11 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 
 	private matchRoute(method: string, pathname: string): MatchedRoute | undefined {
 		const pathSegments = pathname.split('/').filter(Boolean);
+		// HEAD runs the GET route (Node sends the headers without the body), like every framework
+		const routeMethod = method === 'HEAD' ? 'GET' : method;
 
 		for (const { route, segments } of this.routes) {
-			if (route.method !== method || segments.length !== pathSegments.length) {
+			if (route.method !== routeMethod || segments.length !== pathSegments.length) {
 				continue;
 			}
 
@@ -302,8 +305,15 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 			);
 			return;
 		}
+		// JSON only, or JSON and urlencoded forms on `body: 'form'` routes: 415 before reading
+		const kind = classifyRequestBody(req.method ?? 'GET', req.headers, matched.route.body);
+		if (kind === 'unsupported') {
+			req.resume();
+			this.sendErrorResponse(res, this.errorResponse(adapterErrors.unsupportedMediaType(), req));
+			return;
+		}
 		const limit = matched.route.bodyLimit ? parseByteSize(matched.route.bodyLimit) : this.bodyLimitBytes;
-		const body = await this.readJsonBody(req, res, limit);
+		const body = kind === 'none' ? undefined : await this.readBody(req, res, limit, kind);
 		if (body === TOO_LARGE) {
 			return; // 413 already sent
 		}
@@ -358,41 +368,26 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 		return query;
 	}
 
-	private async readJsonBody(req: IncomingMessage, res: ServerResponse, limit: number): Promise<any> {
-		const method = (req.method || 'GET').toUpperCase();
-		if (method === 'GET' || method === 'HEAD') {
-			return undefined;
-		}
-
-		const chunks: Buffer[] = [];
-		let total = 0;
-
+	private async readBody(
+		req: IncomingMessage,
+		res: ServerResponse,
+		limit: number,
+		kind: 'json' | 'form',
+	): Promise<any> {
 		// Over the limit: stop buffering but drain the rest, so the client reads the 413
-		const tooLarge = await new Promise<boolean>((resolve, reject) => {
-			req.on('data', (chunk: Buffer) => {
-				total += chunk.length;
-				if (total <= limit) chunks.push(chunk);
-			});
-			req.on('end', () => resolve(total > limit));
-			req.on('error', reject);
-		});
-
-		if (tooLarge) {
+		const raw = await readRawBody(req, limit);
+		if (raw === BODY_TOO_LARGE) {
 			this.sendErrorResponse(res, this.errorResponse(adapterErrors.payloadTooLarge(), req));
 			return TOO_LARGE;
 		}
-
-		if (chunks.length === 0) {
+		if (raw.length === 0) {
 			return undefined;
 		}
-
-		const contentType = req.headers['content-type'] || '';
-		if (!contentType.includes('application/json')) {
-			return undefined;
+		if (kind === 'form') {
+			return parseFormBody(raw);
 		}
-
 		try {
-			return JSON.parse(Buffer.concat(chunks).toString('utf-8'));
+			return JSON.parse(raw.toString('utf-8'));
 		} catch {
 			this.sendErrorResponse(res, this.errorResponse(adapterErrors.invalidJson(), req));
 			return INVALID_JSON;

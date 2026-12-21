@@ -73,9 +73,10 @@ export class HapiReplyDriver implements ReplyDriver {
 }
 
 /**
- * Build the framework-neutral KratosRequest from a Hapi Request.
+ * Build the framework-neutral KratosRequest from a Hapi Request (`body`: a body the
+ * adapter parsed itself, default the payload Hapi parsed; core strips prototype keys).
  */
-export function toKratosRequest(request: Request, panel: Panel): KratosRequest {
+export function toKratosRequest(request: Request, panel: Panel, body: unknown = request.payload): KratosRequest {
 	// The connection's own protocol; core applies X-Forwarded-Proto only from a trusted
 	// proxy (panel.http({ trustProxy })), the same on every adapter.
 	const protocol = request.server.info.protocol === 'https' ? 'https' : 'http';
@@ -91,7 +92,7 @@ export function toKratosRequest(request: Request, panel: Panel): KratosRequest {
 		params: request.params as Record<string, string>,
 		query: { ...(request.query as Record<string, any>) },
 		// Hapi uses `null` for an absent payload; the neutral request expects undefined.
-		body: request.payload ?? undefined,
+		body: body ?? undefined,
 		headers: request.headers,
 		raw: request,
 		panel,

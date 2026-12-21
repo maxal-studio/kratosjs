@@ -8,6 +8,7 @@ import {
 	MediaDeleteOptions,
 	MediaUrlOptions,
 	isSafeMediaKey,
+	originOf,
 } from './MediaAdapter';
 import { MediaSigner, nowSeconds } from './signing';
 import { BadRequestError } from '../../http/HttpError';
@@ -261,6 +262,12 @@ export class LocalMediaAdapter extends MediaAdapter<LocalMediaAdapterConfig> {
 
 	getProviderName(): string {
 		return 'local';
+	}
+
+	/** The origin of an absolute `publicUrl` (a path is served by the panel itself). */
+	getContentOrigins(): string[] {
+		const origin = originOf(this.config.publicUrl);
+		return origin ? [origin] : [];
 	}
 
 	/** Get the full file path for a key (throws a 400 for an unsafe key). */

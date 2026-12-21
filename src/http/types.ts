@@ -1,11 +1,13 @@
 import type { KratosLogger } from './logger';
 import type { ServerOptions } from './serverOptions';
 import type { TrustProxy } from './clientIp';
+import type { RouteBodyType } from './bodies';
 import type { Panel } from '../Panel';
 import type { AuthUser } from '../auth/types';
 import type { RegisteredResource } from '../panel/types';
 import type { SerializedForm } from '../formbuilder/types';
 import type { UploadMediaOptions, UploadMediaResult } from '../panel/mediaUpload';
+import type { AdminSpaService } from './adminSpa';
 
 /**
  * HTTP methods supported by the route table.
@@ -253,6 +255,18 @@ export interface RouteDefinition {
 	 * still verified by the handler.
 	 */
 	requiresCredentials?: boolean;
+
+	/**
+	 * What the route accepts as a request body (`panel.route(..., { body })`):
+	 * - `'json'` (unset, the default): `application/json` only;
+	 * - `'form'`: `application/json` or `application/x-www-form-urlencoded`, the latter
+	 *   parsed flat with {@link import('./bodies').parseFormBody} (key → string, no nesting).
+	 *
+	 * Adapters answer any other body with 415 `unsupported_media_type`
+	 * ({@link import('./bodies').classifyRequestBody}) before reading it, and read a form
+	 * body up to the route's limit like a JSON one.
+	 */
+	body?: RouteBodyType;
 }
 
 /**
@@ -309,11 +323,25 @@ export interface AdapterInitContext {
 	cors: CorsOptions;
 
 	/**
-	 * Headers to send with every response (`panel.http({ securityHeaders })`, resolved by
-	 * core): routes, static files, the admin client and 404s. A header a handler or a
-	 * static mount sets itself wins. Optional for adapters written before 4.0.
+	 * Headers to send with every response the panel serves (`panel.http({ securityHeaders })`,
+	 * resolved by core): routes, static files, the admin client, errors answered before a
+	 * route runs, preflights and 404s. They carry the API policy
+	 * (`Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`); HTML documents
+	 * get the document policy on top: the admin shell from {@link AdminSpaService.indexHeaders},
+	 * core's `reply.html()` and views by themselves. A header a handler or a static mount sets
+	 * itself wins. On an app the adapter does not own, send them on the panel's own answers.
 	 */
 	securityHeaders?: Record<string, string>;
+
+	/**
+	 * `panel.http({ allowIps })`: whether the client of a request may be served, from the
+	 * connecting address and the headers (core resolves the client IP with `trustProxy`).
+	 * Unset: every client is. Adapters call it first, for every request the panel serves
+	 * (routes before their body is read, static files, the admin client, CORS preflights and
+	 * 404s), and answer `panel.errorResponse(adapterErrors.ipNotAllowed(), req)` (403) when
+	 * it returns false. On an app the adapter does not own, only the panel's own answers.
+	 */
+	clientAllowed?: ClientFilter;
 
 	/**
 	 * `panel.http({ trustProxy })`, unset by default. Core resolves `KratosRequest.ip`
@@ -342,6 +370,12 @@ export interface AdapterInitContext {
 	 */
 	server?: ServerOptions;
 }
+
+/** See {@link AdapterInitContext.clientAllowed}. */
+export type ClientFilter = (
+	remoteAddress: string | undefined,
+	headers: Record<string, string | string[] | undefined>,
+) => boolean;
 
 /**
  * The raw material adapters hand to {@link import('./request').buildKratosRequest}.

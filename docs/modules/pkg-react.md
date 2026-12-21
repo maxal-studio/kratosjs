@@ -8,15 +8,15 @@ The browser side of KratosJs. It ships:
 - the plugin client contract: `definePluginClient` / `mergePluginClients`, UI primitives and the `.k-*` CSS classes;
 - the Views runtime (Inertia-style SSR public pages) under `/views` (browser) and `/server` (SSR render).
 
-Core never imports React. The only point of contact is the HTML the server injects (window globals)
-plus the HTTP API.
+Core never imports React. The only point of contact is the HTML the server writes (the
+`#kratos-settings` JSON element) plus the HTTP API.
 
 ## Location & layout
 
 | Path                            | Role                                                                                                                                                                                                                                   |
 | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/index.ts`                  | Main barrel (`.`): renderers, registries, UI primitives, auth, i18n, slots, widgets. It also re-exports all of `lucide-react` (`:123`).                                                                                                |
-| `src/app.tsx`                   | `mountAdminPanel` (`:151`), `resolveRegistries` (`:84`), `resolveApiBaseUrl` (`:110`), `resolveInjectedI18n` (`:121`), `applyAccentColor` (`:98`). Also exported as the `./app` subpath.                                               |
+| `src/app.tsx`                   | `mountAdminPanel` (`:149`), `resolveRegistries` (`:85`), `resolveApiBaseUrl` (`:111`), `resolveInjectedI18n` (`:120`), `applyAccentColor` (`:99`). Also exported as the `./app` subpath.                                               |
 | `src/plugin.ts`                 | `KratosPluginClient` (`:28`), `definePluginClient` (`:79`), `mergePluginClients` (`:97`). Also exported as the `./plugin` subpath.                                                                                                     |
 | `src/components/AdminPanel.tsx` | Root component. `<BrowserRouter basename={getRouterBasename()}>` (`:265`).                                                                                                                                                             |
 | `src/auth/`                     | `authApiClient.ts` (REST client plus refresh single-flight), `AuthContext.tsx` (user state, proactive refresh timer, OAuth challenge from the URL hash), `LoginPage.tsx`, `ProtectedRoute.tsx`, `loginRedirect.ts` (safe `?redirect=`) |
@@ -26,7 +26,8 @@ plus the HTTP API.
 | `src/i18n/`                     | `I18nProvider`, `useTranslation`, `buildClientI18n.ts` (`ClientI18nConfig` `:23`), built-in `locales/`                                                                                                                                 |
 | `src/views/`                    | Views client: `hydrate.tsx` (`hydrateViewsApp` `:38`), `router.ts`, `Link.tsx`, `head.tsx`, `useForm.ts`, `pageResolver.ts` (`buildPageResolver` `:80`), `protocol.ts` (header and cookie names)                                       |
 | `src/server/index.tsx`          | `createServerRenderer` (`:40`). It is the only module that imports `react-dom/server`.                                                                                                                                                 |
-| `src/runtime/`                  | Condition AST evaluation and serialized-function execution (the client half of the builder DSL)                                                                                                                                        |
+| `src/runtime/`                  | Condition AST evaluation and serialized-function execution (the client half of the builder DSL; `serializedFunctions.ts` uses `new Function`, hence the shell's `'unsafe-eval'`)                                                       |
+| `src/utils/adminSettings.ts`    | `readAdminSettings()`: the `#kratos-settings` JSON, else defaults (no `window` globals); `ADMIN_SETTINGS_ELEMENT_ID`. Tested in `adminSettings.test.ts`                                                                                |
 | `src/styles.css`                | Tailwind v4 entry: design tokens (`--kratos-*`), `@source inline()` safelists (`:6-30`), the `.k-*` contract (`:193-246`)                                                                                                              |
 | `scripts/esm-extensions.mjs`    | Post-`tsc` pass that rewrites extensionless relative specifiers in `dist` to `./x.js` / `./x/index.js`                                                                                                                                 |
 | `scripts/check-node-import.mjs` | Smoke test: `dist/views/index.js` and `dist/server/index.js` must load in plain Node                                                                                                                                                   |
@@ -65,26 +66,26 @@ Core-side files this package depends on (they live in the repo root, not in this
 
 ## How settings reach the SPA
 
-The core replaces three placeholders in the app's `index.html` (`src/http/adminSpa.ts:250-292`):
+The core replaces three placeholders in the app's `index.html` (`transformAdminIndexHtml`, `src/http/adminSpa.ts:313-353`):
 
-- `<!-- KRATOS_PANEL_TITLE -->` becomes the `<title>`;
-- `<!-- KRATOS_PANEL_FAVICON -->` becomes the favicon link;
-- `<!-- KRATOS_PANEL_SETTINGS -->` becomes an inline `<script>` that sets three globals:
-    - `window.__KRATOS_API_BASE_PATH__` (`panel.getBasePath()`);
-    - `window.__KRATOS_PANEL_PATH__` (`panel.getPanelPath()`);
-    - `window.__KRATOS_I18N__` (`panel.getClientI18nConfig()` as JSON, with `<` escaped as `\u003c`, `:281`).
+- `<!-- KRATOS_PANEL_TITLE -->` becomes the `<title>` (HTML-escaped, `escapeHtml` `:273`);
+- `<!-- KRATOS_PANEL_FAVICON -->` becomes the favicon link (the href escaped too);
+- `<!-- KRATOS_PANEL_SETTINGS -->` becomes a JSON data element, not a script that runs:
+  `<script type="application/json" id="kratos-settings">{"apiBasePath":…,"panelPath":…,"i18n":{…}}</script>`
+  (`apiBasePath` = `panel.getBasePath()`, `panelPath` = `panel.getPanelPath()`, `i18n` = `panel.getClientI18nConfig()`).
+  `scriptSafeJson` (`:283`) writes `<`, `>`, `&`, U+2028 and U+2029 as `\uXXXX`, so no value can close the element.
 
-The older `VALAJS_*` placeholders are also accepted (`:232-240`).
+The shell runs no inline script, so its Content-Security-Policy (`script-src 'self' 'unsafe-eval'`; `'unsafe-eval'` because `runtime/serializedFunctions.ts` compiles resource functions with `new Function`) holds. The older `VALAJS_*` placeholders are also accepted (`replacePlaceholder`, `:262`).
 
-In development the HTML goes through Vite's `transformIndexHtml` first (`:169-173`). In production the
+In development the HTML goes through Vite's `transformIndexHtml` first (`:199-203`). In production the
 built `index.html` is read once, its `./` asset URLs are rewritten to the panel path, and the result is
-cached (`:105-129`).
+cached (`getIndexHtml`, `:135-160`).
 
-The client reads these globals as follows:
+The client reads the element with `readAdminSettings()` (`utils/adminSettings.ts`): it parses `#kratos-settings` (re-parsed only when its text changes), and falls back to the defaults (`'/api'`, `'/'`, `{}`) for a missing or malformed value. The 4.x `window.__KRATOS_*__` / `__VALAJS_*__` globals are not read (5.0): server and client ship together, and a global can be clobbered by injected HTML (`<a id="__KRATOS_API_BASE_PATH__">`). The element id mirrors core's `ADMIN_SETTINGS_ELEMENT_ID`. Uses:
 
-- API base: `resolveApiBaseUrl` (`app.tsx:110-114`) → `${location.origin}${__KRATOS_API_BASE_PATH__ || __VALAJS_API_BASE_PATH__ || '/api'}`.
-- Router basename: `getPanelBasePath` / `getRouterBasename` (`utils/panelPath.ts:13-22`).
-- i18n: `resolveInjectedI18n` (`app.tsx:121`). `options.i18n` is shallow-spread over it (`:169`). The server sends `resources`; mount-time overrides go in `translations`.
+- API base: `resolveApiBaseUrl` (`app.tsx:111-113`) → `${location.origin}${readAdminSettings().apiBasePath}`.
+- Router basename: `getPanelBasePath` / `getRouterBasename` (`utils/panelPath.ts:15-22`).
+- i18n: `resolveInjectedI18n` (`app.tsx:120`). `options.i18n` is shallow-spread over it (`:167`). The server sends `resources`; mount-time overrides go in `translations`.
 
 ## Auth client & token refresh
 
@@ -152,8 +153,10 @@ Tokens live only in HTTP-only cookies. Every request is sent with `credentials: 
 - **A failed reactive refresh does not log the user out.** `authenticatedFetch` just returns the 401 (`:30-31`). Each caller handles it (e.g. `PageRenderer.tsx:46`, `usePanelMetadata.ts:61`). Only the proactive timer and `fetchUser` clear `user`.
 - **Large `expiresIn` values misfire.** `scheduleTokenRefresh` passes `(expiresIn-60)*1000` straight to `setTimeout` (`AuthContext.tsx:61-63`). With an access-token lifetime over about 24.8 days the delay overflows 2^31-1 ms and the timer fires immediately, which causes a refresh loop.
 - **`AuthProvider` ignores `apiBaseUrl` changes.** It keeps `useRef(new AuthApiClient(apiBaseUrl))` (`AuthContext.tsx:52`), so a changed prop has no effect.
-- **A missing settings placeholder is silent.** If `index.html` lacks `<!-- KRATOS_PANEL_SETTINGS -->`, nothing is injected and the client falls back to `/api` and panel path `/` without an error (`app.tsx:112`, `panelPath.ts:15`).
-- **Injected values are not escaped.** The panel title and favicon are interpolated into HTML unescaped (`adminSpa.ts:253,270`). `basePath` and `panelPath` go into single-quoted JS strings unescaped (`:285-286`). They are developer config, but a quote in them breaks the page. The panel path injected here is `panel.getPanelPath()` raw, while `AdminSpaService` uses the normalized form (`:73` vs `:278`).
+- **A missing settings placeholder is silent.** If `index.html` lacks `<!-- KRATOS_PANEL_SETTINGS -->`, nothing is written and the client falls back to `/api` and panel path `/` without an error (`readAdminSettings`, `utils/adminSettings.ts`). Invalid JSON in the element also falls back silently.
+- **A custom shell must write the `#kratos-settings` element**: the client no longer reads the old `window.__KRATOS_*__` globals, and an inline `<script>` setting them is blocked by the shell's CSP anyway (`script-src 'self' 'unsafe-eval'`).
+- **The client must be updated together with the server.** An older client reads only the globals, which a new server no longer sets, so it boots with `/api` and `/`.
+- **The panel path written here is `panel.getPanelPath()`**, while `AdminSpaService` uses the normalized form (`normalizePanelPath`).
 - **The protocol constants are duplicated.** `src/views/protocol.ts` copies core `src/views/protocol.ts` by convention (client uses `X-Kratos-View`, server uses lowercase; HTTP headers are case-insensitive). Change both together.
 - **Unnamed plugins can override app pages.** A plugin manifest without `name` registers its pages unprefixed and can overwrite app pages of the same key, because plugins are inserted after app pages (`pageResolver.ts:86-96`). `mergePluginClients` does not merge `pages` at all. Pages go only through `buildPageResolver` (views and server).
 - **Plugin discovery only scans direct dependencies.** It reads the app's own `dependencies` and `devDependencies` (`kratosClient.mjs:53`); a plugin pulled in transitively is not discovered. `ssr.noExternal` discovery uses `process.cwd()` (`vite/index.mjs:26`), but the virtual module uses Vite's `config.root` (`kratosClient.mjs:134`).

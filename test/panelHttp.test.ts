@@ -331,3 +331,72 @@ describe('Panel with a custom panelPath', () => {
 		expect((await res.json()).status).toBe('authenticated');
 	});
 });
+
+describe('auth routes take JSON only (#13)', () => {
+	let p: Panel;
+	let url: string;
+
+	beforeAll(async () => {
+		const adapter = new InMemoryHttpAdapter();
+		p = Panel.make('admin')
+			.httpAdapter(adapter)
+			.adminClient(false)
+			.orm(
+				{ driver: SqliteDriver, dbName: ':memory:', entities: [Author], allowGlobalContext: true },
+				{ migrate: false, updateSchema: true },
+			)
+			.auth({
+				jwt: { secret: 'test-secret', accessTokenExpiry: '15m', refreshTokenExpiry: '7d' },
+				providers: [new TestAuthProvider()],
+				getUserById: async id => (id === alice.id ? alice : null),
+			});
+		await p.start(0);
+		url = `http://127.0.0.1:${adapter.getPort()}`;
+	});
+
+	afterAll(async () => {
+		await p.stop();
+		await p.getOrm().close(true);
+	});
+
+	it('answers 415 to a urlencoded sign-in before the body is read', async () => {
+		const res = await fetch(`${url}/kratosjs/api/auth/login`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({ provider: 'test', email: alice.email, password: 'secret' }).toString(),
+		});
+		expect(res.status).toBe(415);
+		expect(await res.json()).toMatchObject({ code: 'unsupported_media_type' });
+	});
+
+	it('answers 415 to a body without a content type', async () => {
+		const res = await fetch(`${url}/kratosjs/api/auth/login`, {
+			method: 'POST',
+			body: new Blob([JSON.stringify({ provider: 'test', email: alice.email, password: 'secret' })]),
+		});
+		expect(res.status).toBe(415);
+	});
+});
+
+describe('viewsOnly() keeps the auth routes (#35)', () => {
+	it('lists app routes and /auth/*, no resource API', () => {
+		const p = Panel.make('site')
+			.httpAdapter(new InMemoryHttpAdapter())
+			.viewsOnly()
+			.auth({
+				jwt: { secret: 'test-secret', accessTokenExpiry: '15m', refreshTokenExpiry: '7d' },
+				providers: [new TestAuthProvider()],
+				getUserById: async id => (id === alice.id ? alice : null),
+			});
+		p.route('get', '/', (_req, reply) => reply.html('<p>home</p>'));
+		const routes = p.printRoutes();
+		expect(routes).toContain('GET / (app)');
+		expect(routes).toContain('POST /kratosjs/api/auth/login (auth)');
+		expect(routes).not.toMatch(/\/kratosjs\/api\/(meta|:resource|media\/upload)/);
+		// Signed private-media links on view pages keep working (the token is the check)
+		expect(routes).toContain('GET /kratosjs/api/media/file/:bucket/:token (panel)');
+		expect(routes.split('\n').filter(line => !/ \((app|auth)\)$/.test(line))).toEqual([
+			'GET /kratosjs/api/media/file/:bucket/:token (panel)',
+		]);
+	});
+});

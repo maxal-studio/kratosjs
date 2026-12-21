@@ -3,6 +3,7 @@ import type { KratosHandler, KratosMiddleware, KratosReply, KratosRequest } from
 import type { Panel } from '../Panel';
 import { composeHandler, localeContextStep, contextRunnerStep } from '../http/pipeline';
 import { sendError } from '../http/errors';
+import { setRouteSecurityHeaders } from '../http/reply';
 import { authMiddleware, optionalAuthMiddleware } from '../auth/middleware';
 import { ValidationError } from '../resource/types';
 import { isHttpError, UnauthorizedError } from '../http/HttpError';
@@ -271,8 +272,15 @@ export function composeRoute(
 		await checked.settle();
 	};
 
+	// TODO(theme G, G1b): a `body: 'form'` route takes urlencoded posts, which a cross-site
+	// HTML form can send: the session-bound synchronizer-token CSRF check for form routes
+	// goes here, before the route's own middleware (`route.options?.body === 'form'`).
+
 	const composed = composeHandler(steps, finalHandler);
+	const securityHeaders = route.options?.securityHeaders;
 	return async (req, reply) => {
+		// The route's own security headers (`{ securityHeaders }`), over the panel's
+		if (securityHeaders) setRouteSecurityHeaders(reply, securityHeaders);
 		// One view reply per request, handed to every step: middleware typed as
 		// `KratosRouteFn` gets `view()`/`back()` too, and a status it sets is kept
 		const viewReply = createViewReply(panel, req, reply, options.defaultStatus);

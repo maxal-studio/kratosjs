@@ -81,20 +81,20 @@ describe('views cache headers', () => {
 		await adapter.close();
 	});
 
-	it('varies every answer on the view header (HTML and JSON)', async () => {
+	it('varies every answer on the view header; pages with the CSRF token are no-store (#20)', async () => {
 		const html = await fetch(`${baseUrl}/`, { headers: asBrowser });
-		expect(html.headers.get('vary')).toBe('X-Kratos-View');
-		expect(html.headers.get('cache-control')).toBe('private, no-cache');
+		expect(html.headers.get('vary')).toBe('X-Kratos-View, Cookie');
+		expect(html.headers.get('cache-control')).toBe('no-store');
 
 		const json = await fetch(`${baseUrl}/`, { headers: asView });
-		expect(json.headers.get('vary')).toBe('X-Kratos-View');
+		expect(json.headers.get('vary')).toBe('X-Kratos-View, Cookie');
 		expect(json.headers.get('cache-control')).toBe('no-store');
 	});
 
 	it("keeps the route's Cache-Control and merges its Vary", async () => {
 		const res = await fetch(`${baseUrl}/cached`, { headers: asBrowser });
 		expect(res.headers.get('cache-control')).toBe('public, max-age=60');
-		expect(res.headers.get('vary')).toBe('Accept-Language, X-Kratos-View');
+		expect(res.headers.get('vary')).toBe('Accept-Language, X-Kratos-View, Cookie');
 	});
 
 	it("varies viewAuth's redirect and 409 too", async () => {
@@ -127,6 +127,43 @@ describe('views Vary with CORS', () => {
 	it("keeps the framework's Vary: Origin (a cache must not serve one origin's answer to another)", async () => {
 		const res = await fetch(`${baseUrl}/`, { headers: { ...asBrowser, Origin: 'https://app.example.com' } });
 		expect(res.headers.get('access-control-allow-origin')).toBe('https://app.example.com');
-		expect(res.headers.get('vary')).toBe('Origin, X-Kratos-View');
+		expect(res.headers.get('vary')).toBe('Origin, X-Kratos-View, Cookie');
+	});
+});
+
+describe('views cache headers without CSRF (#20)', () => {
+	let adapter: InMemoryHttpAdapter;
+	let baseUrl: string;
+
+	beforeAll(async () => {
+		({ adapter, baseUrl } = await startViewPanel(panel => {
+			panel.views({ csrf: false });
+			panel.route('get', '/', (_req, reply) => reply.view('Home'));
+			panel.route(
+				'get',
+				'/signed-in',
+				(req, _reply, next) => {
+					req.authUser = { id: 1 } as never;
+					return next();
+				},
+				(_req, reply) => reply.view('Home'),
+			);
+		}));
+	});
+
+	afterAll(async () => {
+		await adapter.close();
+	});
+
+	it('keeps an anonymous page without a CSRF token private, no-cache', async () => {
+		const html = await fetch(`${baseUrl}/`, { headers: asBrowser });
+		expect(html.headers.get('cache-control')).toBe('private, no-cache');
+		expect(html.headers.get('vary')).toBe('X-Kratos-View');
+	});
+
+	it('sends a page carrying auth.user with no-store and Vary: Cookie', async () => {
+		const html = await fetch(`${baseUrl}/signed-in`, { headers: asBrowser });
+		expect(html.headers.get('cache-control')).toBe('no-store');
+		expect(html.headers.get('vary')).toBe('X-Kratos-View, Cookie');
 	});
 });

@@ -63,7 +63,11 @@ export class NestAdapter extends KratosHttpAdapter {
 		this.inner.useStatic(mount);
 	}
 
+	/** The admin client service the panel handed over (its Vite dev server is ours to close). */
+	private spa?: AdminSpaService;
+
 	serveAdminSpa(spa: AdminSpaService): void | Promise<void> {
+		this.spa = spa;
 		return this.inner.serveAdminSpa(spa);
 	}
 
@@ -75,11 +79,14 @@ export class NestAdapter extends KratosHttpAdapter {
 		// intentionally empty — Nest binds the port via app.listen()
 	}
 
+	/**
+	 * Close only what KratosJs owns: the admin client's Vite dev server. The inner adapter
+	 * is NOT closed: its server (or, on Fastify, its whole instance) is Nest's, and the Nest
+	 * application's lifecycle belongs to the host (`app.close()`).
+	 */
 	async close(): Promise<void> {
-		// Close only what KratosJs owns (e.g. the Vite dev server the inner
-		// adapter started in serveAdminSpa). The Nest application lifecycle
-		// belongs to the host — we never close `this.app` here.
-		await this.inner.close();
+		await this.spa?.close();
+		this.spa = undefined;
 	}
 
 	getNative<T = unknown>(): T {

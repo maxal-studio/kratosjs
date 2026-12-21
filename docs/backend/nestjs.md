@@ -94,12 +94,15 @@ Nest binds the port when you later call `app.listen()`.
 - `panel.notFound()` is ignored on NestJS (with a warning): Nest answers unknown paths. Use an
   exception filter for `NotFoundException`.
 
-## Fastify caveat
+## Fastify
 
-On Fastify the panel **API** works out of the box. The admin **SPA fallback** registers a
-fastify `setNotFoundHandler`, which can collide with Nest's own not-found handler. For the
-full admin UI, prefer Express; or serve the built SPA separately and run the panel headless
-with `panel.adminClient(false)`.
+On Fastify (`NestFactory.create(AppModule, new FastifyAdapter())`) the panel API and the
+admin UI both work. The admin client's pages are served by `GET <panelPath>/*` routes (and
+`GET <panelPath>`) on Nest's fastify instance, not by fastify's not-found handler, which
+stays Nest's: other unknown paths get Nest's 404. With the admin client at `/` (the default)
+that route is `GET /*`, so an app that registers its own `/*` route should mount the panel
+under a path (`panelPath: '/admin'`). Before 5.0 the admin client made `app.listen()` throw
+("Not found handler already set").
 
 ## Next steps
 

@@ -49,7 +49,7 @@ describe('getIndexHtml — relative asset base → absolute under panel path', (
 		expect(html).toContain('href="/admin/assets/index-ghi.css"');
 		expect(html).not.toContain('./assets/');
 		// The panel path global is injected for the client router basename.
-		expect(html).toContain("window.__KRATOS_PANEL_PATH__ = '/admin'");
+		expect(html).toContain('"panelPath":"/admin"');
 	});
 
 	it('rewrites ./assets to /assets at the root panel path', () => {

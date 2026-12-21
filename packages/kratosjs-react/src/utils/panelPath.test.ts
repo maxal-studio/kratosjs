@@ -1,8 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { getPanelBasePath, getRouterBasename, withPanelBase, stripPanelBase } from './panelPath';
 
+/** The panel path the server writes into the `#kratos-settings` JSON. */
 function setPanelPath(value: string | undefined): void {
-	(window as unknown as { __KRATOS_PANEL_PATH__?: string }).__KRATOS_PANEL_PATH__ = value;
+	document.getElementById('kratos-settings')?.remove();
+	if (value === undefined) return;
+	const element = document.createElement('script');
+	element.type = 'application/json';
+	element.id = 'kratos-settings';
+	element.textContent = JSON.stringify({ apiBasePath: '/kratosjs/api', panelPath: value, i18n: {} });
+	document.head.appendChild(element);
 }
 
 afterEach(() => setPanelPath(undefined));
