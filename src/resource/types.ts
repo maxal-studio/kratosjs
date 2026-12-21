@@ -1,5 +1,5 @@
 import { SerializedForm } from '../formbuilder/types';
-import { SerializedTable, PopulateOption, GroupingConfig } from '../tablebuilder/types';
+import { SerializedTable, PopulateOption, GroupingConfig, SearchMode } from '../tablebuilder/types';
 import type { QueryBuilderRule } from '../tablebuilder/table/filters/QueryBuilderFilter';
 import { DataAdapter } from '../adapters/database/DataAdapter';
 import type { BaseResource } from '../BaseResource';
@@ -57,6 +57,8 @@ export class ValidationError extends Error {
 	}
 }
 
+export type { SearchMode };
+
 /**
  * Parameters for list/query operations
  */
@@ -66,6 +68,11 @@ export interface QueryParams {
 	search?: string;
 	/** The fields `search` looks in (default: the resource's searchable columns) */
 	searchFields?: string[];
+	/**
+	 * How `search` matches each field (`TextColumn.searchable({ mode })`): `'contains'` (the
+	 * default), `'prefix'` or `'exact'` (the whole search text equals the value)
+	 */
+	searchModes?: Record<string, SearchMode>;
 	sort?: string;
 	sortDirection?: 'asc' | 'desc';
 	filters?: Record<string, any>;
@@ -86,6 +93,11 @@ export interface QueryParams {
 	skipCount?: boolean;
 	/** Grouping configuration for aggregated queries */
 	grouping?: GroupingConfig;
+	/**
+	 * A MikroORM filter ANDed into the query (and its count). Server-side only: set by the
+	 * resource from a hook's `ctx.scope`; a client's list query never carries it.
+	 */
+	scope?: Record<string | symbol, any>;
 }
 
 /**
@@ -129,6 +141,16 @@ export interface PaginationMeta {
 export interface QueryResult {
 	data: any[];
 	pagination: PaginationMeta;
+	/**
+	 * Set by the panel's list answers when its `dataFilter` hook removed rows from the page:
+	 * `pagination.total` is then the stored count, more than the rows the user may see.
+	 */
+	totalIsApproximate?: boolean;
+	/**
+	 * Set by the list answer of a table with `requireSearch()` while no search is given: no
+	 * rows were read.
+	 */
+	needsSearch?: boolean;
 }
 
 /**
@@ -266,6 +288,16 @@ export interface HookContext {
 	em?: EntityManager;
 
 	/**
+	 * A filter for this one operation: a MikroORM where object that a `beforeList` or
+	 * `beforeFindById` hook sets and the panel ANDs into that operation's read (a list and its
+	 * count, or one `findById`). The client cannot address it. To scope a resource's rows
+	 * (tenancy, ownership) use the `scope` hook instead: it covers every read and the writes'
+	 * record loads at once. An empty object `{}` matches nothing, a value `undefined` inside it
+	 * throws; leave `ctx.scope` itself `undefined` for no filter.
+	 */
+	scope?: Record<string | symbol, any>;
+
+	/**
 	 * Custom action metadata (optional, set when running a custom/bulk/header action)
 	 * Populated for the 'action' operation so beforeAction/afterAction hooks can
 	 * inspect which action ran and its submitted form payload.
@@ -295,6 +327,114 @@ export interface HookContext {
  */
 export type HookHandler = (ctx: HookContext) => Promise<void> | void;
 
+/** What every resource handler gets besides its operation's data. */
+export interface ResourceHandlerContext {
+	/**
+	 * An entity manager inside `em.transactional()`: the handler's writes (and the locks it
+	 * takes) commit together when it returns, and roll back when it throws.
+	 */
+	em: EntityManager;
+	/** The authenticated user, when inside a request */
+	user?: any;
+	/** The framework-neutral request */
+	request?: KratosRequest;
+	/** The request context */
+	context?: RequestContext;
+	/** The resource class */
+	resourceClass: typeof BaseResource;
+}
+
+/**
+ * The app's own writes for a resource (Gamnoid #25): `static handlers = { create, update,
+ * delete }` on a resource replaces the adapter's write for that operation. Validation and the
+ * hooks still run around the handler; it gets the validated data and an entity manager
+ * inside a transaction. After it returns the panel reads the stored row again (by the key the
+ * create handler returns, by the id for update) for the hooks and the answer.
+ */
+export interface ResourceHandlers {
+	/** Create a record from validated data; return the created record (an entity or an object with its key). */
+	create?: (args: ResourceHandlerContext & { data: Record<string, any> }) => Promise<any> | any;
+	/** Update the record `id` with validated data (`previous` is the stored row before it). */
+	update?: (
+		args: ResourceHandlerContext & { id: string; data: Record<string, any>; previous: any | null },
+	) => Promise<unknown> | unknown;
+	/** Delete the records `ids` (the ones the user may delete). */
+	delete?: (args: ResourceHandlerContext & { ids: string[] }) => Promise<unknown> | unknown;
+}
+
+/** The operation a `scope` hook is asked for. */
+export type ScopeOperation = 'list' | 'listRelated' | 'findById' | 'update' | 'delete';
+
+/** What a `scope` hook is told. */
+export interface ScopeEvent {
+	/**
+	 * Which read (or write's record load): `'list'` (lists, their count, global search,
+	 * export, widgets), `'listRelated'` (this resource as a parent's relation), `'findById'`
+	 * (a record view, the records of actions, bulk delete and exports by id, a relation's
+	 * parent), `'update'` / `'delete'` (the records a write may touch)
+	 */
+	operation: ScopeOperation;
+	/** The resource class */
+	resourceClass: typeof BaseResource;
+	/** The authenticated user, when inside a request */
+	user?: any;
+	/** The framework-neutral request */
+	request?: KratosRequest;
+	/** The client address */
+	ip?: string;
+	/** The request's entity manager */
+	em?: EntityManager;
+	/** The request context */
+	context?: RequestContext;
+}
+
+/**
+ * A `scope` hook: the rows of the resource this user may reach, as a MikroORM where object
+ * (`{ tenant: user.tenantId }`), ANDed into every read the panel makes of the resource (and
+ * into the record loads of update and delete). Return `undefined` for no restriction. An
+ * empty object `{}` matches nothing; a value `undefined` inside the object (a user without
+ * `tenantId`) throws instead of widening the read. Several hooks are ANDed.
+ */
+export type ScopeHandler = (
+	event: ScopeEvent,
+) => Record<string | symbol, any> | undefined | Promise<Record<string | symbol, any> | undefined>;
+
+/** The read an `onRead` hook is told about. */
+export type ReadOperation = 'list' | 'view' | 'search' | 'export' | 'relation';
+
+/**
+ * The event of an `onRead` hook: rows of the resource were read for a client and are about
+ * to be sent (after the panel's `dataFilter`, before the answer is cut down to the form's
+ * fields or the table's columns).
+ */
+export interface ReadEvent {
+	/**
+	 * `'list'` (`POST /:resource/list`), `'view'` (`GET /:resource/:id`), `'search'` (global
+	 * search), `'export'` (an export), `'relation'` (this resource listed as a relation)
+	 */
+	operation: ReadOperation;
+	/** The rows that are sent (stored rows: every property loaded) */
+	records: any[];
+	/** The resource class */
+	resourceClass: typeof BaseResource;
+	/** The authenticated user, when inside a request */
+	user?: any;
+	/** The framework-neutral request */
+	request?: KratosRequest;
+	/** The client address */
+	ip?: string;
+	/** The request's entity manager */
+	em?: EntityManager;
+	/** The request context */
+	context?: RequestContext;
+}
+
+/**
+ * An `onRead` handler. Throw (for example a `TooManyRequestsError`) to refuse the read: the
+ * request then answers with that error and no rows.
+ */
+export type ReadHookHandler = (event: ReadEvent) => Promise<void> | void;
+
 /**
  * Resource hooks configuration
  */
@@ -318,4 +458,18 @@ export interface ResourceHooks {
 	beforeAction?: HookHandler[];
 	afterAction?: HookHandler[];
 	onError?: HookHandler[]; // Generic error handler
+	/**
+	 * Run once per request after rows were read for a client and before they are sent: the
+	 * list, the record view, global search, an export and a relation list (never for the
+	 * widgets request or the records an action or a bulk delete loads). For metering and
+	 * auditing views; throw to refuse the read.
+	 */
+	onRead?: ReadHookHandler[];
+	/**
+	 * Row scoping, the one channel for it: each handler returns a where object that is ANDed
+	 * into every read of the resource (list and count, findById, findManyById, relation lists,
+	 * global search, export, widgets' list query) and into the record loads of update and
+	 * delete. See {@link ScopeHandler}.
+	 */
+	scope?: ScopeHandler[];
 }

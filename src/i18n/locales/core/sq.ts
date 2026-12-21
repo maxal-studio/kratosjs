@@ -11,12 +11,14 @@ const sq = {
 	'action.no_permission': 'Nuk keni leje për të kryer këtë veprim',
 	'action.no_permission_bulk': 'Nuk keni leje për të vepruar mbi këto regjistrime',
 	'action.no_valid_records': 'Nuk u gjetën regjistrime të vlefshme',
+	'action.not_available': 'Ky veprim nuk është i disponueshëm për këtë regjistrim',
 
 	// Records / access.
 	'record.not_found': 'Regjistrimi nuk u gjet',
 	'record.access_denied_view': 'Qasja për të parë këtë regjistrim u refuzua',
 	'record.access_denied_update': 'Nuk keni leje të përditësoni këtë regjistrim',
 	'record.access_denied_delete': 'Nuk keni leje të fshini një nga këto regjistrime',
+	'record.read_only': 'Këto regjistrime janë vetëm për lexim',
 	'record.created': 'Regjistrimi u krijua me sukses',
 	'record.updated': 'Regjistrimi u përditësua me sukses',
 	'record.deleted': 'Regjistrimi u fshi me sukses',
@@ -44,6 +46,8 @@ const sq = {
 
 	'page.not_found': 'Faqja "{slug}" nuk u gjet',
 	'page.access_denied': 'Qasja në këtë faqe u refuzua',
+	'page.block_not_found': 'Formulari "{block}" nuk u gjet në këtë faqe',
+	'page.form_submitted': 'U dërgua',
 
 	'resource.not_found': 'Burimi "{slug}" nuk u gjet',
 

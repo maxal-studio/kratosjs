@@ -21,6 +21,23 @@ StatsWidget.make('totalUsers')
 	.render(async (em, entity) => em.count(entity, {}));
 ```
 
+### Colour
+
+`color()` takes a CSS class name for the widget (e.g. `text-red-600`), or a function of the
+widget's data, computed on the server with the data:
+
+```typescript
+StatsWidget.make('pendingHolds')
+	.label('Pending holds')
+	.color((value, { user }) => ((value ?? 0) > 0 ? 'text-red-600' : 'text-green-600'))
+	.render(async (em, entity) => em.count(entity, { status: 'pending' }));
+```
+
+The resource widgets answer carries the result in `colors`, and a page answer sets it on
+the widget block. On pages the colour function of the resource widget that computes the
+data is used. A colour function that throws gives no colour. The class must exist in the
+admin's CSS (the prebuilt stylesheet, or your own).
+
 ### Format
 
 Set the display format:

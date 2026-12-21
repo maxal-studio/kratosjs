@@ -146,6 +146,7 @@ export const TableRow = React.memo(function TableRow({
 						<TableActionsDropdown
 							schema={schema}
 							rowId={rowId}
+							row={row}
 							rowIndex={rowIndex}
 							totalRows={totalRows}
 							isOpen={isActionsOpen}

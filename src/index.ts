@@ -13,6 +13,7 @@ export type { KratosJsRequest, KratosJsResponse, KratosJsRequestHandler } from '
 
 // Database Adapters
 export { DataAdapter } from './adapters/database/DataAdapter';
+export type { AdapterReadOptions } from './adapters/database/DataAdapter';
 export { MikroOrmAdapter } from './adapters/database/MikroOrmAdapter';
 
 // HTTP contract (v2 pluggable HTTP framework support)
@@ -238,11 +239,16 @@ export type {
 	ActionResponse,
 	NavigationBadge,
 } from './panel/types';
+export type { ActionDownload, SerializedActionDownload } from './panel/actionDownload';
+export { ACTION_DOWNLOAD_CONTENT_TYPES, MAX_ACTION_DOWNLOAD_BYTES } from './panel/actionDownload';
+export type { ActionCondition, ActionConditionContext, ActionState } from './tablebuilder/table/actions/Action';
+export type { OptionsContext, PerRequestOptions } from './formbuilder/perRequestOptions';
 
 // Types
 export type {
 	ResourceConfig,
 	QueryParams,
+	SearchMode,
 	QueryResult,
 	QueryBuilderRule,
 	CreateResult,
@@ -254,6 +260,14 @@ export type {
 	HookContext,
 	HookHandler,
 	ResourceHooks,
+	ReadEvent,
+	ReadOperation,
+	ReadHookHandler,
+	ScopeEvent,
+	ScopeHandler,
+	ScopeOperation,
+	ResourceHandlers,
+	ResourceHandlerContext,
 } from './resource/types';
 export { ValidationError } from './resource/types';
 export {
@@ -397,13 +411,14 @@ export type {
 	IconColor,
 	FormatterFn,
 	BatchFormatterFn,
+	SearchableOptions,
 } from './tablebuilder';
 
 // Widgets
 export { Widget } from './widgets/Widget';
 export { StatsWidget } from './widgets/StatsWidget';
 export { ChartWidget } from './widgets/ChartWidget';
-export type { SerializedWidget } from './widgets/Widget';
+export type { SerializedWidget, WidgetColor, WidgetColorContext } from './widgets/Widget';
 export type { SerializedStatsWidget } from './widgets/StatsWidget';
 export type { SerializedChartWidget, ChartDataPoint } from './widgets/ChartWidget';
 
@@ -419,7 +434,12 @@ export { TableBlock } from './blocks/TableBlock';
 export { TabsBlock } from './blocks/TabsBlock';
 export type { SerializedBlock } from './blocks/Block';
 export type { SerializedWidgetBlock } from './blocks/WidgetBlock';
-export type { SerializedFormBlock } from './blocks/FormBlock';
+export type {
+	SerializedFormBlock,
+	FormBlockSubmitContext,
+	FormBlockSubmitResult,
+	FormBlockSubmitHandler,
+} from './blocks/FormBlock';
 export type { SerializedTableBlock } from './blocks/TableBlock';
 export type { SerializedTabsBlock, SerializedTab } from './blocks/TabsBlock';
 
@@ -444,6 +464,7 @@ export type {
 	MediaHooks,
 	MediaHookHandler,
 	DataOperation,
+	DataFilterDetails,
 	ResourceCapabilities,
 } from './panel/PanelHooks';
 export { makeConfigurable } from './utils/configurable';

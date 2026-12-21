@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { QueryParams, TableApiClient } from '../../api/tableApi';
 
 export interface UseTableWidgetsOptions {
@@ -10,6 +10,8 @@ export interface UseTableWidgetsOptions {
 	refreshKey?: number;
 	/** Changes when the table reloads its rows after an action or delete */
 	reloadToken?: number;
+	/** Receives the colours the server computed from the data (`Widget.color(fn)`) */
+	onColors?: (colors: Record<string, string>) => void;
 }
 
 /**
@@ -24,7 +26,10 @@ export function useTableWidgets({
 	enabled,
 	refreshKey,
 	reloadToken,
+	onColors,
 }: UseTableWidgetsOptions): Record<string, any> {
+	const onColorsRef = useRef(onColors);
+	onColorsRef.current = onColors;
 	const [widgetData, setWidgetData] = useState<Record<string, any>>({});
 
 	// Only what filters the rows: page, perPage and sort leave the widgets as they are
@@ -42,7 +47,9 @@ export function useTableWidgets({
 		apiClient
 			.fetchWidgets(filterParams, { signal: controller.signal })
 			.then(result => {
-				if (!cancelled) setWidgetData(result?.widgets ?? {});
+				if (cancelled) return;
+				setWidgetData(result?.widgets ?? {});
+				onColorsRef.current?.(result?.colors ?? {});
 			})
 			.catch(err => {
 				if (!cancelled) console.error('Error loading table widgets:', err);

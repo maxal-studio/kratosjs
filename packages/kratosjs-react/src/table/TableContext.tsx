@@ -12,6 +12,8 @@ export interface TableContextValue {
 	visibleActions: any[];
 	data: any[];
 	isLoading: boolean;
+	/** The table requires a search and none is given yet (`requireSearch()`) */
+	needsSearch?: boolean;
 	error: string | null;
 	setError: (error: string | null) => void;
 	selectedRows: Set<any>;

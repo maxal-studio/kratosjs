@@ -43,6 +43,22 @@ When using `searchUsing()`:
     - "Doe" appears in `name` OR `surname`
 - This enables more flexible search across related fields
 
+### Search modes
+
+`searchable({ mode })` sets how the column matches:
+
+```typescript
+TextColumn.make('name').searchable(); // 'contains' (default): a substring
+TextColumn.make('code').searchable({ mode: 'prefix' }); // the value starts with each term
+TextColumn.make('email').searchable({ mode: 'exact' }); // equals the whole search text
+```
+
+`contains` and `prefix` are case-insensitive on every database, and `%` or `_` in the
+search match only themselves. An `exact` column never matches part of a value, which suits
+identifiers (an email, an order number) that must not be listed by a partial search.
+Global search uses the same modes. Pair it with
+[`requireSearch()`](./overview.md#searching) for a lookup table.
+
 ## Formatting
 
 ### Badge

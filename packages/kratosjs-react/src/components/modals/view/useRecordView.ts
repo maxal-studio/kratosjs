@@ -8,6 +8,8 @@ import { translate } from '../../../i18n/activeLocale';
 export interface RecordViewApi {
 	recordData: any;
 	recordTitle: string | undefined;
+	/** The visible/disabled state of the record's conditional row actions (server-evaluated) */
+	actionStates: Record<string, { visible?: boolean; disabled?: boolean }> | undefined;
 	relations: SerializedRelation[];
 	relationSchemas: Record<string, SerializedTable>;
 	loading: boolean;
@@ -30,6 +32,7 @@ export function useRecordView(
 	const { modalStack } = useResourceModal();
 	const [recordData, setRecordData] = useState<any>(null);
 	const [recordTitle, setRecordTitle] = useState<string | undefined>(undefined);
+	const [actionStates, setActionStates] = useState<RecordViewApi['actionStates']>(undefined);
 	const [relations, setRelations] = useState<SerializedRelation[]>([]);
 	const [relationSchemas, setRelationSchemas] = useState<Record<string, SerializedTable>>({});
 	const [loading, setLoading] = useState(true);
@@ -37,9 +40,10 @@ export function useRecordView(
 	const prevModalStackRef = useRef(modalStack);
 
 	const fetchRecord = async () => {
-		const result = await getRecord(apiBaseUrl!, resourceSlug, recordId);
+		const result = await getRecord(apiBaseUrl!, resourceSlug, recordId, { actions: true });
 		setRecordData(result.data);
 		setRecordTitle(result.metadata?.recordTitle);
+		setActionStates(result.metadata?.actions);
 	};
 
 	const refreshRecord = async () => {
@@ -64,13 +68,14 @@ export function useRecordView(
 			setLoading(true);
 			setError(null);
 			try {
-				const recordPromise = getRecord(apiBaseUrl!, resourceSlug, recordId);
+				const recordPromise = getRecord(apiBaseUrl!, resourceSlug, recordId, { actions: true });
 				const relationsPromise = getRelations(apiBaseUrl!, resourceSlug).catch(() => []);
 
 				const record = await recordPromise;
 				if (cancelled) return;
 				setRecordData(record.data);
 				setRecordTitle(record.metadata?.recordTitle);
+				setActionStates(record.metadata?.actions);
 
 				const rels: SerializedRelation[] = await relationsPromise;
 				if (cancelled) return;
@@ -125,10 +130,11 @@ export function useRecordView(
 		if (!isOpen) {
 			setRecordData(null);
 			setRecordTitle(undefined);
+			setActionStates(undefined);
 			setRelations([]);
 			setRelationSchemas({});
 		}
 	}, [isOpen]);
 
-	return { recordData, recordTitle, relations, relationSchemas, loading, error, refreshRecord };
+	return { recordData, recordTitle, actionStates, relations, relationSchemas, loading, error, refreshRecord };
 }

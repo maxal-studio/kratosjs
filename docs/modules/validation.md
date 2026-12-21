@@ -46,7 +46,7 @@ serialized form/table schema.
 ## SchemaValidator flow
 
 `validateCreate`: copy → `dropLockedFields(…, 'create')` → `validateTypes` (normalizes select values in place) → `validateRules({enforceRequired: true, operation: 'create'})` → `filterFields`.
-`validateUpdate`: same with `'edit'`, `existing` record merged under data for conditions, `enforceRequired: false`.
+`validateUpdate`: same with `'edit'`, `existing` record merged under data for conditions; `required` applies only to fields present in the payload (5.0, Gamnoid #40), a field left out is not required.
 
 - `dropLockedFields` (`:85-123`): drops a submitted field when it (or an ancestor container) is `hidden`/`disabled`/`readOnly` (bool or serialized `hiddenFn/disabledFn/readOnlyFn`) or `dehydrated(false)`; `dehydrated(true)` keeps it. Iterates to a fixed point so a dropped value can't unlock another field.
 - Layout containers (`isLayout === true`) share parent scope; array-scope containers (Repeater) validate their own rules on the array, then every row with the item fields (`:369-387`).
@@ -62,7 +62,7 @@ No options. Defaults live in code: built-in rule set (`rules.ts`), English messa
 
 - **Unknown rule names are silently ignored** (`ValidationEngine.ts:61`): a typo (or a plugin rule registered only on the client) means no server validation.
 - **Only the first violation is thrown** (`SchemaValidator.ts:419-428`); the client may show all.
-- **`required` is dropped entirely on update** (`SchemaValidator.ts:450, 465`): an edit can set a required field to `''`/`null` (empty values also skip type checks, `:208`). Applies to Repeater rows too, including newly added rows on edit.
+- **`required` on update checks only keys present in the payload**: `{ name: '' }` fails for a required `name`, a payload without `name` passes (`test/requiredOnUpdate.test.ts`).
 - Rules other than `required` don't run when the key is absent (`:409`) and all non-`required` rules skip empty values (`ValidationEngine.ts:63`).
 - `appliesTo: ['string']` rules skip non-strings: `email` on a number value passes (`ValidationEngine.ts:65-66`). `kindOf` returns `'any'` for objects/Dates/null (`rules.ts:19-26`).
 - `min`/`max`/`regex` with an unparsable param pass (`rules.ts:139, 149, 175-179`); malformed regex passes.

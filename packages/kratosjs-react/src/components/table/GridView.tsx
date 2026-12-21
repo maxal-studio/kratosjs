@@ -21,6 +21,8 @@ interface GridViewProps {
 	onResetRow: (rowId: any) => void;
 	onToggleActions: (rowId: any) => void;
 	isLoading: boolean;
+	/** The table requires a search and none is given yet (`requireSearch()`) */
+	needsSearch?: boolean;
 	error: string | null;
 	visibleActions: any[];
 	/** When true, loading/empty/error states omit outer card wrapper. */
@@ -41,6 +43,7 @@ export function GridView({
 	onResetRow,
 	onToggleActions,
 	isLoading,
+	needsSearch = false,
 	error,
 	visibleActions,
 	embedded = false,
@@ -93,8 +96,8 @@ export function GridView({
 		return (
 			<div className={stateWrapper}>
 				<EmptyState
-					title={translate('core:table.no_records')}
-					description={translate('core:table.no_records_hint')}
+					title={translate(needsSearch ? 'core:table.needs_search' : 'core:table.no_records')}
+					description={translate(needsSearch ? 'core:table.needs_search_hint' : 'core:table.no_records_hint')}
 				/>
 			</div>
 		);

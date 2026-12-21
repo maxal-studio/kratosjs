@@ -58,6 +58,8 @@ export interface TableRendererProps {
 	canView?: boolean;
 	// Refresh key - increment to trigger a data refresh
 	refreshKey?: number;
+	// Filters always sent with the list query (e.g. a TableBlock's recordIds)
+	fixedFilters?: Record<string, any>;
 }
 
 export function TableRenderer({
@@ -80,6 +82,7 @@ export function TableRenderer({
 	canDelete = true,
 	canView = true,
 	refreshKey,
+	fixedFilters,
 }: TableRendererProps) {
 	const { openModal, closeModal } = useResourceModal();
 
@@ -97,7 +100,7 @@ export function TableRenderer({
 	);
 
 	// Query + data + change tracking
-	const query = useTableQuery(schema);
+	const query = useTableQuery(schema, fixedFilters);
 	const editableRef = useRef<(rows: any[]) => void>(() => {});
 	const table = useTableData({
 		apiClient,
@@ -109,12 +112,14 @@ export function TableRenderer({
 	// Widgets load apart from the rows: paging and sorting do not recompute them
 	const hasWidgets =
 		!relatedResourceSlug && schema.widgets && Array.isArray(schema.widgets) && schema.widgets.length > 0;
+	const [widgetColors, setWidgetColors] = useState<Record<string, string>>({});
 	const widgetData = useTableWidgets({
 		apiClient,
 		queryParams: query.queryParams,
 		enabled: Boolean(hasWidgets && isResource),
 		refreshKey,
 		reloadToken: table.reloadCount,
+		onColors: setWidgetColors,
 	});
 
 	const editable = useEditableRows({
@@ -203,6 +208,7 @@ export function TableRenderer({
 		visibleActions,
 		data: table.data,
 		isLoading: table.isLoading,
+		needsSearch: table.needsSearch,
 		error: table.error,
 		setError: table.setError,
 		selectedRows: actions.selectedRows,
@@ -224,6 +230,7 @@ export function TableRenderer({
 					<WidgetRenderer
 						widgets={schema.widgets}
 						widgetData={widgetData}
+						widgetColors={widgetColors}
 						className={cn(layoutState.widgetsExpanded ? 'mb-4' : 'mb-0')}
 						expanded={layoutState.widgetsExpanded}
 						onExpandedChange={layoutState.setWidgetsExpanded}
@@ -268,6 +275,7 @@ export function TableRenderer({
 				<TableBulkActions
 					schema={schema}
 					selectedCount={actions.selectedRows.size}
+					selectedRows={table.data.filter(row => actions.selectedRows.has(row.id || row._id))}
 					onBulkAction={actionName => actions.handleBulkAction(actionName, Array.from(actions.selectedRows))}
 					onClearSelection={actions.clearSelection}
 					canDelete={canDelete}
@@ -315,6 +323,7 @@ export function TableRenderer({
 							onResetRow={editable.handleResetRow}
 							onToggleActions={id => setOpenActionsRowId(openActionsRowId === id ? null : id)}
 							isLoading={table.isLoading}
+							needsSearch={table.needsSearch}
 							error={table.error}
 							visibleActions={visibleActions}
 							embedded

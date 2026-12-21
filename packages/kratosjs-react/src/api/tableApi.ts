@@ -39,6 +39,10 @@ export interface PaginationMeta {
 export interface QueryResult {
 	data: any[];
 	pagination: PaginationMeta;
+	/** The table requires a search (`requireSearch()`) and none was given: no rows were read */
+	needsSearch?: boolean;
+	/** Rows a data filter removed: `pagination.total` counts them, so it is an upper bound */
+	totalIsApproximate?: boolean;
 }
 
 /**
@@ -46,6 +50,8 @@ export interface QueryResult {
  */
 export interface WidgetsResult {
 	widgets: Record<string, any>;
+	/** Each widget's colour for its data, when the widget's colour is a function */
+	colors?: Record<string, string>;
 }
 
 /**

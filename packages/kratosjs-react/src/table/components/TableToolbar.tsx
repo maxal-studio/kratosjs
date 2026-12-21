@@ -89,7 +89,8 @@ export function TableToolbar({
 				{headerActions.map(action => (
 					<TableToolbarButton
 						key={action.name}
-						onClick={() => onHeaderAction?.(action.name)}
+						disabled={action.disabled === true}
+						onClick={() => action.disabled !== true && onHeaderAction?.(action.name)}
 						icon={action.icon ? <Icon name={action.icon} size={16} /> : undefined}>
 						{action.label || action.name}
 					</TableToolbarButton>

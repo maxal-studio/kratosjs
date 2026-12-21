@@ -37,14 +37,19 @@ export class DashboardPage extends Page {
 
 Import from `@maxal_studio/kratosjs`:
 
-| Block                      | Purpose                      |
-| -------------------------- | ---------------------------- |
-| `WidgetBlock.make(widget)` | Render a stats/chart widget. |
-| `TableBlock.make(...)`     | Embed a table.               |
-| `FormBlock.make(...)`      | Embed a form.                |
-| `TabsBlock.make(...)`      | Group blocks into tabs.      |
+| Block                          | Purpose                                                                                   |
+| ------------------------------ | ----------------------------------------------------------------------------------------- |
+| `WidgetBlock.make(widget)`     | Render a stats/chart widget.                                                              |
+| `TableBlock.make(...)`         | Embed a table.                                                                            |
+| `TableBlock.forResource(slug)` | A resource's own table (its schema, rows and row actions); `.recordIds([...])` limits it. |
+| `FormBlock.make(...)`          | Embed a form.                                                                             |
+| `TabsBlock.make(...)`          | Group blocks into tabs.                                                                   |
 
 Block layout methods: `.columns(n)` (12-column grid width), `.title(text)`, `.subtitle(text)`.
+
+## Form blocks with a server-side submit
+
+`FormBlock.make(form).name('lookup').onSubmit(async ({ data, user, em, request }) => ({ message?, redirect?, blocks? }))`: the panel serves `POST <api>/pages/:page/blocks/lookup/submit` (auth, the page's `pageAccessCheck`, the block must survive `pageBlocksFilter`), validates `data` with the block's form (only its fields arrive; 400 on errors), and the client renders the returned `blocks` under the form (widget blocks get their data). Return `TableBlock.forResource('accounts').recordIds([id])` for a result with working row actions. `name` is required with `onSubmit`. No need for a custom route.
 
 ## Reusing resource widgets
 

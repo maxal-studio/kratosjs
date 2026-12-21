@@ -127,7 +127,10 @@ static actions(): Record<string, ActionHandler> { return productActionHandlers(t
 
 ## Builder methods
 
-`.label(text)`, `.icon(lucideName)`, `.color(color)`, `.form(FormBuilder)`, `.requiresConfirmation()`, `.modalHeading(text)`, `.modalDescription(text)`. `BulkAction` adds `.deselectRecordsAfterCompletion(bool)`.
+`.label(text)`, `.icon(lucideName)`, `.color(color)`, `.form(FormBuilder)`, `.requiresConfirmation()`, `.modalHeading(text)`, `.modalDescription(text)`, `.visible(cond)` / `.hidden(cond)` / `.disabled(cond)`, `.writes()`. `BulkAction` adds `.deselectRecordsAfterCompletion(bool)`.
+
+- **Per-record visibility** → `.visible(({ record, user }) => boolean)` / `.disabled(...)` (may be async). Runs on the **server** for every list row (rows carry `__actions`), for the record view, and again when the action runs: a target record that hides or disables it → 403. Header actions are evaluated with no `record`. On lists `record` has only the table's columns + `extraFields`, so put the fields the condition reads there. Actions sharing a name (row + bulk `close`) share their conditions (all must hold). An `exportsTo()` action's conditions are enforced on the export endpoint. Use this instead of refusing in the handler when the UI should not offer the action.
+- **Writing action** → `.writes()`: running it needs `canEdit` as well as `canView` (the default), and it is not offered to users who cannot edit (or on `readOnly` resources).
 
 - **Form action** → the client shows the form, then calls the handler with `formData`.
 - **Confirmation action** → `.requiresConfirmation()` + optional `.modalHeading()/.modalDescription()`; no form.
@@ -139,6 +142,8 @@ Signature: `async ({ records, formData }) => result`.
 
 - `records` — the selected row(s) (single-element array for a row action).
 - `formData` — values from the action's form, if any.
-- Return `{ success, message?, data?, redirect?, refreshBadges? }`. Set `refreshBadges: true` when the mutation changes navigation badge counts (e.g. stock/status), and `redirect: '/path'` to navigate after the action.
+- Return `{ success?, message?, data?, redirect?, refreshBadges?, download? }` (returning nothing is a success; `success: false` answers 400 with `message`). Set `refreshBadges: true` when the mutation changes navigation badge counts (e.g. stock/status), and `redirect: '/path'` to navigate after the action.
+- **File download** → `download: { filename, contentType?, body: Buffer | Uint8Array | string }`, at most 10 MB (inline base64). The name is sanitized; `contentType` must be one of csv, json, txt, pdf, zip, png (`text/csv`, `application/json`, …) or it is sent as `application/octet-stream`; the admin client always saves it as a download (never opens it).
+- Action form selects may use `.options(async ({ user, em }) => ({ value: label }))`: resolved per request, and `formData` must be one of that request's options.
 
-Use the `em` argument and `nativeUpdate` / `find` / `create` + `flush`. The server already validated `formData` against the action's form (required, rules, types; only the form's fields arrive), loaded `records` through the find hooks and `dataFilter('update')`, and refused actions the table does not declare for this user — still return `{ success: false, message }` for business-rule failures.
+Use the `em` argument and `nativeUpdate` / `find` / `create` + `flush`. The server already validated `formData` against the action's form (required, rules, types; only the form's fields arrive), loaded `records` through the find hooks and `dataFilter('action', { action })`, checked `visible`/`disabled` for every record, and refused actions the table does not declare for this user — still return `{ success: false, message }` for business-rule failures.

@@ -113,7 +113,7 @@ Per request, outermost first:
 
 ## Gotchas
 
-- **`registerResourceHooks` duplicates hooks** when called twice for an already-registered class: it merges the _accumulated_ set (`merged`) onto `registered.hooks`, which already holds the earlier calls (Panel.ts:2578-2587). Two plugins hooking the same resource during `start()` → the first plugin's handlers run twice.
+- `registerResourceHooks` after registration merges only that call's hooks onto `registered.hooks` (5.0: each set runs once, `test/hookMergeOnce.test.ts`).
 - **Duplicate resource slugs silently overwrite** (`_resources.set`, Panel.ts:2498), while duplicate page slugs throw (:2456). A plugin resource with an app slug replaces the app's. The JSDoc at :2428-2430 claims "without overriding existing ones" — it does override.
 - **Panel routes are open without `auth()`**: `auth: 'required'` pushes no step when no AuthManager exists (src/http/pipeline.ts:157); only a production warning (Panel.ts:1651). In contrast `adminRoute()`/`{ auth: 'required' }`/`requireAuth` fail closed with 401 `auth_not_configured` (views/pipeline.ts:231-238, routeMiddleware.ts:64-67).
 - **`panel.middleware()` and `use()` run before auth** — `req.authUser` is not set there (pipeline.ts:153 vs :156). `middleware()` replaces previous calls and does **not** apply to `route()` routes (only `use()` scope `all|routes` does, Panel.ts:628).

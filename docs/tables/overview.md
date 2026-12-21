@@ -204,6 +204,23 @@ page with previous/next buttons instead of page numbers and a total.
 TableBuilder.make().searchable();
 ```
 
+A table that must never list every record (a lookup by email or order number) can require
+a search: without one, the list reads nothing and the table shows "Search to see records".
+Relation lists and exports of that table need a search too:
+
+```typescript
+TableBuilder.make()
+	.columns([TextColumn.make('email').searchable({ mode: 'exact' })])
+	.requireSearch();
+```
+
+The list answers `{ data: [], pagination: { total: 0, ... }, needsSearch: true }`. Rows
+asked for by key (`filters: { id: [...] }`) are still answered: that is how a relation
+select shows the records already chosen. A relation select that lists this resource uses
+the same list, so it offers nothing until the user types, and an `exact` column needs the
+whole value there too. Keep such a resource out of the panel's global search with
+`static globallySearchable = false` (global search otherwise uses the columns' modes).
+
 ### Striped Rows
 
 ```typescript
