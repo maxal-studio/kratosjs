@@ -1,5 +1,5 @@
 import { DataAdapter } from './adapters/database/DataAdapter';
-import { AuthUser } from './auth/types';
+import { AuthUser, RequestAuth } from './auth/types';
 import { QueryParams } from './resource/types';
 import type { KratosRequest } from './http/types';
 import type { EntityManager } from '@mikro-orm/core';
@@ -31,6 +31,9 @@ export interface RequestContext {
 	 * The authenticated user (if available)
 	 */
 	user?: AuthUser;
+
+	/** Who the request is authenticated as: guard, user source, user, session or token (5.0). */
+	auth?: RequestAuth;
 
 	/**
 	 * Query parameters from the request

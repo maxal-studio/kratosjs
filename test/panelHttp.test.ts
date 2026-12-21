@@ -10,32 +10,30 @@ import {
 	Panel,
 	getRequestContext,
 } from '../src';
-import { AuthProvider } from '../src/auth/AuthProvider';
-import type { AuthUser } from '../src';
-import { InMemoryHttpAdapter } from '../src/http/testing';
+import {
+	InMemoryHttpAdapter,
+	MemoryAuthStore,
+	createTestClient,
+	memoryUsers,
+	type TestClient,
+} from '../src/http/testing';
 import { Author } from './entities.sql';
 
 /**
  * End-to-end Panel boot on the framework-free InMemoryHttpAdapter.
  * Exercises the whole v2 HTTP stack: route buffering, start() orchestration
  * (init → static → routes → listen), the composed pipeline (orm/locale/auth/
- * resource/context), auth cookies, and custom-route precedence + semantics.
+ * resource/context), the session cookie, and custom-route precedence + semantics.
+ * (5.0: a session guard over memoryUsers; 4.x signed in through a custom AuthProvider into
+ * JWT cookies and called the API with a bearer access token.)
  */
 
-const alice: AuthUser = { id: '1', email: 'alice@example.com', name: 'Alice' };
-
-class TestAuthProvider extends AuthProvider {
-	constructor() {
-		super({ name: 'test', label: 'Test' });
-	}
-
-	async authenticate(credentials: any): Promise<any | null> {
-		if (credentials?.email === alice.email && credentials?.password === 'secret') {
-			return { ...alice };
-		}
-		return null;
-	}
-}
+const alice = { id: '1', email: 'alice@example.com', name: 'Alice' };
+const authConfig = () => ({
+	secret: 'a-test-secret-that-is-long-enough-0123456789',
+	users: { default: memoryUsers([{ ...alice, password: 'secret' }]) },
+	store: new MemoryAuthStore(),
+});
 
 class AuthorResource extends BaseResource {
 	static slug = 'authors';
@@ -81,7 +79,7 @@ const basePath = '/kratosjs/api';
 let panel: Panel;
 let adapter: InMemoryHttpAdapter;
 let baseUrl: string;
-let accessToken: string;
+let client: TestClient;
 
 beforeAll(async () => {
 	adapter = new InMemoryHttpAdapter();
@@ -100,11 +98,7 @@ beforeAll(async () => {
 			{ migrate: false, updateSchema: true },
 		)
 		.resources([AuthorResource])
-		.auth({
-			jwt: { secret: 'test-secret', accessTokenExpiry: '15m', refreshTokenExpiry: '7d' },
-			providers: [new TestAuthProvider()],
-			getUserById: async id => (id === alice.id ? alice : null),
-		});
+		.auth(authConfig());
 
 	// Custom route registered BEFORE start — must beat the /:resource pattern.
 	panel.registerRoute('get', '/greet', (req, reply) => {
@@ -118,29 +112,15 @@ beforeAll(async () => {
 	await panel.start(0);
 	baseUrl = `http://127.0.0.1:${adapter.getPort()}`;
 
-	const login = await fetch(`${baseUrl}${basePath}/auth/login`, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ provider: 'test', email: alice.email, password: 'secret' }),
-	});
+	client = createTestClient(panel);
+	const login = await client.login({ email: alice.email, password: 'secret' });
 	expect(login.status).toBe(200);
-
-	// Cookie contract: access cookie site-wide, refresh cookie scoped to the endpoint.
-	const setCookie = login.headers.getSetCookie();
-	const access = setCookie.find(c => c.startsWith('kratosjs_access_token='))!;
-	const refresh = setCookie.find(c => c.startsWith('kratosjs_refresh_token='))!;
-	expect(access).toContain('Path=/');
-	expect(refresh).toContain(`Path=${basePath}/auth/refresh`);
-
-	accessToken = access.split(';')[0].split('=').slice(1).join('=');
 });
 
 afterAll(async () => {
 	await panel.stop();
 	await panel.getOrm().close(true);
 });
-
-const authed = () => ({ Authorization: `Bearer ${decodeURIComponent(accessToken)}` });
 
 describe('Panel on InMemoryHttpAdapter', () => {
 	it('serves /meta without a token, but only the branding (navigation needs sign-in)', async () => {
@@ -151,7 +131,7 @@ describe('Panel on InMemoryHttpAdapter', () => {
 		expect(anonymous.pages).toEqual([]);
 		expect(anonymous.basePath).toBe(basePath);
 
-		const signedIn = await (await fetch(`${baseUrl}${basePath}/meta`, { headers: authed() })).json();
+		const signedIn = (await client.get<any>('/meta')).body;
 		expect(signedIn.resources.some((r: any) => r.slug === 'authors')).toBe(true);
 	});
 
@@ -159,12 +139,12 @@ describe('Panel on InMemoryHttpAdapter', () => {
 		const anonymous = await (await fetch(`${baseUrl}${basePath}/meta/badges`)).json();
 		expect(anonymous.resources).toEqual({});
 
-		const signedIn = await (await fetch(`${baseUrl}${basePath}/meta/badges`, { headers: authed() })).json();
+		const signedIn = (await client.get<any>('/meta/badges')).body;
 		expect(signedIn.resources.authors).toEqual({ value: 'badge', color: 'info' });
 
 		AuthorResource.canView = false;
 		try {
-			const hidden = await (await fetch(`${baseUrl}${basePath}/meta/badges`, { headers: authed() })).json();
+			const hidden = (await client.get<any>('/meta/badges')).body;
 			expect(hidden.resources.authors).toBeNull();
 		} finally {
 			AuthorResource.canView = undefined;
@@ -177,20 +157,16 @@ describe('Panel on InMemoryHttpAdapter', () => {
 	});
 
 	it('custom route beats the /:resource pattern, sees user, query, and locale context', async () => {
-		const res = await fetch(`${baseUrl}${basePath}/greet?name=Dajan&locale=sq`, { headers: authed() });
+		const res = await client.get('/greet', { query: { name: 'Dajan', locale: 'sq' } });
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ hello: 'Dajan', user: alice.email, locale: 'sq' });
+		expect(res.body).toEqual({ hello: 'Dajan', user: alice.email, locale: 'sq' });
 	});
 
 	it('performs CRUD through the composed pipeline', async () => {
-		const create = await fetch(`${baseUrl}${basePath}/authors`, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json', ...authed() },
-			body: JSON.stringify({ name: 'Bob', email: 'Bob@Example.com' }),
-		});
+		const create = await client.post<any>('/authors', { name: 'Bob', email: 'Bob@Example.com' });
 		expect(create.status).toBe(201);
 		expect(create.headers.get('X-KratosJs-Refresh-Badges')).toBe('true');
-		const created = await create.json();
+		const created = create.body;
 		// KJS-11: one envelope { data: record, message, metadata } (v3 nested it as data.data)
 		expect(created.data.name).toBe('Bob');
 		expect(created.data.email).toBe('bob@example.com'); // formatter ran on the record
@@ -198,70 +174,42 @@ describe('Panel on InMemoryHttpAdapter', () => {
 		expect(created.message).toBe('Record created successfully');
 		expect(created.data).not.toHaveProperty('data');
 
-		const update = await fetch(`${baseUrl}${basePath}/authors/update/${created.data.id}`, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json', ...authed() },
-			body: JSON.stringify({ name: 'Bobby' }),
-		});
+		const update = await client.post<any>(`/authors/update/${created.data.id}`, { name: 'Bobby' });
 		expect(update.status).toBe(200);
-		const updated = await update.json();
+		const updated = update.body;
 		expect(updated.data).toMatchObject({ id: created.data.id, name: 'Bobby' });
 		expect(updated.message).toBe('Record updated successfully');
 
-		const found = await fetch(`${baseUrl}${basePath}/authors/${created.data.id}`, { headers: authed() });
-		expect((await found.json()).data).toMatchObject({ id: created.data.id, name: 'Bobby' });
+		const found = await client.get<any>(`/authors/${created.data.id}`);
+		expect(found.body.data).toMatchObject({ id: created.data.id, name: 'Bobby' });
 
-		const list = await fetch(`${baseUrl}${basePath}/authors/list`, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json', ...authed() },
-			body: JSON.stringify({ page: 1, perPage: 10 }),
-		});
+		const list = await client.post<any>('/authors/list', { page: 1, perPage: 10 });
 		expect(list.status).toBe(200);
-		const rows = await list.json();
+		const rows = list.body;
 		expect(rows.data.some((row: any) => row.name === 'Bobby')).toBe(true);
 	});
 
 	it('list errors keep their typed status and never leak raw messages', async () => {
-		const list = (search: string) =>
-			fetch(`${baseUrl}${basePath}/authors/list`, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json', ...authed() },
-				body: JSON.stringify({ page: 1, perPage: 10, search }),
-			});
+		const list = (search: string) => client.post<any>('/authors/list', { page: 1, perPage: 10, search });
 		const forbidden = await list('forbidden');
 		expect(forbidden.status).toBe(403);
-		expect((await forbidden.json()).message).toBe('No listing for you');
+		expect(forbidden.body.message).toBe('No listing for you');
 
 		const boom = await list('boom');
 		expect(boom.status).toBe(500);
-		expect((await boom.json()).message).toBe('Internal server error');
+		expect(boom.body.message).toBe('Internal server error');
 	});
 
 	it('404s unknown resources through resolveResource', async () => {
-		const res = await fetch(`${baseUrl}${basePath}/nope/list`, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json', ...authed() },
-			body: JSON.stringify({}),
-		});
+		const res = await client.post('/nope/list', {});
 		expect(res.status).toBe(404);
 	});
 
-	it('refreshes the session from the scoped refresh cookie', async () => {
-		const login = await fetch(`${baseUrl}${basePath}/auth/login`, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ provider: 'test', email: alice.email, password: 'secret' }),
-		});
-		const refreshCookie = login.headers.getSetCookie().find(c => c.startsWith('kratosjs_refresh_token='))!;
-		const refreshToken = refreshCookie.split(';')[0];
-
-		const res = await fetch(`${baseUrl}${basePath}/auth/refresh`, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json', Cookie: refreshToken },
-			body: JSON.stringify({}),
-		});
-		expect(res.status).toBe(200);
-		expect((await res.json()).tokens.expiresIn).toBeGreaterThan(0);
+	// 4.x "refreshes the session from the scoped refresh cookie": no refresh in 5.0 (sessions
+	// slide on use); test/guards.session.test.ts checks /auth/refresh is gone.
+	it('keeps the session across requests with the one HttpOnly session cookie', async () => {
+		expect(client.cookie('kratos_admin_session')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+		expect((await client.get<any>('/auth/me')).body.user.email).toBe(alice.email);
 	});
 
 	it('reports the exact route table: custom routes first, then panel routes', async () => {
@@ -289,11 +237,7 @@ describe('Panel with a custom panelPath', () => {
 				{ migrate: false, updateSchema: true },
 			)
 			.resources([AuthorResource])
-			.auth({
-				jwt: { secret: 'test-secret', accessTokenExpiry: '15m', refreshTokenExpiry: '7d' },
-				providers: [new TestAuthProvider()],
-				getUserById: async id => (id === alice.id ? alice : null),
-			});
+			.auth(authConfig());
 
 		await p.start(0);
 		url = `http://127.0.0.1:${a.getPort()}`;
@@ -322,13 +266,9 @@ describe('Panel with a custom panelPath', () => {
 	});
 
 	it('still logs in (auth unaffected by the UI path)', async () => {
-		const res = await fetch(`${url}/kratosjs/api/auth/login`, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ provider: 'test', email: alice.email, password: 'secret' }),
-		});
+		const res = await createTestClient(p).login({ email: alice.email, password: 'secret' });
 		expect(res.status).toBe(200);
-		expect((await res.json()).status).toBe('authenticated');
+		expect((res.body as any).status).toBe('authenticated');
 	});
 });
 
@@ -345,11 +285,7 @@ describe('auth routes take JSON only (#13)', () => {
 				{ driver: SqliteDriver, dbName: ':memory:', entities: [Author], allowGlobalContext: true },
 				{ migrate: false, updateSchema: true },
 			)
-			.auth({
-				jwt: { secret: 'test-secret', accessTokenExpiry: '15m', refreshTokenExpiry: '7d' },
-				providers: [new TestAuthProvider()],
-				getUserById: async id => (id === alice.id ? alice : null),
-			});
+			.auth(authConfig());
 		await p.start(0);
 		url = `http://127.0.0.1:${adapter.getPort()}`;
 	});
@@ -363,7 +299,7 @@ describe('auth routes take JSON only (#13)', () => {
 		const res = await fetch(`${url}/kratosjs/api/auth/login`, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-			body: new URLSearchParams({ provider: 'test', email: alice.email, password: 'secret' }).toString(),
+			body: new URLSearchParams({ provider: 'password', email: alice.email, password: 'secret' }).toString(),
 		});
 		expect(res.status).toBe(415);
 		expect(await res.json()).toMatchObject({ code: 'unsupported_media_type' });
@@ -372,7 +308,7 @@ describe('auth routes take JSON only (#13)', () => {
 	it('answers 415 to a body without a content type', async () => {
 		const res = await fetch(`${url}/kratosjs/api/auth/login`, {
 			method: 'POST',
-			body: new Blob([JSON.stringify({ provider: 'test', email: alice.email, password: 'secret' })]),
+			body: new Blob([JSON.stringify({ provider: 'password', email: alice.email, password: 'secret' })]),
 		});
 		expect(res.status).toBe(415);
 	});
@@ -380,14 +316,7 @@ describe('auth routes take JSON only (#13)', () => {
 
 describe('viewsOnly() keeps the auth routes (#35)', () => {
 	it('lists app routes and /auth/*, no resource API', () => {
-		const p = Panel.make('site')
-			.httpAdapter(new InMemoryHttpAdapter())
-			.viewsOnly()
-			.auth({
-				jwt: { secret: 'test-secret', accessTokenExpiry: '15m', refreshTokenExpiry: '7d' },
-				providers: [new TestAuthProvider()],
-				getUserById: async id => (id === alice.id ? alice : null),
-			});
+		const p = Panel.make('site').httpAdapter(new InMemoryHttpAdapter()).viewsOnly().auth(authConfig());
 		p.route('get', '/', (_req, reply) => reply.html('<p>home</p>'));
 		const routes = p.printRoutes();
 		expect(routes).toContain('GET / (app)');

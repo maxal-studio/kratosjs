@@ -298,7 +298,7 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 		url: string,
 	): Promise<void> {
 		// Large-body routes that need a user: no credentials, no body read
-		if (matched.route.requiresCredentials && !hasAuthCredentials(req.headers)) {
+		if (matched.route.requiresCredentials && !hasAuthCredentials(req.headers, matched.route.requiresCredentials)) {
 			this.sendErrorResponse(
 				res,
 				missingCredentialsResponse(error => this.errorResponse(error, req)),

@@ -21,7 +21,7 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-async function startPanel(): Promise<Panel> {
+async function startPanel(configure?: (panel: Panel) => void): Promise<Panel> {
 	const panel = Panel.make('admin')
 		.httpAdapter(new InMemoryHttpAdapter())
 		.adminClient(false)
@@ -30,18 +30,19 @@ async function startPanel(): Promise<Panel> {
 			{ migrate: false, updateSchema: true },
 		)
 		.resources([AuthorResource]);
+	configure?.(panel);
 	await panel.start(0);
 	return panel;
 }
 
 describe('start() without auth', () => {
-	it('warns in production that the admin API is open', async () => {
-		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+	// 5.0: refused (4.x only warned); panel.auth(false) says "no sign-in on purpose"
+	it('refuses to start in production with an open admin API, unless panel.auth(false)', async () => {
 		process.env.NODE_ENV = 'production';
-		const panel = await startPanel();
+		await expect(startPanel()).rejects.toThrow(/panel\.auth\(\) is not configured.*panel\.auth\(false\)/);
+		const panel = await startPanel(p => p.auth(false));
 		await panel.stop();
 		await panel.getOrm().close(true);
-		expect(warn.mock.calls.some(call => String(call[0]).includes('panel.auth() is not configured'))).toBe(true);
 	});
 
 	it('stays quiet in development', async () => {

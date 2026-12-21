@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BaseResource, FormBuilder, Panel, TableBuilder, TextColumn, TextInput } from '../src';
-import { InMemoryHttpAdapter } from '../src/http/testing';
+import { BaseResource, FormBuilder, Panel, TableBuilder, TextColumn, TextInput, entityUsers } from '../src';
+import { InMemoryHttpAdapter, MemoryAuthStore } from '../src/http/testing';
 import { Author } from './entities.sql';
 
 /**
@@ -57,10 +57,15 @@ describe('panel.start() without an ORM', () => {
 			.httpAdapter(new InMemoryHttpAdapter())
 			.adminClient(false)
 			.resources([AuthorResource])
-			.auth({ jwt: { secret: 'a-test-secret-of-enough-length' }, userEntity: Author });
+			.auth({
+				secret: 'a-test-secret-of-enough-length-0123456789',
+				users: { default: entityUsers({ entity: Author }) },
+				store: new MemoryAuthStore(),
+			});
 
+		// 5.0: the entity user source is named (4.x named `auth({ userEntity })`)
 		await expect(panel.start(0)).rejects.toThrow(
-			/panel\.orm\(.*\) is required.*resources \(authors\).*auth\(\{ userEntity \}\)/,
+			/panel\.orm\(.*\) is required.*resources \(authors\).*panel\.auth\(\) user source\(s\) "default" \(entityUsers\)/,
 		);
 	});
 });

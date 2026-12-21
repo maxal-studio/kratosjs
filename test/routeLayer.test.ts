@@ -1,12 +1,10 @@
 import { SqliteDriver } from '@mikro-orm/sqlite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BaseResource, FormBuilder, TableBuilder, TextColumn, TextInput, Panel } from '../src';
-import { adminRoute, requireAuth, optionalAuth, viewAuth, csrfProtection, mintCsrfToken } from '../src';
-import { AuthProvider } from '../src/auth/AuthProvider';
-import type { AuthUser } from '../src';
-import { InMemoryHttpAdapter } from '../src/http/testing';
+import { adminRoute, requireAuth, optionalAuth, viewAuth, csrfProtection } from '../src';
+import { InMemoryHttpAdapter, MemoryAuthStore, createTestClient, memoryUsers } from '../src/http/testing';
 import { getRequestContext } from '../src/RequestContextStorage';
-import { CSRF_COOKIE, VIEW_HEADER, VIEW_LOCATION_HEADER } from '../src/views/protocol';
+import { VIEW_HEADER, VIEW_LOCATION_HEADER } from '../src/views/protocol';
 import { Author } from './entities.sql';
 
 /**
@@ -15,19 +13,9 @@ import { Author } from './entities.sql';
  * csrfProtection), and precedence vs panel routes — on the framework-free adapter.
  */
 
-const alice: AuthUser = { id: '1', email: 'alice@example.com', name: 'Alice' };
-
-class TestAuthProvider extends AuthProvider {
-	constructor() {
-		super({ name: 'test', label: 'Test' });
-	}
-	async authenticate(credentials: any): Promise<any | null> {
-		if (credentials?.email === alice.email && credentials?.password === 'secret') {
-			return { ...alice };
-		}
-		return null;
-	}
-}
+// 5.0: signed in with a session cookie (4.x: a bearer JWT access token, which only token
+// guards take now)
+const alice = { id: '1', email: 'alice@example.com', name: 'Alice' };
 
 class AuthorResource extends BaseResource {
 	static slug = 'authors';
@@ -45,7 +33,8 @@ const basePath = '/kratosjs/api';
 let panel: Panel;
 let adapter: InMemoryHttpAdapter;
 let baseUrl: string;
-let accessToken: string;
+let sessionCookie: string;
+let csrfToken: string;
 
 beforeAll(async () => {
 	adapter = new InMemoryHttpAdapter();
@@ -58,9 +47,9 @@ beforeAll(async () => {
 		)
 		.resources([AuthorResource])
 		.auth({
-			jwt: { secret: 'test-secret', accessTokenExpiry: '15m', refreshTokenExpiry: '7d' },
-			providers: [new TestAuthProvider()],
-			getUserById: async id => (id === alice.id ? alice : null),
+			secret: 'a-test-secret-that-is-long-enough-0123456789',
+			users: { default: memoryUsers([{ ...alice, password: 'secret' }]) },
+			store: new MemoryAuthStore(),
 		});
 
 	// Bare public route — no auth even though auth is configured.
@@ -105,13 +94,10 @@ beforeAll(async () => {
 	await panel.start(0);
 	baseUrl = `http://127.0.0.1:${adapter.getPort()}`;
 
-	const login = await fetch(`${baseUrl}${basePath}/auth/login`, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ provider: 'test', email: alice.email, password: 'secret' }),
-	});
-	const access = login.headers.getSetCookie().find(c => c.startsWith('kratosjs_access_token='))!;
-	accessToken = access.split(';')[0].split('=').slice(1).join('=');
+	const client = createTestClient(panel);
+	const login = await client.login({ email: alice.email, password: 'secret' });
+	sessionCookie = `kratos_admin_session=${client.cookie('kratos_admin_session')}`;
+	csrfToken = login.csrfToken!;
 });
 
 afterAll(async () => {
@@ -119,7 +105,7 @@ afterAll(async () => {
 	await panel.getOrm().close(true);
 });
 
-const bearer = () => ({ Authorization: `Bearer ${decodeURIComponent(accessToken)}` });
+const bearer = () => ({ Cookie: sessionCookie });
 
 describe('the request context on routes with auth', () => {
 	it('carries the signed-in user for { auth }, requireAuth, optionalAuth and viewAuth', async () => {
@@ -247,28 +233,24 @@ describe('viewAuth', () => {
 });
 
 describe('csrfProtection', () => {
+	const submit = (headers: Record<string, string>) =>
+		fetch(`${baseUrl}/submit`, { method: 'POST', headers: { Origin: baseUrl, ...headers } });
+
 	it('rejects a non-GET request without a matching token', async () => {
-		const res = await fetch(`${baseUrl}/submit`, { method: 'POST' });
-		expect(res.status).toBe(419);
+		expect((await submit({})).status).toBe(419);
+		expect((await submit({ ...bearer() })).status).toBe(419);
 	});
 
-	it('accepts when the cookie and header token match', async () => {
-		const token = mintCsrfToken(panel.getCsrfSecret());
-		const res = await fetch(`${baseUrl}/submit`, {
-			method: 'POST',
-			headers: { 'X-Kratos-CSRF': token, Cookie: `${CSRF_COOKIE}=${token}` },
-		});
+	it("accepts the session's token (5.0: HMAC of the session, no CSRF cookie)", async () => {
+		const res = await submit({ ...bearer(), 'X-Kratos-CSRF': csrfToken });
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual({ submitted: true });
 	});
 
-	it('refuses a matching pair that the panel did not sign (cookie planted by a subdomain)', async () => {
+	it('refuses a 4.x cookie and header pair (planted by a subdomain)', async () => {
 		const token = 'a'.repeat(64);
-		const res = await fetch(`${baseUrl}/submit`, {
-			method: 'POST',
-			headers: { 'X-Kratos-CSRF': token, Cookie: `${CSRF_COOKIE}=${token}` },
-		});
-		expect(res.status).toBe(419);
+		const planted = await submit({ 'X-Kratos-CSRF': token, Cookie: `kratosjs_csrf=${token}; ${sessionCookie}` });
+		expect(planted.status).toBe(419);
 	});
 });
 

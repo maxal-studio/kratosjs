@@ -48,7 +48,9 @@ function prodApp(): string {
 
 const panelStub = {
 	resolveLocale: () => 'en',
-	getCsrfSecret: () => 'csrf-secret',
+	getAuthService: () => undefined,
+	getViewGuards: () => [],
+	csrfTokenFor: async () => 'csrf-token',
 	getViewShareFns: () => [],
 	getPublicMetadata: () => undefined,
 } as unknown as Panel;

@@ -9,7 +9,7 @@ export interface RouteRateLimit {
 	limit: number;
 	windowSeconds: number;
 	/**
-	 * What is counted: `'ip'` (default, `req.ip`), `'user'` (`req.authUser.id`; the IP when
+	 * What is counted: `'ip'` (default, `req.ip`), `'user'` (the user source and id; the IP when
 	 * signed out), or a function returning a key (`undefined` skips the limit).
 	 */
 	by?: 'ip' | 'user' | ((req: KratosRequest) => string | undefined | Promise<string | undefined>);
@@ -20,6 +20,8 @@ export interface RouteRateLimit {
 async function subjectOf(rule: RouteRateLimit, req: KratosRequest): Promise<string | undefined> {
 	const by = rule.by ?? 'ip';
 	if (typeof by === 'function') return by(req);
+	// (source, id): user 1 of the players is not admin 1
+	if (by === 'user' && req.auth) return `user:${req.auth.userSource}:${req.auth.user.id}`;
 	if (by === 'user' && req.authUser?.id !== undefined) return `user:${req.authUser.id}`;
 	return `ip:${req.ip ?? 'unknown'}`;
 }

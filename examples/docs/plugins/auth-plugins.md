@@ -70,6 +70,9 @@ Key rules:
 
 - Register the challenge **after** `panel.auth(...)` (the plugin's `register()` runs during
   `panel.start()`, which is after `auth()`).
+- The challenge runs for every sign-in method of the guard (a method cannot skip it), on a
+  pending sign-in that core keeps in its store: the plugin keeps no sign-in state of its own.
+  `ctx.guard` tells `isRequired` which guard the user signs into.
 - Never send the secret to the client from `getChallengeData`.
 - Changing or removing an active factor needs proof of that factor (a current code), not just
   a signed-in session: refuse a new setup while one is active, and require a code to turn it
@@ -196,4 +199,6 @@ panel.route('get', '/auth/2fa/status', adminRoute(panel), (req, reply) => /* { e
 
 The block's client component calls the same authenticated `/auth/2fa/*` routes to enroll
 (scan QR + confirm a code), report status, and disable — registered in the client manifest's
-`blocks`, exactly like any custom block.
+`blocks`, exactly like any custom block. Call them with `authenticatedFetch(url, options,
+apiBaseUrl)` from `@maxal_studio/kratosjs-react`: it sends the session's CSRF token
+(`X-Kratos-CSRF`) on writes, which a plain `fetch` would leave out (`419 csrf_mismatch`).

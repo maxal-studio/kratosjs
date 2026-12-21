@@ -6,15 +6,7 @@ import {
 	type TrustProxy,
 	type TrustProxyFn,
 } from './http/clientIp';
-import type { ChallengeAttemptLimits } from './auth/ChallengeAttemptLimiter';
-import nodeCrypto from 'crypto';
-import { assertStrongSecret } from './auth/jwt';
-import {
-	MemoryRateLimitStore,
-	withMemoryFallback,
-	type LoginAttemptLimits,
-	type RateLimitStore,
-} from './http/rateLimit';
+import { MemoryRateLimitStore, withMemoryFallback, type RateLimitStore } from './http/rateLimit';
 import {
 	resolveDocumentSecurityHeaders,
 	resolveSecurityHeaders,
@@ -50,7 +42,6 @@ import { assertRateLimit, routeRateLimitStep } from './http/routeRateLimit';
 import { buildOpenApiDocument, type OpenApiOptions, type OpenApiRoute } from './http/openapi';
 import { ViewService } from './views/ViewService';
 import { composeRoute } from './views/pipeline';
-import { primaryKeyWhere } from './orm/primaryKey';
 import { scaffoldViewsClient, hasViewsClientEntry } from './scaffold/viewsClient';
 import fs from 'fs';
 import { adminRoute, optionalAuth, readAdminRouteMarker, requireAuth } from './http/routeMiddleware';
@@ -70,24 +61,19 @@ import { ResourceHooks } from './resource/types';
 import { AdapterClass, RegisteredResource, PanelMetadata } from './panel/types';
 import { DataAdapter } from './adapters/database/DataAdapter';
 import { MikroOrmAdapter } from './adapters/database/MikroOrmAdapter';
-import { AuthManager } from './auth/AuthManager';
-import { AuthProvider } from './auth/AuthProvider';
-import { EmailAuthProvider } from './auth/providers/EmailAuthProvider';
-import {
-	JWTConfig,
-	AuthUser,
-	UserFieldMap,
-	ResolvedUserFieldMap,
-	AuthDefaultsContext,
-	SerializeUser,
-	SerializeUserContext,
-	ExtendUser,
-	AuthHooks,
-	AuthChallengeProvider,
-} from './auth/types';
-import { defaultSerializeUser } from './auth/serializeUser';
-import { verifyPassword as defaultVerifyPassword } from './auth/password';
-import { authMiddleware, optionalAuthMiddleware } from './auth/middleware';
+import type { AuthUser, AuthHooks, AuthChallengeProvider } from './auth/types';
+import { AuthService } from './auth/AuthService.js';
+import { resolveAuthConfig, type AuthConfig } from './auth/shim.js';
+import { AuthKeys } from './auth/keys.js';
+import { FlowCsrf } from './auth/csrf.js';
+import type { BoundUserSource } from './auth/users.js';
+import { resolveGuard, type ResolvedGuard } from './auth/guards.js';
+import { authStep, guardList } from './auth/middleware.js';
+import { MemoryAuthStore } from './auth/store/memory.js';
+import { scheduleAuthStorePrune, type AuthStorePruneSchedule } from './auth/store/prune.js';
+import { registerAuthStore, AUTH_STORE_SCHEMA } from './auth/store/mikroOrm/register.js';
+import type { MikroOrmAuthStore } from './auth/store/mikroOrm/MikroOrmAuthStore.js';
+import type { CredentialSpec } from './http/credentials.js';
 import { MediaAdapter } from './adapters/media/MediaAdapter';
 import { MediaSigner } from './adapters/media/signing';
 import { Page } from './Page';
@@ -276,12 +262,21 @@ export class Panel {
 	private _middleware: KratosMiddleware[] = [];
 	private _resourceHooks: Map<ResourceClass, ResourceHooks> = new Map();
 	private _mediaHooks: MediaHooks = {};
-	private _authManager?: AuthManager;
-	private _authUserEntity?: unknown;
-	/** JWT secret from auth(); media signing keys are derived from it */
-	private _jwtSecret?: string;
+	/** The auth runtime from auth() (5.0 guards) */
+	private _auth?: AuthService;
+	/** User sources that read through the ORM (named when start() finds no ORM). */
+	private _authOrmSources: string[] = [];
+	/** Keys derived from auth({ secret }): sessions, tokens, CSRF, media URLs, deriveKey() */
+	private _authKeys?: AuthKeys;
+	/** auth(false): no sign-in on purpose */
+	private _authDisabled = false;
+	/** The MikroORM auth store registered by auth() (unless the app passes its own store) */
+	private _ownAuthStore?: MikroOrmAuthStore;
+	/** CSRF tokens of a panel without auth() (a key of this process) */
+	private _anonymousCsrf?: FlowCsrf;
+	/** Prunes the auth store while the panel runs */
+	private _authPrune?: AuthStorePruneSchedule;
 	private _rateLimitStore: RateLimitStore = new MemoryRateLimitStore();
-	private _csrfSecret?: string;
 	private _mediaSigner?: MediaSigner;
 	private _privateFileSigner?: MediaSigner;
 	private _httpAdapter?: KratosHttpAdapter;
@@ -702,9 +697,29 @@ export class Panel {
 			method: route.method,
 			path: route.admin ? `${this._basePath}${route.path}` : route.path,
 			options: route.options,
-			auth: route.admin ? route.admin.auth : route.options?.auth,
+			auth: route.admin
+				? route.admin.auth
+				: (route.options?.auth ??
+					(route.options?.guard !== undefined || route.options?.abilities !== undefined
+						? 'required'
+						: undefined)),
+			guards: this.openApiGuards(route.options?.guard),
 		}));
 		return buildOpenApiDocument(routes, options);
+	}
+
+	/** The guards a route accepts, for its OpenAPI security (the panel guard by default). */
+	private openApiGuards(guard: string | string[] | undefined): OpenApiRoute['guards'] {
+		const auth = this._auth;
+		if (!auth) return undefined;
+		const names = guardList(guard) ?? [auth.getPanelGuard()];
+		return names.flatMap((name): NonNullable<OpenApiRoute['guards']> => {
+			const resolved = auth.getGuard(name);
+			if (!resolved) return [];
+			return resolved.kind === 'session'
+				? [{ name, kind: 'session' as const, cookie: resolved.cookieName }]
+				: [{ name, kind: 'token' as const }];
+		});
 	}
 
 	/**
@@ -967,7 +982,6 @@ export class Panel {
 					operation,
 				}),
 			);
-			this._authManager?.setRateLimitStore(this._rateLimitStore);
 		}
 		if ('trustProxy' in options) {
 			this._trustProxyFn = options.trustProxy === undefined ? undefined : compileTrustProxy(options.trustProxy); // fails fast
@@ -1027,30 +1041,24 @@ export class Panel {
 	}
 
 	/**
-	 * A 32-byte key for `purpose`, derived from the JWT secret (`panel.auth({ jwt })`): the
-	 * same for the same secret and purpose, different for every purpose. For plugins that
-	 * encrypt or sign their own data (e.g. the 2FA plugin's secrets at rest) without
-	 * handling the JWT secret itself. Changing the JWT secret changes every derived key.
+	 * A 32-byte key for `purpose`, derived from the app secret (`panel.auth({ secret })`):
+	 * `HMAC-SHA256(secret, "kratosjs:key:<purpose>")`, byte-identical to 4.x for the same
+	 * secret. For plugins that encrypt or sign their own data (the 2FA plugin's secrets at rest)
+	 * without handling the secret itself. Changing the secret changes every derived key: keep
+	 * the old one as a previous secret (`secret: [current, previous]`) and read with
+	 * {@link deriveKeys}.
 	 */
 	deriveKey(purpose: string): Buffer {
-		if (!purpose) throw new Error('[kratosjs] deriveKey() needs a purpose.');
-		if (!this._jwtSecret) {
-			throw new Error('[kratosjs] deriveKey() needs panel.auth({ jwt: { secret } }) to derive from.');
-		}
-		return nodeCrypto.createHmac('sha256', this._jwtSecret).update(`kratosjs:key:${purpose}`).digest();
+		return this.deriveKeys(purpose)[0];
 	}
 
-	/**
-	 * The key that signs view CSRF tokens: derived from the JWT secret, or random per
-	 * process without auth (tokens are then re-minted after a restart). @internal
-	 */
-	getCsrfSecret(): string {
-		if (!this._csrfSecret) {
-			this._csrfSecret = this._jwtSecret
-				? nodeCrypto.createHmac('sha256', this._jwtSecret).update('kratosjs:csrf').digest('base64url')
-				: nodeCrypto.randomBytes(32).toString('base64url');
+	/** {@link deriveKey} for the current secret, then each previous secret (to read old data). */
+	deriveKeys(purpose: string): Buffer[] {
+		if (!purpose) throw new Error('[kratosjs] deriveKey() needs a purpose.');
+		if (!this._authKeys) {
+			throw new Error('[kratosjs] deriveKey() needs panel.auth({ secret }) to derive from.');
 		}
-		return this._csrfSecret!;
+		return this._authKeys.keys(purpose);
 	}
 
 	/**
@@ -1307,6 +1315,13 @@ export class Panel {
 		if (options?.auth !== undefined && options.auth !== 'required' && options.auth !== 'optional') {
 			throw new Error(`[kratosjs] route('${method}', '${path}'): auth must be 'required' or 'optional'`);
 		}
+		if (options?.guard !== undefined) guardList(options.guard); // fail fast on a bad value
+		if (
+			options?.abilities !== undefined &&
+			(!Array.isArray(options.abilities) || options.abilities.some(a => typeof a !== 'string' || a === ''))
+		) {
+			throw new Error(`[kratosjs] route('${method}', '${path}'): abilities must be a list of ability names`);
+		}
 
 		// Detect and strip the adminRoute() marker; it drives prefixing + auth.
 		let admin: AdminRouteConfig | undefined;
@@ -1335,15 +1350,25 @@ export class Panel {
 		if (options?.schema && (options.schema.params || options.schema.query || options.schema.body)) {
 			afterAuth.push(validateRequestStep(options.schema));
 		}
-		let authStep: KratosMiddleware[] = [];
-		if (options?.auth) {
+		// `guard` or `abilities` alone mean a signed-in user is required
+		const authMode =
+			options?.auth ??
+			(options?.guard !== undefined || options?.abilities !== undefined ? 'required' : undefined);
+		const authOptions = {
+			...(options?.guard !== undefined ? { guard: options.guard } : {}),
+			...(options?.abilities !== undefined ? { abilities: options.abilities } : {}),
+		};
+		let routeAuth: KratosMiddleware[] = [];
+		if (authMode) {
 			if (admin) {
-				admin = { ...admin, auth: options.auth, failClosed: options.auth === 'required' };
+				admin = { ...admin, ...authOptions, auth: authMode, failClosed: authMode === 'required' };
 			} else {
-				authStep = [options.auth === 'required' ? requireAuth(this) : optionalAuth(this)];
+				routeAuth = [
+					authMode === 'required' ? requireAuth(this, authOptions) : optionalAuth(this, authOptions),
+				];
 			}
 		}
-		realHandlers.unshift(...([...beforeAuth, ...authStep, ...afterAuth] as any[]));
+		realHandlers.unshift(...([...beforeAuth, ...routeAuth, ...afterAuth] as any[]));
 
 		this._routes.push({
 			method: method.toUpperCase() as HttpMethod,
@@ -1535,9 +1560,17 @@ export class Panel {
 			assetsBase: c.assetsBase ?? '/views/',
 			loginPath: c.loginPath ?? `${panelPrefix}/login`,
 			csrf: c.csrf ?? true,
+			...(c.guard !== undefined ? { guard: Array.isArray(c.guard) ? [...c.guard] : [c.guard] } : {}),
 			version: c.version,
 			htmlLang: c.htmlLang,
 		};
+	}
+
+	/** The session guards views use (`views({ guard })`, default the panel guard). @internal */
+	getViewGuards(): string[] {
+		const configured = this.getResolvedViewsConfig().guard;
+		if (configured) return configured;
+		return this._auth ? [this._auth.getPanelGuard()] : [];
 	}
 
 	/** Why {@link getViewService} has no service, for its error. */
@@ -1732,12 +1765,20 @@ export class Panel {
 			});
 		}
 
-		// Without auth() the panel's whole API (and every adminRoute) is open: fine while
-		// developing, a mistake in production
-		if (!this._authManager && process.env.NODE_ENV === 'production' && this._resources.size > 0) {
-			this.getLogger().warn(
-				'panel.auth() is not configured: the admin API and adminRoute() routes are open to anyone. ' +
-					'Configure auth, or use adminRoute(panel, { auth: "required" }) / { auth: "required" } to refuse requests.',
+		// Without auth() the panel's whole API is open: fine while developing, refused in
+		// production unless the app says so with panel.auth(false)
+		if (!this._auth && !this._authDisabled && !this._viewsOnly && process.env.NODE_ENV === 'production') {
+			throw new Error(
+				'[kratosjs] NODE_ENV=production and panel.auth() is not configured: the admin API would be open to anyone. ' +
+					'Configure panel.auth({ secret, users }), or call panel.auth(false) if the panel has no sign-in on purpose.',
+			);
+		}
+		// MemoryAuthStore keeps sessions in this process: tests and development only
+		const authStore = this._auth?.getStore();
+		if (authStore instanceof MemoryAuthStore && !['development', 'test'].includes(process.env.NODE_ENV ?? '')) {
+			throw new Error(
+				'[kratosjs] auth({ store: new MemoryAuthStore() }) is for tests and development (NODE_ENV=development or test): ' +
+					'every restart would sign everyone out. Leave `store` out to keep sessions in the database.',
 			);
 		}
 
@@ -1748,6 +1789,9 @@ export class Panel {
 		// 2. Initialize the ORM with all entities (resources + plugins), run migrations,
 		// create adapters, and run plugin boot hooks (seeding)
 		await this.initializeOrm();
+
+		// Expired sessions, tokens and codes leave the auth store at start and every 24 hours
+		if (authStore && !this._authPrune) this._authPrune = scheduleAuthStorePrune(authStore);
 
 		// 3. Drive the HTTP adapter: init → static mounts → routes → admin SPA → listen.
 		// The route table is built now, after all configuration (including plugins).
@@ -1870,6 +1914,9 @@ export class Panel {
 		await this._viewService?.close();
 		await this._adminSpa?.close();
 		await this._httpAdapter?.close();
+		// A prune that is running finishes before the database closes
+		await this._authPrune?.stop();
+		this._authPrune = undefined;
 		if (options.closeDatabase && this._ormManager.isInitialized()) {
 			await this._ormManager.getOrm().close();
 		}
@@ -2071,7 +2118,16 @@ export class Panel {
 		const plugin = this._ormManager.getPluginNeeds();
 		if (plugin.entities > 0) needs.push(`${plugin.entities} plugin entit${plugin.entities === 1 ? 'y' : 'ies'}`);
 		if (plugin.migrations > 0) needs.push(`${plugin.migrations} plugin migration(s)`);
-		if (this._authUserEntity) needs.push('auth({ userEntity })');
+		for (const name of this._ormManager.getSchemaContributions()) {
+			needs.push(
+				name === AUTH_STORE_SCHEMA ? 'panel.auth() (its sessions and tokens tables)' : `the "${name}" tables`,
+			);
+		}
+		if (this._auth && this._authOrmSources.length > 0) {
+			needs.push(
+				`panel.auth() user source(s) ${this._authOrmSources.map(n => `"${n}"`).join(', ')} (entityUsers)`,
+			);
+		}
 		return needs;
 	}
 
@@ -2123,8 +2179,8 @@ export class Panel {
 	 */
 	getMediaSigner(): MediaSigner {
 		if (!this._mediaSigner) {
-			this._mediaSigner = this._jwtSecret
-				? MediaSigner.derive(this._jwtSecret, 'media-receipts')
+			this._mediaSigner = this._authKeys
+				? MediaSigner.derive(this._authKeys.secrets, 'media-receipts')
 				: MediaSigner.random();
 		}
 		return this._mediaSigner;
@@ -2133,8 +2189,8 @@ export class Panel {
 	/** Signer for private local-file URLs (see LocalMediaAdapter visibility 'private'). @internal */
 	private _getPrivateFileSigner(): MediaSigner {
 		if (!this._privateFileSigner) {
-			this._privateFileSigner = this._jwtSecret
-				? MediaSigner.derive(this._jwtSecret, 'media-private-files')
+			this._privateFileSigner = this._authKeys
+				? MediaSigner.derive(this._authKeys.secrets, 'media-private-files')
 				: MediaSigner.random();
 		}
 		return this._privateFileSigner;
@@ -2219,274 +2275,173 @@ export class Panel {
 	// ============================================================================
 
 	/**
-	 * Configure authentication for the panel
-	 * @param config - Authentication configuration with JWT settings and providers
+	 * Configure authentication (5.0 guards), or with no argument get the auth API.
+	 *
+	 * ```ts
+	 * panel.auth({
+	 *   secret: process.env.APP_SECRET!,
+	 *   users: { admins: entityUsers({ entity: User, canSignIn: user => user.active }) },
+	 *   guards: { admin: sessionGuard({ users: 'admins' }) },
+	 * });
+	 * panel.auth().on('signed_in', event => audit(event));
+	 * await panel.auth().revokeSessions({ users: 'admins', id });
+	 * ```
+	 *
+	 * `panel.auth(false)` declares that the panel has no sign-in on purpose (`start()` refuses
+	 * production without auth otherwise). 4.x configs (`jwt`, `userEntity`, `providers`) are
+	 * mapped by the shim, with warnings; see the 5.0 migration guide.
 	 */
-	auth(config: {
-		jwt: JWTConfig;
-		/**
-		 * Auth providers. Optional: when omitted and `userEntity` is set, a default
-		 * EmailAuthProvider (email/password) is added automatically.
-		 */
-		providers?: AuthProvider[];
-		/**
-		 * Look up a user by id for token refresh and `/me`. Optional: when omitted and
-		 * `userEntity` is set, a default implementation is used.
-		 */
-		getUserById?: (id: string) => Promise<AuthUser | null>;
-		/**
-		 * The user entity the default credential/user lookups query. Enables the
-		 * default EmailAuthProvider and the default `getUserById`.
-		 */
-		userEntity?: unknown;
-		/** Map the conventional user fields to your entity's property names. */
-		userFields?: UserFieldMap;
-		/**
-		 * Fully replace how the raw user entity becomes the client-facing user, for every
-		 * provider and every endpoint (login, OAuth, `/me`, `/refresh`). Rarely needed —
-		 * prefer `extendUser` to just add fields. Optional: defaults to
-		 * {@link defaultSerializeUser} (id/email/name/avatarUrl, plus role when present).
-		 */
-		serializeUser?: SerializeUser;
-		/**
-		 * Additively expose extra fields on the user without rewriting the whole mapping.
-		 * The returned object is merged **over** the base serialized user (and can override
-		 * its keys). Applies to every provider and endpoint, and is carried in the access
-		 * token — keep it identity-sized and non-secret.
-		 */
-		extendUser?: ExtendUser;
-		/** Verify a plaintext password against a stored hash. Defaults to bcrypt. */
-		verifyPassword?: (plain: string, hash: string | undefined | null) => Promise<boolean>;
-		/**
-		 * Wrong answers allowed on login challenges (e.g. a two-factor code) before they
-		 * are refused with 429. Defaults: 5 per challenge, 10 per user in 15 minutes.
-		 */
-		challengeAttempts?: ChallengeAttemptLimits;
-		/**
-		 * Failed password sign-ins allowed before 429: per email/username (default 10) and
-		 * per client IP (default 100) in 15 minutes. `false` turns the limit off. Counts
-		 * live in the panel's rate-limit store (`panel.http({ rateLimitStore })`).
-		 */
-		loginAttempts?: LoginAttemptLimits | false;
-		/**
-		 * Whether a user may sign in, checked on password and OAuth sign-in with the raw
-		 * entity (e.g. `user => user.active`). A refused user gets 403 `account_disabled`.
-		 * With `userEntity` (the default user lookup) it is also checked on `/auth/refresh`
-		 * and `/auth/me`, so deactivating a user ends their session once the access token
-		 * expires. A custom `getUserById` should return `null` for such a user itself.
-		 */
-		canSignIn?: (user: any) => boolean | Promise<boolean>;
-		/**
-		 * Origins an OAuth `redirect_uri` may point to besides same-origin paths, e.g.
-		 * `['https://app.example.com']`. Anything else is refused.
-		 */
-		oauthRedirectOrigins?: string[];
-	}): this {
-		assertStrongSecret(config.jwt?.secret);
-		const fieldsForVersions = config.userFields?.sessionVersion;
-		this._authManager = new AuthManager(config.jwt, {
-			challengeAttempts: config.challengeAttempts,
-			loginAttempts: config.loginAttempts,
-			canSignIn: config.canSignIn,
-			oauthRedirectOrigins: config.oauthRedirectOrigins,
-			rateLimitStore: this._rateLimitStore,
-			sessionVersion:
-				fieldsForVersions && config.userEntity
-					? this._sessionVersionStore(config.userEntity, fieldsForVersions)
-					: undefined,
+	auth(): AuthService;
+	auth(config: false): this;
+	auth(config: AuthConfig): this;
+	auth(config?: AuthConfig | false): this | AuthService {
+		if (config === undefined) {
+			if (!this._auth)
+				throw new Error('[kratosjs] panel.auth() has no auth: call panel.auth({ secret, users }) first.');
+			return this._auth;
+		}
+		if (this._routeTable) throw new Error('[kratosjs] panel.auth(...) must be called before start().');
+		if (config === false) {
+			this._auth = undefined;
+			this._authKeys = undefined;
+			this._authOrmSources = [];
+			this._authDisabled = true;
+			this._mediaSigner = undefined;
+			this._privateFileSigner = undefined;
+			return this;
+		}
+		const resolved = resolveAuthConfig(config);
+		const keys = new AuthKeys(resolved.secrets);
+		const users: Record<string, BoundUserSource> = {};
+		this._authOrmSources = Object.entries(resolved.users)
+			.filter(([, source]) => source.requiresOrm)
+			.map(([name]) => name);
+		for (const [name, source] of Object.entries(resolved.users)) {
+			users[name] = source.bind({
+				name,
+				getEm: () => this.getEm(),
+				getDriverKind: () => this.getDriverKind(),
+				resolveMediaUrl: value => this.resolveMediaUrl(value),
+			});
+		}
+		const guards: Record<string, ResolvedGuard> = {};
+		// Each session guard needs cookies of its own (its session and its pending sign-in): a
+		// sign-in to one would otherwise delete the other's session
+		const cookieOwners = new Map<string, string>();
+		for (const [name, definition] of Object.entries(resolved.guards)) {
+			const guard = resolveGuard(name, definition, resolved.panelGuard);
+			if (guard.kind === 'session') {
+				for (const cookie of [guard.cookieName, `${guard.cookieName}_pending`]) {
+					const owner = cookieOwners.get(cookie);
+					if (owner) {
+						throw new Error(
+							`[kratosjs] sessionGuard('${name}') and sessionGuard('${owner}') use the same cookie "${cookie}": give each guard its own cookie name.`,
+						);
+					}
+					cookieOwners.set(cookie, name);
+				}
+			}
+			guards[name] = guard;
+		}
+		// Core's tables go into the app's database unless the app brings its own store
+		const store = resolved.store ?? (this._ownAuthStore ??= registerAuthStore(this._ormManager));
+		this._auth = new AuthService({
+			keys,
+			users,
+			guards,
+			panelGuard: resolved.panelGuard,
+			methods: resolved.methods,
+			store,
+			cacheMs: resolved.cacheMs,
+			...(resolved.challengeAttempts ? { challengeAttempts: resolved.challengeAttempts } : {}),
+			...(resolved.oauthRedirectOrigins ? { oauthRedirectOrigins: resolved.oauthRedirectOrigins } : {}),
+			getEm: () => this.getEm(),
+			getBasePath: () => this.getBasePath(),
+			getTrustedOrigins: () => this.getTrustedOrigins(),
 		});
-		this._jwtSecret = config.jwt.secret;
-		this._csrfSecret = undefined;
+		this._authKeys = keys;
+		this._authDisabled = false;
 		this._mediaSigner = undefined;
 		this._privateFileSigner = undefined;
-
-		const fields = this._resolveUserFields(config.userFields);
-		const verifyPassword = config.verifyPassword ?? defaultVerifyPassword;
-		const serializeCtx: SerializeUserContext = {
-			fields,
-			resolveMediaUrl: (value: any) => this.resolveMediaUrl(value),
-			getEm: () => this.getEm(),
-		};
-		// Compose the effective serializer once: base (custom or default), then merge any
-		// `extendUser` additions over it. Used by every path (login, OAuth, /me, refresh).
-		const serializeUser = this._composeSerializeUser(config.serializeUser, config.extendUser);
-
-		// Default to an email/password provider when none supplied and we have an entity.
-		this._authUserEntity = config.userEntity;
-		const providers = config.providers ?? (config.userEntity ? [new EmailAuthProvider()] : []);
-
-		const ctx: AuthDefaultsContext = {
-			userEntity: config.userEntity,
-			fields,
-			getEm: () => this.getEm(),
-			getDriverKind: () => this.getDriverKind(),
-			verifyPassword,
-		};
-
-		for (const provider of providers) {
-			// Let providers install panel-bound defaults (e.g. default validateCredentials).
-			provider.bindPanelDefaults?.(ctx);
-			this._authManager.registerProvider(provider);
-		}
-
-		// getUserById (explicit, or a default backed by the user entity) for refresh / me.
-		const getUserById =
-			config.getUserById ??
-			(config.userEntity
-				? this._defaultGetUserById(config.userEntity, serializeUser, serializeCtx, config.canSignIn)
-				: undefined);
-
-		this._authManager.setUserShaping({ serializeUser, serializeCtx, getUserById });
-
 		return this;
 	}
 
-	/** Read and bump a user's session version in its column (see `userFields.sessionVersion`). */
-	private _sessionVersionStore(userEntity: unknown, field: string) {
-		const where = (em: any, id: string) =>
-			this.getDriverKind() === 'mongo' ? { id } : primaryKeyWhere(em, userEntity, id);
-		return {
-			get: async (id: string): Promise<number | null> => {
-				const em = this.getEm().fork();
-				const user: any = await em.findOne(userEntity as any, where(em, id));
-				if (!user) return null;
-				const value = Number(user[field] ?? 0);
-				return Number.isFinite(value) ? value : 0;
-			},
-			bump: async (id: string): Promise<void> => {
-				const em = this.getEm().fork();
-				const user: any = await em.findOne(userEntity as any, where(em, id));
-				if (!user) return;
-				user[field] = (Number(user[field] ?? 0) || 0) + 1;
-				await em.flush();
-			},
-		};
+	/** The auth runtime, or undefined without `panel.auth(...)`. @internal */
+	getAuthService(): AuthService | undefined {
+		return this._auth;
 	}
 
 	/**
-	 * End every session of a user: refresh tokens issued before stop working, and the
-	 * user signs in again once the access token expires (15 minutes by default). Needs
-	 * `auth({ userFields: { sessionVersion: 'tokenVersion' } })` and that integer column.
-	 * Call it after a password change, a role change, or when an account is disabled.
+	 * The CSRF token for a page or client of this request: bound to its session (one of
+	 * `guards`, default the views guards) or, before sign-in, to a flow cookie. Without
+	 * `auth()` the token is bound to the flow cookie with a key of this process. @internal
+	 */
+	async csrfTokenFor(req: KratosRequest, reply: KratosReply, guards?: string[]): Promise<string> {
+		if (this._auth) return this._auth.csrfTokenFor(req, reply, guards ?? this.getViewGuards());
+		return (this._anonymousCsrf ??= FlowCsrf.random()).token(req, reply);
+	}
+
+	/**
+	 * The Origin check and CSRF token of a write (`csrfProtection()`, form routes): answers 403
+	 * or 419 itself and returns false. @internal
+	 */
+	async verifyCsrf(req: KratosRequest, reply: KratosReply, guards?: string[]): Promise<boolean> {
+		if (this._auth) return this._auth.verifyCsrf(req, reply, guards ?? this.getViewGuards());
+		return (this._anonymousCsrf ??= FlowCsrf.random()).verify(req, reply, this.getTrustedOrigins());
+	}
+
+	/** Whether `panel.auth(...)` configured sign-in. */
+	hasAuth(): boolean {
+		return this._auth !== undefined;
+	}
+
+	/**
+	 * @deprecated 5.0: use `panel.auth().revokeSessions({ id })`. Deletes every session and
+	 * personal access token of a user of the panel guard's source (effective on their next request).
 	 */
 	async revokeSessions(userId: string | number): Promise<void> {
-		if (!this._authManager) throw new Error('Authentication not configured. Call panel.auth() first.');
-		await this._authManager.revokeSessions(String(userId));
-	}
-
-	/** Apply field-name defaults (email/password/firstname/lastname/profileMediaImage/role). */
-	private _resolveUserFields(fields?: UserFieldMap): ResolvedUserFieldMap {
-		return {
-			email: fields?.email ?? 'email',
-			password: fields?.password ?? 'password',
-			firstname: fields?.firstname ?? 'firstname',
-			lastname: fields?.lastname ?? 'lastname',
-			image: fields?.image ?? 'profileMediaImage',
-			role: fields?.role ?? 'role',
-			...(fields?.sessionVersion ? { sessionVersion: fields.sessionVersion } : {}),
-		};
+		await this.auth().revokeSessions({ id: userId });
 	}
 
 	/**
-	 * Compose the effective user serializer: a base (a custom `serializeUser` or the
-	 * default), with any `extendUser` additions merged over it. The result is the single
-	 * mapping used across every provider and endpoint.
+	 * Require a signed-in user on a custom route (`panel.route(..., panel.getAuthMiddleware(), h)`).
+	 * Prefer the `{ auth: 'required' }` or `{ guard }` route option, or `requireAuth(panel, guard)`.
 	 */
-	private _composeSerializeUser(serializeUser?: SerializeUser, extendUser?: ExtendUser): SerializeUser {
-		const base = serializeUser ?? defaultSerializeUser;
-		if (!extendUser) {
-			return base;
-		}
-		return async (user, ctx) => ({ ...(await base(user, ctx)), ...(await extendUser(user, ctx)) });
+	getAuthMiddleware(guard?: string | string[]): KratosMiddleware {
+		if (!this._auth) throw new Error('Authentication not configured. Call panel.auth() first.');
+		return authStep(this, { mode: 'required', failClosed: true, ...(guard ? { guard } : {}) });
+	}
+
+	/** Attach the user when a valid credential is sent; never blocks an anonymous request. */
+	getOptionalAuthMiddleware(guard?: string | string[]): KratosMiddleware {
+		if (!this._auth) throw new Error('Authentication not configured. Call panel.auth() first.');
+		return authStep(this, { mode: 'optional', ...(guard ? { guard } : {}) });
 	}
 
 	/**
-	 * Build the default `getUserById`: look the user up by primary key (driver-aware),
-	 * then shape it with the same `serializeUser` used by the login flow — so `/me` and
-	 * `/refresh` expose exactly the fields an app configured, with no separate mapping.
-	 */
-	private _defaultGetUserById(
-		userEntity: unknown,
-		serializeUser: SerializeUser,
-		serializeCtx: SerializeUserContext,
-		canSignIn?: (user: any) => boolean | Promise<boolean>,
-	): (id: string) => Promise<AuthUser | null> {
-		return async (id: string): Promise<AuthUser | null> => {
-			const em = this.getEm();
-			const where = this.getDriverKind() === 'mongo' ? { id } : primaryKeyWhere(em, userEntity, id);
-			const user: any = await em.findOne(userEntity as any, where);
-			if (!user) {
-				return null;
-			}
-			// A user canSignIn now refuses (deactivated) loses /auth/refresh and /auth/me too
-			if (canSignIn && !(await canSignIn(user))) {
-				return null;
-			}
-			return serializeUser(user, serializeCtx);
-		};
-	}
-
-	/**
-	 * Get the authentication pipeline step for protecting custom routes
-	 * @returns KratosMiddleware that requires authentication
-	 */
-	getAuthMiddleware(): KratosMiddleware {
-		if (!this._authManager) {
-			throw new Error('Authentication not configured. Call panel.auth() first.');
-		}
-		return authMiddleware(this._authManager);
-	}
-
-	/**
-	 * Get the optional authentication pipeline step
-	 * Attaches the user to the request if the token is valid, but doesn't block if not
-	 */
-	getOptionalAuthMiddleware(): KratosMiddleware {
-		if (!this._authManager) {
-			throw new Error('Authentication not configured. Call panel.auth() first.');
-		}
-		return optionalAuthMiddleware(this._authManager);
-	}
-
-	/**
-	 * Get the AuthManager instance
-	 */
-	getAuthManager(): AuthManager | undefined {
-		return this._authManager;
-	}
-
-	/**
-	 * Register lifecycle hooks around the login flow (low-level extension point).
-	 * Hooks run for every provider, in registration order. Use this for cross-cutting
-	 * concerns like rate-limiting, audit logging, or captcha.
-	 *
-	 * Must be called after `panel.auth(...)`.
+	 * Register lifecycle hooks around sign-in (low-level extension point). Hooks run for every
+	 * method, in registration order (audit logging, captcha, ...). Must be called after
+	 * `panel.auth(...)`. For events with ids only, prefer `panel.auth().on(...)`.
 	 */
 	registerAuthHook(hooks: AuthHooks): this {
-		if (!this._authManager) {
-			throw new Error('Call panel.auth(...) before registering auth hooks.');
-		}
-		this._authManager.registerHook(hooks);
+		if (!this._auth) throw new Error('Call panel.auth(...) before registering auth hooks.');
+		this._auth.registerHook(hooks);
 		return this;
 	}
 
 	/**
-	 * Register a challenge provider (high-level "interrupt the login with a verification
-	 * step" extension point, e.g. a one-time-code verification). Built on top of the auth
-	 * hook + challenge engine.
-	 *
-	 * Must be called after `panel.auth(...)`.
+	 * Register a challenge (a step between the password and the session, e.g. a one-time
+	 * code). Every sign-in method runs every registered challenge that `isRequired` for the
+	 * user. Must be called after `panel.auth(...)`.
 	 */
 	registerAuthChallenge(challenge: AuthChallengeProvider): this {
-		if (!this._authManager) {
-			throw new Error('Call panel.auth(...) before registering auth challenges.');
-		}
-		this._authManager.registerChallenge(challenge);
+		if (!this._auth) throw new Error('Call panel.auth(...) before registering auth challenges.');
+		this._auth.registerChallenge(challenge);
 		return this;
 	}
 
 	/**
-	 * @deprecated Auth is applied to custom routes automatically; for manual use,
+	 * @deprecated Auth is applied to custom routes by their options; for manual use,
 	 * prefer {@link getAuthMiddleware}.
 	 */
 	attachAuth(): KratosMiddleware {
@@ -2970,6 +2925,20 @@ export class Panel {
 	 * over `/:resource/...` patterns, matching v1 precedence), then all panel routes.
 	 * Every handler is fully composed — adapters register these one-to-one.
 	 */
+	/**
+	 * The credentials a route of these guards accepts (default: the panel guard), for the
+	 * presence check adapters run before reading a large body. @internal
+	 */
+	credentialSpec(guards?: string[]): CredentialSpec | true {
+		const auth = this._auth;
+		if (!auth) return true;
+		const names = guards ?? [auth.getPanelGuard()];
+		return {
+			cookies: names.flatMap(name => auth.sessionCookieNames(name)),
+			bearer: names.some(name => auth.getGuard(name)?.kind === 'token'),
+		};
+	}
+
 	getRouteTable(): RouteDefinition[] {
 		// All route() routes are composed first (custom routes win over `/:resource`
 		// patterns, preserving v1 precedence). Admin-marked routes are prefixed with
@@ -2978,16 +2947,23 @@ export class Panel {
 		const routes: RouteDefinition[] = this._routes.map(route => {
 			// A route that needs a signed-in user and takes large bodies refuses requests
 			// without credentials before their body is read
+			const options = route.options;
+			const optionsRequire =
+				options?.auth === 'required' ||
+				(options?.auth === undefined && (options?.guard !== undefined || options?.abilities !== undefined));
 			const authRequired =
-				route.options?.auth === 'required' ||
-				(route.admin?.auth === 'required' && (this.getAuthManager() !== undefined || route.admin.failClosed));
+				(!route.admin && optionsRequire) ||
+				(route.admin?.auth === 'required' && (this._auth !== undefined || route.admin.failClosed));
+			const guards = guardList(route.admin ? route.admin.guard : options?.guard);
 			return {
 				method: route.method,
 				path: route.admin ? `${this._basePath}${route.path}` : route.path,
 				handler: composeRoute(this, route),
 				source: route.source,
 				...(route.options?.bodyLimit ? { bodyLimit: route.options.bodyLimit } : {}),
-				...(route.options?.bodyLimit && authRequired ? { requiresCredentials: true } : {}),
+				...(route.options?.bodyLimit && authRequired
+					? { requiresCredentials: this.credentialSpec(guards) }
+					: {}),
 				...(route.options?.body === 'form' ? { body: 'form' as const } : {}),
 			};
 		});

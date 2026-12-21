@@ -31,7 +31,7 @@
 
 ### Added
 
-- `panel.route(method, path, ...handlers, { body: 'form' })`: the route also reads
+- `panel.route(method, path, { body: 'form' }, ...handlers)`: the route also reads
   `application/x-www-form-urlencoded` bodies, parsed flat into `{ key: string }` (no nesting: `a[b]=1` is the key
   `'a[b]'`; a repeated key keeps its first value; `__proto__`, `constructor` and `prototype` are dropped), within the
   route's `bodyLimit`. CSRF checks for form routes come with the new auth (theme G); the hook point is marked in

@@ -1,5 +1,6 @@
 import type { RouteDefinition } from './types';
 import type { RouteBodyType } from './bodies';
+import type { CredentialSpec } from './credentials';
 import { parseByteSize } from './request';
 
 /** Default JSON body limit for every route without its own (`panel.http({ bodyLimit })`). */
@@ -38,14 +39,22 @@ export function assertPortableRoutePath(routePath: string): void {
 /** Methods that carry no body: no limit lookup is needed. */
 const BODYLESS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-type LimitEntry = { regex: RegExp; limit: number; requiresCredentials: boolean; body: RouteBodyType };
+type LimitEntry = {
+	regex: RegExp;
+	limit: number;
+	requiresCredentials: boolean | CredentialSpec;
+	body: RouteBodyType;
+};
 
 /** What {@link BodyLimitTable.match} knows about a request's route. */
 export interface BodyRouteMatch {
 	/** The body limit in bytes (the default for an unmatched request). */
 	limit: number;
-	/** Refuse the request before its body is read when it has no credentials. */
-	requiresCredentials: boolean;
+	/**
+	 * Refuse the request before its body is read when it has none of these credentials
+	 * (pass it to `hasAuthCredentials(headers, requiresCredentials)`); false: no check.
+	 */
+	requiresCredentials: boolean | CredentialSpec;
 	/** What the route accepts (`'json'` for an unmatched request). */
 	body: RouteBodyType;
 	/** A panel route matched (false: the request is the app's own, or a 404). */
@@ -70,7 +79,7 @@ export class BodyLimitTable {
 		const method = route.method.toUpperCase();
 		if (BODYLESS.has(method)) return;
 		const limit = route.bodyLimit ? parseByteSize(route.bodyLimit) : this.defaultBytes;
-		const requiresCredentials = route.requiresCredentials === true;
+		const requiresCredentials = route.requiresCredentials || false;
 		const list = this.routes.get(method) ?? [];
 		// Case-insensitive, like Express's and @koa/router's default matching: a request the
 		// router sends to the route must get the route's body rules (`/AUTH/login` too), or its

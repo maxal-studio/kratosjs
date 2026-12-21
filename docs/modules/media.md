@@ -99,11 +99,11 @@ All paths are under the panel `basePath`.
 - `MediaSigner` (`signing.ts:7`): HMAC-SHA256, base64url output, `timingSafeEqual` verification. The secret must be at least 16 chars when it is a string.
   `MediaSigner.derive(appSecret, purpose)` uses `HMAC(appSecret, 'kratosjs:' + purpose)`. `MediaSigner.random()` uses 32 random bytes per process.
 - **Receipts** (`signing.ts:56-78`): the format is `"<expires>.<sig>"` over `upload-receipt\n<userId>\n<bucket>\n<key>\n<expires>`. The TTL is 86400 s.
-  The signer is `panel.getMediaSigner()` (`Panel.ts:2028`), derived from the JWT secret with purpose `'media-receipts'`, or random when there is no `auth()`.
+  The signer is `panel.getMediaSigner()` (`Panel.ts:2028`), derived from the auth secret(s) with purpose `'media-receipts'` (5.0: previous secrets in `auth({ secret: [current, ...previous] })` still verify), or random when there is no `auth()`.
 - **Local private URLs** (`LocalMediaAdapter.ts:226-237`): the URL is
   `${basePath}/media/file/<bucket>/<base64url(key)>?expires=<unix>&signature=<hmac>`, signed over `private-file\n<bucket>\n<key>\n<expires>`.
   `expiresIn` falls back to `signedUrlExpiration`, then **3600 s**. The signer is `config.signingSecret`, else the panel's
-  `MediaSigner.derive(jwtSecret, 'media-private-files')`, else a random one (`Panel.ts:2037-2044`). It is wired in `start()` (`Panel.ts:1709`).
+  `MediaSigner.derive(authSecrets, 'media-private-files')`, else a random one (`Panel.ts:2037-2044`). It is wired in `start()` (`Panel.ts:1709`).
 - **Local visibility**: `options.visibility ?? config.defaultVisibility ?? 'public'` (`:150`). Private keys get the `~private/` prefix
   and live under `privateUploadPath`, which defaults to `<uploadPath>-private`. It must not be inside `uploadPath`, or the constructor throws (`:91`).
   Public URLs are `publicUrl/<encoded segments>`, with `.` and `..` segments dropped (`:218-223`).

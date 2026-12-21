@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TableApiClient } from './tableApi';
 import { mockFetch, restoreFetch } from '../test/mockFetch';
+import { clearCsrfToken, setCsrfToken } from './csrf';
 
 const API = 'http://api.test/admin';
 const LIST_URL = `${API}/users`;
@@ -8,6 +9,7 @@ const LIST_URL = `${API}/users`;
 describe('TableApiClient', () => {
 	afterEach(() => {
 		restoreFetch();
+		clearCsrfToken();
 	});
 
 	it('posts query params to baseUrl + fetchPath and returns the result', async () => {
@@ -47,49 +49,39 @@ describe('TableApiClient', () => {
 		expect(new Headers(init?.headers).get('Authorization')).toBeNull();
 	});
 
-	it('throws an unauthorized error on 401 when refresh is not possible', async () => {
-		mockFetch([{ match: '/users/list', status: 401, body: { message: 'nope' } }]);
+	it('throws an unauthorized error on a 401, with no refresh call and no retry', async () => {
+		const requests = mockFetch([{ match: '/users/list', status: 401, body: { message: 'nope' } }]);
 
 		const client = new TableApiClient(API, LIST_URL, '/list');
 		await expect(client.fetchData({})).rejects.toThrow(/Unauthorized/);
+		expect(requests.map(r => r.url)).toEqual([`${API}/users/list`]);
 	});
 
-	it('calls the refresh endpoint and retries on 401', async () => {
-		const calls: { url: string; init?: RequestInit }[] = [];
-		let listCallCount = 0;
-
+	it('sends the CSRF token on the list POST and retries once after a 419', async () => {
+		const calls: { url: string; csrf: string | null; credentials?: RequestCredentials }[] = [];
+		setCsrfToken(API, 'stale');
 		vi.stubGlobal('fetch', (async (input: RequestInfo | URL, init?: RequestInit) => {
 			const url = String(input);
-			calls.push({ url, init });
-
-			if (url.includes('/auth/refresh')) {
-				return new Response(JSON.stringify({ tokens: { expiresIn: 900 } }), {
-					status: 200,
-					headers: { 'Content-Type': 'application/json' },
-				});
-			}
-
-			listCallCount++;
-			if (listCallCount === 1) {
-				return new Response(JSON.stringify({ message: 'expired' }), {
-					status: 401,
-					headers: { 'Content-Type': 'application/json' },
-				});
-			}
-			return new Response(JSON.stringify({ data: [{ id: 7 }], pagination: {} }), {
-				status: 200,
-				headers: { 'Content-Type': 'application/json' },
-			});
+			const csrf = new Headers(init?.headers).get('X-Kratos-CSRF');
+			calls.push({ url, csrf, credentials: init?.credentials });
+			const json = (body: unknown, status = 200) =>
+				new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+			if (url.endsWith('/auth/csrf')) return json({ csrfToken: 'fresh' });
+			if (csrf !== 'fresh') return json({ code: 'csrf_mismatch' }, 419);
+			return json({ data: [{ id: 7 }], pagination: {} });
 		}) as typeof fetch);
 
 		const client = new TableApiClient(API, LIST_URL, '/list');
 		const result = await client.fetchData({});
 
 		expect(result.data).toEqual([{ id: 7 }]);
-		expect(calls.some(c => c.url.includes('/auth/refresh'))).toBe(true);
-		// Retry must also use credentials:include — no localStorage involved
-		const retryCall = calls.find(c => c.url.includes('/users/list') && calls.indexOf(c) > 0);
-		expect(retryCall?.init?.credentials).toBe('include');
+		expect(calls.map(c => `${c.url.replace(API, '')} ${c.csrf}`)).toEqual([
+			'/users/list stale',
+			'/auth/csrf null',
+			'/users/list fresh',
+		]);
+		// The retry also sends the session cookie
+		expect(calls[2].credentials).toBe('include');
 	});
 
 	it('unwraps { data } from updateRecord responses', async () => {

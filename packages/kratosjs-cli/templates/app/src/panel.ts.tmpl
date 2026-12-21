@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import path from 'path';
 import { randomBytes } from 'crypto';
-import { Panel, LocalMediaAdapter, EmailAuthProvider } from '@maxal_studio/kratosjs';
+import { Panel, LocalMediaAdapter, entityUsers } from '@maxal_studio/kratosjs';
 {{adapterImport}}
 {{ormImports}}
 import { UserResource } from './resources/UserResource';
@@ -10,16 +10,17 @@ import { User } from './entities/User';
 const isProduction = process.env.NODE_ENV === 'production';
 
 /**
- * The secret that signs login tokens, from JWT_SECRET. Production refuses to start
- * without one of at least 32 characters; development falls back to a random secret per
- * process (you are signed out on every restart).
+ * The app secret, from AUTH_SECRET: session ids, CSRF tokens, API tokens and signed media
+ * URLs are keyed from it. Production refuses to start without one of at least 32
+ * characters; development falls back to a random secret per process (you are signed out on
+ * every restart).
  */
-function jwtSecret(): string {
-	const secret = process.env.JWT_SECRET?.trim() ?? '';
+function authSecret(): string {
+	const secret = process.env.AUTH_SECRET?.trim() ?? '';
 	if (secret.length >= 32) {
 		return secret;
 	}
-	const problem = secret ? 'JWT_SECRET is shorter than 32 characters' : 'JWT_SECRET is not set';
+	const problem = secret ? 'AUTH_SECRET is shorter than 32 characters' : 'AUTH_SECRET is not set';
 	if (isProduction) {
 		throw new Error(`${problem}. Set it to at least 32 random characters (e.g. \`openssl rand -hex 32\`).`);
 	}
@@ -27,7 +28,7 @@ function jwtSecret(): string {
 		console.warn(`⚠ ${problem}: production will refuse to start with it.`);
 		return secret;
 	}
-	console.warn('⚠ JWT_SECRET is not set: using a random secret for this process. Set it in .env.');
+	console.warn('⚠ AUTH_SECRET is not set: using a random secret for this process. Set it in .env.');
 	return randomBytes(32).toString('hex');
 }
 
@@ -76,21 +77,25 @@ export function createPanel(): Panel {
 	// 		sq: { 'users.label': 'Përdoruesit' },
 	// 	});
 
-	// Email/password login. With `userEntity` set, `validateCredentials` and `getUserById`
-	// are provided by default (look up the user, verify the bcrypt password). Providers return
-	// the raw user entity; a single `serializeUser` shapes it for the client across every
-	// provider and endpoint. Map non-standard field names with `userFields`.
+	// Sign-in: email + password (the default method) into a session cookie (HttpOnly, signed
+	// out after 2 hours idle or 12 hours). Sessions live in this app's database, in the
+	// kratos_* tables that KratosJs creates on boot. The user is loaded on every request, so
+	// deactivating a user or ending their sessions (panel.auth().revokeSessions({ id }))
+	// takes effect at once.
 	panel.auth({
-		jwt: {
-			secret: jwtSecret(),
-			accessTokenExpiry: '15m',
-			refreshTokenExpiry: '7d',
+		secret: authSecret(),
+		users: {
+			default: entityUsers({
+				entity: User,
+				canSignIn: user => user.active,
+				// Expose extra columns to the client (and req.authUser):
+				// extendUser: user => ({ department: user.department }),
+			}),
 		},
-		userEntity: User,
-		providers: [new EmailAuthProvider()],
-		// Expose extra columns to the client (and req.user) once via `extendUser`; it merges
-		// over the default user and applies to every provider and endpoint:
-		// extendUser: (user) => ({ department: user.department }),
+		// An API for scripts or apps: add a token guard (import sessionGuard and tokenGuard),
+		// create tokens with panel.auth().tokens.create(...) and protect routes with
+		// panel.route('get', '/api/orders', { guard: 'api', abilities: ['orders:read'] }, handler).
+		// guards: { admin: sessionGuard({ users: 'default' }), api: tokenGuard({ users: 'default' }) },
 	});
 
 	// Serve static assets (including the panel icon)

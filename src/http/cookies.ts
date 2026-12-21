@@ -35,11 +35,16 @@ export function serializeCookie(name: string, value: string, options: CookieOpti
 
 /**
  * Serialize a Set-Cookie header value that expires the cookie immediately.
- * Path/domain must match the original cookie for browsers to drop it.
+ * Path/domain must match the original cookie for browsers to drop it. A `__Host-` or
+ * `__Secure-` cookie is cleared with `Secure` (and `__Host-` with `Path=/`, no domain):
+ * browsers ignore any Set-Cookie of such a name without it, the clearing one included.
  */
 export function serializeClearCookie(name: string, options: Pick<CookieOptions, 'path' | 'domain'> = {}): string {
+	const host = name.startsWith('__Host-');
+	const secure = host || name.startsWith('__Secure-');
 	return serializeCookie(name, '', {
-		...options,
+		...(host ? { path: '/' } : options),
+		...(secure ? { secure: true } : {}),
 		expires: new Date(0),
 	});
 }

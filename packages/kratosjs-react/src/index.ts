@@ -197,7 +197,6 @@ export { AuthApiClient } from './auth/authApiClient';
 export type {
 	AuthUser,
 	AuthProvider as AuthProviderType,
-	AuthTokens,
 	LoginCredentials,
 	LoginResult,
 	PendingChallenge,

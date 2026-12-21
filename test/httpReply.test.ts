@@ -53,6 +53,18 @@ describe('cookie serialization', () => {
 		expect(cookie).toContain('Path=/x');
 	});
 
+	it('clears __Host- and __Secure- cookies with Secure (browsers ignore the clearing otherwise)', () => {
+		const host = serializeClearCookie('__Host-kratos_admin_session', { path: '/x', domain: 'example.com' });
+		expect(host).toMatch(/Secure/);
+		expect(host).toContain('Path=/');
+		expect(host).not.toContain('Path=/x');
+		expect(host).not.toMatch(/Domain=/);
+		const secure = serializeClearCookie('__Secure-a', { path: '/x' });
+		expect(secure).toMatch(/Secure/);
+		expect(secure).toContain('Path=/x');
+		expect(serializeClearCookie('plain')).not.toMatch(/Secure/);
+	});
+
 	it('parses cookie headers (first occurrence wins, quoted + encoded values)', () => {
 		expect(parseCookieHeader('a=1; b="two"; a=ignored; c=hello%20world')).toEqual({
 			a: '1',

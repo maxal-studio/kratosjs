@@ -236,7 +236,16 @@ npm run migration:down                  # roll back the last one
 
 Then import each new migration class in \`src/migrations/index.ts\` and add it to the list
 (\`test/migrations.test.ts\` fails when one is missing). New entities go in
-\`src/entities/index.ts\` so the MikroORM CLI sees them.`
+\`src/entities/index.ts\` so the MikroORM CLI sees them.
+
+Run \`--initial\` on a database without tables: before the first \`npm run dev\`, or after
+dropping the development database (for SQLite, delete the file). Once the app has booted, the
+database has KratosJs's own migration recorded and MikroORM refuses \`--initial\`.
+
+The \`kratos_*\` tables (sessions, API tokens, sign-in counters) belong to KratosJs: its own
+migration creates them on boot, before yours. Leave them out of \`src/entities/index.ts\`, or
+\`migration:create\` writes them into your migration a second time; \`dropTables: false\` in
+\`src/mikro-orm.config.ts\` keeps generated migrations from dropping them.`
 			: `## Database
 
 MongoDB collections and indexes are synced from your entities on every boot (\`updateSchema\`).`,
@@ -344,7 +353,7 @@ export async function runNew(nameArg: string | undefined, options: NewCommandOpt
 		appTitle,
 		driverLabel: driver.label,
 		envVars: driver.envVars,
-		jwtSecret: '',
+		authSecret: '',
 		adminSeed: '# ADMIN_SEED_EMAIL="admin@example.com"\n# ADMIN_SEED_PASSWORD=""',
 		adapterLabel: adapter.label,
 		adapterName: adapter.label.replace(/ \(default\)$/, ''),
@@ -382,7 +391,7 @@ export async function runNew(nameArg: string | undefined, options: NewCommandOpt
 		{ overwrite: options.force, skip: relative => leftOut.has(relative) },
 	);
 
-	// .env (gitignored) gets a random JWT secret and admin password; an existing .env is
+	// .env (gitignored) gets a random app secret (AUTH_SECRET) and admin password; an existing .env is
 	// never touched
 	let adminPassword: string | undefined;
 	const envPath = path.join(targetDir, '.env');
@@ -393,7 +402,7 @@ export async function runNew(nameArg: string | undefined, options: NewCommandOpt
 			envPath,
 			replaceTokens(envExample, {
 				...tokens,
-				jwtSecret: randomBytes(32).toString('hex'),
+				authSecret: randomBytes(32).toString('hex'),
 				adminSeed: `ADMIN_SEED_EMAIL="admin@example.com"\nADMIN_SEED_PASSWORD="${adminPassword}"`,
 			}),
 		);
@@ -447,7 +456,7 @@ export async function runNew(nameArg: string | undefined, options: NewCommandOpt
 function printNextSteps(appDir: string | null, installed: boolean, built: boolean, adminPassword?: string): void {
 	const steps = [
 		...(appDir ? [`cd ${appDir}`] : []),
-		'edit .env   ' + pc.dim('# database settings (JWT_SECRET is already set)'),
+		'edit .env   ' + pc.dim('# database settings (AUTH_SECRET is already set)'),
 		...(installed ? [] : ['npm install']),
 		...(built ? [] : ['npm run build']),
 		'npm run dev',

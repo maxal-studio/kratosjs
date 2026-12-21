@@ -88,8 +88,9 @@ panel
 
 - `issuer` (default `'KratosJs'`) is the account label in authenticator apps.
 - `encryptionKey` encrypts TOTP secrets at rest (AES-256-GCM). Without it the key is derived
-  from the JWT secret, so changing the JWT secret makes the stored secrets unreadable: set your
-  own key in production. To change it, pass the old key in `previousEncryptionKeys`: secrets
+  from the app secret (`auth({ secret })`), so changing the secret makes the stored secrets
+  unreadable: set your own key in production. Upgrading from 4.x keeps them readable when the
+  app passes its old secret value as `secret`. To change it, pass the old key in `previousEncryptionKeys`: secrets
   saved with it still work and are saved again with the new key when used.
 - `required` (`true` or `(user) => boolean`) makes users set up 2FA at sign-in, right after
   the password: a set-up step (QR code, key, confirm with a code), then a step that shows

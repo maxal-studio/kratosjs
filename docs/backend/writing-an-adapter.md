@@ -224,10 +224,13 @@ runHttpAdapterContractSuite({
 
 The suite pins: request field mapping (params/query/body/headers/cookies/ip/protocol),
 reply semantics (status/headers/JSON/binary/HTML/redirects), exact cookie serialization
-(including the refresh-token path scoping), error mapping, route-order precedence, static
+(path scoping, HttpOnly, SameSite, Max-Age), error mapping, route-order precedence, static
 mounts, CORS, multi-megabyte JSON bodies, `415` for non-JSON bodies and flat forms on
 `body: 'form'` routes, `Cache-Control: no-store` on JSON, the security headers on every
 answer, `allowIps`, and production SPA serving (escaped settings JSON, no inline script).
+Its auth section runs a real panel (a `MemoryAuthStore` and `memoryUsers`, no database) on
+your adapter: the session cookie's flags, sign-in, `/auth/me` and logout, revocation, CSRF on
+cookie writes, bearer tokens with abilities, two session guards, and a challenge.
 
 ## Packaging conventions
 

@@ -30,7 +30,7 @@ describe('apiFetch', () => {
 	});
 
 	it('uses a friendly message for 401s', async () => {
-		mockFetch([{ match: '/things', status: 401, body: { message: 'jwt expired' } }]);
+		mockFetch([{ match: '/things', status: 401, body: { message: 'Not signed in', code: 'missing_credentials' } }]);
 
 		const error = await apiGet(`${API}/things`, API).catch(e => e);
 		expect(error).toBeInstanceOf(ApiError);

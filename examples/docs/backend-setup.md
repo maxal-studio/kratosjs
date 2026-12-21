@@ -313,7 +313,7 @@ See `examples/app/src/index.ts` for a full working MongoDB setup with auth, seed
 ```typescript
 import 'dotenv/config';
 import path from 'path';
-import { Panel, LocalMediaAdapter, EmailAuthProvider } from '@maxal_studio/kratosjs';
+import { Panel, LocalMediaAdapter, entityUsers } from '@maxal_studio/kratosjs';
 import { ExpressAdapter } from '@maxal_studio/kratosjs-express';
 import { MongoDriver } from '@mikro-orm/mongodb';
 import { UserResource } from './resources/UserResource';
@@ -338,15 +338,10 @@ const adminPanel = Panel.make('admin')
 	.resources([UserResource, PostResource]);
 
 adminPanel.auth({
-	jwt: {
-		secret: process.env.JWT_SECRET || 'your-secret-key',
-		accessTokenExpiry: '15m',
-		refreshTokenExpiry: '7d',
-	},
-	// `userEntity` enables the default validateCredentials + getUserById.
-	// Override either, map field names with `userFields`, or add more providers.
-	userEntity: User,
-	providers: [new EmailAuthProvider()],
+	// At least 32 random characters (`openssl rand -hex 32`); production refuses a weak one
+	secret: process.env.AUTH_SECRET!,
+	// Admins sign in with email + password (the default method); sessions live in the database
+	users: { default: entityUsers({ entity: User }) },
 });
 
 await adminPanel.start(PORT, async () => {
@@ -361,5 +356,5 @@ For a MySQL example with plugins, admin client, and migrations, see `examples/sq
 - [HTTP Adapters](/backend/http-adapters) — the pluggable HTTP layer
 - [Database & MikroORM](/database/overview) — entities, drivers, and configuration
 - [Creating Resources](/resources/creating-resources) — build your first resource
-- [Authentication](/authentication/overview) — JWT and auth providers
+- [Authentication](/authentication/overview) — sessions, guards and sign-in methods
 - [Media Management](/media/overview) — file uploads and storage

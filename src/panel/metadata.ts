@@ -11,7 +11,7 @@ import { checkOperationAccess } from './access';
 export function buildPanelMetadata(panel: Panel, user?: AuthUser): PanelMetadata | Promise<PanelMetadata> {
 	// Before sign-in only the branding the login page shows: the navigation (resource and
 	// page names) is not public
-	if (panel.getAuthManager() && !user) {
+	if (panel.getAuthService() && !user) {
 		return {
 			id: panel.getId(),
 			...(panel.getTitle() ? { title: panel.getTitle() } : {}),

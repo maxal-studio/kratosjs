@@ -70,21 +70,42 @@ describe('views router address handling', () => {
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 	it('never sends cookies or the CSRF token to another origin', async () => {
-		router.init(resolver, { Component, page: page('/') });
-		document.cookie = 'kratosjs_csrf=secret-token';
+		router.init(resolver, { Component, page: { ...page('/'), props: { csrfToken: 'secret-token' } } });
 		const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(viewResponse(page('/')));
 		await expect(router.post('https://evil.example/collect', { a: 1 })).rejects.toThrow(/cross-origin/);
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
-	it('sends the production __Host- CSRF cookie as the header on a write', async () => {
-		router.init(resolver, { Component, page: page('/') });
-		// jsdom (plain http) refuses to store a __Host- cookie, as a browser would: stub the jar
-		vi.spyOn(document, 'cookie', 'get').mockReturnValue('kratosjs_csrf=planted; __Host-kratosjs_csrf=real-token');
+	it("sends the page's csrfToken prop as the header on a write, not a cookie", async () => {
+		router.init(resolver, { Component, page: { ...page('/'), props: { csrfToken: 'session-token' } } });
+		// 5.0 has no readable CSRF cookie: a cookie of the 4.x name must be ignored
+		vi.spyOn(document, 'cookie', 'get').mockReturnValue('kratosjs_csrf=planted; __Host-kratosjs_csrf=planted');
 		const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(viewResponse(page('/')));
 		await router.post('/contact', { a: 1 });
 		const headers = fetchMock.mock.calls[0][1]?.headers as Record<string, string>;
-		expect(headers['X-Kratos-CSRF']).toBe('real-token');
+		expect(headers['X-Kratos-CSRF']).toBe('session-token');
+	});
+
+	it('sends the token of the page on screen (it rotates when the session does)', async () => {
+		router.init(resolver, { Component, page: { ...page('/login'), props: { csrfToken: 'pre-session' } } });
+		const fetchMock = vi
+			.spyOn(globalThis, 'fetch')
+			.mockResolvedValueOnce(viewResponse({ ...page('/account'), props: { csrfToken: 'signed-in' } }))
+			.mockResolvedValueOnce(viewResponse(page('/account')));
+		await router.post('/login', { email: 'a@b.c' });
+		await router.post('/account', { name: 'A' });
+		expect((fetchMock.mock.calls[0][1]?.headers as Record<string, string>)['X-Kratos-CSRF']).toBe('pre-session');
+		expect((fetchMock.mock.calls[1][1]?.headers as Record<string, string>)['X-Kratos-CSRF']).toBe('signed-in');
+	});
+
+	it('sends no CSRF header on a GET, nor when the page has no token', async () => {
+		router.init(resolver, { Component, page: { ...page('/'), props: { csrfToken: 'session-token' } } });
+		// The answer to the GET is a page without a token (views({ csrf: false }))
+		const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => viewResponse(page('/docs')));
+		await router.visit('/docs');
+		expect((fetchMock.mock.calls[0][1]?.headers as Record<string, string>)['X-Kratos-CSRF']).toBeUndefined();
+		await router.post('/contact', {});
+		expect((fetchMock.mock.calls[1][1]?.headers as Record<string, string>)['X-Kratos-CSRF']).toBeUndefined();
 	});
 
 	it('updates <html lang> and dir when the server sends them (KJS-30)', async () => {

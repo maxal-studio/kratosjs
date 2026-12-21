@@ -162,9 +162,15 @@ codes, counters }`. Sessions are selected on `absolute_expires_at` too, which ha
   when there is one; with `migrations.path`/`pathTs` and no list it sets the list only for the
   start's `migrator.up()` (MikroORM ignores the folder while a list is set), so the app's own
   `orm.migrator` and its folder keep working.
-- An app whose MikroORM CLI config generates migrations by schema diff should list
-  `...authEntities('sql')` in that config's entities, or a generated migration may propose to drop
-  the `kratos_*` tables (as for plugin tables).
+- **An app's MikroORM CLI config that generates migrations by schema diff must NOT list
+  `authEntities()`** (checked in G1b and again in its review on SQLite with MikroORM 7.2): the generated migration then contains
+  `create table kratos_*`, and at the next boot KratosJs's own auth migration runs first and the
+  app's fails with "table `kratos_access_tokens` already exists". Keep `dropTables: false` in that
+  config instead (the CLI template does), so a diff never drops the `kratos_*` tables. Only
+  `panel.orm(existingOrm)` apps list `...authEntities(kind)` in the ORM they build.
+- **`migration:create --initial` fails once the app has booted** (the auth migration is recorded
+  as executed: "Initial migration cannot be created, as some migrations already exist"). Run
+  `--initial` on an empty database; a core/CLI fix is a follow-up.
 
 ## Tests
 

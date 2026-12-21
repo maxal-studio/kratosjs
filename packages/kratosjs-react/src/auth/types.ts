@@ -45,18 +45,6 @@ export interface AuthProvider {
 }
 
 /**
- * Authentication tokens
- */
-export interface AuthTokens {
-	/** JWT access token */
-	accessToken: string;
-	/** JWT refresh token */
-	refreshToken: string;
-	/** Access token expiration in seconds */
-	expiresIn: number;
-}
-
-/**
  * Login credentials
  */
 export interface LoginCredentials {
@@ -65,24 +53,28 @@ export interface LoginCredentials {
 }
 
 /**
- * A pending login challenge returned by the server (e.g. 2FA). The `challengeToken` is an
- * opaque continuation token the client must echo back to `/auth/challenge` — never decode
- * it for trust decisions. `data` carries non-secret hints for the challenge UI.
+ * A pending login challenge returned by the server (e.g. 2FA). The pending sign-in itself
+ * lives in an HttpOnly cookie; `data` carries non-secret hints for the challenge UI.
  */
 export interface PendingChallenge {
 	type: string;
-	challengeToken: string;
 	data?: unknown;
+	/**
+	 * The pending sign-in's CSRF token, sent in `X-Kratos-CSRF` on `/auth/challenge` (the
+	 * `csrfToken` of the answer that started this step).
+	 */
+	csrfToken?: string;
 }
 
 /**
  * Discriminated result of a login attempt or a challenge verification, mirroring the
- * backend `LoginResult`. `authenticated` → the session cookie is set; `challenge` → one or
- * more steps remain and no session cookie was set.
+ * backend `LoginResult`. `authenticated` → the session cookie is set and `csrfToken` is the
+ * session's; `challenge` → one or more steps remain, no session yet, and `csrfToken` is the
+ * pending sign-in's (to send on `/auth/challenge`).
  */
 export type LoginResult =
-	| { status: 'authenticated'; user: AuthUser; tokens: { expiresIn: number } }
-	| { status: 'challenge'; challenge: PendingChallenge };
+	| { status: 'authenticated'; user: AuthUser; csrfToken: string }
+	| { status: 'challenge'; challenge: Omit<PendingChallenge, 'csrfToken'>; csrfToken: string };
 
 /**
  * Props passed to a challenge UI component registered under `authChallenges`.

@@ -9,7 +9,7 @@ paths. First visit → SSR HTML; client navigation → JSON page object (no relo
 Views are **enabled by default** — no `.views()` call needed. The machinery activates
 when the app has the views client present (dev: `views.html` + `src/views/*`; prod:
 `dist/views` build), so API-only apps pay nothing. Call `panel.views(config)` only to
-configure (`loginPath`/`assetsBase`/`csrf`/`version`/`htmlLang`) or force dev scaffolding; `<html lang>`/`dir` follow the request locale automatically when `panel.i18n({ locales })` has more than one locale and the client router updates them on navigation (`htmlLang: false` keeps the template's `lang`, `true` sets it even with one locale, a function `(req, locale) => tag | undefined` chooses; invalid tags are ignored, `dir` comes from the locale);
+configure (`loginPath`/`assetsBase`/`csrf`/`guard`/`version`/`htmlLang`) or force dev scaffolding; `<html lang>`/`dir` follow the request locale automatically when `panel.i18n({ locales })` has more than one locale and the client router updates them on navigation (`htmlLang: false` keeps the template's `lang`, `true` sets it even with one locale, a function `(req, locale) => tag | undefined` chooses; invalid tags are ignored, `dir` comes from the locale);
 `panel.views(false)` disables it.
 
 ```typescript
@@ -33,13 +33,13 @@ No base-path prefix, no auth. Every handler gets a view-capable reply
 (`reply.view` / `reply.json` / `reply.html` / `reply.back`). All-but-last handlers are
 middleware. Opt into cross-cutting concerns with exported middleware:
 
-- **Route options** (an object before the handler): `{ auth: 'required' | 'optional', bodyLimit: '10mb', body: 'form', securityHeaders }` (also `schema`, `rateLimit`, `openapi`) — `panel.route('get', '/me/export', { auth: 'required' }, handler)`. Custom routes are public until you add `auth` (or `adminRoute`/`viewAuth`); `'required'` answers 401 (also when the panel has no `auth()`).
-- **Bodies are JSON only**: any other body (urlencoded, multipart, `text/plain`, no `Content-Type`) answers `415 unsupported_media_type` before it is read. A no-JS HTML `<form method="post">` needs `{ body: 'form' }`: `req.body` is flat strings (`a[b]` stays a key, first value of a repeated key, `__proto__`/`constructor`/`prototype` dropped); JSON still works there. Add `csrfProtection(panel)` + a hidden `<input name="_csrf">` with the `csrf` prop — a form route has no CSRF check of its own. The client router posts JSON, so `useForm` pages need nothing.
+- **Route options** (an object before the handler): `{ auth: 'required' | 'optional', guard, abilities, bodyLimit: '10mb', body: 'form', securityHeaders }` (also `schema`, `rateLimit`, `openapi`) — `panel.route('get', '/me/export', { auth: 'required' }, handler)`. Custom routes are public until you add `auth` (or `adminRoute`/`viewAuth`); `'required'` answers 401 (also when the panel has no `auth()`).
+- **Bodies are JSON only**: any other body (urlencoded, multipart, `text/plain`, no `Content-Type`) answers `415 unsupported_media_type` before it is read. A no-JS HTML `<form method="post">` needs `{ body: 'form' }`: `req.body` is flat strings (`a[b]` stays a key, first value of a repeated key, `__proto__`/`constructor`/`prototype` dropped); JSON still works there. Post a hidden `<input name="_csrf">` with the shared `csrfToken` prop: with `panel.auth()` configured, a form route checks it (and the Origin) itself; without auth add `csrfProtection(panel)`. The client router posts JSON, so `useForm` pages need nothing.
 - `adminRoute(panel)` — makes it an admin/API route: prefixes `basePath` + requires a signed-in user (fails closed: `401` without `panel.auth()`; `{ auth: 'optional' }` for anonymous access).
 - The request context (`getRequestContext().user`, forms, hooks) sees the user that `adminRoute`, `{ auth }`, `requireAuth` or `optionalAuth` attached.
 - `requireAuth(panel)` / `optionalAuth(panel)` — auth without prefixing (same as the `auth` option; resolved per request, fail closed).
 - `viewAuth(panel)` — protected page: browser → 302 to `loginPath?redirect=<url>` (`&redirect=` if `loginPath` has a query), view-XHR → 409. Your own login POST sends the user back with `reply.intended('/account')` (303) or `intendedPath(req, fallback)` — reads `redirect` from query or body, same-site paths only (`safeRedirectPath(value)` = the rule: single leading `/`, no `//`, `\`, control chars). Post the login form to `page.url` (keeps the query) or include `redirect` in the body. The admin login follows `?redirect=` itself.
-- `csrfProtection(panel)` — CSRF check on non-GET: the signed `kratosjs_csrf` cookie (`__Host-kratosjs_csrf` in production: HTTPS only, a subdomain can't plant it) vs the `X-Kratos-CSRF` header (Views client sends it) or a `_csrf` body field (JSON, or a form on a `body: 'form'` route). Don't mint your own tokens.
+- `csrfProtection(panel, { guard? })` — CSRF check on non-GET: the Origin check (403 `cross_site_request`; a write with neither `Origin` nor `Sec-Fetch-Site` is refused) and the session-bound token (the views guard's session, or before sign-in one bound to the HttpOnly `kratos_flow` cookie) in the `X-Kratos-CSRF` header (the Views client router sends it) or a `_csrf` body field, else `419 csrf_mismatch`. Pages get the token as the shared `csrfToken` prop; no cookie the page can read holds it (4.x's `kratosjs_csrf` cookie and `csrf` prop are gone). Don't mint your own tokens.
 - `reply.back({ errors }, { fallback })` — redirects to the Referer only when it is on this site, else the fallback ('/').
 
 `registerRoute(...)` is **deprecated** = `route(m, p, adminRoute(panel), ...h)`.
@@ -82,7 +82,7 @@ export default function Show() {
 - `useForm(initial)` — `data/setData/errors/processing/post(url)`; server 422 errors land in `errors`.
 - `<Head>` — title/meta/link, SSR-serialized + client-synced; the client adopts the server's tags (`data-kratos-head`) by identity (meta name/property/http-equiv/charset/itemprop, link rel[+href]) — never duplicates; `views.html` defaults are overridden then restored.
 - `/views` and `/server` load in plain Node (Vitest `renderToString` works, no `vi.mock`).
-- Shared props (every page): `{ auth: { user }, locale, csrf }` — add more with `panel.viewShare(fn)`. `viewShare` fns, public metadata and function props of `reply.view()` resolve **concurrently** (`Promise.all`; later `viewShare` wins on a clash) — no ordering between them, keep them reads.
+- Shared props (every page): `{ auth: { user }, locale, csrfToken }` (`auth.user` is the views guard's session user: `views({ guard })`, default the panel guard) — add more with `panel.viewShare(fn)`. `viewShare` fns, public metadata and function props of `reply.view()` resolve **concurrently** (`Promise.all`; later `viewShare` wins on a clash) — no ordering between them, keep them reads.
 - `lazyProp(fn)` (core) — a prop evaluated only when named in a partial reload.
 
 ## Public metadata (SEO)

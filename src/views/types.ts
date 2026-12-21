@@ -95,6 +95,10 @@ export interface AdminRouteConfig {
 	auth: 'required' | 'optional';
 	/** Set by the `{ auth: 'required' }` route option: answer 401 when the panel has no auth. */
 	failClosed?: boolean;
+	/** The guard(s) accepted (default: the panel guard). Set by the `guard` route option. */
+	guard?: string | string[];
+	/** Abilities a token must hold (the `abilities` route option). */
+	abilities?: string[];
 }
 
 /** Global configuration for the Views system, set via `panel.views(...)`. */
@@ -105,8 +109,17 @@ export interface ViewsConfig {
 	assetsBase?: string;
 	/** Where `viewAuth` failures redirect a browser (default `${panelPath}/login`). */
 	loginPath?: string;
-	/** Enable CSRF cookie minting on view renders / verification in `csrfProtection` (default true). */
+	/**
+	 * Check the session-bound CSRF token on writes (`csrfProtection()`, `{ body: 'form' }`
+	 * routes) and share `csrfToken` with pages (default true). `false` turns both off.
+	 */
 	csrf?: boolean;
+	/**
+	 * The session guard(s) views sign users in with (`viewAuth`, the shared `auth.user`, the
+	 * page's `csrfToken`). Default: the panel guard. A public site usually adds its own guard
+	 * (`guards.web = sessionGuard({ users: 'players' })`) and names it here.
+	 */
+	guard?: string | string[];
 	/** Asset version override for staleness checks (default: hash of the client manifest). */
 	version?: string | (() => string);
 	/**
@@ -126,6 +139,7 @@ export interface ResolvedViewsConfig {
 	assetsBase: string;
 	loginPath: string;
 	csrf: boolean;
+	guard?: string[];
 	version?: string | (() => string);
 	htmlLang?: HtmlLangOption;
 }
@@ -167,12 +181,23 @@ export interface RouteOpenApi {
 export interface RouteOptions<S extends RouteSchema = RouteSchema> {
 	/**
 	 * Run the panel's auth on this route (routes are public by default):
-	 * - `'required'`: a valid token is needed (JSON 401 otherwise), `req.authUser` is set;
-	 * - `'optional'`: `req.authUser` is set when a valid token is sent, never blocks.
+	 * - `'required'`: a signed-in user is needed (JSON 401 otherwise), `req.auth` is set;
+	 * - `'optional'`: `req.auth` is set when a valid credential is sent, never blocks.
 	 * The path is not prefixed (use `adminRoute(panel)` for `${basePath}` API routes; with
 	 * it, this option replaces its `auth` setting).
 	 */
 	auth?: 'required' | 'optional';
+	/**
+	 * The guard(s) the route accepts (default: the panel guard), e.g. `'api'` for personal
+	 * access tokens or `'web'` for a players' session. Implies `auth: 'required'` unless
+	 * `auth: 'optional'` is given.
+	 */
+	guard?: string | string[];
+	/**
+	 * Abilities a token must hold (`tokenGuard`): 403 `missing_ability` otherwise. A session
+	 * holds every ability. Implies `auth: 'required'` unless `auth: 'optional'` is given.
+	 */
+	abilities?: string[];
 	/**
 	 * JSON body size limit for this route (e.g. '10mb' or '4kb'). Unset = the panel
 	 * default from `panel.http({ bodyLimit })` ('1mb'). A larger body gets a JSON 413.

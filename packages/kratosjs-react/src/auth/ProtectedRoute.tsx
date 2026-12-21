@@ -18,7 +18,7 @@ interface ProtectedRouteProps {
 export function ProtectedRoute({ children, apiBaseUrl, fallback }: ProtectedRouteProps) {
 	const { user, loading } = useAuth();
 	// The server's viewAuth sends browsers to `<panel>/login?redirect=<path>`: once
-	// signed in (password, challenge or a refreshed session), go back to that path.
+	// signed in (password, challenge or a restored session), go back to that path.
 	const [leaving, setLeaving] = useState(false);
 	useEffect(() => {
 		if (user && followLoginRedirect()) setLeaving(true);

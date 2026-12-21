@@ -29,14 +29,16 @@ await panel.stop({ closeDatabase: true });
 
 ## Signing in and calling the API
 
-`createTestClient(panel)` keeps the auth cookies like a browser, sends JSON, and sets `Origin`
-to the server, so cookie-authenticated writes pass the [cross-site check](/backend/http-adapters#writes-from-other-sites-csrf).
-Paths are relative to the panel's API base path:
+`createTestClient(panel)` keeps the session cookie like a browser (its `Secure` and `__Host-`
+cookies too, over http), sends JSON, sets `Origin` to the server and sends the session's CSRF
+token on writes, so cookie-authenticated writes pass the
+[CSRF checks](/backend/http-adapters#writes-from-other-sites-csrf). Paths are relative to the
+panel's API base path:
 
 ```typescript
 const client = createTestClient(panel);
 
-await client.login({ email: 'admin@example.com', password: 'secret' }); // provider: 'email' by default
+await client.login({ email: 'admin@example.com', password: 'secret' }); // provider: 'password' by default
 const created = await client.post('/products', { name: 'Desk', price: 120 });
 expect(created.status).toBe(201);
 expect(created.body).toMatchObject({ data: { name: 'Desk' } });
@@ -50,15 +52,62 @@ const health = await client.get('/healthz', { root: true });
 
 | Member                                       | Does                                                                     |
 | -------------------------------------------- | ------------------------------------------------------------------------ |
-| `login(credentials)`                         | `POST <basePath>/auth/login`; throws with the status when it fails       |
+| `login(credentials)`                         | `POST <basePath>/auth/login` (CSRF token first); throws when it fails    |
+| `actingAs({ id }, { guard? })`               | signed in as that user without a password or challenges                  |
+| `withToken(token)`                           | a client that sends `Authorization: Bearer` (no cookies, no CSRF token)  |
+| `csrfToken()`                                | the CSRF token it sends; `{ csrf: false }` on a request leaves it out    |
 | `get / post / put / patch / delete(path, …)` | a request; answers `{ status, headers, body, raw }` (`body` parsed JSON) |
 | `request(method, path, body?, options?)`     | any method                                                               |
 | `{ root: true }`, `{ query }`, `{ headers }` | a path outside the base path, query values, extra headers                |
 | `cookie(name)`, `logout()`                   | read the jar, forget the session                                         |
 | `baseUrl`, `apiUrl`                          | the server's origin, and the origin + base path                          |
 
-A two-step sign-in (2FA) answers `200` with a challenge instead of the cookies: post the code to
-`/auth/challenge` with `client.post` and the session cookies are stored from that answer.
+A two-step sign-in (2FA) answers with a challenge instead of a session (`session.challenge`):
+post the code to `/auth/challenge` with `client.post` and the session cookie is stored from
+that answer.
+
+```typescript
+// Skip the sign-in form: a session row is created for the user directly
+await client.actingAs({ id: 1 });
+
+// An API token for a route with { guard: 'api', abilities: ['scores:write'] }
+const token = await panel.auth().tokens.create({
+	guard: 'api',
+	user: { id: 1 },
+	name: 'test',
+	abilities: ['scores:write'],
+	expiresIn: '1d',
+});
+const res = await client.withToken(token.plainText).post('/api/scores', { points: 3 }, { root: true });
+```
+
+## Tests without a database
+
+For a test of your routes or a plugin that needs no entities, keep users in memory and the
+sessions in a memory store (both from the testing subpath; `start()` accepts the memory store
+only when `NODE_ENV` is `development` or `test`, which vitest sets):
+
+```typescript
+import { Panel } from '@maxal_studio/kratosjs';
+import { createTestClient, InMemoryHttpAdapter, memoryUsers, MemoryAuthStore } from '@maxal_studio/kratosjs/testing';
+
+const panel = Panel.make('test')
+	.httpAdapter(new InMemoryHttpAdapter())
+	.adminClient(false)
+	.views(false)
+	.auth({
+		secret: 'test-only-secret-of-at-least-32-characters',
+		store: new MemoryAuthStore(),
+		users: { default: memoryUsers([{ id: 1, email: 'ada@example.com', password: 'secret' }]) },
+	});
+panel.route('get', '/hello', { auth: 'required' }, (req, reply) => reply.json({ hi: req.authUser!.email }));
+await panel.start(0);
+
+const client = createTestClient(panel);
+await client.login({ email: 'ada@example.com', password: 'secret' });
+```
+
+`memoryUsers` hashes with the cheapest bcrypt cost, so tests stay fast.
 
 ## What the answers look like
 

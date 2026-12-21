@@ -75,7 +75,7 @@ kratosjs build-admin [--out-dir <dir>] [--config <file> | --no-config]
     - Views on: the scaffold adds a `panel.route('get', '/', ... reply.view('Home', ...))` landing page.
     - Views off: `.views(false)`.
     - Either way the panel path is `/admin`: `templates/app/src/panel.ts.tmpl:52`.
-- **`.env`** is written only when it is missing. It gets a random 64-hex `JWT_SECRET` and a random `ADMIN_SEED_PASSWORD`, which is printed once (`:384-400`). `.env.example` keeps both empty (`templates/app/.env.example.tmpl:14,20`).
+- **`.env`** is written only when it is missing. It gets a random 64-hex `AUTH_SECRET` (4.x: `JWT_SECRET`) and a random `ADMIN_SEED_PASSWORD`, which is printed once (`:384-400`). `.env.example` keeps both empty (`templates/app/.env.example.tmpl:14,20`).
 - **Install and build.** It runs `npm install`, in the monorepo root with `--local`, then `npm run build`. Failures only print a warning (`:418-441`).
 
 ### Scaffolded entity id types (`src/ids.ts:18-38`)

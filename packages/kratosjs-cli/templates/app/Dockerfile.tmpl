@@ -1,7 +1,7 @@
 # Production image:
 #   docker build -t {{appName}} .
 #   docker run -p 3000:3000 --env-file .env {{appName}}
-# Set JWT_SECRET (and ADMIN_SEED_EMAIL / ADMIN_SEED_PASSWORD for the first deploy) in the env.
+# Set AUTH_SECRET (and ADMIN_SEED_EMAIL / ADMIN_SEED_PASSWORD for the first deploy) in the env.
 
 # ---- Build: install all dependencies, build, then drop the dev dependencies
 FROM node:24-slim AS build

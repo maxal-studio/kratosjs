@@ -11,7 +11,7 @@ export interface DriverDescriptor {
 	dependencies: Record<string, string>;
 	/** The connection options (driver excluded), one per line, without indentation */
 	connection: string[];
-	/** Contents of .env.example (excluding shared JWT/PORT which are appended) */
+	/** Contents of .env.example (the shared PORT and AUTH_SECRET are added around it) */
 	envVars: string;
 }
 

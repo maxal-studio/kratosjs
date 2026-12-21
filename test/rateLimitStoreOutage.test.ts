@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { AuthManager, ChallengeAttemptLimiter, MemoryRateLimitStore, Panel } from '../src';
-import type { AuthHookContext, KratosLogger, RateLimitStore } from '../src';
+import { ChallengeAttemptLimiter, MemoryRateLimitStore, Panel } from '../src';
+import type { KratosLogger, RateLimitStore } from '../src';
+import { startAuthPanel } from './authPanel';
 
 // A shared store (Redis) can go down. Sign-in, two-factor and route limits then count in
 // this process until it answers again: limits keep working, and nobody is locked out by a
@@ -77,20 +78,26 @@ describe('a rate-limit store that fails', () => {
 		expect(await limiter.recordSuccess('t', 'u', 60_000)).toBe(false);
 	});
 
-	it('keeps sign-in limits during an outage instead of failing every sign-in', async () => {
+	// 5.0: sign-in counters live on the auth store (panel.auth({ store }), the app's database by
+	// default), not the rate-limit store: an outage of the latter changes nothing for sign-in.
+	it('keeps sign-in limits during an outage (they count on the auth store)', async () => {
 		const { store } = outage();
-		const panel = Panel.make('admin').logger(logger()).http({ rateLimitStore: store });
-		const mgr = new AuthManager(
-			{ secret: 'test-secret' },
-			{ rateLimitStore: panel.getRateLimitStore(), loginAttempts: { perIdentifier: 2, perIp: 100 } },
-		);
-		mgr.registerProvider({ getName: () => 'email', authenticate: async () => null } as any);
-		const ctx: AuthHookContext = { provider: 'email', req: { ip: '10.0.0.1' } as any, getEm: () => undefined };
-		const login = () => mgr.attemptLogin('email', { email: 'ada@example.com', password: 'x' }, ctx);
-
-		await expect(login()).rejects.toMatchObject({ status: 401 });
-		await expect(login()).rejects.toMatchObject({ status: 401 });
-		await expect(login()).rejects.toMatchObject({ status: 429, code: 'too_many_attempts' });
+		const ctx = await startAuthPanel({
+			auth: { loginAttempts: { perIdentifier: 2, perIp: 100 } },
+			configure: panel => void panel.logger(logger()).http({ rateLimitStore: store }),
+		});
+		try {
+			const client = ctx.client();
+			const login = () =>
+				client.post('/auth/login', { provider: 'password', email: 'alice@example.com', password: 'wrong' });
+			expect((await login()).status).toBe(401);
+			expect((await login()).status).toBe(401);
+			const limited = await login();
+			expect(limited.status).toBe(429);
+			expect((limited.body as any).code).toBe('too_many_attempts');
+		} finally {
+			await ctx.stop();
+		}
 	});
 
 	it('route limits still apply during an outage', async () => {

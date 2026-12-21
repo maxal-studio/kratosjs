@@ -242,9 +242,11 @@ unique and TTL indexes). How they get there depends on who owns the schema:
   KratosJs runs its migration at start through a list it sets only for that run (MikroORM
   ignores the folder while a list is set), so your own `orm.migrator` still reads your folder.
 
-- If `npm run migration:create` diffs your entities against the database, list
-  `...authEntities('sql')` in `mikro-orm.config.ts` too, or the generated migration may drop the
-  `kratos_*` tables.
+- Do **not** list `authEntities()` in the `mikro-orm.config.ts` that `npm run migration:create`
+  uses: a migration generated on an empty database would then create the `kratos_*` tables too,
+  and fail at the next boot ("table already exists") after KratosJs's own migration made them.
+  Keep `migrations: { dropTables: false }` there instead (the CLI template does), so a generated
+  migration never drops the `kratos_*` tables.
 
 Expired rows are pruned at start and every 24 hours.
 

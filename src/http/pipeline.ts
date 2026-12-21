@@ -1,18 +1,12 @@
-import type {
-	KratosHandler,
-	KratosMiddleware,
-	KratosRequest,
-	KratosReply,
-	KratosRouteHandler,
-	RouteDefinition,
-} from './types';
+import type { KratosHandler, KratosMiddleware, KratosRequest, KratosReply, RouteDefinition } from './types';
 import { handleError, sendError } from './errors';
 import { NotFoundError } from './HttpError';
 import type { Panel } from '../Panel';
 import type { RequestContext } from '../RequestContext';
 import { requestContextStorage } from '../RequestContextStorage';
 import { buildRequestContext, withEm } from './context';
-import { authMiddleware, optionalAuthMiddleware } from '../auth/middleware';
+import { authStep } from '../auth/middleware';
+import { authRouteDefinitions } from '../auth/routes';
 import { SchemaController } from '../panel/controllers/SchemaController';
 import { CrudController } from '../panel/controllers/CrudController';
 import { RelationController } from '../panel/controllers/RelationController';
@@ -152,12 +146,10 @@ export function composePanelHandler(
 	// Panel-level middleware (logging, rate limiting, ...)
 	steps.push(...panel.getMiddleware());
 
-	// Auth
-	const authManager = panel.getAuthManager();
-	if (options.auth === 'required' && authManager) {
-		steps.push(authMiddleware(authManager));
-	} else if (options.auth === 'optional') {
-		steps.push(optionalAuthMiddleware(authManager));
+	// Auth: the panel API accepts only the panel guard (a token never reaches it). Without
+	// auth() (development) the API is open; start() refuses that in production.
+	if (options.auth !== 'none') {
+		steps.push(authStep(panel, { mode: options.auth }));
 	}
 
 	// Resource resolution for /:resource/... routes
@@ -169,33 +161,6 @@ export function composePanelHandler(
 	steps.push(contextRunnerStep(panel));
 
 	return composeHandler(steps, handler);
-}
-
-/**
- * Compose a custom route registered via `panel.registerRoute()` (app or plugin).
- * v1 semantics preserved: auth is REQUIRED when auth is configured, and all but the
- * last handler act as middleware. New in v2: the locale + request context are
- * established, so `t()` and `getRequestContext()` work inside custom routes.
- */
-export function composeCustomRouteHandler(panel: Panel, handlers: KratosRouteHandler[]): KratosHandler {
-	const steps: KratosMiddleware[] = [];
-
-	steps.push(panel.ormContextStep());
-	steps.push(localeContextStep(panel));
-
-	const authManager = panel.getAuthManager();
-	if (authManager) {
-		steps.push(authMiddleware(authManager));
-	}
-
-	steps.push(contextRunnerStep(panel));
-
-	// All but the last user handler act as middleware (may call next())
-	const middlewareHandlers = handlers.slice(0, -1) as KratosMiddleware[];
-	const finalHandler = handlers[handlers.length - 1] as KratosHandler;
-	steps.push(...middlewareHandlers);
-
-	return composeHandler(steps, finalHandler);
 }
 
 /**
@@ -230,8 +195,8 @@ export function buildPanelRouteTable(panel: Panel): RouteDefinition[] {
 			source,
 			...(bodyLimit ? { bodyLimit } : {}),
 			// Large bodies only from requests that carry credentials (checked before parsing)
-			...(bodyLimit && options.auth === 'required' && panel.getAuthManager()
-				? { requiresCredentials: true }
+			...(bodyLimit && options.auth === 'required' && panel.getAuthService()
+				? { requiresCredentials: panel.credentialSpec() }
 				: {}),
 		});
 	};
@@ -264,16 +229,12 @@ export function buildPanelRouteTable(panel: Panel): RouteDefinition[] {
 	);
 
 	// Auth routes (before resource routes). No auth requirement; the ORM/locale
-	// steps and panel middleware still apply (v1 parity).
-	const authManager = panel.getAuthManager();
-	if (authManager) {
-		// Pass the panel base path so the refresh-token cookie is scoped to the real
-		// endpoint (`${basePath}/auth/refresh`), not the bare `/auth/refresh`.
-		const getUserById = (authManager as any)._getUserById;
-		// OAuth without a redirect_uri lands on the admin client
-		authManager.setDefaultRedirect(panel.getPanelPath());
-		const authRoutes = authManager.getRouteDefinitions(getUserById, () => panel.getEm(), basePath);
-		for (const authRoute of authRoutes) {
+	// steps and panel middleware still apply. Each route checks its own CSRF.
+	const auth = panel.getAuthService();
+	if (auth) {
+		const defaultGuard = () =>
+			panel.isViewsOnly() ? (panel.getViewGuards()[0] ?? auth.getPanelGuard()) : auth.getPanelGuard();
+		for (const authRoute of authRouteDefinitions(auth, defaultGuard)) {
 			add(authRoute.method, `/auth${authRoute.path}`, authRoute.handler, { auth: 'none' }, 'auth');
 		}
 	}

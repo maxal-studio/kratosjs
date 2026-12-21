@@ -4,70 +4,110 @@ title: Overview
 
 # Authentication
 
-KratosJs provides built-in authentication support with JWT tokens and multiple authentication providers.
+KratosJs signs users in with **sessions**: after a sign-in the browser holds an opaque random
+id in an HttpOnly cookie, and the session itself lives in your database. Nothing about a user
+is kept in a token the browser can read, every request loads the user again, and a session
+you delete ends on the user's next request. API clients use **personal access tokens**
+instead, on routes you open to them.
 
 ## Configuration
 
-Configure authentication in your panel. With `userEntity` set, the email/password
-credential check and the user lookup are provided by default:
-
 ```typescript
-import { EmailAuthProvider } from '@maxal_studio/kratosjs';
+import { entityUsers } from '@maxal_studio/kratosjs';
 import { User } from './entities/User';
 
 panel.auth({
-	jwt: {
-		secret: process.env.JWT_SECRET!, // at least 32 random characters: openssl rand -hex 32
-		accessTokenExpiry: '15m',
-		refreshTokenExpiry: '7d',
-	},
-	// Enables the default validateCredentials + getUserById.
-	userEntity: User,
-	providers: [new EmailAuthProvider()],
+	secret: process.env.AUTH_SECRET!, // at least 32 random characters: openssl rand -hex 32
+	users: { default: entityUsers({ entity: User }) },
 });
 ```
 
-`EmailAuthProvider` is the default provider. You can override `validateCredentials`, pass your
-own `getUserById`, map field names with `userFields`, or add more providers. See
-[Email & Password](/authentication/email-auth) for the email-specific overrides and
-[OAuth](/authentication/oauth) for OAuth providers.
+That is the whole setup for an admin panel: users sign in with email and password (the
+[`password()` method](/authentication/email-auth), the default), the admin panel and its API
+accept the session, and the admin client handles the rest.
+
+- **`secret`**: every key KratosJs needs comes from it (session ids, tokens, CSRF tokens,
+  media receipts, private-file links, `panel.deriveKey()`). With `NODE_ENV=production` the
+  panel refuses to start with a secret shorter than 32 characters or a placeholder from an
+  example; elsewhere it warns. To rotate it, pass `[current, ...previous]`: new values use the
+  current secret and values made with a previous one still verify, so nobody is signed out
+  until you drop the previous one.
+- **Where sessions live**: in your database, through `panel.orm()`, in five `kratos_*` tables
+  that KratosJs creates and migrates (see
+  [Tables KratosJs keeps in your database](/database/overview#tables-kratosjs-keeps-in-your-database-5-0)).
+  A restart or a second instance signs nobody out. Pass `store` to keep them elsewhere.
+- **A panel without sign-in**: with `NODE_ENV=production`, `start()` refuses a panel without
+  `panel.auth(...)`, because its admin API would be open to anyone. Call `panel.auth(false)`
+  when the panel has no sign-in on purpose (behind a VPN, say).
+- **Upgrading from 4.x**: a 4.x config (`jwt`, `userEntity`, `providers`) still works and logs a
+  one-time warning per option; `GitHubAuthProvider` and `userFields.sessionVersion` throw. Pass
+  your old `JWT_SECRET` value as `secret`: every user signs in once after the upgrade
+  (sessions are new), but keys derived from the secret, such as the 2FA plugin's encryption
+  key, stay the same.
+
+## Users, guards and sign-in methods
+
+| Piece                                             | What it is                                                                                                                    |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| **User source** (`users`)                         | Where one kind of user lives. `entityUsers({ entity })` reads a MikroORM entity; `defineUserSource(...)` wraps anything else. |
+| **Guard** (`guards`)                              | How a request proves who it is: `sessionGuard({ users })` (a cookie) or `tokenGuard({ users })` (`Authorization: Bearer`).    |
+| **Sign-in method** (`methods`)                    | How a user proves who they are at `POST /auth/login`: `password()` by default, or your own with `defineSignInMethod`.         |
+| **Panel guard** (`panelGuard`, default `'admin'`) | The session guard the admin panel and its API accept. Tokens never reach the panel API.                                       |
+
+Leave `guards` out and you get one session guard, `admin`, over your only user source (with
+several sources, name the guards). A user is
+always "a user of a source", so an admin and a customer with the same id never meet.
+
+### Session lifetimes and the cookie
+
+A session ends after **2 hours** without a request or **12 hours** after sign-in, whichever
+comes first. The cookie is `kratos_<guard>_session` (`kratos_admin_session`), HttpOnly,
+`SameSite=Strict` for the panel guard (`Lax` for the others), and `__Host-` prefixed and
+`Secure` in production and on HTTPS requests (set `panel.http({ trustProxy })` behind a TLS
+proxy). Change them on the guard:
+
+```typescript
+import { entityUsers, sessionGuard } from '@maxal_studio/kratosjs';
+
+panel.auth({
+	secret: process.env.AUTH_SECRET!,
+	users: { default: entityUsers({ entity: User }) },
+	guards: { admin: sessionGuard({ users: 'default', idle: '30m', absolute: '8h' }) },
+});
+```
+
+Durations are seconds or a string: `'90s'`, `'15m'`, `'12h'`, `'7d'`, `'2w'`.
+
+Every request reads its session and loads the user, so a revoked session, a disabled account
+or a changed role applies to the next request. `cacheMs` caches both in the process for that
+long (other instances may then lag by as much).
 
 ## Customizing the returned user
 
-What the client (and `req.user` on protected routes) receives about the logged-in user is
-produced in **one place**, for **every** provider (email, OAuth, custom) and **every** endpoint
-(login, `/auth/me`, refresh). Providers only verify identity and return the raw user entity —
-you never touch a provider to add a field.
+What the client receives about the signed-in user is made in **one place**, the user source,
+for every sign-in method and every endpoint: the sign-in answer, `GET /auth/me`,
+`req.authUser` in your routes and `auth.user` in views. The default is `id`, `email`, `name`
+(first + last name), `avatarUrl`, and `role` when the entity has one.
 
-### `extendUser` — add a few fields (recommended)
-
-The common case is exposing an extra column or two. `extendUser` returns fields that are
-**merged over** the default user, so you don't re-declare `id`/`email`/`name`/`avatarUrl`:
+### `extendUser`: add a few fields (recommended)
 
 ```typescript
 panel.auth({
-	jwt: {
-		/* ... */
+	secret: process.env.AUTH_SECRET!,
+	users: {
+		default: entityUsers({
+			entity: User,
+			extendUser: user => ({ department: user.department, theme: user.theme }),
+		}),
 	},
-	userEntity: User,
-	extendUser: user => ({
-		department: user.department, // <-- extra column, added in ONE place
-		theme: user.theme,
-	}),
 });
 ```
 
-### `serializeUser` — replace the whole shape
-
-When you need full control (rename fields, compute `name` differently, drop defaults), replace
-the serializer outright:
+### `serializeUser`: replace the whole shape
 
 ```typescript
-panel.auth({
-	jwt: {
-		/* ... */
-	},
-	userEntity: User,
+entityUsers({
+	entity: User,
 	serializeUser: async (user, { resolveMediaUrl }) => ({
 		id: String(user.id),
 		email: user.email,
@@ -77,122 +117,192 @@ panel.auth({
 });
 ```
 
-> **Where the fields land.** The serialized user is returned in the login response, by
-> `/auth/me`, and is **encoded in the access token** — so `req.user` on protected routes carries
-> exactly the same fields. Because the token is signed (not encrypted) and rides on every
-> request, keep `serializeUser` / `extendUser` output identity-sized and non-secret; it refreshes
-> on each token renewal.
+The serialized user is sent to the browser (`/auth/me`, views' shared props), so keep it
+non-secret. It is built on every request, not stored, so a change shows on the next request.
+Property names other than `email`, `password`, `firstname`, `lastname`, `profileMediaImage` and
+`role` are mapped with `fields` (see [Email & Password](/authentication/email-auth#field-names)).
 
-## JWT Configuration
+## Who may sign in
 
-- **`secret`**: the key every token is signed with. Use at least 32 random characters
-  (`openssl rand -hex 32`). With `NODE_ENV=production` the panel refuses to start with a
-  shorter secret or a placeholder from an example; elsewhere it warns. Access, refresh and
-  challenge tokens are signed with separate keys derived from it (HS256 only), so one kind
-  never passes as another.
-- **`accessTokenExpiry`**: lifetime of access tokens (default `'15m'`).
-- **`refreshTokenExpiry`**: lifetime of refresh tokens (default `'7d'`).
+`canSignIn` runs on every sign-in **and every request**. Return `false` to refuse: a sign-in
+gets `403 { code: 'account_disabled' }`, and a signed-in user is signed out at once.
 
-Lifetimes are a number of seconds or a string: `'90s'`, `'15m'`, `'12h'`, `'7d'`, `'2w'`,
-`'1y'`, `'90 days'`. An unknown unit fails at start (3.x silently used 15 minutes for the
-cookie while the token kept its own lifetime).
+```typescript
+entityUsers({ entity: User, canSignIn: user => user.active && !user.deletedAt });
+```
+
+## Ending sessions
+
+```typescript
+const auth = panel.auth(); // the auth API, once panel.auth({ ... }) is configured
+
+await auth.revokeSessions({ id: user.id }); // every session and access token of the user
+await auth.revokeSessions({ id: user.id }, { tokens: false }); // sessions only
+await auth.listSessions({ id: user.id }); // for a "where you're signed in" page
+await auth.rotateSession(req, reply); // a new id for this request's session (returns the new CSRF token)
+await auth.forgetUser({ id: user.id }); // sessions, tokens and linked identities of a user you delete yourself
+```
+
+They take effect on the user's next request. `{ id }` is a user of the panel guard's source;
+pass `{ users: 'players', id }` for another source. Deleting a user through its resource
+forgets their sessions by itself. The admin client signs out of every browser with
+`POST /auth/logout` and `{ "everywhere": true }`.
+
+`revokeSessions` ends the current browser's session too. After a privilege change of the
+signed-in user themself (a role change), `rotateSession` is enough: the old id keeps working
+for 10 seconds, for requests already in flight.
 
 ## Sign-in attempt limits
 
-Failed password sign-ins are counted per email (or username) and per client IP. Past the limit,
+Failed password sign-ins are counted per email and per client IP. Past the limit,
 `POST /auth/login` answers `429 { code: 'too_many_attempts' }` with a `Retry-After` header,
-even for the right password, until the window ends. Each attempt is counted before the
-password is checked, so parallel requests can't get more guesses than the limit; a successful
-sign-in clears the email's count and takes back its IP's.
+even for the right password, until the window ends. Each attempt is counted before the password
+is checked, so parallel requests can't get more guesses than the limit; a successful sign-in
+clears the email's count and takes back its IP's.
 
 ```typescript
 panel.auth({
-	jwt,
-	userEntity: User,
+	secret: process.env.AUTH_SECRET!,
+	users: { default: entityUsers({ entity: User }) },
 	loginAttempts: { perIdentifier: 10, perIp: 100, windowSeconds: 900 }, // the defaults
 	// loginAttempts: false, // off (e.g. a proxy or WAF limits sign-ins)
 });
 ```
 
-Set `panel.http({ trustProxy })` behind a load balancer, or every user shares the proxy's IP.
-With several instances, share the counts through a
-[rate-limit store](/backend/http-adapters#rate-limit-store). Two-factor codes have their own
-limit (`challengeAttempts`, see [Extending the Login Flow](/authentication/extending-login)).
+The counts live in the auth store (your database), so every instance shares them and a restart
+does not reset them. Set `panel.http({ trustProxy })` behind a load balancer, or every user
+shares the proxy's IP. Two-factor codes have their own limit (`challengeAttempts`, see
+[Extending the Login Flow](/authentication/extending-login#attempt-limits)).
 
-## Who may sign in
+## CSRF
 
-`canSignIn` runs on every password and OAuth sign-in with the user entity. Return `false` to
-refuse (`403 { code: 'account_disabled' }`):
+Every write that a session cookie authenticates needs the session's CSRF token in the
+`X-Kratos-CSRF` header (or a `_csrf` field of a form post): `419 { code: 'csrf_mismatch' }`
+without it. A write that another site made the browser send is refused first
+(`403 { code: 'cross_site_request' }`), and so is a cookie write with neither `Origin` nor
+`Sec-Fetch-Site`. No cookie the page can read holds the token: it comes in the answers of
+`/auth/login`, `/auth/me` and `/auth/csrf`, and in the views' shared `csrfToken` prop. The
+admin client and the views router send it for you. Requests with `Authorization: Bearer`
+need no token. See [Writes from other sites](/backend/http-adapters#writes-from-other-sites-csrf).
 
-```typescript
-panel.auth({ jwt, userEntity: User, canSignIn: user => user.active && !user.deletedAt });
-```
+## The sign-in routes
 
-With `userEntity` (the default user lookup), `canSignIn` also runs on `POST /auth/refresh`
-and `GET /auth/me`: once you deactivate a user, their session ends when the current access
-token expires (15 minutes by default), with no session-version column needed. To end it at
-once, also call `panel.revokeSessions(userId)` (see below).
+Under the panel's base path (`/kratosjs/api` by default):
 
-`GET /auth/me` and `/auth/refresh` answer `401` when the user lookup no longer finds the user
-(deleted, refused by `canSignIn`, or your own `getUserById` returns `null`), instead of
-echoing the token. A custom `getUserById` should return `null` for a disabled account itself.
+| Route                  | Does                                                                                                                 |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `GET /auth/providers`  | The sign-in buttons of the guard                                                                                     |
+| `GET /auth/csrf`       | `{ csrfToken }`: the session's, or before sign-in one bound to this browser                                          |
+| `POST /auth/login`     | `{ provider: 'password', email, password, guard? }` → `{ status: 'authenticated', user, csrfToken }`, or a challenge |
+| `POST /auth/challenge` | `{ type, payload, guard? }`: the next step of a [multi-step sign-in](/authentication/extending-login)                |
+| `GET /auth/me`         | `{ user, csrfToken }`, or `401` (with a pre-session `csrfToken` in `details`)                                        |
+| `POST /auth/logout`    | `{ everywhere?, guard? }`                                                                                            |
 
-## Ending sessions
+`guard` defaults to the panel guard. Every write needs the CSRF token, `/auth/login` included
+(the pre-session token from `/auth/csrf`), so another site can't sign a browser into an
+account of its choosing. Before sign-in, `GET /meta` returns only the panel's branding for the
+login page.
 
-Tokens are stateless, so a deleted refresh token cookie is all "sign out" does by default. To
-end every session of a user (after a password change, a role change, or disabling the
-account), give the user an integer session-version column:
+## API tokens
 
-```typescript
-@Property({ default: 0 })
-tokenVersion: number = 0;
-
-panel.auth({ jwt, userEntity: User, userFields: { sessionVersion: 'tokenVersion' } });
-
-await panel.revokeSessions(user.id); // refresh tokens issued before stop working
-```
-
-Refresh tokens carry the version; a bumped version makes `/auth/refresh` answer `401`, so the
-user signs in again once the access token expires (15 minutes by default). The admin client can
-end every session of the signed-in user with `POST /auth/logout` and `{ "everywhere": true }`.
-
-To end the other sessions but keep the current browser signed in (a password change in a
-route of your own), renew its session after revoking:
+For scripts, mobile apps and other servers, add a token guard. Its personal access tokens
+(`kjs_<id>_<secret>`) are sent as `Authorization: Bearer`, carry **abilities**, expire, and are
+only accepted by routes that name the guard: never by the admin panel's API.
 
 ```typescript
-const auth = panel.getAuthManager()!;
-await panel.revokeSessions(req.authUser!.id);
-await auth.renewSession(reply, req.authUser!); // fresh cookies with the new version
+import { adminRoute, entityUsers, sessionGuard, tokenGuard } from '@maxal_studio/kratosjs';
+
+panel.auth({
+	secret: process.env.AUTH_SECRET!,
+	users: { default: entityUsers({ entity: User }) },
+	guards: {
+		admin: sessionGuard({ users: 'default' }),
+		api: tokenGuard({ users: 'default' }), // maxLifetime '90d', maxPerUser 20 by default
+	},
+});
+
+// A signed-in admin creates a token for themself. The plain text is shown once.
+panel.route('post', '/tokens', adminRoute(panel), async (req, reply) => {
+	const token = await panel.auth().tokens.create({
+		guard: 'api',
+		req,
+		name: 'CI',
+		abilities: ['scores:write'],
+		expiresIn: '30d',
+	});
+	reply.json({ token: token.plainText, expiresAt: token.expiresAt });
+});
+
+// A route for the token guard: 401 without a valid token, 403 missing_ability without the ability
+panel.route('post', '/api/scores', { guard: 'api', abilities: ['scores:write'] }, (req, reply) => {
+	reply.json({ by: req.authUser!.id, token: req.auth!.token!.name });
+});
 ```
 
-The profile plugin does this on a password change.
+- Only a keyed hash of a token is stored. `tokens.list({ id })` lists a user's tokens (never
+  their secrets) and `tokens.revoke(tokenId, { id })` revokes one of theirs;
+  `revokeSessions` revokes them all.
+- `abilities` default to none; `'*'` grants everything, and only when you pass it. A session
+  holds every ability. `req.auth.can('scores:write')` checks one in a handler.
+- A token created by a request that is itself authenticated by a token can grant only what
+  that token has. Creating is limited to 10 tokens an hour per user.
+- A request with an `Authorization: Bearer` header is checked against token guards only: an
+  invalid token is `401`, never a fallback to the cookie. Other schemes (the `Basic` header of a
+  password-protected staging proxy) are ignored.
 
-## Authentication Providers
+## Several kinds of users
 
-KratosJs supports multiple authentication providers:
+A public site with its own accounts gets its own user source and session guard, next to the
+admins':
 
-- [Email Auth](/authentication/email-auth) - Email and password authentication
-- [OAuth](/authentication/oauth) - OAuth providers (GitHub, Google, etc.)
+```typescript
+panel.auth({
+	secret: process.env.AUTH_SECRET!,
+	users: {
+		admins: entityUsers({ entity: User }),
+		players: entityUsers({ entity: Player }),
+	},
+	guards: {
+		admin: sessionGuard({ users: 'admins' }),
+		web: sessionGuard({ users: 'players' }),
+		api: tokenGuard({ users: 'players' }),
+	},
+});
+panel.views({ guard: 'web' }); // views sign players in (viewAuth, auth.user, csrfToken)
+```
+
+Players sign in at `POST /auth/login` with `guard: 'web'`. A sign-in method signs into every
+session guard unless you name them: `methods: [password({ guards: ['admin'] })]` keeps password
+sign-in to the admins.
+
+## Auth events
+
+`panel.auth().on(event, listener)` reports what happened, with ids only (never a password, a
+code, a token or a session id), for an audit log or alerts:
+
+```typescript
+panel
+	.auth()
+	.on('signed_in', ({ guard, userId, method, ip }) => console.log('signed in', { guard, userId, method, ip }));
+panel
+	.auth()
+	.on('sign_in_failed', ({ reason, step, userId, ip }) =>
+		console.log('sign-in failed', { reason, step, userId, ip }),
+	);
+```
+
+Events: `signed_in`, `sign_in_failed` (`reason`: `invalid_credentials`, `account_disabled`,
+`rate_limited`, …), `signed_out`, `challenge_passed`, `challenge_failed`, `session_revoked`,
+`token_created`, `token_revoked`. Listeners are awaited in order; one that throws is logged and
+never fails the request. `on()` returns a function that removes the listener.
 
 ## Multi-step login
 
-Login can pause for an extra verification step — like two‑factor authentication — added by a
-plugin, not the provider. When a step is required, `POST /auth/login` returns
-`{ status: 'challenge', challenge }` instead of a session, and no auth cookie is set until
-the user completes it at `POST /auth/challenge`. See
-[Extending the Login Flow](/authentication/extending-login) for the hook lifecycle, the
-challenge protocol, and the discriminated `LoginResult` shape, and
+Sign-in can pause for a verification step, like two-factor authentication, added by a plugin
+for every sign-in method. `POST /auth/login` then answers `{ status: 'challenge', challenge,
+csrfToken }` and no session exists until the user completes the step at `POST /auth/challenge`.
+See [Extending the Login Flow](/authentication/extending-login), and
 [Auth Challenge Plugins](/plugins/auth-plugins) for building one (2FA as the example).
-
-## Token Refresh
-
-The frontend automatically handles token refresh when access tokens expire. The refresh happens transparently using the refresh token stored in cookies.
-
-Cookie-authenticated writes, refresh and logout from **another site** are refused (CSRF); see
-[Writes from other sites](/backend/http-adapters#writes-from-other-sites-csrf). Before sign-in,
-`GET /meta` returns only the panel's branding (title, icon, favicon) for the login page; the
-navigation and the badges need a signed-in user, and a badge is only computed for resources the
-user may view.
 
 ## Protected Routes
 
@@ -210,17 +320,21 @@ panel.route('post', '/custom-endpoint', adminRoute(panel), async (req, reply) =>
 });
 ```
 
-For a route outside the base path (a site page, a webhook that also accepts a session), pass
-`{ auth: 'required' }` (401 without a valid token) or `{ auth: 'optional' }` (`req.authUser`
-when signed in):
+For a route outside the base path, pass `{ auth: 'required' }` (401 without a session) or
+`{ auth: 'optional' }` (`req.authUser` when signed in). Both accept the panel guard; name
+others with `{ guard: 'web' }` or `{ guard: ['admin', 'api'] }`:
 
 ```typescript
 panel.route('get', '/account', { auth: 'required' }, (req, reply) => reply.view('Account', { user: req.authUser }));
 ```
 
-See [`panel.route()`](/backend/views#panel-route-—-one-route-primitive) for every option.
+`req.auth` tells which guard and user source authenticated the request, and holds the session's
+times or the token's name and abilities. See
+[`panel.route()`](/backend/views#panel-route-—-one-route-primitive) for every option, and
+[Testing](/backend/testing) to sign in from your tests.
 
 ## Next Steps
 
-- [Email Auth](/authentication/email-auth) - Set up email/password authentication
-- [OAuth](/authentication/oauth) - Set up OAuth providers
+- [Email & Password](/authentication/email-auth) - the `password()` method, field names, hashing
+- [Extending the Login Flow](/authentication/extending-login) - hooks, custom sign-in methods, challenges
+- [OAuth](/authentication/oauth) - the state of OAuth sign-in in 5.0

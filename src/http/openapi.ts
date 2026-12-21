@@ -23,7 +23,7 @@ export interface OpenApiOptions {
 	toJSONSchema?: (schema: StandardSchemaV1, io: 'input' | 'output') => Json;
 	/** The error body schema (default: the default `{ message, code, … }`), for `panel.http({ formatError })`. */
 	errorSchema?: Json;
-	/** Security schemes besides `bearerAuth` (added when a route needs auth). */
+	/** Security schemes besides the guards' (added when a route needs auth). */
 	securitySchemes?: Record<string, Json>;
 }
 
@@ -35,6 +35,11 @@ export interface OpenApiRoute {
 	options?: RouteOptions;
 	/** `'required'`, `'optional'` or undefined (public). */
 	auth?: 'required' | 'optional';
+	/**
+	 * The guards the route accepts (5.0): a session guard is documented as its cookie, a token
+	 * guard as a bearer token. Without them (no `panel.auth()`), `bearerAuth`.
+	 */
+	guards?: Array<{ name: string; kind: 'session' | 'token'; cookie?: string }>;
 }
 
 const DEFAULT_ERROR_SCHEMA: Json = {
@@ -70,6 +75,7 @@ export function buildOpenApiDocument(routes: OpenApiRoute[], options: OpenApiOpt
 	const paths: Json = {};
 	const operationIds = new Set<string>();
 	let usesBearer = false;
+	const guardSchemes: Json = {};
 	components.add('Error', options.errorSchema ?? DEFAULT_ERROR_SCHEMA);
 
 	for (const route of selected) {
@@ -116,10 +122,26 @@ export function buildOpenApiDocument(routes: OpenApiRoute[], options: OpenApiOpt
 		}
 
 		const auth = route.auth;
+		// One security requirement per accepted guard (any one of them authenticates)
+		const schemes: string[] = [];
+		if (auth && !meta.security) {
+			if (!route.guards?.length) {
+				schemes.push('bearerAuth');
+				usesBearer = true;
+			}
+			for (const guard of route.guards ?? []) {
+				const scheme = `${guard.name}${guard.kind === 'session' ? 'Session' : 'Token'}`;
+				schemes.push(scheme);
+				guardSchemes[scheme] ??=
+					guard.kind === 'session'
+						? { type: 'apiKey', in: 'cookie', name: guard.cookie ?? `kratos_${guard.name}_session` }
+						: { type: 'http', scheme: 'bearer', bearerFormat: 'kjs personal access token' };
+			}
+		}
+		const requirements = schemes.map(scheme => ({ [scheme]: [] }));
 		if (meta.security) operation.security = meta.security;
-		else if (auth === 'required') operation.security = [{ bearerAuth: [] }];
-		else if (auth === 'optional') operation.security = [{}, { bearerAuth: [] }];
-		if (auth) usesBearer = true;
+		else if (auth === 'required') operation.security = requirements;
+		else if (auth === 'optional') operation.security = [{}, ...requirements];
 
 		const responses: Json = {};
 		const declared = Object.entries(schema?.response ?? {});
@@ -153,9 +175,9 @@ export function buildOpenApiDocument(routes: OpenApiRoute[], options: OpenApiOpt
 		paths[path][route.method.toLowerCase()] = operation;
 	}
 
-	const securitySchemes: Json = { ...(options.securitySchemes ?? {}) };
+	const securitySchemes: Json = { ...guardSchemes, ...(options.securitySchemes ?? {}) };
 	if (usesBearer && !securitySchemes.bearerAuth) {
-		securitySchemes.bearerAuth = { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' };
+		securitySchemes.bearerAuth = { type: 'http', scheme: 'bearer' };
 	}
 	return {
 		openapi: version === '3.0' ? '3.0.3' : '3.1.0',

@@ -71,30 +71,42 @@ async function scaffold(options: Partial<NewCommandOptions> = {}): Promise<void>
 }
 
 describe('secrets and the seeded admin', () => {
-	it('ships no JWT secret fallback: .env.example is empty, the panel fails fast in production', async () => {
+	it('ships no secret fallback: .env.example is empty, the panel fails fast in production', async () => {
 		await scaffold();
 		for (const [file, content] of Object.entries(allFiles())) {
 			expect([file, content.includes('your-secret-key')]).toEqual([file, false]);
+			// 5.0: sessions, not JWTs
+			expect([file, /JWT_SECRET|jwt:|EmailAuthProvider/.test(content)]).toEqual([file, false]);
 		}
 		expect(read('.env.example')).toMatch(
-			/at least 32 random characters \(e\.g\. `openssl rand -hex 32`\)\nJWT_SECRET=""/,
+			/at least 32 random characters \(e\.g\. `openssl rand -hex 32`\)\nAUTH_SECRET=""/,
 		);
 
 		const panel = read('src', 'panel.ts');
-		expect(panel).toContain('process.env.JWT_SECRET');
+		expect(panel).toContain('process.env.AUTH_SECRET');
 		expect(panel).toMatch(/if \(isProduction\) \{\s*throw new Error\(/);
-		expect(panel).toContain('secret: jwtSecret()');
+		expect(panel).toContain('secret: authSecret()');
 	});
 
-	it('writes a .env with a random 64-hex JWT secret (never overwriting one)', async () => {
+	it('configures 5.0 auth: entityUsers over the User entity, the default session guard', async () => {
 		await scaffold();
-		const secret = read('.env').match(/^JWT_SECRET="([^"]*)"$/m)?.[1];
+		const panel = read('src', 'panel.ts');
+		expect(panel).toContain("import { Panel, LocalMediaAdapter, entityUsers } from '@maxal_studio/kratosjs';");
+		expect(panel).toMatch(/users: \{\s*default: entityUsers\(\{\s*entity: User,/);
+		expect(panel).toContain('canSignIn: user => user.active');
+		expect(read('vitest.config.ts')).toContain("AUTH_SECRET: 'test-only-secret-of-at-least-32-characters'");
+	});
+
+	it('writes a .env with a random 64-hex AUTH_SECRET (never overwriting one)', async () => {
+		await scaffold();
+		const secret = read('.env').match(/^AUTH_SECRET="([^"]*)"$/m)?.[1];
 		expect(secret).toMatch(/^[0-9a-f]{64}$/);
 		expect(read('.gitignore').split('\n')).toContain('.env');
 
-		fs.writeFileSync(path.join(cwd, 'app', '.env'), 'JWT_SECRET="mine"\n');
+		fs.writeFileSync(path.join(cwd, 'app', '.env'), 'AUTH_SECRET="mine"\n');
 		await runNew('app', { driver: 'sqlite', http: 'express', install: false, force: true });
-		expect(read('.env')).toBe('JWT_SECRET="mine"\n');
+		expect(read('.env')).toBe('AUTH_SECRET="mine"\n');
+		expect(logs.join('\n')).toContain('AUTH_SECRET is already set');
 	});
 
 	it('seeds from ADMIN_SEED_EMAIL / ADMIN_SEED_PASSWORD, never a built-in password', async () => {
@@ -137,6 +149,11 @@ describe('migrations for app entities', () => {
 			expect(devDependencies['@mikro-orm/cli']).toBe('^7.2.14');
 			expect(dependencies['@mikro-orm/migrations']).toBe('^7.2.14');
 			expect(read('README.md')).toContain('npm run migration:create -- --initial');
+			// The kratos_* auth tables come from KratosJs's own migration: never in the app's list
+			expect(config).not.toMatch(/\.\.\.authEntities\(|import[^;]*authEntities/);
+			expect(config).toContain('dropTables: false');
+			expect(read('src', 'entities', 'index.ts')).not.toContain('authEntities');
+			expect(read('README.md')).toContain('kratos_*');
 		});
 	}
 
@@ -206,8 +223,10 @@ describe('tests and lint', () => {
 		const test = read('test', 'api.test.ts');
 		expect(test).toContain('createPanel().adminClient(false).views(false)');
 		expect(test).toContain('panel.start(0)');
-		expect(test).toContain('/auth/login');
+		expect(test).toContain("import { createTestClient } from '@maxal_studio/kratosjs/testing';");
+		expect(test).toContain('client.login({ email, password })');
 		expect(test).toContain('/users/list');
+		expect(test).not.toContain('Bearer');
 		expect(test).toContain('panel.stop()');
 		expect(read('eslint.config.mjs')).toContain("from 'typescript-eslint'");
 

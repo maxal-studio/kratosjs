@@ -31,8 +31,9 @@ export type ChallengeAttemptReservation =
  * in again needs the password), and a user is refused for the rest of the window after
  * `perUser` failures across tokens.
  *
- * The counts live in a {@link RateLimitStore}: the panel's (`panel.http({ rateLimitStore })`)
- * when core uses it, so instances that share a store (Redis, say) share the limits. Every
+ * The counts live in a {@link RateLimitStore}: core passes the auth store's counters
+ * (`panel.auth().getStore().counters`, the app's database by default), so instances that
+ * share the store share the limits. Every
  * check is an `increment`, which the store does atomically, so parallel answers on several
  * instances can't slip past a limit, and a token can be answered correctly only once.
  *

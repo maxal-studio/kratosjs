@@ -277,6 +277,7 @@ describe('viewsOnly() (#35)', () => {
 			const adapter = new InMemoryHttpAdapter();
 			const panel = Panel.make('web').httpAdapter(adapter);
 			if (viewsOnly) panel.viewsOnly();
+			else panel.auth(false); // 5.0: production refuses an admin API without auth
 			panel.route('get', '/', (_req, reply) => reply.html('<p>home</p>'));
 			await panel.start(0);
 			const base = `http://127.0.0.1:${adapter.getPort()}`;

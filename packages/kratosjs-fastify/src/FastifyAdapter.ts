@@ -202,7 +202,7 @@ export class FastifyAdapter extends KratosHttpAdapter {
 			// urlencoded forms on `body: 'form'` routes: 415 otherwise)
 			onRequest: async (request: FastifyRequest, fastifyReply: FastifyReply) => {
 				if (!this.ownsApp && !this.admit(request, fastifyReply)) return fastifyReply;
-				if (route.requiresCredentials && !hasAuthCredentials(request.headers)) {
+				if (route.requiresCredentials && !hasAuthCredentials(request.headers, route.requiresCredentials)) {
 					const answer = missingCredentialsResponse(error =>
 						this.panel.errorResponse(error, toKratosRequest(request, this.panel)),
 					);

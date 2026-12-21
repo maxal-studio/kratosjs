@@ -37,13 +37,13 @@ TOTP (Google Authenticator) two-factor auth for a KratosJs panel, built only on 
 
 ## Challenges registered with core (`register()`, `src/TwoFactorPlugin.ts:114-256`)
 
-Registration order is the order core evaluates them at login (core `src/auth/AuthManager.ts:383-389` loops `this.challenges` and computes the whole `pending` list **once**, at password time).
+Registration order is the order core evaluates them at login (core `AuthService.signIn` loops the challenges and stores the whole `pending` list **once**, at password time, on the pending session row; 5.0).
 
 1. `2fa-totp` (`:130-153`): required when a row exists with `enabled === true`. `verify` accepts `{ code }`: a 6-digit TOTP, or a recovery code (`useCode(..., { recovery: true })`). `getChallengeData` returns `{}`.
 2. `2fa-enroll` (`:158-199`, `ttlSeconds` 30 min, `:57`): required when `options.required` says so and the user is not enabled. `getChallengeData` creates/keeps a pending secret and returns `{ secret, otpauthUrl, qrDataUrl }`. `verify` accepts `{ code }` (TOTP only), then sets `enabled`, stores recovery-code hashes and an encrypted copy in `pendingRecoveryCodes` via a conditional `nativeUpdate` on `enabled: false`.
 3. `2fa-recovery-codes` (`:203-227`, 30 min): required when `pendingRecoveryCodes` is set, or when the user is about to enrol. Data `{ recoveryCodes }`; `verify` needs `{ acknowledged: true }` and clears `pendingRecoveryCodes`.
 
-**Rate limiting of login codes** is core's: `AuthManager` builds a `ChallengeAttemptLimiter(options.challengeAttempts, …)` (core `src/auth/AuthManager.ts:144`) and reserves before / records success after each `verify` (`:432`, `:456`). Core defaults: 5 failures per challenge token, 10 per user per 15 min (core `src/auth/ChallengeAttemptLimiter.ts:62-64`).
+**Rate limiting of login codes** is core's: `AuthService` builds a `ChallengeAttemptLimiter(options.challengeAttempts, () => store.counters)` and reserves before / records success after each `verify` (per pending row and per user). Core defaults: 5 failures per challenge token, 10 per user per 15 min (core `src/auth/ChallengeAttemptLimiter.ts:62-64`).
 
 ## Routes (all `adminRoute(panel)` = base path + ORM context + auth; `src/TwoFactorPlugin.ts:238-255`)
 
@@ -67,13 +67,13 @@ Migrations are registered only when `panel.getDriverKind() === "sql"` (`src/TwoF
 
 ## Config (`TwoFactorPluginOptions`, `src/TwoFactorPlugin.ts:59-80`)
 
-| Option                                                               | Default                                                                                        | Where resolved                                                                                  |
-| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `issuer`                                                             | `'KratosJs'`                                                                                   | `:491-493`                                                                                      |
-| `encryptionKey` (Buffer of 32 bytes, or string ≥ 32 chars → SHA-256) | `panel.deriveKey('2fa-secrets')` = HMAC-SHA256 of the JWT secret (core `src/Panel.ts:962-968`) | `:277-290`, `src/secretBox.ts:13-22`                                                            |
-| `previousEncryptionKeys`                                             | `[]`                                                                                           | `:287`; a secret opened with one is re-encrypted with the current key (`openSecret` `:300-314`) |
-| `required` (`boolean` or `(user) => boolean \| Promise<boolean>`)    | `false`                                                                                        | `isRequiredFor` `:268-272`                                                                      |
-| `recoveryCodes` (count)                                              | `10` (also used when the value is not a positive integer)                                      | `:332-335`                                                                                      |
+| Option                                                               | Default                                                                                                                         | Where resolved                                                                                  |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `issuer`                                                             | `'KratosJs'`                                                                                                                    | `:491-493`                                                                                      |
+| `encryptionKey` (Buffer of 32 bytes, or string ≥ 32 chars → SHA-256) | `panel.deriveKey('2fa-secrets')` = HMAC-SHA256 of the auth secret (`auth({ secret })`, 4.x `jwt.secret`; byte-identical in 5.0) | `:277-290`, `src/secretBox.ts:13-22`                                                            |
+| `previousEncryptionKeys`                                             | `[]`                                                                                                                            | `:287`; a secret opened with one is re-encrypted with the current key (`openSecret` `:300-314`) |
+| `required` (`boolean` or `(user) => boolean \| Promise<boolean>`)    | `false`                                                                                                                         | `isRequiredFor` `:268-272`                                                                      |
+| `recoveryCodes` (count)                                              | `10` (also used when the value is not a positive integer)                                                                       | `:332-335`                                                                                      |
 
 ## Extension points
 
@@ -83,8 +83,8 @@ Migrations are registered only when `panel.getDriverKind() === "sql"` (`src/TwoF
 
 ## Gotchas
 
-- **Default key depends on the JWT secret.** Rotating `jwt.secret` without having set `encryptionKey` makes every secret undecryptable; `openSecret` then logs a warning and returns null (`:300-307`), so those users fail the `2fa-totp` step (still required, since `isRequired` only checks `enabled`, `:132-135`) until `reset()`. To migrate off the derived key, pass `panel.deriveKey('2fa-secrets')` (a 32-byte Buffer) in `previousEncryptionKeys`.
-- The key is resolved lazily on first use and cached (`:274-290`): a missing key/JWT secret throws at the first enrol/verify, not at `register()`.
+- **Default key depends on the auth secret** (the current one: `deriveKey` uses `secret[0]`). Rotating the secret without having set `encryptionKey` makes every secret undecryptable; `openSecret` then logs a warning and returns null (`:300-307`), so those users fail the `2fa-totp` step (still required, since `isRequired` only checks `enabled`, `:132-135`) until `reset()`. To migrate off the derived key, pass `panel.deriveKey('2fa-secrets')` (a 32-byte Buffer) in `previousEncryptionKeys`.
+- The key is resolved lazily on first use and cached (`:274-290`): a missing key/auth secret throws at the first enrol/verify, not at `register()`.
 - Plaintext secrets saved before 4.0 (no `enc1:` prefix) are accepted and re-encrypted on use (`src/secretBox.ts:44`).
 - `pendingRecoveryCodes` opened with a previous key are **not** re-wrapped (`openCodes` `:321-330`, unlike `openSecret`).
 - `2fa-enroll` returns the raw secret in `getChallengeData` (`:176`) although core's `AuthChallengeProvider` doc says "Never secrets" (core `src/auth/types.ts:174`). Intentional: it runs after the password, like the settings page.

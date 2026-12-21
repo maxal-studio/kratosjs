@@ -15,8 +15,7 @@ import {
 	TextInput,
 	WidgetBlock,
 } from '../src';
-import { InMemoryHttpAdapter } from '../src/http/testing';
-import { AuthProvider } from '../src/auth/AuthProvider';
+import { InMemoryHttpAdapter, MemoryAuthStore, createTestClient, memoryUsers } from '../src/http/testing';
 
 /**
  * Gamnoid #5: no core route handled a FormBlock's submit, nothing validated it, and it was
@@ -278,19 +277,11 @@ describe('page widgets (Gamnoid #10)', () => {
 });
 
 describe('the submit route requires auth and refuses cross-site cookie writes', () => {
-	const staff = { id: 'staff-1', email: 'staff@example.com' };
-	class StaffProvider extends AuthProvider {
-		constructor() {
-			super({ name: 'test', label: 'Test' });
-		}
-		async authenticate(credentials: any): Promise<any> {
-			return credentials?.password === 'secret' ? { ...staff } : null;
-		}
-	}
-
+	// 5.0: a session guard (4.x signed in through a custom AuthProvider into a JWT cookie)
 	let authed: InMemoryHttpAdapter;
 	let url: string;
 	let cookie: string;
+	let csrf: string;
 
 	beforeAll(async () => {
 		authed = new InMemoryHttpAdapter();
@@ -304,23 +295,18 @@ describe('the submit route requires auth and refuses cross-site cookie writes', 
 			.resources([AccountResource] as any)
 			.pages([Support])
 			.auth({
-				jwt: { secret: 'a-test-secret-of-enough-length' },
-				providers: [new StaffProvider()],
-				getUserById: async id => (id === staff.id ? staff : null),
+				secret: 'a-test-secret-of-enough-length-0123456789',
+				users: { default: memoryUsers([{ id: 'staff-1', email: 'staff@example.com', password: 'secret' }]) },
+				store: new MemoryAuthStore(),
 			});
 		await panel.start(0);
 		const base = `http://127.0.0.1:${authed.getPort()}/kratosjs/api`;
 		url = `${base}/pages/support/blocks/nested/submit`;
-		const login = await fetch(`${base}/auth/login`, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ provider: 'test', email: staff.email, password: 'secret' }),
-		});
+		const client = createTestClient(panel);
+		const login = await client.login({ email: 'staff@example.com', password: 'secret' });
 		expect(login.status).toBe(200);
-		cookie = login.headers
-			.getSetCookie()
-			.find(c => c.startsWith('kratosjs_access_token='))!
-			.split(';')[0];
+		cookie = `kratos_admin_session=${client.cookie('kratos_admin_session')}`;
+		csrf = login.csrfToken!;
 	});
 
 	afterAll(async () => {
@@ -334,12 +320,20 @@ describe('the submit route requires auth and refuses cross-site cookie writes', 
 		expect((await post({})).status).toBe(401);
 	});
 
-	it('runs for a same-origin request with the session cookie', async () => {
-		expect((await post({ Cookie: cookie, 'Sec-Fetch-Site': 'same-origin' })).status).toBe(200);
+	it('runs for a same-origin request with the session cookie and its CSRF token', async () => {
+		expect((await post({ Cookie: cookie, 'Sec-Fetch-Site': 'same-origin', 'X-Kratos-CSRF': csrf })).status).toBe(
+			200,
+		);
+		expect((await post({ Cookie: cookie, 'Sec-Fetch-Site': 'same-origin' })).status).toBe(419);
 	});
 
 	it('refuses the session cookie on a cross-site request (403)', async () => {
-		const res = await post({ Cookie: cookie, 'Sec-Fetch-Site': 'cross-site', Origin: 'https://evil.example' });
+		const res = await post({
+			Cookie: cookie,
+			'Sec-Fetch-Site': 'cross-site',
+			Origin: 'https://evil.example',
+			'X-Kratos-CSRF': csrf,
+		});
 		expect(res.status).toBe(403);
 	});
 });

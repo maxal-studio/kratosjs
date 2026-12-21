@@ -1,8 +1,6 @@
 import type { PageComponent, PageResolver } from './pageResolver';
 import type { ViewPage } from './protocol';
 import {
-	CSRF_COOKIE,
-	CSRF_COOKIE_SECURE,
 	CSRF_HEADER,
 	VIEW_COMPONENT_HEADER,
 	VIEW_HEADER,
@@ -31,13 +29,6 @@ interface RouterState {
 }
 
 type Listener = (state: RouterState) => void;
-
-/** Read a cookie value in the browser (used for the CSRF double-submit token). */
-function readCookie(name: string): string | undefined {
-	if (typeof document === 'undefined') return undefined;
-	const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
-	return match ? safeDecode(match[1]) : undefined;
-}
 
 /** decodeURIComponent that keeps the raw text when it is not valid percent-encoding. */
 function safeDecode(value: string): string {
@@ -189,8 +180,10 @@ export class Router {
 			if (options.except?.length) headers[VIEW_EXCEPT_HEADER] = options.except.join(',');
 			if (!isGet) {
 				headers['Content-Type'] = 'application/json';
-				const csrf = readCookie(CSRF_COOKIE_SECURE) ?? readCookie(CSRF_COOKIE);
-				if (csrf) headers[CSRF_HEADER] = csrf;
+				// The session-bound token the server shares with every page (`csrfToken` prop):
+				// it rotates with the session, so always the one of the page on screen
+				const csrf = this.state?.page.props?.csrfToken;
+				if (typeof csrf === 'string' && csrf !== '') headers[CSRF_HEADER] = csrf;
 			}
 
 			const res = await fetch(url, {
