@@ -1,90 +1,118 @@
 import { describe, expect, it } from 'vitest';
-import { AuthManager, ChallengeAttemptLimiter, ChallengeAttemptsExceededError, MemoryRateLimitStore } from '../src';
-import type { AuthHookContext, AuthUser, RateLimitStore } from '../src';
+import { ChallengeAttemptLimiter, MemoryRateLimitStore, type Panel } from '../src';
+import type { AuthChallengeProvider } from '../src';
+import { MemoryAuthStore } from '../src/http/testing';
+import { ALICE, startAuthPanel } from './authPanel';
 
-// Challenge attempt counts live in the panel's rate-limit store, so several instances that
-// share a store (Redis, say) share the limits. Two AuthManagers over one store stand in for
-// two processes behind a load balancer.
+// 5.0: challenge attempt counts live on the pending session row and the auth store's
+// counters (4.x: the rate-limit store), so instances that share an auth store (the app's
+// database) share the limits. Two panels over one MemoryAuthStore and one secret stand in
+// for two processes behind a load balancer. (4.x test "picks up a store set after the
+// manager was made (panel.http after panel.auth)" is gone: the counters no longer live in
+// the rate-limit store.)
 
-const jwtConfig = { secret: 'test-secret', accessTokenExpiry: '15m', refreshTokenExpiry: '7d' };
-const alice: AuthUser = { id: '1', email: 'alice@example.com', name: 'Alice' };
-const ctx: AuthHookContext = { provider: 'email', req: {} as any, getEm: () => undefined };
+let verifyDelayMs = 0;
+const otp: AuthChallengeProvider = {
+	type: 'otp',
+	isRequired: async () => true,
+	verify: async (_user, payload) => {
+		if (verifyDelayMs) await new Promise(resolve => setTimeout(resolve, verifyDelayMs));
+		return (payload as { code?: string })?.code === 'ok';
+	},
+};
 
-function instance(store: RateLimitStore, challengeAttempts = {}, verify = (p: any) => p?.code === 'ok') {
-	const mgr = new AuthManager(jwtConfig, { rateLimitStore: store, challengeAttempts });
-	mgr.registerProvider({ getName: () => 'email', authenticate: async () => alice } as any);
-	mgr.registerChallenge({ type: 'otp', isRequired: () => true, verify: (_u, p) => verify(p) });
-	return mgr;
+async function twoInstances(challengeAttempts?: Record<string, number>) {
+	const store = new MemoryAuthStore();
+	const configure = (panel: Panel) => void panel.registerAuthChallenge(otp);
+	const auth = challengeAttempts ? { challengeAttempts } : {};
+	const a = await startAuthPanel({ store, configure, auth });
+	const b = await startAuthPanel({ store, configure, auth });
+	return { a, b, stop: async () => Promise.all([a.stop(), b.stop()]) };
 }
 
-async function challengeToken(mgr: AuthManager): Promise<string> {
-	const login = await mgr.attemptLogin('email', {}, ctx);
-	if (login.status !== 'challenge') throw new Error('expected a challenge');
-	return login.challenge.challengeToken;
+type Instance = Awaited<ReturnType<typeof startAuthPanel>>;
+
+/** Start a sign-in on `instance`: the pending cookie and its CSRF token. */
+async function pendingSignIn(instance: Instance) {
+	const client = instance.client();
+	const session = await client.login({ email: ALICE.email, password: ALICE.password });
+	if (session.body.status !== 'challenge') throw new Error('expected a challenge');
+	return {
+		cookie: `kratos_admin_session_pending=${client.cookie('kratos_admin_session_pending')}`,
+		csrf: session.csrfToken!,
+	};
 }
 
-const answer = (mgr: AuthManager, token: string, code: string) =>
-	mgr.verifyChallenge(token, 'otp', { code }, ctx, async () => alice);
+/** Answer the pending sign-in on `instance` (any instance: they share the store). */
+async function answer(instance: Instance, pending: { cookie: string; csrf: string }, code: string) {
+	const res = await fetch(instance.url('/kratosjs/api/auth/challenge'), {
+		method: 'POST',
+		headers: {
+			'content-type': 'application/json',
+			origin: instance.url(''),
+			cookie: pending.cookie,
+			'x-kratos-csrf': pending.csrf,
+		},
+		body: JSON.stringify({ type: 'otp', payload: { code } }),
+	});
+	return { status: res.status, body: await res.json() };
+}
 
-describe('challenge attempt limits across instances', () => {
-	it('counts wrong answers on one token across instances that share a store', async () => {
-		const store = new MemoryRateLimitStore();
-		const [a, b] = [instance(store), instance(store)];
-		const token = await challengeToken(a);
-
-		// 5 wrong answers spread over two instances use up the token
-		for (const mgr of [a, b, a, b, a])
-			await expect(answer(mgr, token, 'bad')).rejects.toThrow(/Verification failed/);
-		await expect(answer(b, token, 'ok')).rejects.toThrow(ChallengeAttemptsExceededError);
+describe('challenge attempt limits across instances (one auth store)', () => {
+	it('counts wrong answers on one pending sign-in across instances', async () => {
+		const { a, b, stop } = await twoInstances();
+		try {
+			const pending = await pendingSignIn(a);
+			// 5 wrong answers spread over two instances use up the pending sign-in
+			for (const instance of [a, b, a, b, a]) expect((await answer(instance, pending, 'bad')).status).toBe(401);
+			const locked = await answer(b, pending, 'ok');
+			expect(locked.status).toBe(429);
+			expect(locked.body.code).toBe('challenge_locked');
+		} finally {
+			await stop();
+		}
 	});
 
 	it('counts wrong answers per user across instances', async () => {
-		const store = new MemoryRateLimitStore();
-		const [a, b] = [
-			instance(store, { perChallenge: 100, perUser: 3 }),
-			instance(store, { perChallenge: 100, perUser: 3 }),
-		];
-		for (const mgr of [a, b, a]) {
-			await expect(answer(mgr, await challengeToken(mgr), 'bad')).rejects.toThrow(/Verification failed/);
+		const { a, b, stop } = await twoInstances({ perChallenge: 100, perUser: 3 });
+		try {
+			for (const instance of [a, b, a]) {
+				expect((await answer(instance, await pendingSignIn(instance), 'bad')).status).toBe(401);
+			}
+			const refused = await answer(b, await pendingSignIn(b), 'ok');
+			expect(refused.status).toBe(429);
+			expect(refused.body.code).toBe('too_many_attempts');
+		} finally {
+			await stop();
 		}
-		await expect(answer(b, await challengeToken(b), 'ok')).rejects.toMatchObject({
-			status: 429,
-			code: 'too_many_attempts',
-			headers: { 'Retry-After': expect.any(String) },
-		});
 	});
 
-	it('a token answered on one instance cannot be answered again on another', async () => {
-		const store = new MemoryRateLimitStore();
-		const [a, b] = [instance(store), instance(store)];
-		const token = await challengeToken(a);
-		expect((await answer(a, token, 'ok')).status).toBe('authenticated');
-		await expect(answer(b, token, 'ok')).rejects.toThrow(ChallengeAttemptsExceededError);
+	it('a pending sign-in answered on one instance cannot be answered again on another', async () => {
+		const { a, b, stop } = await twoInstances();
+		try {
+			const pending = await pendingSignIn(a);
+			expect((await answer(a, pending, 'ok')).body.status).toBe('authenticated');
+			const again = await answer(b, pending, 'ok');
+			expect(again.status).toBe(401);
+			expect(again.body.code).toBe('challenge_expired');
+		} finally {
+			await stop();
+		}
 	});
 
 	it('two right answers sent at once sign in only once', async () => {
-		const store = new MemoryRateLimitStore();
-		// The check is slow, as a database lookup would be, so both answers are in flight together
-		const slow = async (p: any) => {
-			await new Promise(resolve => setTimeout(resolve, 20));
-			return p?.code === 'ok';
-		};
-		const [a, b] = [instance(store, {}, slow as any), instance(store, {}, slow as any)];
-		const token = await challengeToken(a);
-		const results = await Promise.allSettled([answer(a, token, 'ok'), answer(b, token, 'ok')]);
-		expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
-		const refused = results.find(r => r.status === 'rejected') as PromiseRejectedResult;
-		expect(refused.reason).toBeInstanceOf(ChallengeAttemptsExceededError);
-	});
-
-	it('picks up a store set after the manager was made (panel.http after panel.auth)', async () => {
-		const shared = new MemoryRateLimitStore();
-		const [a, b] = [instance(new MemoryRateLimitStore()), instance(new MemoryRateLimitStore())];
-		a.setRateLimitStore(shared);
-		b.setRateLimitStore(shared);
-		const token = await challengeToken(a);
-		expect((await answer(a, token, 'ok')).status).toBe('authenticated');
-		await expect(answer(b, token, 'ok')).rejects.toThrow(ChallengeAttemptsExceededError);
+		const { a, b, stop } = await twoInstances();
+		verifyDelayMs = 20; // as slow as a database lookup, so both answers are in flight together
+		try {
+			const pending = await pendingSignIn(a);
+			const results = await Promise.all([answer(a, pending, 'ok'), answer(b, pending, 'ok')]);
+			expect(results.filter(r => r.body.status === 'authenticated')).toHaveLength(1);
+			expect(results.filter(r => r.body.code === 'challenge_locked')).toHaveLength(1);
+			expect(await a.store.sessions.listForUser('admins', '1')).toHaveLength(1);
+		} finally {
+			verifyDelayMs = 0;
+			await stop();
+		}
 	});
 });
 

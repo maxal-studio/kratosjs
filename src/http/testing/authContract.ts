@@ -1,0 +1,265 @@
+/**
+ * The contract suite's AUTH section (plan section 3, "Every HTTP adapter"): guards live in
+ * core, adapters move headers and cookies. A real `Panel` with a `MemoryAuthStore` and
+ * `memoryUsers` (no database) runs on the adapter under test: cookie flags; sign-in, `/me`,
+ * logout; revocation on the next request; rotation on sign-in; CSRF on cookie writes (header,
+ * and `_csrf` on a form route) and the Origin check; bearer tokens with abilities (403, 401
+ * revoked/expired, no cookie fallback); two session guards over two user sources; the challenge
+ * flow; the JSON-only API (415).
+ *
+ * Like the rest of the suite it must NOT import vitest: the caller injects the test tools.
+ */
+import { createHmac } from 'node:crypto';
+import { Panel } from '../../Panel';
+import { sessionGuard, tokenGuard } from '../../auth/guards';
+import { memoryUsers } from '../../auth/users';
+import { MemoryAuthStore } from '../../auth/store/memory';
+import type { KratosHttpAdapter } from '../KratosHttpAdapter';
+import { createTestClient } from './testClient';
+import type { ContractSuiteTestTools } from './contractSuite';
+
+const SECRET = 'contract-suite-auth-secret-0123456789abcdef';
+
+export function runAuthContractSection(
+	name: string,
+	createAdapter: () => KratosHttpAdapter,
+	tools: ContractSuiteTestTools,
+): void {
+	const { describe, it, beforeAll, afterAll, expect } = tools;
+
+	describe(`HTTP adapter contract: ${name} — auth (guards)`, () => {
+		let panel: Panel;
+		let store: MemoryAuthStore;
+		let baseUrl: string;
+		const admins = memoryUsers(
+			[
+				{ id: 1, email: 'admin@example.com', name: 'Admin', password: 'admin-password' },
+				{ id: 2, email: 'second@example.com', name: 'Second', password: 'second-password' },
+			],
+			{ cost: 4 },
+		);
+		const players = memoryUsers(
+			[{ id: 1, email: 'player@example.com', name: 'Player', password: 'player-password' }],
+			{
+				cost: 4,
+			},
+		);
+		let challengeOn = false;
+
+		beforeAll(async () => {
+			store = new MemoryAuthStore();
+			const adapter = createAdapter();
+			panel = Panel.make('contract-auth').httpAdapter(adapter).adminClient(false);
+			panel.auth({
+				secret: SECRET,
+				users: { admins, players },
+				guards: {
+					admin: sessionGuard({ users: 'admins' }),
+					web: sessionGuard({ users: 'players' }),
+					api: tokenGuard({ users: 'admins' }),
+				},
+				store,
+			});
+			panel.registerAuthChallenge({
+				type: 'otp',
+				isRequired: async user => challengeOn && user.id === '2',
+				verify: async (_user, payload) => (payload as { code?: string })?.code === '111111',
+			});
+			panel.route('get', '/whoami', { auth: 'required' }, (req, reply) =>
+				reply.json({ id: req.auth!.user.id, guard: req.auth!.guard, source: req.auth!.userSource }),
+			);
+			panel.route('post', '/write', { auth: 'required' }, (_req, reply) => reply.json({ ok: true }));
+			panel.route('post', '/form', { auth: 'required', body: 'form' }, (req, reply) =>
+				reply.json({ body: req.body }),
+			);
+			panel.route('get', '/play', { guard: 'web' }, (req, reply) =>
+				reply.json({ id: req.auth!.user.id, source: req.auth!.userSource }),
+			);
+			panel.route('post', '/api/scores', { guard: 'api', abilities: ['scores:write'] }, (req, reply) =>
+				reply.json({ user: req.auth!.user.id }),
+			);
+			panel.route('get', '/either', { guard: ['admin', 'api'] }, (req, reply) =>
+				reply.json({ guard: req.auth!.guard }),
+			);
+			await panel.start(0);
+			baseUrl = `http://127.0.0.1:${adapter.getPort()}`;
+		});
+
+		afterAll(async () => {
+			await panel.stop();
+		});
+
+		const signIn = async (email = 'admin@example.com', password = 'admin-password') => {
+			const client = createTestClient(panel);
+			const session = await client.login({ email, password });
+			return { client, session };
+		};
+
+		it('signs in with an HttpOnly, SameSite=Strict, Path=/ session cookie', async () => {
+			const { client, session } = await signIn();
+			const line = session.headers.getSetCookie().find(value => value.startsWith('kratos_admin_session='));
+			expect(line).toBeDefined();
+			expect(line).toMatch(/HttpOnly/i);
+			expect(line).toMatch(/SameSite=Strict/i);
+			expect(line).toMatch(/Path=\//);
+			for (const value of session.headers.getSetCookie()) expect(value).toMatch(/HttpOnly/i);
+			expect(client.cookie('kratos_admin_session')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+		});
+
+		it('answers /auth/me and logs out', async () => {
+			const { client, session } = await signIn();
+			const me = await client.get<{ user: { id: string }; csrfToken: string }>('/auth/me');
+			expect(me.status).toBe(200);
+			expect(me.body.user.id).toBe('1');
+			expect(me.body.csrfToken).toBe(session.csrfToken);
+			const cookie = client.cookie('kratos_admin_session')!;
+			expect((await client.post('/auth/logout')).status).toBe(200);
+			expect((await client.get('/auth/me')).status).toBe(401);
+			const replay = await fetch(`${baseUrl}/whoami`, { headers: { Cookie: `kratos_admin_session=${cookie}` } });
+			await replay.arrayBuffer();
+			expect(replay.status).toBe(401);
+		});
+
+		it('ends a revoked session on the next request', async () => {
+			const { client } = await signIn('second@example.com', 'second-password');
+			expect((await client.get('/whoami', { root: true })).status).toBe(200);
+			await panel.auth().revokeSessions({ users: 'admins', id: 2 });
+			expect((await client.get('/whoami', { root: true })).status).toBe(401);
+		});
+
+		it('rotates the session id on sign-in', async () => {
+			const { client } = await signIn();
+			const first = client.cookie('kratos_admin_session')!;
+			await client.login({ email: 'admin@example.com', password: 'admin-password' });
+			expect(client.cookie('kratos_admin_session')).not.toBe(first);
+			const old = await fetch(`${baseUrl}/whoami`, { headers: { Cookie: `kratos_admin_session=${first}` } });
+			await old.arrayBuffer();
+			expect(old.status).toBe(401);
+		});
+
+		it('needs the CSRF token on cookie writes (header, or _csrf on a form route) and refuses a write without Origin', async () => {
+			const { client } = await signIn();
+			expect((await client.post('/write', {}, { root: true, csrf: false })).status).toBe(419);
+			expect((await client.post('/write', {}, { root: true })).status).toBe(200);
+			const token = await client.csrfToken();
+			const form = await client.post<{ body: Record<string, string> }>(
+				'/form',
+				{ name: 'Ada', _csrf: token },
+				{ root: true, form: true, csrf: false },
+			);
+			expect(form.status).toBe(200);
+			expect(form.body.body.name).toBe('Ada');
+			expect((await client.post('/form', { name: 'Ada' }, { root: true, form: true, csrf: false })).status).toBe(
+				419,
+			);
+			expect((await client.post('/write', {}, { root: true, origin: false })).status).toBe(403);
+			expect(
+				(await client.post('/write', {}, { root: true, headers: { Origin: 'https://evil.example' } })).status,
+			).toBe(403);
+		});
+
+		it('takes a bearer token with abilities: 403 missing ability, 401 revoked or expired, no cookie fallback', async () => {
+			const auth = panel.auth();
+			const writer = await auth.tokens.create({
+				guard: 'api',
+				user: { id: 1 },
+				name: 'writer',
+				abilities: ['scores:write'],
+				expiresIn: '1d',
+			});
+			const reader = await auth.tokens.create({ guard: 'api', user: { id: 1 }, name: 'reader', expiresIn: '1d' });
+			const api = createTestClient(panel).withToken(writer.plainText);
+			expect((await api.post('/api/scores', {}, { root: true })).status).toBe(200);
+			const missing = await createTestClient(panel)
+				.withToken(reader.plainText)
+				.post<{ code: string }>('/api/scores', {}, { root: true });
+			expect(missing.status).toBe(403);
+			expect(missing.body.code).toBe('missing_ability');
+			await auth.tokens.revoke(writer.id);
+			expect((await api.post('/api/scores', {}, { root: true })).status).toBe(401);
+
+			// An expired token (written to the store with a past expiry)
+			const key = createHmac('sha256', SECRET).update('kratosjs:key:auth:tokens').digest();
+			const id = 'ExpiredTokenId000001';
+			const secret = 'S'.repeat(40);
+			await store.tokens.create({
+				id,
+				guard: 'api',
+				userSource: 'admins',
+				userId: '1',
+				name: 'old',
+				secretHash: createHmac('sha256', key).update(secret).digest('base64url'),
+				abilities: ['scores:write'],
+				createdAt: new Date(Date.now() - 3600_000),
+				lastUsedAt: null,
+				expiresAt: new Date(Date.now() - 1000),
+			});
+			const expired = createTestClient(panel).withToken(`kjs_${id}_${secret}`);
+			expect((await expired.post('/api/scores', {}, { root: true })).status).toBe(401);
+
+			// A valid cookie does not rescue an invalid token
+			const { client } = await signIn();
+			expect((await client.get('/either', { root: true })).body).toEqual({ guard: 'admin' });
+			const bad = await client.get('/either', { root: true, headers: { Authorization: 'Bearer kjs_x_y' } });
+			expect(bad.status).toBe(401);
+			// And a token never reaches the panel API
+			expect((await createTestClient(panel).withToken(reader.plainText).get('/meta')).status).toBe(401);
+		});
+
+		it('keeps two session guards over two user sources apart (the same user id in both)', async () => {
+			const player = createTestClient(panel);
+			await player.login({ guard: 'web', email: 'player@example.com', password: 'player-password' });
+			expect((await player.get('/play', { root: true })).body).toEqual({ id: '1', source: 'players' });
+			expect((await player.get('/whoami', { root: true })).status).toBe(401);
+			const { client: admin } = await signIn();
+			expect((await admin.get('/play', { root: true })).status).toBe(401);
+			expect((await admin.get('/whoami', { root: true })).body).toEqual({
+				id: '1',
+				guard: 'admin',
+				source: 'admins',
+			});
+		});
+
+		it('runs a challenge on a pending session before the session exists', async () => {
+			challengeOn = true;
+			try {
+				const client = createTestClient(panel);
+				const session = await client.login({ email: 'second@example.com', password: 'second-password' });
+				expect(session.body).toMatchObject({ status: 'challenge', challenge: { type: 'otp' } });
+				expect(client.cookie('kratos_admin_session')).toBeUndefined();
+				expect(client.cookie('kratos_admin_session_pending')).toBeDefined();
+				expect((await client.get('/whoami', { root: true })).status).toBe(401);
+				const wrong = await client.post('/auth/challenge', { type: 'otp', payload: { code: '000000' } });
+				expect(wrong.status).toBe(401);
+				const done = await client.post<{ status: string }>('/auth/challenge', {
+					type: 'otp',
+					payload: { code: '111111' },
+				});
+				expect(done.body.status).toBe('authenticated');
+				expect((await client.get('/whoami', { root: true })).body).toEqual({
+					id: '2',
+					guard: 'admin',
+					source: 'admins',
+				});
+			} finally {
+				challengeOn = false;
+			}
+		});
+
+		it('answers non-JSON bodies on the panel API with 415', async () => {
+			const { client } = await signIn();
+			const res = await fetch(`${baseUrl}/kratosjs/api/global-search`, {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/x-www-form-urlencoded',
+					Origin: baseUrl,
+					Cookie: `kratos_admin_session=${client.cookie('kratos_admin_session')}`,
+					'X-Kratos-CSRF': await client.csrfToken(),
+				},
+				body: 'query=x',
+			});
+			expect(res.status).toBe(415);
+			expect((await res.json()).code).toBe('unsupported_media_type');
+		});
+	});
+}

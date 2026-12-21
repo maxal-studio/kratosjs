@@ -1,77 +1,152 @@
-# Authentication
+# Authentication (5.0: sessions and guards)
 
-Configure auth once on the panel with `.auth({...})`. Sessions use **HTTP-only cookies** (no localStorage); the access-token cookie is set by the server.
+Configure auth once with `panel.auth({...})`. A sign-in creates a **session**: an opaque random id in an HttpOnly cookie, the session row in the app's database. No token ever reaches JavaScript, so there is nothing to refresh: no `/auth/refresh`, no access/refresh JWTs (`jsonwebtoken` is not a dependency any more).
 
 ```ts
-import { EmailAuthProvider } from '@maxal_studio/kratosjs';
+import { entityUsers } from '@maxal_studio/kratosjs';
 import { User } from './entities/User';
 
-adminPanel.auth({
-	jwt: {
-		secret: process.env.JWT_SECRET!, // ≥ 32 random chars; production refuses shorter or placeholders
-		accessTokenExpiry: '15m',
-		refreshTokenExpiry: '7d',
-	},
-	userEntity: User,
-	providers: [new EmailAuthProvider()],
-	// extendUser: user => ({ role: user.role }),   // expose extra columns to the client + req.user
-	// userFields: { email: 'emailAddress' },        // map non-standard field names
-});
-```
-
-## `userEntity` defaults
-
-Login challenges (2FA codes) are rate-limited by core: 5 wrong answers per challenge token → `429 { code: 'challenge_locked' }` (sign in again); 10 per user in 15 minutes → `429 { code: 'too_many_attempts' }` + `Retry-After`; an expired/unknown token → `401 { code: 'challenge_expired' }`. A step lasts `ttlSeconds` (60–3600, default 300) — give set-up steps more. Tune with `auth({ challengeAttempts: { perChallenge, perUser, windowSeconds } })` (counted in `panel.http({ rateLimitStore })`, memory by default: several instances must share one store, e.g. Redis, or each allows the full limit). Answers are counted before they are checked (parallel guesses can't race the limit) and a correctly answered challenge token can't be reused, on any instance sharing the store. A plugin with codes of its own uses `new ChallengeAttemptLimiter(limits, () => panel.getRateLimitStore(), 'prefix')`: `await reserve(id, userKey, ttlMs)` → `{ allowed, reason: 'user' | 'challenge', retryAfterMs }`, then `await recordSuccess(id, userKey, ttlMs)` (false: answered elsewhere first). The challenge component gets the code as `errorCode` (`AuthChallengeProps`): on `challenge_expired`/`challenge_locked` show the error as a page error and focus "Back to sign in" instead of marking the field invalid.
-
-Auth routes answer errors in the panel's shape, `{ message, code, requestId }`, plus `error` (a copy of `message`, kept until 5.0 — read `message` in new clients). Errors thrown from auth hooks/providers keep their message and status **only if they are `HttpError`s** (`throw new ForbiddenError('Account disabled')`); anything else is logged and answered `Sign-in failed` / `Authentication failed`.
-
-With `userEntity` set, `EmailAuthProvider` gets sensible defaults: `validateCredentials` looks the user up and verifies the password (core uses `bcryptjs`; helpers `hashPassword` / `verifyPassword`), and `getUserById` is provided (it queries the entity's primary key; the token's id becomes a number only for numeric keys, so UUID/string/custom-typed keys work — no custom `getUserById` needed). Override any of them by passing your own to the provider or to `.auth()`.
-
-## User shaping — one place
-
-Providers return the **raw entity**. A single `serializeUser` shapes it for the client across every provider and endpoint. To expose extra columns without rewriting providers, use **`extendUser`** — it merges over the default serialized user and applies everywhere:
-
-```ts
-extendUser: user => ({ role: user.role, department: user.department }),
-```
-
-The full serialized user is encoded in the JWT. `role` is included only when present (core stays role-free; a permissions plugin adds it).
-
-## Sign-in limits, account checks, ending sessions (v4)
-
-```ts
 panel.auth({
-	jwt: { secret: process.env.JWT_SECRET!, accessTokenExpiry: '15m', refreshTokenExpiry: '2w' },
-	userEntity: User,
-	loginAttempts: { perIdentifier: 10, perIp: 100, windowSeconds: 900 }, // defaults; false = off
-	canSignIn: user => user.active, // refused → 403 account_disabled (password and OAuth)
-	userFields: { sessionVersion: 'tokenVersion' }, // integer column; enables revokeSessions
-	oauthRedirectOrigins: ['https://app.example.com'], // besides same-site paths
+	secret: process.env.AUTH_SECRET!, // ≥ 32 random chars; [current, ...previous] to rotate
+	users: { default: entityUsers({ entity: User }) },
+	// guards default to { admin: sessionGuard({ users: 'default' }) }; methods to [password()]
 });
-await panel.revokeSessions(user.id); // after a password/role change: refresh tokens die
-await panel.getAuthManager().renewSession(reply, req.authUser!); // keep THIS browser signed in (fresh cookies)
 ```
 
-- Failed sign-ins past the limit answer `429 too_many_attempts` + `Retry-After`. Counts live in `panel.http({ rateLimitStore })` (memory by default; share one, e.g. Redis, across instances). Set `trustProxy` or all users share the proxy IP.
-- Tokens use one derived key per type (access/refresh/challenge), HS256 only. Never sign or verify KratosJS tokens with `jsonwebtoken` + the raw secret: use `panel.getAuthManager().generateTokens(user)` / `getCurrentUser(token)`.
-- Lifetimes: seconds or `'15m'`, `'12h'`, `'7d'`, `'2w'`, `'1y'`, `'90 days'`; an unknown unit throws at start. Exported helpers: `parseDuration()`, `assertStrongSecret()`.
-- Secret: production `start()` fails on a JWT secret under 32 characters or an example placeholder. Need a key for your own encryption/signing? `panel.deriveKey(purpose)` (32 bytes, per purpose) — never reuse the raw secret.
-- `/auth/me` answers 401 when `getUserById` returns null. Logout with `{ everywhere: true }` bumps the session version.
+- `secret`: every key (session ids, CSRF tokens, personal access tokens, signed media URLs, `panel.deriveKey`) derives from it. Production `start()` refuses one under 32 characters or an example placeholder (`change-me`, …); development only warns. `secret: [next, current]` rotates: new values use the first, values made with the others still verify. Changing the secret without keeping the old one signs everyone out.
+- Production refuses `start()` without `panel.auth(...)`. A panel with no sign-in on purpose calls `panel.auth(false)` (`viewsOnly()` panels are exempt).
+- Sessions live in the app's database: KratosJs adds its `kratos_*` tables (sessions, access tokens, identities, codes, counters) to the ORM it builds and creates them with its own migration on boot (needs `@mikro-orm/migrations`, or `updateSchema: true`). A restart or a second instance signs nobody out. `panel.orm(existingOrm)`: add `...authEntities('sql' | 'mongo')` to its entities. Apps that run their own migrations (`migrate: false, updateSchema: false`) list `authMigrations(dialect)` themselves; start then only checks the tables. Don't put `authEntities()` in a MikroORM CLI config that generates migrations by diff: the generated migration would create the tables a second time (use `dropTables: false` instead).
+- `store: new MemoryAuthStore()` (from `@maxal_studio/kratosjs/testing`) is for tests: `start()` refuses it unless `NODE_ENV` is `development` or `test`.
 
-## OAuth
+## Users: `entityUsers`
 
-Add OAuth providers alongside email in the `providers` array. Each provider returns the raw user entity, which flows through the same `serializeUser` / `extendUser`. The callback runs the same pipeline as password sign-in (hooks, `canSignIn`, challenges): with 2FA the browser returns to `redirect_uri#kratos_challenge=<json>` and the login page finishes the code step. `redirect_uri` must be a same-site path, the server's own origin, or an `oauthRedirectOrigins` entry. GitHub links by verified email only.
+```ts
+users: {
+	default: entityUsers({
+		entity: User,
+		fields: { email: 'emailAddress' },          // defaults: email, password, firstname, lastname, profileMediaImage, role
+		canSignIn: user => user.active,             // checked at sign-in AND on every request (403 account_disabled)
+		extendUser: user => ({ department: user.department }), // extra public fields, merged over the default user
+		// serializeUser: (user, ctx) => ({ id: String(user.id), email: user.email }), // replace the shape entirely
+		// findById: (id, ctx) => ctx.getEm().findOne(User, { id }),   // returns the raw entity
+		// verifyPassword: (plain, hash) => myCheck(plain, hash),       // not bcrypt (no rehash then)
+	}),
+},
+```
 
-## Cookie writes from other sites (CSRF)
+- The user is loaded, checked with `canSignIn` and serialized on **every request** (no user data in the cookie): deactivating a user, a role change or `revokeSessions` takes effect on the next request. `auth({ cacheMs })` caches per process (other instances may lag by that long).
+- The public user (`/auth/me`, `req.authUser`, views' `auth.user`) is `{ id, email, name, avatarUrl }` + `extendUser`. `role` appears only when present (core is role-free; the permissions plugin adds it).
+- Primary keys can be numbers, UUIDs or ObjectIds; no custom `findById` needed.
+- Several kinds of users (admins and players) are several sources: `users: { admins: entityUsers({ entity: Admin }), players: entityUsers({ entity: Player }) }` plus named guards (below). A user is always `(userSource, id)`.
+- `defineUserSource(ctx => ({ findById, canSignIn, serialize, idOf, ... }))` for users that are not an entity.
 
-A POST/PUT/PATCH/DELETE authenticated by the cookie answers `403 cross_site_request` when `Sec-Fetch-Site`/`Origin` says another site sent it. Same-origin admin/Views are unaffected; a separate front end must be in `panel.http({ cors: { origin: [...], credentials: true } })` or send `Authorization: Bearer`. Before sign-in `GET /meta` has branding only (no navigation).
+## Guards
 
-## Refresh (important)
+```ts
+import { sessionGuard, tokenGuard } from '@maxal_studio/kratosjs';
 
-Refresh is **stateless**: the server verifies the refresh JWT's signature and re-issues tokens (no server-side session store — survives restarts, multi-instance-safe). Concurrency is handled on the **frontend** via a single-flight guard: when a burst of requests 401 together, the first performs one `/auth/refresh` and the rest await it.
+panel.auth({
+	secret,
+	users: { default: entityUsers({ entity: User }) },
+	guards: {
+		admin: sessionGuard({ users: 'default' }), // the panel guard (panelGuard: 'admin' by default)
+		api: tokenGuard({ users: 'default', maxLifetime: '90d', maxPerUser: 20 }),
+	},
+});
+```
 
-The refresh cookie's `path` must match the auth mount (`${basePath}/auth/refresh`, default base `/kratosjs/api`) — the framework derives this automatically. **Do not hardcode `/auth/refresh`**, or the browser won't send the cookie and users get logged out ~15 min after login.
+- `sessionGuard({ users, idle = '2h', absolute = '12h', sameSite, cookie: { name, domain, secure, prefix } })`: cookie `kratos_<guard>_session` (`__Host-` + `Secure` in production and on https; `trustProxy` decides the protocol). `SameSite=Strict` for the panel guard, `Lax` for others. `domain` needs `prefix: false`.
+- `tokenGuard({ users, prefix = 'kjs', maxLifetime = '90d', allowNoExpiry = false, maxPerUser = 20, grantable })`: personal access tokens `kjs_<id>_<secret>` sent as `Authorization: Bearer`. Only a keyed hash is stored.
+- **The panel API (resources, `/meta`, media) accepts only the panel guard's session.** Tokens are for your own routes (`adminRoute(panel)` uses the panel guard too, unless the route's options name a `guard`). A request with an `Authorization` header is checked against token guards only (no cookie fallback; an invalid token is 401).
 
-## Client
+## Protecting your routes
 
-The React client picks up auth automatically — no client auth config. Login posts `{ provider: 'email', email, password }` to `${basePath}/auth/login`.
+```ts
+panel.route('get', '/account', { auth: 'required' }, handler); // the panel guard
+panel.route('post', '/api/scores', { guard: 'api', abilities: ['scores:write'] }, (req, reply) =>
+	reply.json({ user: req.auth!.user.id, can: req.auth!.can('scores:read') }),
+);
+panel.route('get', '/either', { guard: ['admin', 'api'] }, handler);
+panel.route('get', '/feed', { guard: 'api', auth: 'optional' }, handler);
+```
+
+- `guard` and `abilities` imply `auth: 'required'`. A missing ability is `403 missing_ability`; a session holds every ability. Middleware forms: `requireAuth(panel, 'api')`, `requireAuth(panel, { guard, abilities })`, `optionalAuth(panel, guard)`, `adminRoute(panel)` (base path + panel guard), `viewAuth(panel, { guard })` (pages).
+- `req.auth` = `{ guard, userSource, user, session?, token?, can(ability) }`; `req.authUser` is `req.auth.user`.
+
+## Personal access tokens
+
+```ts
+const created = await panel.auth().tokens.create({
+	guard: 'api', // optional when there is one token guard
+	user: { id: user.id }, // or `req` (the request's user; a token-authenticated req can grant only its own abilities)
+	name: 'CI',
+	abilities: ['scores:write'], // default []; '*' only explicitly
+	expiresIn: '30d', // required unless allowNoExpiry
+});
+created.plainText; // shown once
+await panel.auth().tokens.list({ id: user.id }); // never the secrets
+await panel.auth().tokens.revoke(tokenId, { id: user.id }); // with a user: only if it is theirs
+```
+
+Capped per user (`maxPerUser`) and rate limited (10 creations an hour per user).
+
+## Sign-in methods
+
+- Default `[password()]`, named `'password'` (the 4.x name `'email'` still works). `POST ${basePath}/auth/login` `{ provider: 'password', email, password }`.
+- `password({ cost = 12, limits, guards, validateCredentials })`: bcrypt cost 12; a lower-cost hash is rehashed on a good sign-in; passwords over 72 bytes are refused (`hashPassword` throws on them too); the email is matched case-insensitively; an unknown email costs as long as a wrong password. Failed attempts are limited per email (10) and per IP (100) per 15 min in the auth store's counters (database: shared by instances, survive restarts) → `429 too_many_attempts` + `Retry-After`. Tune with `auth({ loginAttempts: { perIdentifier, perIp, windowSeconds } | false })`. Set `trustProxy` or every user shares the proxy's IP.
+- Store passwords with `hashPassword(plain)` (cost 12) / check with `verifyPassword(plain, hash)`; don't add `bcrypt`.
+- Your own method: `defineSignInMethod({ name, button, authenticate({ credentials, req, users, counters }) })` returns the raw user or null; throw `SignInRefusal`/`HttpError` to refuse. Core then runs `canSignIn`, the hooks, every challenge and creates the session. Pass it in `auth({ methods: [password(), pin] })`.
+- **OAuth (GitHub) is not in 5.0.0 core**: `GitHubAuthProvider` throws at `auth()`. It returns in a later 5.x as `oauth.github({ link, onNewIdentity })`.
+
+## Challenges (two-factor)
+
+`panel.registerAuthChallenge({ type, isRequired(user, ctx), verify(user, payload, ctx), getChallengeData?, ttlSeconds? })` (contract unchanged from 4.x). Every method runs every challenge that `isRequired`. The sign-in answers `{ status: 'challenge', challenge: { type, data }, csrfToken }`; the pending sign-in is a `pending` session row with its own short-lived HttpOnly cookie (never authenticates). `POST /auth/challenge { type, payload }` with that `csrfToken` answers the next step or `{ status: 'authenticated', user, csrfToken }`. Limits: 5 wrong answers per pending sign-in → `429 challenge_locked` (sign in again); 10 per user in 15 min → `429 too_many_attempts`; expired → `401 challenge_expired`. A step lasts `ttlSeconds` (60–3600, default 300). Tune with `auth({ challengeAttempts: { perChallenge, perUser, windowSeconds } })`. A plugin with codes of its own counts in the auth store: `new ChallengeAttemptLimiter(limits, () => panel.auth().getStore().counters, 'prefix')`.
+
+## Hooks and events
+
+- `panel.registerAuthHook({ beforeAuthenticate(ctx), afterAuthenticate(user, ctx), beforeIssueTokens(user, ctx), afterIssueTokens(user, session, ctx), onLoginSuccess, onLoginFailure(error, ctx), beforeLogout, afterLogout })`, after `panel.auth()`. `ctx` = `{ provider, guard, userSource, req, credentials?, getEm }`; `session` = `{ guard, userSource, expiresAt, absoluteExpiresAt }`. Throw an `HttpError` to refuse with its status and message; other errors become a generic `Sign-in failed`.
+- `panel.auth().on(event, fn)` (returns an unsubscribe function): `signed_in`, `sign_in_failed` (`reason`, `step`), `signed_out`, `challenge_passed`, `challenge_failed`, `session_revoked`, `token_created`, `token_revoked`. Ids only, never a password, code, token or session id. A throwing listener is logged, never fails the request. Prefer events for audit logs.
+
+## Ending sessions
+
+```ts
+await panel.auth().revokeSessions({ id: user.id }); // every session + every token (next request)
+await panel.auth().revokeSessions({ id: user.id }, { tokens: false }); // sessions only
+await panel.auth().revokeSessions({ users: 'players', id }); // another user source
+await panel.auth().rotateSession(req, reply); // after a privilege change of the user themself: new id, returns the new CSRF token
+await panel.auth().listSessions({ id: user.id }); // "where you're signed in" (no ids)
+await panel.auth().forgetUser({ id }); // a user your own code deleted (resource deletes do it already)
+```
+
+`POST /auth/logout { everywhere: true }` ends every session of the user. `userFields.sessionVersion` (4.x) throws: drop it.
+
+## CSRF
+
+Every write authenticated by a session cookie needs the Origin check (a write with neither `Origin` nor `Sec-Fetch-Site` is refused) and the session-bound token in `X-Kratos-CSRF` (or a `_csrf` form field): `403 cross_site_request`, `419 csrf_mismatch`. The token comes from `/auth/login`, `/auth/challenge`, `/auth/me`, `GET /auth/csrf` (before sign-in: one bound to an HttpOnly `kratos_flow` cookie, needed by `/auth/login` itself) or the views' shared prop `csrfToken`. No cookie the page can read holds it (4.x's `kratosjs_csrf` cookie and `csrf` prop are gone). The admin client and the views router send it; a plugin client uses `authenticatedFetch` from `@maxal_studio/kratosjs-react`. Bearer-token requests need no CSRF token. Never mint tokens yourself.
+
+## Routes (`${basePath}/auth`)
+
+`GET /providers` (buttons), `GET /csrf` → `{ csrfToken }`, `POST /login` → `authenticated` | `challenge`, `POST /challenge`, `GET /me` → `{ user, csrfToken }` (401 with `details.csrfToken` when signed out), `POST /logout { everywhere? }`. `guard` (body or query) picks another session guard (default the panel guard). Errors are `{ message, code, requestId }` (+ `error`, a copy of `message`).
+
+## Keys for your own data
+
+`panel.deriveKey(purpose)` → 32 bytes, `HMAC-SHA256(secret, "kratosjs:key:<purpose>")`, byte-identical to 4.x for the same secret (a 4.x app passing its old `JWT_SECRET` value as `secret` keeps every derived key). `panel.deriveKeys(purpose)` adds the previous secrets' keys (to read old data). Never use the raw secret.
+
+## Testing
+
+```ts
+import { createTestClient, memoryUsers, MemoryAuthStore } from '@maxal_studio/kratosjs/testing';
+
+await panel.start(0);
+const client = createTestClient(panel); // cookie jar, Origin, CSRF token on writes (refetched once on 419)
+await client.login({ email: 'ada@example.com', password: 'secret' }); // provider defaults to 'password'
+await client.actingAs({ id: 1 }); // a session without password or challenges
+const api = client.withToken(created.plainText); // Authorization: Bearer
+const res = await client.post('/users/list', { page: 1 }); // relative to basePath; { root: true } for app routes
+```
+
+Without a database: `panel.auth({ secret, store: new MemoryAuthStore(), users: { default: memoryUsers([{ id: 1, email: 'ada@example.com', password: 'secret' }]) } })` (`NODE_ENV=test`).
+
+## Upgrading from 4.x
+
+The 4.x shape (`jwt: { secret }`, `userEntity`, `userFields`, `serializeUser`, `extendUser`, `canSignIn`, `getUserById`, `providers: [new EmailAuthProvider()]`) still works through a shim with one-time warnings; token expiries are ignored. `GitHubAuthProvider` and `userFields.sessionVersion` throw. Every user signs in once after the upgrade. `panel.getAuthManager()` is gone: use `panel.auth()` (`revokeSessions`, `rotateSession`, `tokens`, `on`).

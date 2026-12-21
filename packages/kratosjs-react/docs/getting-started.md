@@ -31,13 +31,13 @@ Then:
 
 ```bash
 cd my-app
-npm run dev   # .env was written with a random JWT_SECRET; adjust the database settings first
+npm run dev   # .env was written with a random AUTH_SECRET; adjust the database settings first
 ```
 
 Open the printed URL and sign in with **admin@example.com** and the password `kratosjs new`
 printed (`ADMIN_SEED_PASSWORD` in `.env`), seeded on first boot. There is no built-in password:
 without `ADMIN_SEED_PASSWORD` nothing is seeded. Production seeds nothing unless both
-`ADMIN_SEED_EMAIL` and `ADMIN_SEED_PASSWORD` are set, and refuses to start without a `JWT_SECRET` of
+`ADMIN_SEED_EMAIL` and `ADMIN_SEED_PASSWORD` are set, and refuses to start without an `AUTH_SECRET` of
 at least 32 characters.
 
 ::: tip Build with AI
@@ -61,7 +61,7 @@ Prefer to describe panels instead of hand-writing them? Install the [KratosJs Ag
 | `test/` + `vitest.config.ts`     | `npm test`: boots the API and signs in as the seeded admin                         |
 | `eslint.config.mjs`              | `npm run lint` (typescript-eslint)                                                 |
 | `Dockerfile` + `.dockerignore`   | Two-stage production image, runs as a non-root user                                |
-| `.env.example`                   | Database, `JWT_SECRET` and admin seed settings for your chosen driver              |
+| `.env.example`                   | Database, `AUTH_SECRET` and admin seed settings for your chosen driver             |
 
 With a SQL database, the schema is synced from your entities on boot in development
 (`updateSchema`), while production only runs migrations: create the first one with
@@ -75,7 +75,7 @@ Add an entity and its resource with `npx @maxal_studio/kratosjs-cli make resourc
 - [Database & MikroORM](/database/overview) — SQL and MongoDB setup
 - [Creating Resources](/resources/overview) — build complete resources
 - [Form Fields](/forms/overview) — all available field types
-- [Authentication](/authentication/overview) — JWT and providers
+- [Authentication](/authentication/overview) — sessions, guards and sign-in methods
 - [Internationalization](/i18n/overview) — multilingual panels and plugins
 - [Creating Plugins](/plugins/creating-plugins) — scaffold and build custom plugins
 
@@ -160,7 +160,7 @@ Create `src/index.ts` and set up your panel:
 ```typescript
 import 'dotenv/config';
 import path from 'path';
-import { Panel, LocalMediaAdapter } from '@maxal_studio/kratosjs';
+import { Panel, LocalMediaAdapter, entityUsers } from '@maxal_studio/kratosjs';
 import { ExpressAdapter } from '@maxal_studio/kratosjs-express';
 import { MongoDriver } from '@mikro-orm/mongodb';
 import { UserResource } from './resources/UserResource';
@@ -168,10 +168,11 @@ import { User } from './entities/User';
 
 const PORT = parseInt(process.env.PORT || '3001', 10);
 
-// Signs the login tokens: at least 32 random characters (e.g. `openssl rand -hex 32`)
-const JWT_SECRET = process.env.JWT_SECRET;
-if (!JWT_SECRET || JWT_SECRET.length < 32) {
-	throw new Error('Set JWT_SECRET to at least 32 random characters.');
+// The app secret (sessions, CSRF tokens, signed media URLs derive from it): at least 32
+// random characters (e.g. `openssl rand -hex 32`)
+const AUTH_SECRET = process.env.AUTH_SECRET;
+if (!AUTH_SECRET || AUTH_SECRET.length < 32) {
+	throw new Error('Set AUTH_SECRET to at least 32 random characters.');
 }
 
 const adminPanel = Panel.make('admin')
@@ -198,17 +199,14 @@ const adminPanel = Panel.make('admin')
 	])
 	.resources([UserResource]);
 
-// With `userEntity`, email/password login works out of the box: the default
-// EmailAuthProvider looks the user up by email and checks the bcrypt hash
-// (`verifyPassword`), and the default `getUserById` serves /me and token refresh.
+// Email/password sign-in works out of the box: the default `password()` method looks the
+// user up by email (case-insensitively) and checks the bcrypt hash. The admin session is an
+// HttpOnly cookie stored in the panel's database (no tokens in the browser); every write
+// carries the session's CSRF token, which the admin client handles for you.
 // Store passwords with `hashPassword()` from @maxal_studio/kratosjs.
 adminPanel.auth({
-	jwt: {
-		secret: JWT_SECRET,
-		accessTokenExpiry: '15m',
-		refreshTokenExpiry: '7d',
-	},
-	userEntity: User,
+	secret: AUTH_SECRET,
+	users: { default: entityUsers({ entity: User }) },
 });
 
 adminPanel.start(PORT).catch(error => {
@@ -284,7 +282,7 @@ export const User = new EntitySchema<IUser>({
 ```
 
 The default login reads `email`, `password`, `firstname`, `lastname`, and `profileMediaImage`;
-map other property names with `panel.auth({ userFields: { ... } })`.
+map other property names with `entityUsers({ entity: User, fields: { ... } })`.
 
 #### 4. Create the Admin Client Entry
 

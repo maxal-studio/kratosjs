@@ -225,16 +225,36 @@ describe('route schemas, rate limits and OpenAPI', () => {
 			$ref: '#/components/schemas/Money',
 		});
 		expect(doc.components.schemas.Error.required).toEqual(['message', 'code']);
-		expect(doc.components.securitySchemes.bearerAuth).toEqual({
-			type: 'http',
-			scheme: 'bearer',
-			bearerFormat: 'JWT',
-		});
+		// No panel.auth() here: a generic bearer scheme (5.0: no JWT format any more)
+		expect(doc.components.securitySchemes.bearerAuth).toEqual({ type: 'http', scheme: 'bearer' });
 
 		// The same document from code, in OpenAPI 3.0 for older generators
 		const v30 = panel!.openApiDocument({ info: { title: 'Shop API', version: '1.0.0' }, version: '3.0' });
 		expect(v30.openapi).toBe('3.0.3');
 		expect(JSON.stringify(v30)).not.toContain('$defs');
+	});
+
+	it("documents each route's guards: a session guard as its cookie, a token guard as a bearer token", async () => {
+		const { MemoryAuthStore, memoryUsers } = await import('../src/http/testing');
+		const { sessionGuard, tokenGuard } = await import('../src');
+		const p = Panel.make('guards').auth({
+			secret: 'a-test-secret-that-is-long-enough-0123456789',
+			users: { default: memoryUsers([]) },
+			guards: { admin: sessionGuard({ users: 'default' }), api: tokenGuard({ users: 'default' }) },
+			store: new MemoryAuthStore(),
+		});
+		const documented = { openapi: { summary: 'x' } };
+		p.route('get', '/session', { ...documented, auth: 'required' }, () => {});
+		p.route('get', '/token', { ...documented, guard: 'api', abilities: ['orders:read'] }, () => {});
+		p.route('get', '/either', { ...documented, guard: ['admin', 'api'], auth: 'optional' }, () => {});
+		const doc = p.openApiDocument({ info: { title: 'x', version: '1' } });
+		expect(doc.paths['/session'].get.security).toEqual([{ adminSession: [] }]);
+		expect(doc.paths['/token'].get.security).toEqual([{ apiToken: [] }]);
+		expect(doc.paths['/either'].get.security).toEqual([{}, { adminSession: [] }, { apiToken: [] }]);
+		expect(doc.components.securitySchemes).toEqual({
+			adminSession: { type: 'apiKey', in: 'cookie', name: 'kratos_admin_session' },
+			apiToken: { type: 'http', scheme: 'bearer', bearerFormat: 'kjs personal access token' },
+		});
 	});
 
 	it('refuses duplicate operation ids', () => {

@@ -33,7 +33,7 @@ const adminPanel = Panel.make('admin').mediaAdapters([
 - **`defaultVisibility`**: `'public'` (default) or `'private'` — used when an upload does not ask for one
 - **`privateUploadPath`**: Directory of private files (default: `uploadPath` + `-private`, e.g. `uploads-private`). Must not be inside `uploadPath`, which is served publicly
 - **`signedUrlExpiration`**: Lifetime in seconds of private-file URLs (default `3600`)
-- **`signingSecret`**: Secret for private-file URLs (at least 16 characters). Optional: by default a key is derived from your `auth({ jwt: { secret } })`
+- **`signingSecret`**: Secret for private-file URLs (at least 16 characters). Optional: by default a key is derived from your app secret (`auth({ secret })`)
 
 ## Security
 

@@ -731,6 +731,8 @@ export class CrudController {
 
 			// Delete the records (a beforeDelete hook may still refuse)
 			const result = await resourceInstance.delete(authorized.ids);
+			// A deleted user's sessions, tokens and identities go too (ids can be reused)
+			await this.panel.getAuthService()?.forgetEntityUsers(registered.resourceClass.entity, authorized.ids);
 
 			// Only then remove their media files (fires media delete lifecycle hooks)
 			await this.panel.deleteMediaFiles(filesToDelete, {

@@ -3,7 +3,7 @@ import type { ServerOptions } from './serverOptions';
 import type { TrustProxy } from './clientIp';
 import type { RouteBodyType } from './bodies';
 import type { Panel } from '../Panel';
-import type { AuthUser } from '../auth/types';
+import type { AuthUser, RequestAuth } from '../auth/types';
 import type { RegisteredResource } from '../panel/types';
 import type { SerializedForm } from '../formbuilder/types';
 import type { UploadMediaOptions, UploadMediaResult } from '../panel/mediaUpload';
@@ -97,6 +97,11 @@ export interface KratosRequest {
 
 	/** Authenticated user (present after the auth pipeline step; absent on optional-auth routes without a token) */
 	authUser?: AuthUser;
+	/**
+	 * Who the request is authenticated as (5.0 guards): the guard, the user source, the user,
+	 * the session or the personal access token, and `can(ability)`. `authUser` is `auth.user`.
+	 */
+	auth?: RequestAuth;
 
 	/**
 	 * Site-wide public metadata configured with `panel.publicMetadata(...)`. Populated by
@@ -250,11 +255,13 @@ export interface RouteDefinition {
 	 * The route needs a signed-in user and has a large `bodyLimit` (the media upload
 	 * routes, `panel.route(..., { bodyLimit, auth: 'required' })`). Adapters must answer
 	 * {@link import('./credentials').MISSING_CREDENTIALS} (401) before reading the body
-	 * when the request carries no credentials ({@link import('./credentials').hasAuthCredentials}),
-	 * so anonymous clients can't make the server parse large bodies. The token itself is
-	 * still verified by the handler.
+	 * when the request carries none of the credentials the route accepts
+	 * (`hasAuthCredentials(headers, route.requiresCredentials)`), so anonymous clients can't
+	 * make the server parse large bodies. The credential itself is still verified by the
+	 * handler. The panel gives a {@link import('./credentials').CredentialSpec} (its guards'
+	 * session cookies, and whether a bearer token counts); `true` means any of them.
 	 */
-	requiresCredentials?: boolean;
+	requiresCredentials?: boolean | import('./credentials').CredentialSpec;
 
 	/**
 	 * What the route accepts as a request body (`panel.route(..., { body })`):

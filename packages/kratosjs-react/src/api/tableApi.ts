@@ -63,7 +63,7 @@ export class TableApiClient {
 	private fetchPath: string;
 
 	/**
-	 * @param apiBaseUrl - Base URL for the panel API (used for token refresh)
+	 * @param apiBaseUrl - Base URL for the panel API (keys the session's CSRF token)
 	 * @param baseUrl - Base URL of the resource endpoint (e.g. 'http://localhost:3001/api/users')
 	 * @param fetchPath - Path appended for list queries ('/list' for resources, '' for custom endpoints)
 	 */

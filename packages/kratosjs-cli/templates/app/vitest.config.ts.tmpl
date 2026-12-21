@@ -6,7 +6,7 @@ export default defineConfig({
 		env: {
 			NODE_ENV: 'test',
 			// src/panel.ts needs a secret; this one is for tests only
-			JWT_SECRET: 'test-only-secret-of-at-least-32-characters',
+			AUTH_SECRET: 'test-only-secret-of-at-least-32-characters',
 			// The admin the tests sign in as (seeded by test/api.test.ts)
 			ADMIN_SEED_PASSWORD: 'test-only-admin-password',
 {{testEnv}}

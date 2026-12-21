@@ -43,37 +43,19 @@ export interface UserFieldMap {
 	/** Role field (relation or scalar). Default: `role`. */
 	role?: string;
 	/**
-	 * Integer column holding the user's session version. When set, refresh tokens carry
-	 * it, and bumping it (`panel.revokeSessions(userId)`, a password change, logout with
-	 * `{ everywhere: true }`) ends every earlier session. No default: off unless named.
+	 * @deprecated 4.x only: `auth()` throws when it is set. Sessions live in the auth store and
+	 * `panel.auth().revokeSessions(...)` deletes them; drop the column when you are ready.
 	 */
 	sessionVersion?: string;
 }
 
 /** Resolved field map with every key present (defaults applied). */
-export type ResolvedUserFieldMap = Required<Omit<UserFieldMap, 'sessionVersion'>> & { sessionVersion?: string };
-
-/**
- * Context handed to a provider's `bindPanelDefaults()` so it can implement the
- * default credential flow without importing the Panel (avoids a circular import).
- */
-export interface AuthDefaultsContext {
-	/** The user entity the defaults query. */
-	userEntity: unknown;
-	/** Resolved field-name map. */
-	fields: ResolvedUserFieldMap;
-	/** Request-scoped EntityManager accessor. */
-	getEm: () => any;
-	/** Active driver kind, for primary-key shaping. */
-	getDriverKind: () => 'mongo' | 'sql';
-	/** Verify a plaintext password against a stored hash. */
-	verifyPassword: (plain: string, hash: string | undefined | null) => Promise<boolean>;
-}
+export type ResolvedUserFieldMap = Required<Omit<UserFieldMap, 'sessionVersion'>>;
 
 /**
  * Context handed to a `serializeUser` mapper: everything it needs to turn a raw
  * user entity into the public {@link AuthUser}. The same context is used for the
- * login flow, OAuth callbacks, and the `/me` / `/refresh` lookups.
+ * sign-in, and for every request (the user is loaded and serialized per request).
  */
 export interface SerializeUserContext {
 	/** Resolved field-name map (email/password/firstname/lastname/image/role). */
@@ -97,22 +79,10 @@ export type SerializeUser = (user: any, ctx: SerializeUserContext) => AuthUser |
  * base serialized user, instead of rewriting the whole mapping. Configure it once on
  * `panel.auth({ extendUser })` to expose a couple of extra columns without copying the
  * default shape. Runs after the base serializer (default or a custom `serializeUser`) and
- * can override its keys. The returned fields are part of the client user AND the access
- * token, so keep them identity-sized and non-secret.
+ * can override its keys. The returned fields are sent to the client (`/auth/me`, views'
+ * `auth.user`), so keep them non-secret.
  */
 export type ExtendUser = (user: any, ctx: SerializeUserContext) => Record<string, any> | Promise<Record<string, any>>;
-
-/**
- * Authentication tokens
- */
-export interface AuthTokens {
-	/** JWT access token */
-	accessToken: string;
-	/** JWT refresh token */
-	refreshToken: string;
-	/** Access token expiration in seconds */
-	expiresIn: number;
-}
 
 /**
  * Context passed to every auth hook and challenge callback. Lives at the AuthManager
@@ -120,8 +90,12 @@ export interface AuthTokens {
  * provider.
  */
 export interface AuthHookContext {
-	/** Provider name that authenticated (or attempted to). */
+	/** The sign-in method that authenticated (or attempted to): `'password'`, ... */
 	provider: string;
+	/** The guard being signed into (`'admin'` for the admin panel). */
+	guard?: string;
+	/** The guard's user source. */
+	userSource?: string;
 	/**
 	 * Framework-neutral request (ip, headers, body, cookies) — for rate-limit / audit /
 	 * captcha. The framework-native request is available as `req.raw`.
@@ -145,17 +119,17 @@ export interface AuthHooks {
 	beforeAuthenticate?(ctx: AuthHookContext): void | Promise<void>;
 	/** After credentials verified, before challenge resolution. May mutate the user. */
 	afterAuthenticate?(user: AuthUser, ctx: AuthHookContext): void | Promise<void>;
-	/** After all challenges pass, before tokens are generated. */
+	/** After all challenges pass, before the session is created. */
 	beforeIssueTokens?(user: AuthUser, ctx: AuthHookContext): void | Promise<void>;
-	/** After tokens are generated (before they are returned to the route handler). */
-	afterIssueTokens?(user: AuthUser, tokens: AuthTokens, ctx: AuthHookContext): void | Promise<void>;
-	/** Login fully succeeded (tokens issued). */
+	/** After the session is created (before the answer is sent). */
+	afterIssueTokens?(user: AuthUser, session: SignInSessionInfo, ctx: AuthHookContext): void | Promise<void>;
+	/** Login fully succeeded (session created). */
 	onLoginSuccess?(user: AuthUser, ctx: AuthHookContext): void | Promise<void>;
 	/** Login failed at any point. */
 	onLoginFailure?(error: Error, ctx: AuthHookContext): void | Promise<void>;
-	/** Before logout cookies are cleared. */
+	/** Before the session is deleted and its cookie cleared. */
 	beforeLogout?(ctx: AuthHookContext): void | Promise<void>;
-	/** After logout cookies are cleared. */
+	/** After the session is deleted and its cookie cleared. */
 	afterLogout?(ctx: AuthHookContext): void | Promise<void>;
 }
 
@@ -181,14 +155,45 @@ export interface AuthChallengeProvider {
 	ttlSeconds?: number;
 }
 
+/** What `afterIssueTokens` learns about the session a sign-in created. */
+export interface SignInSessionInfo {
+	guard: string;
+	userSource: string;
+	expiresAt: Date;
+	absoluteExpiresAt: Date;
+}
+
 /**
- * Discriminated result of a login attempt or a challenge verification.
- * `authenticated` → tokens issued (cookies set by the route handler).
- * `challenge` → one or more challenges remain; no cookies set, client must continue.
+ * The answer of `POST /auth/login` and `POST /auth/challenge`.
+ * - `authenticated`: the session cookie is set; `csrfToken` goes in `X-Kratos-CSRF` on writes.
+ * - `challenge`: a step (two-factor) remains. The pending sign-in lives in the store, its id
+ *   in a short-lived HttpOnly cookie; `csrfToken` (bound to it) goes with the answer.
  */
 export type LoginResult =
-	| { status: 'authenticated'; user: AuthUser; tokens: AuthTokens }
-	| { status: 'challenge'; challenge: { type: string; challengeToken: string; data?: unknown } };
+	| { status: 'authenticated'; user: AuthUser; csrfToken: string }
+	| { status: 'challenge'; challenge: { type: string; data?: unknown }; csrfToken: string };
+
+/**
+ * Who a request is authenticated as (`req.auth`), set by the auth step of a route.
+ * `req.authUser` is the same `user`.
+ */
+export interface RequestAuth {
+	/** The guard that authenticated the request (`'admin'`, `'web'`, `'api'`). */
+	guard: string;
+	/** The guard's user source (`'default'`, `'admins'`, `'players'`). */
+	userSource: string;
+	/** The public user, loaded and serialized for this request. */
+	user: AuthUser;
+	/** The session, for a session guard (its id is never exposed). */
+	session?: { expiresAt: Date; absoluteExpiresAt: Date; createdAt: Date; confirmations: Record<string, number> };
+	/** The personal access token, for a token guard. */
+	token?: { id: string; name: string; abilities: string[]; expiresAt: Date | null };
+	/**
+	 * Whether the request may do `ability`: a session may do everything; a token only what it
+	 * was granted (`'*'` grants everything, only when granted explicitly).
+	 */
+	can(ability: string): boolean;
+}
 
 /**
  * Configuration for an authentication provider
@@ -233,16 +238,13 @@ export interface AuthButtonConfig {
 }
 
 /**
- * JWT configuration
+ * @deprecated The 4.x `auth({ jwt })` option. 5.0 takes `auth({ secret })`; the 4.x shape is
+ * still accepted (the secret is taken from `jwt.secret`, the lifetimes are ignored).
  */
 export interface JWTConfig {
-	/** Secret key for signing tokens */
 	secret: string;
-	/** Access token expiration (e.g., '15m', '1h') */
 	accessTokenExpiry?: string;
-	/** Refresh token expiration (e.g., '7d') */
 	refreshTokenExpiry?: string;
-	/** Cookie options */
 	cookie?: {
 		httpOnly?: boolean;
 		secure?: boolean;

@@ -239,7 +239,10 @@ export class HapiAdapter extends KratosHttpAdapter {
 								const refused = this.refuse(request, h);
 								if (refused) return refused;
 							}
-							if (route.requiresCredentials && !hasAuthCredentials(request.headers)) {
+							if (
+								route.requiresCredentials &&
+								!hasAuthCredentials(request.headers, route.requiresCredentials)
+							) {
 								const answer = missingCredentialsResponse(error =>
 									this.panel.errorResponse(error, toKratosRequest(request, this.panel)),
 								);

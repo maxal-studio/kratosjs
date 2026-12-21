@@ -113,8 +113,8 @@ FormBlock.make(
 
 What the route does, in order:
 
-1. Auth like every panel API route (cookie-authenticated writes pass the panel's
-   cross-site check).
+1. Auth like every panel API route (a cookie-authenticated write passes the Origin check and
+   carries the session's CSRF token, which the admin client sends).
 2. The page's `pageAccessCheck` hook (403), and the block must still be on the page after
    the `pageBlocksFilter` hook (404 otherwise, as for an unknown block or one without
    `onSubmit`).

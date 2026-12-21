@@ -10,6 +10,7 @@ import type { KratosHttpAdapter } from '../KratosHttpAdapter';
 import type { KratosHandler, KratosMiddleware, KratosRequest } from '../types';
 import { composeHandler } from '../pipeline';
 import { AdminSpaService } from '../adminSpa';
+import { runAuthContractSection } from './authContract';
 import { ValidationError } from '../../resource/types';
 import { ConflictError, ForbiddenError, HttpError, NotFoundError } from '../HttpError';
 import { buildErrorResponse, defaultErrorBody, type ErrorFormatter } from '../errorFormat';
@@ -189,6 +190,15 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 				source: 'panel',
 				bodyLimit: '8mb',
 				requiresCredentials: true,
+				handler: bodySize,
+			});
+			// Only the guards the route accepts count (5.0): a web session cookie, no bearer token
+			adapter.registerRoute({
+				method: 'POST',
+				path: '/limits/web-only/:id',
+				source: 'app',
+				bodyLimit: '8mb',
+				requiresCredentials: { cookies: ['kratos_web_session', '__Host-kratos_web_session'], bearer: false },
 				handler: bodySize,
 			});
 			adapter.registerRoute({
@@ -764,7 +774,7 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			expect((await anonymous.json()).code).toBe('missing_credentials');
 
 			const credentials: Record<string, string>[] = [
-				{ cookie: 'kratosjs_access_token=abc' },
+				{ cookie: 'kratos_admin_session=abc' },
 				{ authorization: 'Bearer abc' },
 			];
 			for (const headers of credentials) {
@@ -776,6 +786,28 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 				expect(res.status).toBe(200);
 				expect((await res.json()).size).toBe(4 * 1024 * 1024);
 			}
+		});
+
+		it("checks only the credentials of the route's guards before reading the body", async () => {
+			const send = (headers: Record<string, string>) =>
+				fetch(`${baseUrl}/limits/web-only/1`, {
+					method: 'POST',
+					headers: { 'content-type': 'application/json', ...headers },
+					body: JSON.stringify({ file: 'a'.repeat(1024) }),
+				});
+			const refused: Record<string, string>[] = [
+				{ cookie: 'kratos_admin_session=abc' },
+				{ authorization: 'Bearer abc' },
+				{},
+			];
+			for (const headers of refused) {
+				const res = await send(headers);
+				expect({ headers, status: res.status }).toEqual({ headers, status: 401 });
+				expect((await res.json()).code).toBe('missing_credentials');
+			}
+			const ok = await send({ cookie: 'other=1; kratos_web_session=abc' });
+			expect(ok.status).toBe(200);
+			expect((await ok.json()).size).toBe(1024);
 		});
 
 		it('answers body, credential and thrown errors in the panel error shape', async () => {
@@ -1554,6 +1586,8 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			expect(json.headers.get('vary')).toBe('X-Kratos-View, Cookie');
 		});
 	});
+
+	runAuthContractSection(config.name, config.createAdapter, config.test);
 
 	describe(`HTTP adapter contract: ${config.name} — viewsOnly() (#35)`, () => {
 		let panel: Panel;

@@ -19,8 +19,8 @@ Core never imports React. The only point of contact is the HTML the server write
 | `src/app.tsx`                   | `mountAdminPanel` (`:149`), `resolveRegistries` (`:85`), `resolveApiBaseUrl` (`:111`), `resolveInjectedI18n` (`:120`), `applyAccentColor` (`:99`). Also exported as the `./app` subpath.                                               |
 | `src/plugin.ts`                 | `KratosPluginClient` (`:28`), `definePluginClient` (`:79`), `mergePluginClients` (`:97`). Also exported as the `./plugin` subpath.                                                                                                     |
 | `src/components/AdminPanel.tsx` | Root component. `<BrowserRouter basename={getRouterBasename()}>` (`:265`).                                                                                                                                                             |
-| `src/auth/`                     | `authApiClient.ts` (REST client plus refresh single-flight), `AuthContext.tsx` (user state, proactive refresh timer, OAuth challenge from the URL hash), `LoginPage.tsx`, `ProtectedRoute.tsx`, `loginRedirect.ts` (safe `?redirect=`) |
-| `src/api/`                      | `authenticatedFetch.ts` (401 → refresh → retry), `http.ts` (`apiFetch`/`ApiError`), `tableApi.ts`, `resourceApi.ts`, `actionsApi.ts`, `exportApi.ts`, `schemaCache.ts`, `urls.ts`                                                      |
+| `src/auth/`                     | `authApiClient.ts` (REST client, CSRF token handling), `AuthContext.tsx` (user state, sign-out on 401, challenge from the URL hash), `LoginPage.tsx`, `ProtectedRoute.tsx`, `loginRedirect.ts` (safe `?redirect=`)                     |
+| `src/api/`                      | `authenticatedFetch.ts` (CSRF header, 419 → refetch token → retry once, 401 → signed out), `csrf.ts`, `http.ts` (`apiFetch`/`ApiError`), `tableApi.ts`, `resourceApi.ts`, `actionsApi.ts`, `exportApi.ts`, `schemaCache.ts`, `urls.ts` |
 | `src/contexts/`                 | Registry contexts built on `createRegistryContext.tsx` (`{...defaults, ...custom}`, `:19`): Field, Column, Widget, Block, AuthChallenge, Slot. Also PanelMetadata, ResourceModal, TableRefresh.                                        |
 | `src/slots/`                    | Slot names (`types.ts:94` `SLOT_NAMES`), `<Slot>`, `<SlotCluster>`, `mergeSlots.ts` (append + sort)                                                                                                                                    |
 | `src/i18n/`                     | `I18nProvider`, `useTranslation`, `buildClientI18n.ts` (`ClientI18nConfig` `:23`), built-in `locales/`                                                                                                                                 |
@@ -87,21 +87,15 @@ The client reads the element with `readAdminSettings()` (`utils/adminSettings.ts
 - Router basename: `getPanelBasePath` / `getRouterBasename` (`utils/panelPath.ts:15-22`).
 - i18n: `resolveInjectedI18n` (`app.tsx:120`). `options.i18n` is shallow-spread over it (`:167`). The server sends `resources`; mount-time overrides go in `translations`.
 
-## Auth client & token refresh
+## Auth client (5.0 session guards)
 
-Tokens live only in HTTP-only cookies. Every request is sent with `credentials: 'include'`, and
-`getAuthHeaders()` returns `{}` (`authApiClient.ts:139`).
+No tokens in JS: the session is an HttpOnly cookie, every request is sent with
+`credentials: 'include'`, and there is no refresh (`/auth/refresh` is gone; a 401 means signed out).
 
-- **Single-flight refresh**: `inFlightRefresh` is a module-level `Map<apiBaseUrl, Promise>` (`authApiClient.ts:11`). `refreshToken()` (`:99-125`) returns the pending promise if one exists, otherwise it POSTs `${apiBaseUrl}/auth/refresh` with `{}`.
-    - The map entry is deleted in `finally`, so a refresh is shared only while it is in flight.
-    - The server answers `{ tokens: { expiresIn } }` (`src/auth/AuthManager.ts:829`).
-- **Reactive refresh**: `authenticatedFetch` (`api/authenticatedFetch.ts:11-40`) works like this:
-    - Every request carries `Content-Type: application/json` and `X-KratosJs-Locale`.
-    - On a 401 it calls `new AuthApiClient(apiBaseUrl).refreshToken()`, then retries once if tokens came back. Otherwise it returns the original 401.
-    - On an OK response with the `X-KratosJs-Refresh-Badges` header it dispatches `kratosjs-refresh-badges`.
-    - `apiFetch` (`api/http.ts:33`) wraps it and throws `ApiError(status, details)`.
-- **Proactive refresh**: `AuthContext.scheduleTokenRefresh` (`AuthContext.tsx:55-75`) fires at `max((expiresIn - 60) s, 60 s)`. On failure it sets the user to `null`.
-    - `fetchUser` (`:82-104`) tries `/auth/me`; on a 401 it refreshes once and tries `/auth/me` again.
+- **CSRF store** (`api/csrf.ts`): one token per API base URL (`getCsrfToken`/`setCsrfToken`/`rememberCsrfToken`), learnt from every auth answer that carries `csrfToken` or `details.csrfToken`; `fetchCsrfToken` calls `GET /auth/csrf` (concurrent callers share one request).
+- **`authenticatedFetch`** (`api/authenticatedFetch.ts`): sends `X-Kratos-CSRF` on POST/PUT/PATCH/DELETE; on a 419 it fetches the token once and retries once (never a GET); on a 401 it fires `kratosjs-unauthorized` (`{ apiBaseUrl }`) and returns the 401. `AuthProvider` listens and clears the user, so `ProtectedRoute` shows the sign-in page. Caller headers go through `new Headers()` (a `Headers` instance works).
+- **`AuthApiClient`**: `login` fetches the pre-session token (`GET /auth/csrf`) and posts with it (retries once on 419); `verifyChallenge(type, payload, csrfToken?)` posts `{ type, payload }` with the challenge's token and, on a 419 (a reload lost it), asks `/auth/csrf` for `pendingCsrfToken` and retries once; `getCurrentUser` keeps the token; `logout({ everywhere })`. The session is restored with `GET /auth/me` only.
+- **Views router** (`views/router.ts`): sends the page's `csrfToken` prop (the server shares it in every page), never a cookie.
 - **Login challenges**: `login()` returns `authenticated` or `challenge` (`:118-130`). The challenge is answered via `verifyChallenge` → `POST /auth/challenge`, whose error carries `code` (`authApiClient.ts:57-74`). An OAuth challenge arrives in the URL hash (`takeChallengeFromHash`, `AuthContext.tsx:28`).
 - `login()` and `logout()` clear the schema cache because schemas carry per-user capability flags (`authApiClient.ts:37,128`).
 
@@ -148,10 +142,7 @@ Tokens live only in HTTP-only cookies. Every request is sent with `credentials: 
 - **`options.vite` merges are shallow, except `optimizeDeps.include`.** `resolve`, `server` and `ssr` passed in `options.vite` _replace_ the defaults rather than extending them (`ssr` in `ssrConfig()`). `optimizeDeps.include` is appended to the defaults since 5.0 (before, one app entry dropped the validation and i18n pre-bundle and the dev SPA failed on named exports).
 - **Core is a hard runtime dependency.** It is declared an _optional_ peer (`package.json` `peerDependenciesMeta`), but `app.tsx:11` imports `ValidationEngine` at runtime from the deep path `@maxal_studio/kratosjs/dist/validation`. That is why `optimizeDeps` and `commonjsOptions` name core's `dist/` (core is CommonJS).
 - **Tests resolve core through the workspace symlink** to the repo root `dist/` (`node_modules/@maxal_studio/kratosjs -> ../..`). Changes to core `src/validation` or `src/i18n` are invisible to this package's tests until core is rebuilt.
-- **`authenticatedFetch` drops `Headers` instances.** It spreads `options.headers` into `new Headers({...})` (`authenticatedFetch.ts:16-20`). A `Headers` object (or an array of tuples) passed by a caller is silently lost; only plain objects work. It also always sets `Content-Type: application/json`. Uploads therefore send base64 JSON (`FileUploadField.tsx:353`), never `FormData`.
-- **Single-flight is per API base URL string and only lasts while the refresh is in flight** (`authApiClient.ts:120-124`). A late 401 from a request sent with the old cookie triggers a second refresh. That is harmless because refresh is stateless (no server rotation store).
-- **A failed reactive refresh does not log the user out.** `authenticatedFetch` just returns the 401 (`:30-31`). Each caller handles it (e.g. `PageRenderer.tsx:46`, `usePanelMetadata.ts:61`). Only the proactive timer and `fetchUser` clear `user`.
-- **Large `expiresIn` values misfire.** `scheduleTokenRefresh` passes `(expiresIn-60)*1000` straight to `setTimeout` (`AuthContext.tsx:61-63`). With an access-token lifetime over about 24.8 days the delay overflows 2^31-1 ms and the timer fires immediately, which causes a refresh loop.
+- **`authenticatedFetch` always sets `Content-Type: application/json`.** Uploads therefore send base64 JSON (`FileUploadField.tsx:353`), never `FormData`.
 - **`AuthProvider` ignores `apiBaseUrl` changes.** It keeps `useRef(new AuthApiClient(apiBaseUrl))` (`AuthContext.tsx:52`), so a changed prop has no effect.
 - **A missing settings placeholder is silent.** If `index.html` lacks `<!-- KRATOS_PANEL_SETTINGS -->`, nothing is written and the client falls back to `/api` and panel path `/` without an error (`readAdminSettings`, `utils/adminSettings.ts`). Invalid JSON in the element also falls back silently.
 - **A custom shell must write the `#kratos-settings` element**: the client no longer reads the old `window.__KRATOS_*__` globals, and an inline `<script>` setting them is blocked by the shell's CSP anyway (`script-src 'self' 'unsafe-eval'`).

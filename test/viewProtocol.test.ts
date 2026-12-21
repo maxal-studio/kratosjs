@@ -70,7 +70,9 @@ function makeRequest(opts: {
 const shareFns: ViewShareFn[] = [];
 const panelStub = {
 	resolveLocale: () => 'en',
-	getCsrfSecret: () => 'csrf-secret',
+	getAuthService: () => undefined,
+	getViewGuards: () => [],
+	csrfTokenFor: async () => 'csrf-token',
 	getViewShareFns: () => shareFns,
 	getPublicMetadata: () => undefined,
 	resolvePublicMetadata: async () => ({}),
@@ -106,7 +108,9 @@ describe('ViewService view protocol (JSON path)', () => {
 		expect(page.props.title).toBe('Blog');
 		expect(page.props.auth).toEqual({ user: null });
 		expect(page.props.locale).toBe('en');
-		expect(page.props.csrf).toBeNull();
+		// 5.0: `csrfToken` (4.x `csrf`), the session's or the pre-session flow token
+		expect(page.props.csrfToken).toBe('csrf-token');
+		expect(page.props).not.toHaveProperty('csrf');
 	});
 
 	it('filters props to `only` on a partial reload for the same component', async () => {
@@ -221,7 +225,9 @@ describe('ViewService view protocol (JSON path)', () => {
 	it('includes site publicMetadata as a shared prop when configured', async () => {
 		const pmPanel = {
 			resolveLocale: () => 'en',
-			getCsrfSecret: () => 'csrf-secret',
+			getAuthService: () => undefined,
+			getViewGuards: () => [],
+			csrfTokenFor: async () => 'csrf-token',
 			getViewShareFns: () => [],
 			getPublicMetadata: () => ({ title: 'Acme' }),
 			resolvePublicMetadata: async () => ({ title: 'Acme', keywords: 'a,b' }),
@@ -285,78 +291,49 @@ describe('reply.back() target', () => {
 	});
 });
 
-describe('view CSRF tokens', () => {
-	it('signs tokens and refuses a planted (unsigned) pair', async () => {
-		const { mintCsrfToken, verifyCsrfToken, isCsrfTokenSigned } = await import('../src/views/csrf');
-		const secret = 'csrf-secret';
-		const token = mintCsrfToken(secret);
-		expect(isCsrfTokenSigned(token, secret)).toBe(true);
-		expect(verifyCsrfToken(token, token, secret)).toBe(true);
-
-		// An attacker on a sibling subdomain sets the cookie and the header to a value of its choice
-		const planted = 'a'.repeat(64);
-		expect(verifyCsrfToken(planted, planted, secret)).toBe(false);
-		expect(verifyCsrfToken(`${planted}.forged`, `${planted}.forged`, secret)).toBe(false);
-		expect(verifyCsrfToken(token, mintCsrfToken(secret), secret)).toBe(false);
-	});
-
-	it('csrfProtection accepts the header or a _csrf body field', async () => {
+describe('view CSRF tokens (5.0: session-bound, no readable cookie)', () => {
+	// 4.x tests "signs tokens and refuses a planted (unsigned) pair" and "in production reads
+	// only the __Host- cookie" covered the double-submit cookie, which is gone: the token is
+	// HMAC(session id) now, or bound to an HttpOnly flow cookie without a session. Covered
+	// end to end in test/csrfSession.test.ts and the contract suite's auth section.
+	it('csrfProtection accepts the header or a _csrf body field, and refuses a cookie-planted token', async () => {
 		const { csrfProtection } = await import('../src/views/middleware');
-		const { mintCsrfToken } = await import('../src/views/csrf');
-		const secret = 'csrf-secret';
-		const panel = { getCsrfSecret: () => secret } as unknown as Panel;
-		const token = mintCsrfToken(secret);
-		const run = async (headers: Record<string, string>, body?: unknown) => {
-			const req = buildKratosRequest({
-				method: 'POST',
-				url: '/contact',
-				protocol: 'http',
-				headers: { cookie: `kratosjs_csrf=${token}`, ...headers },
-				body,
-				panel,
-			});
-			const { reply, result } = makeReply();
-			let passed = false;
-			await csrfProtection(panel)(req, reply, async () => {
-				passed = true;
-			});
-			return passed ? 200 : result().status;
-		};
-		expect(await run({ 'x-kratos-csrf': token })).toBe(200);
-		expect(await run({}, { _csrf: token })).toBe(200);
-		expect(await run({})).toBe(419);
-		expect(await run({ 'x-kratos-csrf': 'nope' })).toBe(419);
-	});
-
-	it('in production reads only the __Host- cookie, which a sibling subdomain cannot set', async () => {
-		const { csrfProtection } = await import('../src/views/middleware');
-		const { mintCsrfToken } = await import('../src/views/csrf');
-		const secret = 'csrf-secret';
-		const panel = { getCsrfSecret: () => secret } as unknown as Panel;
-		// A valid signed token the attacker fetched from the site, planted from a subdomain
-		const token = mintCsrfToken(secret);
-		const run = async (cookie: string) => {
-			const req = buildKratosRequest({
-				method: 'POST',
-				url: '/contact',
-				protocol: 'https',
-				headers: { cookie, 'x-kratos-csrf': token },
-				panel,
-			});
-			const { reply, result } = makeReply();
-			let passed = false;
-			await csrfProtection(panel)(req, reply, async () => {
-				passed = true;
-			});
-			return passed ? 200 : result().status;
-		};
-		const env = process.env.NODE_ENV;
-		process.env.NODE_ENV = 'production';
+		const { InMemoryHttpAdapter } = await import('../src/http/testing');
+		const { Panel: RealPanel } = await import('../src/Panel');
+		const adapter = new InMemoryHttpAdapter();
+		const panel = RealPanel.make('site').httpAdapter(adapter).adminClient(false);
+		panel.route('get', '/form', (req, reply) =>
+			panel.csrfTokenFor(req, reply).then(token => reply.json({ token })),
+		);
+		panel.route('post', '/contact', csrfProtection(panel), (_req, reply) => reply.json({ ok: true }));
+		await panel.start(0);
 		try {
-			expect(await run(`kratosjs_csrf=${token}`)).toBe(419);
-			expect(await run(`__Host-kratosjs_csrf=${token}`)).toBe(200);
+			const base = `http://127.0.0.1:${adapter.getPort()}`;
+			const page = await fetch(`${base}/form`);
+			const { token } = await page.json();
+			const flow = page.headers
+				.getSetCookie()
+				.map(c => c.split(';')[0])
+				.join('; ');
+			expect(flow).toMatch(/kratos_flow=/);
+			const post = (headers: Record<string, string>, body: unknown = {}) =>
+				fetch(`${base}/contact`, {
+					method: 'POST',
+					headers: { 'content-type': 'application/json', origin: base, ...headers },
+					body: JSON.stringify(body),
+				}).then(r => r.status);
+			expect(await post({ cookie: flow, 'x-kratos-csrf': token })).toBe(200);
+			expect(await post({ cookie: flow }, { _csrf: token })).toBe(200);
+			expect(await post({ cookie: flow })).toBe(419);
+			expect(await post({ cookie: flow, 'x-kratos-csrf': 'nope' })).toBe(419);
+			// A 4.x-style planted pair (cookie + header of the attacker's choice) is refused
+			expect(await post({ cookie: `kratosjs_csrf=${'a'.repeat(64)}`, 'x-kratos-csrf': 'a'.repeat(64) })).toBe(
+				419,
+			);
+			// The token of one flow cookie does not fit another
+			expect(await post({ cookie: 'kratos_flow=other-flow-value', 'x-kratos-csrf': token })).toBe(419);
 		} finally {
-			process.env.NODE_ENV = env;
+			await panel.stop();
 		}
 	});
 });

@@ -255,7 +255,7 @@ export class KoaAdapter extends KratosHttpAdapter {
 		// A panel route on a shared app: its headers and allowIps before the body is read
 		if (matched && !this.ownsApp && !this.admit(ctx)) return;
 		// Large-body routes that need a user: no credentials, no body read
-		if (requiresCredentials && !hasAuthCredentials(ctx.headers)) {
+		if (requiresCredentials && !hasAuthCredentials(ctx.headers, requiresCredentials)) {
 			this.sendErrorResponse(
 				ctx,
 				missingCredentialsResponse(error => this.panel.errorResponse(error, toKratosRequest(ctx, this.panel))),

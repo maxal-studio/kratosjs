@@ -35,7 +35,7 @@ Official plugins (npm `@maxal_studio/kratosjs-plugin-*`; plugin major = KratosJs
 | `logging`      | `LoggingPlugin`     | Audit log of CRUD, actions, errors, `media.*`                                            | server-only; passwords/hashes/secrets/tokens/auth headers/2FA codes stored as `[redacted]`                                                                                  |
 | `csv-export`   | `CsvExportPlugin`   | Export CSV on every table                                                                | server-only; formula-looking text prefixed with `'`                                                                                                                         |
 
-`new TwoFactorPlugin({ issuer, encryptionKey, previousEncryptionKeys, required, recoveryCodes })`: `encryptionKey` encrypts TOTP secrets at rest (AES-256-GCM; ≥ 32 chars or a 32-byte Buffer). Its default, `panel.deriveKey('2fa-secrets')`, changes with the JWT secret and then locks every 2FA user out, so set it in production; on a key change list the old one in `previousEncryptionKeys`. `required: true | (user) => boolean` makes users without 2FA enrol at sign-in (`2fa-enroll` step, then `2fa-recovery-codes` shows the codes until the user confirms they saved them; 30 minutes each). `recoveryCodes` = how many one-time, hashed recovery codes a user gets (default 10). `await plugin.reset(userId)` removes a user's secret and codes (support for lost devices; check who asks).
+`new TwoFactorPlugin({ issuer, encryptionKey, previousEncryptionKeys, required, recoveryCodes })`: `encryptionKey` encrypts TOTP secrets at rest (AES-256-GCM; ≥ 32 chars or a 32-byte Buffer). Its default, `panel.deriveKey('2fa-secrets')`, changes with the app secret (`auth({ secret })`; the same bytes as 4.x for the same value, so passing the old `JWT_SECRET` value keeps it) and then locks every 2FA user out, so set it in production; on a key change list the old one in `previousEncryptionKeys`. `required: true | (user) => boolean` makes users without 2FA enrol at sign-in (`2fa-enroll` step, then `2fa-recovery-codes` shows the codes until the user confirms they saved them; 30 minutes each). `recoveryCodes` = how many one-time, hashed recovery codes a user gets (default 10). `await plugin.reset(userId)` removes a user's secret and codes (support for lost devices; check who asks).
 
 Docs: `/plugins/official` on the docs site.
 
@@ -68,7 +68,7 @@ A plugin is a class the panel calls during setup. It can:
 
 - register **resources**, admin **pages**, **routes**, **hooks**, **validation rules**;
 - register public **SSR view routes** via `panel.route('get', '/path', (req, reply) => reply.view('{name}::Page', props))` — the page component ships in the client manifest's `pages` (namespaced `{name}::`);
-- add **auth providers** or **login steps**;
+- add **sign-in methods** (`defineSignInMethod`) or **login steps** (`panel.registerAuthChallenge`, contract unchanged from 4.x), and listen to **auth events** (`panel.auth().on(...)`);
 - patch existing entities (e.g. the permissions plugin adds a `role` relation to `User`);
 - register **translations** (`registerTranslations`).
 
@@ -79,7 +79,10 @@ Rules for plugin routes that touch users or files:
 - Find rows by id with `primaryKeyWhere(em, entity, id)` (core), never `Number(id)`: ids arrive as strings and may be UUIDs, bigints or ObjectIds.
 - Hash and check passwords with core `hashPassword()` / `verifyPassword()`; don't add `bcrypt`.
 - Answer an allow-list of fields, never the user row (it holds the password hash).
-- Encrypt/sign plugin data with `panel.deriveKey(purpose)` (32 bytes from the JWT secret, one per purpose; throws without `auth({ jwt })`; a JWT secret rotation changes it, so offer a key option for data that must survive one).
+- Encrypt/sign plugin data with `panel.deriveKey(purpose)` (32 bytes from the app secret, one per purpose; throws without `panel.auth({ secret })`; `panel.deriveKeys(purpose)` adds the previous secrets' keys while `secret: [next, current]` rotates; offer a key option for data that must survive a secret change).
+- Auth from a plugin goes through `panel.auth()` (the `AuthService`; call it in `boot`/a route, after the app's `panel.auth({...})`): `on('signed_in' | 'sign_in_failed' | 'signed_out' | 'challenge_passed' | 'challenge_failed' | 'session_revoked' | 'token_created' | 'token_revoked', fn)` for audit logs (ids only; the logging plugin uses these), `revokeSessions({ id }, { tokens? })` after a password or email change, `rotateSession(req, reply)` to keep the current browser signed in with a new session id (returns the new CSRF token for the answer), `tokens.create/list/revoke`. `panel.getAuthManager()`, JWTs and `generateTokens` are gone: never read or sign a token yourself.
+- Plugin routes that write with the session cookie need the CSRF token: the admin client's `authenticatedFetch` (from `@maxal_studio/kratosjs-react`) sends it; a bare `fetch` gets `419 csrf_mismatch`.
+- Count guesses of a plugin's own codes in the auth store: `new ChallengeAttemptLimiter(limits, () => panel.auth().getStore().counters, 'my-plugin')` (database-backed, shared by instances).
 - Store files with `req.uploadMedia(file, { path, filename, contentType, resourceSlug, fieldName })` (hooks, access check, random name) and accept a key from a later request only with its receipt: `verifyUploadReceipt(panel.getMediaSigner(), receipt, { userId, bucket, key })`.
 - Big JSON bodies need a per-route `{ bodyLimit }` (default 1mb).
 - SQL migrations must run on MySQL, MariaDB, PostgreSQL and SQLite, and run again after a failed MySQL run: branch on `sqlSchema(this).dialect` and guard each `alter` with `hasColumn()` (see `references/entities.md` and gotchas §18). The official plugins' migrations do since 4.0. Export them: an app whose migration scripts run without the panel lists them in its own `migrationsList` too, and the panel skips names already listed.

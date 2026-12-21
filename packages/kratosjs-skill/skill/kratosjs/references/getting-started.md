@@ -9,7 +9,7 @@ cd my-app && npm run dev
 
 Flags: `--id uuid` (UUID user ids, SQL only: `onCreate: () => randomUUID()` plus a column default `defaultRaw` on PostgreSQL/MySQL/MariaDB, because `em.insert`/`insertMany` skip `onCreate`; default `increment`), `--no-views` (API + admin only, `.views(false)`), `--no-install`. Non-empty target folder: `new <name|.> --merge` (keep existing files, add the rest) or `--force` (overwrite the scaffold's files); without either it refuses. The admin client builds to `dist/admin-client/` (separate from tsc's `dist/`, so server code in `src/admin/` survives the admin build). `build:admin` is `kratosjs-build-admin` (a bin of core; same as `kratosjs build-admin [--out-dir <dir>] [--config <file> | --no-config]`): it builds with KratosJs's own vite + plugin-react, so the app needs no vite for the admin client, and bundles installed plugin clients. The app's `vite.config.mts` is `export default kratosAdminVite();` — do not add `import { defineConfig } from 'vite'` (it needs vite in the app). Serve a bundle from another folder with `panel.adminClient({ distDir })`.
 
-**Login:** there is no built-in admin password. `new` writes a random `JWT_SECRET` and `ADMIN_SEED_EMAIL="admin@example.com"` + a random `ADMIN_SEED_PASSWORD` to `.env` and prints them; `seedAdminUser()` creates that user on boot only when `ADMIN_SEED_PASSWORD` is set (in production both vars must be set; remove them after the first deploy). Never document or seed `password` as a default.
+**Login:** there is no built-in admin password. `new` writes a random `AUTH_SECRET` and `ADMIN_SEED_EMAIL="admin@example.com"` + a random `ADMIN_SEED_PASSWORD` to `.env` and prints them; `seedAdminUser()` creates that user on boot only when `ADMIN_SEED_PASSWORD` is set (in production both vars must be set; remove them after the first deploy). Never document or seed `password` as a default.
 
 `@maxal_studio/kratosjs-cli` (bin `kratosjs`) is the scaffolder; `@maxal_studio/kratosjs` is the runtime framework. Other CLI commands: `kratosjs make resource <Name>` (writes `src/entities/<Name>.ts` + `src/resources/<Name>Resource.ts`; `--id` defaults to the User entity's; `--id uuid` is refused in a MongoDB app), `kratosjs plugin <name>` (scaffold a plugin — server + React client by default, `--no-client` for server-only), `kratosjs init` (add the admin client to an existing app). Scaffolded apps depend on `^<CLI version>` of every `@maxal_studio` package.
 
@@ -39,7 +39,7 @@ This layout (separate `hooks/`, `actions/`, `cells/` directories) is the convent
 ```ts
 import 'dotenv/config';
 import path from 'path';
-import { Panel, LocalMediaAdapter, EmailAuthProvider } from '@maxal_studio/kratosjs';
+import { Panel, LocalMediaAdapter, entityUsers } from '@maxal_studio/kratosjs';
 import { ExpressAdapter } from '@maxal_studio/kratosjs-express';
 import { MySqlDriver } from '@mikro-orm/mysql';
 import { Migrator } from '@mikro-orm/migrations';
@@ -80,14 +80,9 @@ const adminPanel = Panel.make('admin')
 	.plugins([]);
 
 adminPanel.auth({
-	jwt: {
-		secret: process.env.JWT_SECRET!, // ≥ 32 random chars (`openssl rand -hex 32`); no fallback — production refuses short or placeholder secrets
-		accessTokenExpiry: '15m',
-		refreshTokenExpiry: '7d',
-	},
-	userEntity: User,
-	providers: [new EmailAuthProvider()],
-});
+	secret: process.env.AUTH_SECRET!, // ≥ 32 random chars (`openssl rand -hex 32`); no fallback — production refuses short or placeholder secrets
+	users: { default: entityUsers({ entity: User, canSignIn: user => user.active }) },
+}); // email + password into a session cookie; sessions live in the app's database (see references/auth.md)
 
 adminPanel.useStatic('/assets', path.join(process.cwd(), 'assets'));
 adminPanel.health(); // GET /healthz, /readyz
@@ -100,7 +95,7 @@ adminPanel.start(PORT, async () => {
 
 Seed the first admin yourself from env vars (the scaffold's `seedAdminUser` reads `ADMIN_SEED_EMAIL`/`ADMIN_SEED_PASSWORD`, hashes with `hashPassword()`, and creates nothing without a password) — never hard-code a password.
 
-A panel with no resources, plugin entities or `auth({ userEntity })` starts **without** `.orm()` (an API-only or views-only server); anything that needs the database then fails at `start()` with a message naming it.
+A panel with no resources, plugin entities or database-backed auth (`entityUsers`, the default auth store) starts **without** `.orm()` (an API-only or views-only server); anything that needs the database then fails at `start()` with a message naming it.
 
 Key `Panel` builder methods: `.title()`, `.favicon()`, `.icon()`, `.httpAdapter(adapter)` (required; `new ExpressAdapter()` from `@maxal_studio/kratosjs-express`), `.orm(config, options)`, `.mediaAdapters([...])`, `.resources([...])`, `.pages([...])`, `.plugins([...])`, `.auth({...})`, `.i18n({...})`, `.useStatic(route, dir, { untrusted?, immutable? })` (`untrusted` for user uploads; `immutable` for content-hashed files → `max-age=31536000, immutable`), `.route(method, path, ...handlers)` (bare public route; handler gets framework-neutral `(req: KratosRequest, reply: KratosReply)` — `reply.json(...)`/`reply.view(...)`, not `res.json(...)`; add `adminRoute(panel)` middleware for a base-path-prefixed + auth-required API route; `.registerRoute(...)` is the deprecated alias for `route(m, p, adminRoute(panel), ...h)`), `.views(config)` (enable SSR public pages), `.http({ bodyLimit, uploadBodyLimit, cors, trustProxy, securityHeaders, allowIps, … })` (see `references/api.md`), `.adminClient(false)` (headless), `.viewsOnly()` (public site: views + app routes, no resource API or admin; `panel.printRoutes()` after `start()` lists what is served), `.panelPath('/admin')` (serve the admin UI under a sub-path; framework default `/`, the scaffold sets `/admin`; backend-only — no vite.config change needed), `.health({ checks })`, `.enableShutdownHooks()`, `.start(port, onReady)`, `.stop({ timeoutMs, closeDatabase })`. Escape hatch to raw Express: `getExpressApp(panel)` / `panel.getServer<Express>()` (register raw routes before `start()`). Access the ORM/EM at runtime with `panel.getOrm().em.fork()` or `panel.getEm().fork()`.
 

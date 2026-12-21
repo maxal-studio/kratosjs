@@ -9,6 +9,7 @@ export function buildRequestContext(panel: Panel, req: KratosRequest): RequestCo
 		request: req,
 		ip: req.ip,
 		user: req.authUser,
+		...(req.auth ? { auth: req.auth } : {}),
 		query: req.query,
 		body: req.body as Record<string, any> | undefined,
 		headers: req.headers,

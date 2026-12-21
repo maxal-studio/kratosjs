@@ -6,12 +6,18 @@ import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
  */
 export class MediaSigner {
 	private readonly key: Buffer;
+	/** Keys of previous secrets: still accepted by {@link verify} (secret rotation). */
+	private readonly previous: Buffer[];
 
-	constructor(secret: string | Buffer) {
-		if (!secret || (typeof secret === 'string' && secret.length < 16)) {
-			throw new Error('[kratosjs] A media signing secret needs at least 16 characters.');
-		}
-		this.key = Buffer.isBuffer(secret) ? secret : Buffer.from(secret, 'utf8');
+	constructor(secret: string | Buffer, previous: Array<string | Buffer> = []) {
+		const toKey = (value: string | Buffer) => {
+			if (!value || (typeof value === 'string' && value.length < 16)) {
+				throw new Error('[kratosjs] A media signing secret needs at least 16 characters.');
+			}
+			return Buffer.isBuffer(value) ? value : Buffer.from(value, 'utf8');
+		};
+		this.key = toKey(secret);
+		this.previous = previous.map(toKey);
 	}
 
 	/** A signer with a random per-process secret (tokens die with the process). */
@@ -19,20 +25,33 @@ export class MediaSigner {
 		return new MediaSigner(randomBytes(32));
 	}
 
-	/** Derive a purpose-bound signer from an app secret (e.g. the JWT secret). */
-	static derive(appSecret: string, purpose: string): MediaSigner {
-		return new MediaSigner(createHmac('sha256', appSecret).update(`kratosjs:${purpose}`).digest());
+	/**
+	 * Derive a purpose-bound signer from the app secret (`auth({ secret })`, as in 4.x), or from
+	 * `[current, ...previous]`: it signs with the current one and verifies with each.
+	 */
+	static derive(appSecret: string | readonly string[], purpose: string): MediaSigner {
+		const secrets = typeof appSecret === 'string' ? [appSecret] : [...appSecret];
+		const keys = secrets.map(secret => createHmac('sha256', secret).update(`kratosjs:${purpose}`).digest());
+		return new MediaSigner(keys[0], keys.slice(1));
 	}
 
 	sign(payload: string): string {
-		return createHmac('sha256', this.key).update(payload).digest('base64url');
+		return MediaSigner.mac(this.key, payload);
 	}
 
 	verify(payload: string, signature: string | undefined | null): boolean {
 		if (typeof signature !== 'string' || signature.length === 0) return false;
-		const expected = Buffer.from(this.sign(payload));
 		const given = Buffer.from(signature);
-		return expected.length === given.length && timingSafeEqual(expected, given);
+		let ok = false;
+		for (const key of [this.key, ...this.previous]) {
+			const expected = Buffer.from(MediaSigner.mac(key, payload));
+			if (expected.length === given.length && timingSafeEqual(expected, given)) ok = true;
+		}
+		return ok;
+	}
+
+	private static mac(key: Buffer, payload: string): string {
+		return createHmac('sha256', key).update(payload).digest('base64url');
 	}
 }
 

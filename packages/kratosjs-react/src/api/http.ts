@@ -22,12 +22,13 @@ export class ApiError extends Error {
 }
 
 export interface ApiFetchOptions extends RequestInit {
-	/** Base URL of the panel API, used for token refresh on 401 */
+	/** Base URL of the panel API (keys the session's CSRF token; `${apiBaseUrl}/auth/csrf` re-fetches it) */
 	apiBaseUrl: string;
 }
 
 /**
- * JSON fetch with auth + token refresh + uniform error handling.
+ * JSON fetch with the session cookie, the CSRF header on writes (one retry after a 419) and
+ * uniform error handling. A 401 means signed out (see `authenticatedFetch`).
  * Throws ApiError on any non-ok response, preserving the server message.
  */
 export async function apiFetch<T = unknown>(url: string, options: ApiFetchOptions): Promise<T> {

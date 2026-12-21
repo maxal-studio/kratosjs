@@ -4,11 +4,11 @@ A [KratosJs](https://github.com/maxal-studio/kratosjs) app using **{{driverLabel
 
 ## Getting started
 
-1. Check the environment file. `kratosjs new` wrote `.env` with a random `JWT_SECRET`; in a
+1. Check the environment file. `kratosjs new` wrote `.env` with a random `AUTH_SECRET`; in a
    fresh clone, copy the example and set the secret:
 
 ```bash
-cp .env.example .env   # then set JWT_SECRET (openssl rand -hex 32) and the database settings
+cp .env.example .env   # then set AUTH_SECRET (openssl rand -hex 32) and the database settings
 ```
 
 2. Install dependencies (if you scaffolded with `--no-install`):
@@ -29,6 +29,10 @@ An admin user is seeded on first boot from `ADMIN_SEED_EMAIL` / `ADMIN_SEED_PASS
 `.env`: `kratosjs new` set the email to `admin@example.com` and the password to a random
 value it printed. There is no built-in password: without `ADMIN_SEED_PASSWORD` nothing is
 seeded. In production set both for the first deploy, then remove them.
+
+Signing in creates a session: an HttpOnly cookie that ends after 2 hours idle or 12 hours.
+Sessions are stored in the app's database (the `kratos_*` tables KratosJs creates on boot),
+so a restart signs nobody out. See `panel.auth(...)` in `src/panel.ts`.
 
 ## Project structure
 
@@ -65,7 +69,7 @@ npm run build   # {{buildDescription}}
 npm start       # runs dist/index.js with NODE_ENV=production
 ```
 
-Production needs `JWT_SECRET` (at least 32 characters). Uploads are stored in `uploads/` and
+Production needs `AUTH_SECRET` (at least 32 characters). Uploads are stored in `uploads/` and
 `uploads-private/`; keep them on persistent storage. With Docker:
 
 ```bash

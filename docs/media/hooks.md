@@ -47,7 +47,7 @@ Each hook receives one mutable `MediaHookContext`:
 
 When making **authorization** decisions, mind where each field comes from:
 
-- **Server-trusted**: `user` (from the JWT), `resourceSlug` (from the route), `key` (the storage key on delete) and `receiptValid`.
+- **Server-trusted**: `user` (the user of the request's session), `resourceSlug` (from the route), `key` (the storage key on delete) and `receiptValid`.
 - **Client hints**: `fieldName`, `isArray`, `existingValue` arrive in the request body on the upload route and can be forged. Use them for logging/UX or to scope a transform, **not** to gate access. A delete hook that replaces the receipt check must verify `key` ownership itself.
 
 ### Backend cascade deletes

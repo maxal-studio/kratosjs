@@ -184,7 +184,7 @@ The options object may come anywhere before the handler; `adminRoute(panel)` and
 middleware keep working.
 
 A route that needs a signed-in user (`adminRoute(panel)` or `{ auth: 'required' }`) **and** has its own `bodyLimit` answers `401` to a request that carries
-no credentials (no auth cookie, no `Authorization: Bearer` header) before reading its body:
+no credentials (no session cookie of a guard it accepts, no `Authorization: Bearer` header) before reading its body:
 anonymous clients can't make the server parse large bodies. The panel's media upload routes
 work the same way.
 
@@ -210,9 +210,10 @@ panel.route('post', '/newsletter', { body: 'form' }, async (req, reply) => {
 
 The form is parsed flat: every key maps to a string (`a[b]=1` is the key `'a[b]'`, never a
 nested object), a repeated key keeps its first value, and `__proto__`, `constructor` and
-`prototype` are dropped. The route's `bodyLimit` applies, and the route still takes JSON. A
-form route gets no CSRF check by itself: add `csrfProtection(panel)` and post the page's
-`csrf` prop as a hidden `_csrf` field (see [Views](/backend/views)). On an app you passed to
+`prototype` are dropped. The route's `bodyLimit` applies, and the route still takes JSON. With
+`panel.auth()` configured, a form route checks the Origin and the CSRF token itself: post the
+page's `csrfToken` prop as a hidden `_csrf` field (see [Views](/backend/views)). On a panel
+without auth, add `csrfProtection(panel)` to the route. On an app you passed to
 the adapter (`new ExpressAdapter({ app })`, NestJS) your app's own routes keep their own body
 parsers.
 
@@ -232,16 +233,26 @@ website make requests with your users' cookies, so the panel warns about it when
 
 ### Writes from other sites (CSRF)
 
-A write (`POST`, `PUT`, `PATCH`, `DELETE`) that signs in with the auth **cookie** is refused
-with `403 { code: 'cross_site_request' }` when another site made the browser send it. The
-panel reads `Sec-Fetch-Site` (every current browser sends it): `same-origin` passes, anything
-else passes only from an origin in your CORS allow-list. Without that header an `Origin` must
-name this host. Requests with an `Authorization: Bearer` header, reads, and clients that send
-neither header (curl, server-to-server) are not affected. `/auth/refresh` and `/auth/logout`
-follow the same rule.
+A write (`POST`, `PUT`, `PATCH`, `DELETE`) that a session **cookie** authenticates passes two
+checks:
+
+1. **Where it comes from.** The panel reads `Sec-Fetch-Site` (every current browser sends it):
+   `same-origin` passes, anything else passes only from an origin in your CORS allow-list.
+   Without that header an `Origin` must name this host. A write from another site, or one with
+   neither header, is refused with `403 { code: 'cross_site_request' }`.
+2. **The session's CSRF token**, in the `X-Kratos-CSRF` header (or a `_csrf` field of a form
+   post): `419 { code: 'csrf_mismatch' }` without it. The token comes in the answers of
+   `/auth/login`, `/auth/me` and `/auth/csrf`, and in the views' `csrfToken` prop. The admin
+   client and the views router send it.
+
+`/auth/login`, `/auth/challenge` and `/auth/logout` follow the same rules (sign-in with the
+pre-session token from `/auth/csrf`). Requests with an `Authorization: Bearer` header and reads
+are not affected; a script that writes uses an [API token](/authentication/overview#api-tokens),
+not the cookie.
 
 A separate front end that writes with the cookie must be in the CORS allow-list with
-`credentials: true`; one that sends `Authorization: Bearer` needs nothing.
+`credentials: true`, and sends the token like the admin client; one that sends
+`Authorization: Bearer` needs neither.
 
 ### Security headers
 

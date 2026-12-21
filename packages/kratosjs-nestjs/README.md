@@ -50,7 +50,7 @@ Use `.panelPath('/admin')` to keep the admin UI off the domain root so NestJS ca
 ```typescript
 // panel.ts
 import path from 'node:path';
-import { Panel, EmailAuthProvider } from '@maxal_studio/kratosjs';
+import { Panel, entityUsers } from '@maxal_studio/kratosjs';
 import { SqliteDriver } from '@mikro-orm/sqlite';
 import { User } from './entities/User';
 import { Todo } from './entities/Todo';
@@ -72,14 +72,11 @@ export function buildAdminPanel(): Panel {
 				{ migrate: false, updateSchema: true },
 			)
 			.resources([TodoResource, UserResource])
+			// Email + password sign-in into a session cookie stored in the database.
+			// AUTH_SECRET: at least 32 random characters ('change-me' is refused in production).
 			.auth({
-				jwt: {
-					secret: process.env.JWT_SECRET || 'change-me',
-					accessTokenExpiry: '15m',
-					refreshTokenExpiry: '7d',
-				},
-				userEntity: User,
-				providers: [new EmailAuthProvider()],
+				secret: process.env.AUTH_SECRET || 'change-me',
+				users: { default: entityUsers({ entity: User }) },
 			})
 		// NO .httpAdapter() and NO .start() — mountKratos() does both.
 	);

@@ -7,9 +7,8 @@ An Inertia-style SSR layer for public pages that live outside the admin SPA. A `
 ## Files
 
 - `src/views/ViewService.ts` — `handleView` decision tree (:177), shared props (:261), cache headers (`setViewCacheHeaders` :65), prod build loading (`initProd` :126), dev SSR through Vite (`renderHtml` :301), placeholder substitution (:321), modulepreload tags from the manifest (:340).
-- `src/views/pipeline.ts` — `composeRoute` (:204): the pipeline for every `panel.route()` route; it applies the route's `securityHeaders` option to the reply (:283, `setRouteSecurityHeaders` in `src/http/reply.ts`) and marks where theme G's CSRF check for `body: 'form'` routes goes (TODO at :275); `createViewReply` (:55) adds `view/back/intended`; `handleRouteError` (:126); `backTarget` (:32).
-- `src/views/middleware.ts` — `viewAuth` (:28), `csrfProtection` (:68).
-- `src/views/csrf.ts` — `mintCsrfToken`, `isCsrfTokenSigned`, `verifyCsrfToken` (signed double-submit).
+- `src/views/pipeline.ts` — `composeRoute` (:204): the pipeline for every `panel.route()` route; it applies the route's `securityHeaders` option to the reply (:283, `setRouteSecurityHeaders` in `src/http/reply.ts`) runs the session-bound CSRF step on `body: 'form'` routes when `auth()` is configured and `views({ csrf })` is on (:253); `createViewReply` (:55) adds `view/back/intended`; `handleRouteError` (:126); `backTarget` (:32).
+- `src/views/middleware.ts` — `viewAuth(panel, { guard, onAuthFailure })`, `csrfProtection(panel, { guard })` (both through `src/auth`; the token model is in `docs/modules/auth.md`). `src/views/csrf.ts` (the 4.x double-submit cookie) is gone.
 - `src/views/protocol.ts` — header, cookie and element names; `ViewPage`; `lazyProp`/`resolveProps` (:104); `serializeViewPage` (escapes `<`).
 - `src/views/flash.ts` — base64url JSON flash encode/decode (not signed).
 - `src/views/redirect.ts` — `safeRedirectPath`, `intendedPath`, `withRedirectParam`, `REDIRECT_PARAM='redirect'`.
@@ -20,21 +19,21 @@ An Inertia-style SSR layer for public pages that live outside the admin SPA. A `
     - `route()` :1274-1347, `registerRoute()` (deprecated, adds `adminRoute`) :1355.
     - `notFound()` :1148, `errorView()` :1180, `renderNotFound` :1194, `buildNotFoundHandler` :1202.
     - `views()` :1415, `shouldActivateViews` :1437, `viewShare` :1460, `publicMetadata` :1488.
-    - `getResolvedViewsConfig`/`resolveViewsConfig` :1514-1532, `getViewService` :1548, `getCsrfSecret` :1038.
+    - `getResolvedViewsConfig`/`resolveViewsConfig` :1514-1532, `getViewService`, `getViewGuards()` (the guards views read: `views({ guard })`, else the panel guard), `csrfTokenFor(req, reply)`, `verifyCsrf(req, reply, guards)`.
     - Activation in `start()` :1748-1774, dev server binding :1830-1841.
     - `getRouteTable` :2970 (route() routes come before the panel API table; under `viewsOnly()` only the `auth` routes of the panel table are kept, :2994), `viewsOnly()` :3007, `isViewsOnly()` :3013, `printRoutes()` :3024.
-- Client: `packages/kratosjs-react/src/views/` (`router.ts` sends the CSRF header at :190-194, `useForm.ts`, `hydrate.tsx`, `protocol.ts`), `packages/kratosjs-react/src/server/index.tsx`, scaffolding in `src/scaffold/viewsClient.ts`.
+- Client: `packages/kratosjs-react/src/views/` (`router.ts` sends the page's `csrfToken` prop as `X-Kratos-CSRF` on writes, `useForm.ts`, `hydrate.tsx`, `protocol.ts`), `packages/kratosjs-react/src/server/index.tsx`, scaffolding in `src/scaffold/viewsClient.ts`.
 
 ## Public API (`src/index.ts:104-145`)
 
-- Middleware: `adminRoute(panel, {auth?})`, `requireAuth(panel)`, `optionalAuth(panel)` (from `src/http/routeMiddleware.ts`), `viewAuth(panel, {onAuthFailure?: 'redirect'|'json'})`, `csrfProtection(panel)`.
+- Middleware: `adminRoute(panel, {auth?, abilities?})`, `requireAuth(panel, {guard?})`, `optionalAuth(panel, {guard?})` (from `src/http/routeMiddleware.ts`), `viewAuth(panel, {guard?, onAuthFailure?: 'redirect'|'json'})`, `csrfProtection(panel, {guard?})`. Route options `{ auth, guard, abilities }`.
 - `ViewService`, `lazyProp(factory)`, `isLazyProp`, `resolveProps(props, {only, except, partial})`.
-- CSRF and flash helpers: `mintCsrfToken(secret?)`, `verifyCsrfToken(cookie, submitted, secret?)`, `encodeFlash`, `decodeFlash`.
+- Flash helpers: `encodeFlash`, `decodeFlash` (5.0 removed `mintCsrfToken`/`verifyCsrfToken`).
 - Errors and redirects: `describeViewError(err, req?)`, `safeRedirectPath(v)`, `intendedPath(req, fallback='/')`.
 - Header constants:
     - `VIEW_HEADER='x-kratos-view'`, `VIEW_VERSION_HEADER`, `VIEW_ONLY_HEADER`, `VIEW_EXCEPT_HEADER`, `VIEW_COMPONENT_HEADER`.
     - `VIEW_RESPONSE_HEADER='X-Kratos-View'`, `VIEW_LOCATION_HEADER='X-Kratos-Location'`, `CSRF_HEADER='x-kratos-csrf'`.
-- Cookie and element constants: `CSRF_COOKIE='kratosjs_csrf'`, `CSRF_COOKIE_SECURE='__Host-kratosjs_csrf'`, `csrfCookieName()`, `FLASH_COOKIE='kratosjs_view_flash'`, `VIEW_PAGE_ELEMENT_ID='__KRATOS_VIEW_PAGE__'`.
+- Cookie and element constants: `FLASH_COOKIE='kratosjs_view_flash'`, `VIEW_PAGE_ELEMENT_ID='__KRATOS_VIEW_PAGE__'`.
 - Types: `ViewPage`, `LazyProp`, `KratosViewReply`, `KratosViewHandler`, `KratosRouteFn`, `RouteOptions`, `RouteOpenApi`, `ViewReplyOptions`, `AdminRouteConfig`, `ViewsConfig`, `HtmlLangOption`, `ResolvedViewsConfig`, `ViewShareFn`, `ViewRenderFn`, `ViewRenderResult`, `ViewErrorInfo`, `ErrorViewHandler`.
 - Panel methods: `route(method, path, ...[options|middleware]..., handler)`, `views(cfg|false)`, `viewShare(fn)`, `publicMetadata(data|fn)`, `notFound(...h)`, `errorView(view|fn|false)`, `getViewService()`.
 - `KratosViewReply` (`types.ts:10-34`):
@@ -73,15 +72,13 @@ An Inertia-style SSR layer for public pages that live outside the admin SPA. A `
     - `Vary: X-Kratos-View`, merged with any existing `Vary`; personal answers also `Vary: Cookie`.
     - `Cache-Control`: `no-store` for JSON and for personal HTML, `private, no-cache` for other HTML (anonymous with `csrf: false`). A `Cache-Control` the route set itself wins.
     - The HTML itself gets the document CSP from `reply.html()` (`src/http/reply.ts`, see `http.md`).
-2. **CSRF mint, on full HTML loads only, when `config.csrf`:**
-    - It runs when the cookie is missing or not signed with `panel.getCsrfSecret()`.
-    - Cookie `csrfCookieName()` with `{path:'/', sameSite:'lax', secure: NODE_ENV==='production'}`: **not httpOnly** (the client reads it) and no maxAge, so it is a session cookie (:195-204).
+2. **Who and the token, when `config.csrf`:** with `auth()`, a valid session cookie of the view guards sets `req.auth` (no auth step needed); `csrfToken = panel.csrfTokenFor(req, reply)`: the session's token, or (signed out) the flow token, which sets the HttpOnly `kratos_flow` cookie. No readable cookie.
 3. Partial reload: only when it is a view request with `only` or `except`, and the `X-Kratos-View-Component` header is missing or equals the component (:207-213).
     - Lazy props resolve only when named in `only`.
     - Function or promise props are awaited concurrently (`protocol.ts:104-135`).
 4. Shared props (:261-286):
     - `auth: {user: req.authUser ?? null}` and `locale` (`panel.resolveLocale`).
-    - `csrf`, when `config.csrf` is on.
+    - `csrfToken`, when `config.csrf` is on (4.x: `csrf`).
     - `publicMetadata`, when configured.
     - Each `viewShare(req)` result, merged in order; later results win. Page props override shared props.
 5. Flash: `kratosjs_view_flash`'s `errors` is merged into `props.errors`, then the cookie is cleared (:223-229).
@@ -91,18 +88,12 @@ An Inertia-style SSR layer for public pages that live outside the admin SPA. A `
     - **Dev**: `devServer.transformIndexHtml`, then `ssrLoadModule('/src/views/entry-server.tsx')`.
     - Placeholders: `<!--kratos-head-->`, `<!--kratos-app-->`, `<!--kratos-page-->`. The last becomes `<script type="application/json" id="__KRATOS_VIEW_PAGE__">`.
 
-## CSRF (`middleware.ts:68`, `csrf.ts`)
+## CSRF (5.0, `src/auth/csrf.ts`, `AuthService.verifyCsrf`)
 
-- **Model**: a double-submit cookie.
-    - Token = `<64-hex nonce>.<HMAC-SHA256(secret, "kratosjs:csrf:"+nonce) base64url>`.
-    - Verification needs the cookie and the submitted value to be equal (timing-safe), and the cookie's signature to be valid. Failure is **419** `csrf_mismatch`.
-- **Where the token is read**:
-    - The `x-kratos-csrf` header comes first.
-    - Then `req.body._csrf`, when it is a string (:75-76).
-    - A **urlencoded** `_csrf` field is read only on a `body: 'form'` route: every other route answers a urlencoded body with 415 before any middleware runs (`classifyRequestBody`, `src/http/bodies.ts`), on every adapter. On a form route `parseFormBody` gives `req.body._csrf` as a string (the first value), so `csrfProtection` works there. The token is still the double-submit cookie, not bound to a session: a session-bound check for form routes is theme G (TODO at `pipeline.ts:275`).
-- GET, HEAD and OPTIONS skip the check.
-- **Secret** (`Panel.ts:974-980`): `HMAC(jwtSecret, 'kratosjs:csrf')` when `auth()` is configured, otherwise **32 random bytes per process**. `auth()` resets it (`Panel.ts:2203`).
-- **Cookie name**: `__Host-kratosjs_csrf` when `NODE_ENV==='production'`, else `kratosjs_csrf` (`protocol.ts:39`). The client reads both (`router.ts:192`).
+- **Model**: a synchronizer token bound to the session: `HMAC(deriveKey('auth:csrf'), "session\0<guard>\0<session id>")`; signed out, bound to the HttpOnly `kratos_flow` cookie (`FlowCsrf`; without `auth()` its key is random per process). Plus the Origin / `Sec-Fetch-Site` check: a write with neither header, or from another site, is 403 `cross_site_request`. A wrong or missing token is **419** `csrf_mismatch`.
+- **Where the token is read**: the `x-kratos-csrf` header, then `req.body._csrf` (a string). A urlencoded body reaches only `body: 'form'` routes (others answer 415 first).
+- **Where it is checked**: the auth step of every cookie-authenticated unsafe request (panel API and routes with `auth`/`guard`); `body: 'form'` routes when `auth()` is configured; `csrfProtection()` routes. `views({ csrf: false })` turns off the form-route step, `csrfProtection` and the shared prop (not the auth step).
+- GET, HEAD and OPTIONS skip the check. The token rotates with the session (sign-in, challenge done, `rotateSession`).
 
 ## Config (`panel.views({...})`, defaults in `Panel.ts:1521-1532`)
 
@@ -138,18 +129,16 @@ Without `viewsOnly()`, a Panel with views and no resources still registers:
     - All `/:resource/...` routes (404 for an unknown resource).
 - **The admin SPA** is served unless `panel.adminClient(false)` (`Panel.ts:1082`, :1830). With the default `panelPath:'/'` its catch-all covers the whole domain for GETs no route matched. In dev the Vite dev server is created even with the SPA off (:1825-1841).
 - **Cookies a views-only site can set**:
-    - The CSRF cookie, on every full-HTML `reply.view()`.
+    - `kratos_flow` (HttpOnly, lax, 12 h), when a signed-out visitor gets a CSRF token.
     - `kratosjs_view_flash`: httpOnly, lax, path /, 15 s, set by `back({errors})` (`pipeline.ts:95-101`).
-    - With `auth()`: `kratosjs_access_token`/`kratosjs_refresh_token` and `oauth_*` (see `auth.md`).
+    - With `auth()`: `kratos_<guard>_session` and `kratos_<guard>_session_pending` (see `auth.md`).
 
 ## Gotchas
 
-- **`views({csrf:false})` does not turn off `csrfProtection`.** The middleware never reads `config.csrf` (`middleware.ts:68-83`), but with `csrf:false` no cookie is ever minted (`ViewService.ts:196`), so every protected write gets 419.
-- **`csrf` on (the default) makes every views HTML answer `no-store`**, also for anonymous visitors (`ViewService.ts:188`): the page embeds the visitor's token. A public page that should be cached sets its own `Cache-Control` (and must then not rely on the embedded token).
-- **The CSRF cookie is minted only by a full-HTML `reply.view()`.** A client that never loaded a view page (an API caller, or a site of JSON routes only) has no cookie, so `csrfProtection` always answers 419.
-- **Without `auth()` the CSRF secret is random per process.** After a restart, or across several instances, existing cookies fail verification (419) until the next full page load re-mints them (`ViewService.ts:196`).
-- **`auth.user` in shared props is `null` on bare routes** even for a signed-in browser, because no auth step ran. Add `{auth:'optional'}` or `viewAuth`. When it is set, the full access-token payload is embedded in the HTML (`ViewService.ts:266`).
-- **`viewAuth` swallows cross-site and invalid tokens as "signed out".** It uses `optionalAuthMiddleware` (`middleware.ts:33`): browsers are redirected 302 to `loginPath?redirect=<req.url>`, view requests get 409 plus `X-Kratos-Location`, and `onAuthFailure:'json'` gives 401 `missing_credentials`.
+- **`csrf` on (the default) makes every views HTML answer `no-store`**, also for anonymous visitors (`ViewService.ts:190`): the page embeds the visitor's token. A public page that should be cached sets its own `Cache-Control` (and must then not rely on the embedded token).
+- **Without `auth()`, `body: 'form'` routes skip CSRF** (there is no session to bind to); add `csrfProtection(panel)` to protect an anonymous form with the flow token.
+- **`auth.user` in shared props** comes from a valid session cookie of the view guards even on bare routes; a token guard never fills it.
+- **`viewAuth` treats cross-site and invalid sessions as "signed out"**: browsers are redirected 302 to `loginPath?redirect=<req.url>`, view requests get 409 plus `X-Kratos-Location`, and `onAuthFailure:'json'` gives 401 `missing_credentials`.
 - **`back(data)` flashes only `data.errors`** (`pipeline.ts:95-99`); other keys are dropped. The flash cookie is unsigned, so the client can forge its contents.
     - `errorBag` keeps only the single `field`/message of a `ValidationError` (`pipeline.ts:22-25`).
 - **The 409 version check runs only for GET view requests** (`ViewService.ts:242`). Dev has no version (`null`), so it never triggers there.
@@ -160,8 +149,8 @@ Without `viewsOnly()`, a Panel with views and no resources still registers:
 ## Tests
 
 - `npx vitest run test/<name>.test.ts`:
-    - `viewProtocol` (props, partials, lazy, CSRF mint), `viewRoutes`, `viewRedirect` (`safeRedirectPath`/`intended`/`viewAuth`).
+    - `viewProtocol` (props, partials, lazy, `csrfToken` prop, `csrfProtection`), `viewRoutes`, `viewRedirect` (`safeRedirectPath`/`intended`/`viewAuth`).
     - `viewErrors` (errorView, notFound, 422), `viewHtmlLang`, `viewSubstitute`.
     - `viewsProdBuild`, `viewsStartup` (activation rules), `viteKratosViews`.
-    - `routeLayer` (`adminRoute`/`requireAuth`/options/CSRF), `panelHttpSecurity` (`viewsOnly()`, bodies, document CSP), `viewRoutes` (views cache headers).
+    - `routeLayer` (`adminRoute`/`requireAuth`/options/CSRF), `csrfSession` (session-bound CSRF, form routes, login CSRF), `panelHttpSecurity` (`viewsOnly()`, bodies, document CSP), `viewRoutes` (views cache headers).
 - Client: `npx vitest run src/views/router.test.tsx src/views/views.test.tsx` in `packages/kratosjs-react`. Shared fixture: `test/viewTestPanel.ts`.

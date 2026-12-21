@@ -611,14 +611,45 @@ any file in the bucket. `req.formatMediaKey(key, bucket?)` builds the stored med
 ## Keys for your own data
 
 A plugin that encrypts or signs its own data takes a key from `panel.deriveKey(purpose)`: 32
-bytes derived from the JWT secret, the same on every start and different for every purpose
-(the 2FA plugin encrypts TOTP secrets with `deriveKey('2fa-secrets')`). It throws without
-`panel.auth({ jwt })`. Changing the JWT secret changes every derived key, so let app owners pass
-their own key as a plugin option when the data must outlive a secret rotation.
+bytes derived from the app secret (`panel.auth({ secret })`), the same on every start and
+different for every purpose (the 2FA plugin encrypts TOTP secrets with
+`deriveKey('2fa-secrets')`). It throws without `panel.auth({ secret })`. The derivation is the
+same as in 4.x, so an app that keeps its secret keeps its keys.
+
+When the app rotates its secret (`secret: [current, previous]`), `deriveKey` uses the current
+one and `panel.deriveKeys(purpose)` returns the current key, then each previous one: try them
+in order to read data written before the rotation, and write with the first. Let app owners
+pass their own key as a plugin option when the data must outlive the secret.
 
 ```ts
 const key = panel.deriveKey('my-plugin-tokens'); // Buffer(32), e.g. for AES-256-GCM
+const readKeys = panel.deriveKeys('my-plugin-tokens'); // [current, ...previous]
 ```
+
+## Auth events and sessions
+
+Read who signed in from the auth API, not from cookies or tokens. `panel.auth()` (no argument)
+returns it once the app has called `panel.auth({ ... })`:
+
+```ts
+register(panel: Panel): void {
+	if (!panel.hasAuth()) return; // a panel without sign-in
+
+	// Ids only: never a password, a code, a token or a session id
+	panel.auth().on('signed_in', ({ guard, userId, method, ip }) => console.log('signed in', { guard, userId, method, ip }));
+	panel.auth().on('sign_in_failed', ({ reason, step, userId }) => console.log('sign-in failed', { reason, step, userId }));
+}
+
+// After a password change: end every other session and token of the user
+await panel.auth().revokeSessions({ id: req.authUser!.id });
+```
+
+The events are `signed_in`, `sign_in_failed`, `signed_out`, `challenge_passed`,
+`challenge_failed`, `session_revoked`, `token_created` and `token_revoked`. Listeners are
+awaited in order; one that throws is logged and never fails the request. `revokeSessions`
+also ends the current browser's session; call `panel.auth().rotateSession(req, reply)`
+instead when only the current session needs a new id (it returns the new CSRF token). To add a
+step to sign-in (two-factor), see [Auth Challenge Plugins](./auth-plugins.md).
 
 ## Async Plugin Registration
 

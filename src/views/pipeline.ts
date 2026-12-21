@@ -4,9 +4,9 @@ import type { Panel } from '../Panel';
 import { composeHandler, localeContextStep, contextRunnerStep } from '../http/pipeline';
 import { sendError } from '../http/errors';
 import { setRouteSecurityHeaders } from '../http/reply';
-import { authMiddleware, optionalAuthMiddleware } from '../auth/middleware';
+import { authStep } from '../auth/middleware';
 import { ValidationError } from '../resource/types';
-import { isHttpError, UnauthorizedError } from '../http/HttpError';
+import { isHttpError } from '../http/HttpError';
 import { acceptsHtml, describeViewError, fallbackErrorHtml } from './errors';
 import type { BufferedRoute, KratosViewReply, ViewReplyOptions } from './types';
 import { FLASH_COOKIE, VIEW_HEADER } from './protocol';
@@ -224,21 +224,16 @@ export function composeRoute(
 	}
 
 	if (route.admin) {
-		const authManager = panel.getAuthManager();
-		if (route.admin.auth === 'optional') {
-			steps.push(optionalAuthMiddleware(authManager));
-		} else if (authManager) {
-			steps.push(authMiddleware(authManager));
-		} else if (route.admin.failClosed) {
-			// `{ auth: 'required' }` asked for explicitly: no auth configured → 401
-			steps.push(async (req, reply) => {
-				const error = new UnauthorizedError('Authentication is not configured', {
-					code: 'auth_not_configured',
-				});
-				sendError(reply, error, req, { legacyErrorField: true });
-			});
-		}
-		// Otherwise (no failClosed) required auth applies only when auth is configured.
+		// The panel guard unless the route names its own; without auth() a required route
+		// answers 401 only when it asked for auth explicitly (failClosed)
+		steps.push(
+			authStep(panel, {
+				mode: route.admin.auth,
+				...(route.admin.failClosed ? { failClosed: true } : {}),
+				...(route.admin.guard !== undefined ? { guard: route.admin.guard } : {}),
+				...(route.admin.abilities ? { abilities: route.admin.abilities } : {}),
+			}),
+		);
 	}
 
 	steps.push(contextRunnerStep(panel));
@@ -253,6 +248,19 @@ export function composeRoute(
 			await handleRouteError(panel, req, reply as KratosViewReply, error, errorRoute);
 		}
 	});
+
+	// A `body: 'form'` route takes urlencoded posts, which a cross-site HTML form can send:
+	// the session-bound CSRF token (`_csrf` field or `X-Kratos-CSRF`) and the Origin check run
+	// before the route's own middleware (unless `views({ csrf: false })`)
+	if (route.options?.body === 'form') {
+		steps.push(async (req, reply, next) => {
+			const auth = panel.getAuthService();
+			if (!auth || !panel.getResolvedViewsConfig().csrf) return next();
+			const routeGuards = route.admin?.guard ?? route.options?.guard;
+			const guards = routeGuards === undefined ? panel.getViewGuards() : [routeGuards].flat();
+			if (await auth.verifyCsrf(req, reply, guards)) await next();
+		});
+	}
 
 	// All but the last handler act as middleware; they receive the neutral reply.
 	const userMiddlewares = route.handlers.slice(0, -1) as unknown as KratosMiddleware[];
@@ -271,10 +279,6 @@ export function composeRoute(
 		await userHandler(req, checked.reply, async () => {});
 		await checked.settle();
 	};
-
-	// TODO(theme G, G1b): a `body: 'form'` route takes urlencoded posts, which a cross-site
-	// HTML form can send: the session-bound synchronizer-token CSRF check for form routes
-	// goes here, before the route's own middleware (`route.options?.body === 'form'`).
 
 	const composed = composeHandler(steps, finalHandler);
 	const securityHeaders = route.options?.securityHeaders;

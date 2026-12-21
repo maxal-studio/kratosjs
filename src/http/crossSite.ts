@@ -36,6 +36,23 @@ export function isCrossSiteWrite(req: KratosRequest, trustedOrigins: string[] | 
 	}
 }
 
+/**
+ * Where an unsafe request comes from, for a write that a cookie session authenticates:
+ * `'same'` (this site or a trusted origin), `'cross'` (another site), or `'missing'` (neither
+ * `Origin` nor `Sec-Fetch-Site`: refused for cookie sessions, since every current browser sends
+ * one of them on a write). Safe methods are `'same'`.
+ */
+export function writeOrigin(req: KratosRequest, trustedOrigins: string[] | '*' = []): 'same' | 'cross' | 'missing' {
+	if (SAFE_METHODS.has(req.method.toUpperCase())) return 'same';
+	if (!req.header('origin') && !req.header('sec-fetch-site')) return 'missing';
+	return isCrossSiteWrite(req, trustedOrigins) ? 'cross' : 'same';
+}
+
+/** Whether a method changes state (POST, PUT, PATCH, DELETE, ...). */
+export function isUnsafeMethod(method: string): boolean {
+	return !SAFE_METHODS.has(method.toUpperCase());
+}
+
 /** The origins `panel.http({ cors })` lets make credentialed requests. */
 export function trustedOriginsOf(req: KratosRequest): string[] | '*' {
 	const panel = req.panel as { getTrustedOrigins?: () => string[] | '*' } | undefined;

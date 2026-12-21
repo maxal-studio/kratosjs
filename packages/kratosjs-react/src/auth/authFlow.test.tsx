@@ -1,6 +1,6 @@
 import React from 'react';
-import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AuthProvider, useAuth } from './AuthContext';
 import { LoginPage } from './LoginPage';
@@ -8,36 +8,64 @@ import { AuthChallengeRegistryProvider } from '../contexts/AuthChallengeRegistry
 import { resolveRegistries } from '../app';
 import { definePluginClient } from '../plugin';
 import type { AuthChallengeProps } from './types';
+import { authenticatedFetch } from '../api/authenticatedFetch';
+import { clearCsrfToken } from '../api/csrf';
 
 // Minimal fetch Response stand-in for the auth client.
 function resp(data: any, ok = true, status = 200) {
-	return { ok, status, json: async () => data } as Response;
+	return { ok, status, json: async () => data, headers: new Headers() } as unknown as Response;
 }
 
+// 5.0 shapes: no tokens, no challengeToken; the pending sign-in lives in an HttpOnly cookie
+// and the challenge answer carries that sign-in's CSRF token.
 const challengeResp = {
 	status: 'challenge',
-	challenge: { type: '2fa-totp', challengeToken: 'ct-1', data: { hint: 'authenticator' } },
+	challenge: { type: '2fa-totp', data: { hint: 'authenticator' } },
+	csrfToken: 'pending-token',
 };
 const authResp = {
 	status: 'authenticated',
 	user: { id: '1', email: 'alice@example.com' },
-	tokens: { expiresIn: 900 },
+	csrfToken: 'session-token',
 };
+const signedOut = () =>
+	resp({ message: 'Not signed in', code: 'missing_credentials', details: { csrfToken: 'pre-session' } }, false, 401);
 
-/** Route fetch by URL; /auth/me + /auth/refresh resolve to "not logged in". */
-function makeFetch(routes: { login: () => Response; challenge?: () => Response }) {
-	return vi.fn(async (url: string | URL) => {
+/** Route fetch by URL; /auth/me answers "signed out" unless `me` says otherwise. */
+function makeFetch(routes: {
+	login?: () => Response;
+	challenge?: () => Response;
+	me?: () => Response;
+	other?: (url: string) => Response;
+}) {
+	return vi.fn(async (url: string | URL, _init?: RequestInit) => {
 		const u = String(url);
-		if (u.includes('/auth/login')) return routes.login();
+		if (u.includes('/auth/csrf')) return resp({ csrfToken: 'pre-session' });
+		if (u.includes('/auth/login')) return (routes.login ?? (() => resp(authResp)))();
 		if (u.includes('/auth/challenge')) return (routes.challenge ?? (() => resp(authResp)))();
-		if (u.includes('/auth/me')) return resp({}, false, 401);
-		if (u.includes('/auth/refresh')) return resp(null, false, 401);
+		if (u.includes('/auth/me')) return (routes.me ?? signedOut)();
+		if (u.includes('/auth/logout')) return resp({ message: 'Signed out' });
 		if (u.includes('/auth/providers'))
-			return resp({ providers: [{ name: 'email', label: 'Email', type: 'credentials' }] });
+			return resp({ providers: [{ name: 'password', label: 'Email', type: 'credentials' }] });
 		if (u.includes('/meta')) return resp({ title: 'Test Panel' });
+		if (routes.other) return routes.other(u);
 		return resp({}, false, 404);
 	});
 }
+
+/** The calls the stubbed fetch got, as `METHOD path csrf-header`. */
+function callsOf(fetchMock: any): string[] {
+	return fetchMock.mock.calls.map(([url, init]: [string, RequestInit | undefined]) => {
+		const csrf = new Headers(init?.headers).get('X-Kratos-CSRF');
+		return `${(init?.method ?? 'GET').toUpperCase()} ${String(url)} ${csrf}`;
+	});
+}
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+	clearCsrfToken();
+	window.history.replaceState(null, '', '/');
+});
 
 beforeEach(() => {
 	if (!window.matchMedia) {
@@ -60,7 +88,7 @@ function Consumer() {
 		<div>
 			<div data-testid="user">{user ? user.email : 'none'}</div>
 			<div data-testid="challenge">{pendingChallenge ? pendingChallenge.type : 'none'}</div>
-			<button onClick={() => login('email', { email: 'a@b.c', password: 'x' })}>do-login</button>
+			<button onClick={() => login('password', { email: 'a@b.c', password: 'x' })}>do-login</button>
 			<button onClick={() => verifyChallenge({ code: '123456' })}>do-verify</button>
 		</div>
 	);
@@ -100,12 +128,107 @@ describe('AuthContext multi-step login', () => {
 		await waitFor(() => expect(screen.getByTestId('user').textContent).toBe('alice@example.com'));
 		expect(screen.getByTestId('challenge').textContent).toBe('none');
 	});
+
+	it("posts { type, payload } to /auth/challenge with the challenge's CSRF token", async () => {
+		const fetchMock = makeFetch({ login: () => resp(challengeResp), challenge: () => resp(authResp) });
+		vi.stubGlobal('fetch', fetchMock);
+		render(
+			<AuthProvider apiBaseUrl="/api">
+				<Consumer />
+			</AuthProvider>,
+		);
+		await waitFor(() => expect(screen.getByTestId('user').textContent).toBe('none'));
+		await userEvent.click(screen.getByText('do-login'));
+		await waitFor(() => expect(screen.getByTestId('challenge').textContent).toBe('2fa-totp'));
+		await userEvent.click(screen.getByText('do-verify'));
+		await waitFor(() => expect(screen.getByTestId('user').textContent).toBe('alice@example.com'));
+
+		const [, init] = fetchMock.mock.calls.find(([url]) => String(url).includes('/auth/challenge'))!;
+		expect(JSON.parse(String(init!.body))).toEqual({ type: '2fa-totp', payload: { code: '123456' } });
+		expect(new Headers(init!.headers).get('X-Kratos-CSRF')).toBe('pending-token');
+		expect(callsOf(fetchMock)).toContain('POST /api/auth/login pre-session');
+	});
+});
+
+describe('AuthContext session (5.0 session guards)', () => {
+	it('restores the session with GET /auth/me only: no refresh call', async () => {
+		const fetchMock = makeFetch({
+			me: () => resp({ user: { id: '1', email: 'alice@example.com' }, csrfToken: 's' }),
+		});
+		vi.stubGlobal('fetch', fetchMock);
+		render(
+			<AuthProvider apiBaseUrl="/api">
+				<Consumer />
+			</AuthProvider>,
+		);
+		await waitFor(() => expect(screen.getByTestId('user').textContent).toBe('alice@example.com'));
+		expect(callsOf(fetchMock)).toEqual(['GET /api/auth/me null']);
+	});
+
+	it('a 401 from the panel API signs the user out, with no refresh call', async () => {
+		const fetchMock = makeFetch({
+			me: () => resp({ user: { id: '1', email: 'alice@example.com' }, csrfToken: 's' }),
+			other: () => resp({ message: 'Not signed in', code: 'missing_credentials' }, false, 401),
+		});
+		vi.stubGlobal('fetch', fetchMock);
+		render(
+			<AuthProvider apiBaseUrl="/api">
+				<Consumer />
+			</AuthProvider>,
+		);
+		await waitFor(() => expect(screen.getByTestId('user').textContent).toBe('alice@example.com'));
+
+		await act(async () => {
+			await authenticatedFetch('/api/resources/posts', {}, '/api');
+		});
+		await waitFor(() => expect(screen.getByTestId('user').textContent).toBe('none'));
+		expect(callsOf(fetchMock).some(c => c.includes('/auth/refresh'))).toBe(false);
+		expect(callsOf(fetchMock).filter(c => c.includes('/api/resources/posts'))).toHaveLength(1);
+	});
+
+	it("ignores a 401 of another panel's API", async () => {
+		const fetchMock = makeFetch({
+			me: () => resp({ user: { id: '1', email: 'alice@example.com' }, csrfToken: 's' }),
+			other: () => resp({ code: 'missing_credentials' }, false, 401),
+		});
+		vi.stubGlobal('fetch', fetchMock);
+		render(
+			<AuthProvider apiBaseUrl="/api">
+				<Consumer />
+			</AuthProvider>,
+		);
+		await waitFor(() => expect(screen.getByTestId('user').textContent).toBe('alice@example.com'));
+		await act(async () => {
+			await authenticatedFetch('/other/resources/posts', {}, '/other');
+		});
+		expect(screen.getByTestId('user').textContent).toBe('alice@example.com');
+	});
+
+	it("logout posts the session's CSRF token and signs out", async () => {
+		const fetchMock = makeFetch({
+			me: () => resp({ user: { id: '1', email: 'alice@example.com' }, csrfToken: 's-1' }),
+		});
+		vi.stubGlobal('fetch', fetchMock);
+		function LogoutButton() {
+			const { user, logout } = useAuth();
+			return <button onClick={() => logout()}>{user ? user.email : 'none'}</button>;
+		}
+		render(
+			<AuthProvider apiBaseUrl="/api">
+				<LogoutButton />
+			</AuthProvider>,
+		);
+		await userEvent.click(await screen.findByText('alice@example.com'));
+		await screen.findByText('none');
+		expect(callsOf(fetchMock)).toContain('POST /api/auth/logout s-1');
+	});
 });
 
 describe('OAuth sign-in that needs two-factor', () => {
 	it('continues the challenge from #kratos_challenge= and removes it from the address', async () => {
 		vi.stubGlobal('fetch', makeFetch({ login: () => resp(challengeResp), challenge: () => resp(authResp) }));
-		const challenge = { type: '2fa-totp', challengeToken: 'ct-oauth', data: {} };
+		// The OAuth callback hands over the pending sign-in's CSRF token with the step
+		const challenge = { type: '2fa-totp', data: {}, csrfToken: 'pending-oauth' };
 		window.history.replaceState(
 			null,
 			'',
@@ -124,7 +247,8 @@ describe('OAuth sign-in that needs two-factor', () => {
 		await userEvent.click(screen.getByText('do-verify'));
 		await waitFor(() => expect(screen.getByTestId('user').textContent).toBe('alice@example.com'));
 		const sent = (fetch as any).mock.calls.find((c: any[]) => String(c[0]).includes('/auth/challenge'));
-		expect(JSON.parse(sent[1].body)).toMatchObject({ challengeToken: 'ct-oauth', type: '2fa-totp' });
+		expect(JSON.parse(sent[1].body)).toEqual({ type: '2fa-totp', payload: { code: '123456' } });
+		expect(new Headers(sent[1].headers).get('X-Kratos-CSRF')).toBe('pending-oauth');
 	});
 
 	it('ignores a fragment that is not a challenge', async () => {

@@ -1,18 +1,35 @@
-import { AuthUser, AuthProvider, AuthTokens, LoginCredentials, LoginResult } from './types';
+import { AuthUser, AuthProvider, LoginCredentials, LoginResult } from './types';
 import { clearSchemaCache } from '../api/schemaCache';
+import { CSRF_HEADER, clearCsrfToken, fetchCsrfToken, getCsrfToken, rememberCsrfToken } from '../api/csrf';
+
+/** An error of an auth request: the server's message, its `code` and the HTTP status. */
+export interface AuthRequestError extends Error {
+	code?: string;
+	status: number;
+}
+
+async function readJson(response: Response): Promise<any> {
+	try {
+		return await response.json();
+	} catch {
+		return null;
+	}
+}
+
+function authError(body: any, status: number, fallback: string): AuthRequestError {
+	const message = (body && typeof body === 'object' && (body.message || body.error)) || fallback;
+	return Object.assign(new Error(message), {
+		status,
+		code: body && typeof body.code === 'string' ? body.code : undefined,
+	});
+}
 
 /**
- * In-flight refresh requests, keyed by API base URL. Navigating the panel fires many API
- * calls at once; when the access token has just expired they all 401 together. Rather than
- * each firing its own POST /auth/refresh, the first request performs the single refresh and
- * every other caller (across all AuthApiClient instances for this base URL) awaits the same
- * promise, then retries. One refresh, one new access-token cookie, shared by everyone.
- */
-const inFlightRefresh = new Map<string, Promise<AuthTokens | null>>();
-
-/**
- * API client for authentication endpoints.
- * Tokens are managed via HTTP-only cookies set by the server — no localStorage involved.
+ * API client for the sign-in endpoints (`${apiBaseUrl}/auth/*`, 5.0 session guards).
+ *
+ * The session is an HttpOnly cookie set by the server: no tokens in JavaScript, no refresh.
+ * Each answer that carries a CSRF token (`csrfToken`, or `details.csrfToken` on a signed-out
+ * `/auth/me`) is kept in the shared CSRF store the API layer sends on writes.
  */
 export class AuthApiClient {
 	constructor(private apiBaseUrl: string) {}
@@ -28,115 +45,116 @@ export class AuthApiClient {
 		return data.providers || [];
 	}
 
+	/** POST JSON to an auth endpoint with `X-Kratos-CSRF: <csrfToken>`. */
+	private post(path: string, body: unknown, csrfToken: string | null): Promise<Response> {
+		const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+		if (csrfToken) headers[CSRF_HEADER] = csrfToken;
+		return fetch(`${this.apiBaseUrl}/auth/${path}`, {
+			method: 'POST',
+			headers,
+			credentials: 'include',
+			body: JSON.stringify(body),
+		});
+	}
+
 	/**
-	 * Attempt login. Returns a discriminated result: `authenticated` (session cookie set)
-	 * or `challenge` (a verification step like 2FA is required before tokens are issued).
+	 * Attempt login. Fetches the pre-session CSRF token first (`GET /auth/csrf`: login CSRF)
+	 * and posts with it. Returns a discriminated result: `authenticated` (session cookie set)
+	 * or `challenge` (a verification step like 2FA is required before the session starts).
+	 * A 419 (the flow cookie expired meanwhile) fetches the token again and retries once.
 	 */
-	async login(provider: string, credentials: LoginCredentials): Promise<LoginResult> {
+	async login(provider: string, credentials: LoginCredentials | Record<string, unknown>): Promise<LoginResult> {
 		// Schemas carry per-user capability flags: never reuse another session's.
 		clearSchemaCache();
-		const response = await fetch(`${this.apiBaseUrl}/auth/login`, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			credentials: 'include',
-			body: JSON.stringify({ provider, ...credentials }),
-		});
-
-		if (!response.ok) {
-			const error = await response.json();
-			throw new Error(error.message || error.error || 'Login failed');
+		const body = { provider, ...credentials };
+		let response = await this.post('login', body, await fetchCsrfToken(this.apiBaseUrl));
+		if (response.status === 419) {
+			response = await this.post('login', body, await fetchCsrfToken(this.apiBaseUrl));
 		}
-
-		return response.json();
+		const data = await readJson(response);
+		if (!response.ok) throw authError(data, response.status, 'Login failed');
+		rememberCsrfToken(this.apiBaseUrl, data);
+		return data as LoginResult;
 	}
 
 	/**
-	 * Respond to a pending login challenge. Returns the next `LoginResult` — either
-	 * `authenticated` (all steps cleared) or another `challenge` (chained step).
+	 * Respond to the pending login challenge (`POST /auth/challenge { type, payload }`) with
+	 * the pending sign-in's CSRF token (the `csrfToken` of the answer that started the step;
+	 * defaults to the last token seen). Returns the next `LoginResult`: `authenticated` (all
+	 * steps cleared) or another `challenge` (chained step). Rejects with the server's `code`:
+	 * `verification_failed`, `challenge_expired`, `challenge_locked`, `too_many_attempts`,
+	 * `csrf_mismatch`.
 	 */
-	async verifyChallenge(challengeToken: string, type: string, payload: unknown): Promise<LoginResult> {
-		const response = await fetch(`${this.apiBaseUrl}/auth/challenge`, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			credentials: 'include',
-			body: JSON.stringify({ challengeToken, type, payload }),
-		});
-
-		if (!response.ok) {
-			const error = await response.json();
-			// `code` says what failed: a wrong answer, or a step that expired or is locked.
-			throw Object.assign(new Error(error.message || error.error || 'Verification failed'), {
-				code: typeof error.code === 'string' ? error.code : undefined,
-			});
+	async verifyChallenge(type: string, payload: unknown, csrfToken?: string): Promise<LoginResult> {
+		let response = await this.post('challenge', { type, payload }, csrfToken ?? getCsrfToken(this.apiBaseUrl));
+		if (response.status === 419) {
+			// The page lost the pending sign-in's token (reload, OAuth redirect): ask for it once
+			const pending = await this.pendingCsrfToken();
+			if (pending) response = await this.post('challenge', { type, payload }, pending);
 		}
-
-		return response.json();
+		const data = await readJson(response);
+		if (!response.ok) throw authError(data, response.status, 'Verification failed');
+		rememberCsrfToken(this.apiBaseUrl, data);
+		return data as LoginResult;
 	}
 
+	/** The pending sign-in's CSRF token from `GET /auth/csrf`, if a sign-in is half done. */
+	private async pendingCsrfToken(): Promise<string | undefined> {
+		try {
+			const response = await fetch(`${this.apiBaseUrl}/auth/csrf`, { credentials: 'include' });
+			if (!response.ok) return undefined;
+			const data = await readJson(response);
+			return typeof data?.pendingCsrfToken === 'string' ? data.pendingCsrfToken : undefined;
+		} catch {
+			return undefined;
+		}
+	}
+
+	/**
+	 * The signed-in user (`GET /auth/me`), keeping the session's CSRF token. Signed out, it
+	 * rejects with `status: 401` (and keeps the pre-session token the 401 carries).
+	 */
 	async getCurrentUser(): Promise<AuthUser | null> {
 		const response = await fetch(`${this.apiBaseUrl}/auth/me`, {
 			credentials: 'include',
 		});
+		const data = await readJson(response);
+		rememberCsrfToken(this.apiBaseUrl, data);
 
 		if (!response.ok) {
-			if (response.status === 401) {
-				const error: any = new Error('Unauthorized');
-				error.status = 401;
-				throw error;
-			}
-			throw new Error('Failed to get current user');
+			if (response.status === 401) throw authError(data, 401, 'Unauthorized');
+			throw authError(data, response.status, 'Failed to get current user');
 		}
-
-		const data = await response.json();
-		return data.user || null;
+		return data?.user || null;
 	}
 
 	/**
-	 * Silently refresh the session. Concurrent calls (across every AuthApiClient instance for
-	 * this API base URL) share a single request so only one token rotation occurs — see
-	 * {@link inFlightRefresh}.
+	 * Sign out (`POST /auth/logout`) with the session's CSRF token; `everywhere` ends every
+	 * session of the user. Best-effort: the local state is cleared whatever the answer.
 	 */
-	async refreshToken(): Promise<AuthTokens | null> {
-		const existing = inFlightRefresh.get(this.apiBaseUrl);
-		if (existing) return existing;
-
-		const request = (async (): Promise<AuthTokens | null> => {
-			const response = await fetch(`${this.apiBaseUrl}/auth/refresh`, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				credentials: 'include',
-				body: JSON.stringify({}),
-			});
-
-			if (!response.ok) {
-				return null;
-			}
-
-			const data = await response.json();
-			return data.tokens || null;
-		})();
-
-		inFlightRefresh.set(this.apiBaseUrl, request);
-		try {
-			return await request;
-		} finally {
-			inFlightRefresh.delete(this.apiBaseUrl);
-		}
-	}
-
-	async logout(): Promise<void> {
+	async logout(options: { everywhere?: boolean } = {}): Promise<void> {
 		clearSchemaCache();
+		const body = { everywhere: options.everywhere === true };
 		try {
-			await fetch(`${this.apiBaseUrl}/auth/logout`, {
-				method: 'POST',
-				credentials: 'include',
-			});
+			let token = getCsrfToken(this.apiBaseUrl) ?? (await fetchCsrfToken(this.apiBaseUrl));
+			let response = await this.post('logout', body, token);
+			if (response.status === 419) {
+				token = await fetchCsrfToken(this.apiBaseUrl);
+				response = await this.post('logout', body, token);
+			}
 		} catch {
-			// Ignore errors — server-side cookie clearing is best-effort
+			// Ignore errors — server-side sign-out is best-effort
+		} finally {
+			clearCsrfToken(this.apiBaseUrl);
 		}
 	}
 
+	/**
+	 * Headers a custom write to the panel API needs besides the session cookie: the CSRF
+	 * token, when one is known. Prefer `authenticatedFetch`, which also retries after a 419.
+	 */
 	getAuthHeaders(): HeadersInit {
-		return {};
+		const token = getCsrfToken(this.apiBaseUrl);
+		return token ? { [CSRF_HEADER]: token } : {};
 	}
 }

@@ -14,7 +14,7 @@ generates a ready-to-run full-stack app:
 
 ```bash
 cd my-app
-npm run dev   # .env was written with a random JWT_SECRET; adjust the database settings first
+npm run dev   # .env was written with a random AUTH_SECRET; adjust the database settings first
 ```
 
 The generated app is **full-stack** out of the box:
@@ -29,7 +29,7 @@ The generated app is **full-stack** out of the box:
   seeds an admin user from `ADMIN_SEED_EMAIL` / `ADMIN_SEED_PASSWORD` in `.env` (`kratosjs new`
   writes `admin@example.com` and a random password, and prints it). There is no built-in
   password; production seeds nothing unless both are set.
-- `JWT_SECRET` is required in production (at least 32 characters).
+- `AUTH_SECRET` is required in production (at least 32 characters).
 - SQL databases get versioned migrations: `src/mikro-orm.config.ts` is shared with the
   MikroORM CLI (`npm run migration:create`, `migration:up`, `migration:down`), and the
   migrations listed in `src/migrations/index.ts` run on boot. Outside production the

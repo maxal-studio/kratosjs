@@ -96,7 +96,7 @@ describe('admin client folder (Gamnoid #34)', () => {
 		vi.stubEnv('JWT_SECRET', 'a-test-secret-that-is-long-enough-for-production-0123456789');
 		const adapter = new InMemoryHttpAdapter();
 		adapters.push(adapter);
-		const panel = Panel.make('admin').httpAdapter(adapter).views(false).adminClient({ distDir });
+		const panel = Panel.make('admin').httpAdapter(adapter).views(false).adminClient({ distDir }).auth(false);
 		await panel.start(0);
 
 		const res = await fetch(`http://127.0.0.1:${adapter.getPort()}/admin`);

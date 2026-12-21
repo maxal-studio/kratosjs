@@ -1,12 +1,11 @@
 import type { KratosMiddleware } from '../http/types';
 import type { Panel } from '../Panel';
-import { optionalAuthMiddleware } from '../auth/middleware';
 import { continueWithUser } from '../http/context';
 import { sendError } from '../http/errors';
-import { HttpError, UnauthorizedError } from '../http/HttpError';
+import { UnauthorizedError } from '../http/HttpError';
 import { t } from '../i18n/serverT';
-import { CSRF_HEADER, VIEW_HEADER, VIEW_LOCATION_HEADER, csrfCookieName } from './protocol';
-import { verifyCsrfToken } from './csrf';
+import { authStep, guardList } from '../auth/middleware';
+import { VIEW_HEADER, VIEW_LOCATION_HEADER } from './protocol';
 import { withRedirectParam } from './redirect';
 import { setViewCacheHeaders } from './ViewService';
 
@@ -15,6 +14,10 @@ import { setViewCacheHeaders } from './ViewService';
  * 401s JSON), a browser navigation is redirected to the login page while a
  * client-router (view XHR) request gets a 409 with `X-Kratos-Location` so the router
  * can hard-navigate. `onAuthFailure: 'json'` opts back into a plain 401.
+ *
+ * The user signs in with a session guard of the views (`views({ guard })`, default the
+ * panel guard), or the guard(s) given here. A write still needs the session's CSRF token
+ * (419), which the views client router sends.
  *
  * The login URL carries `?redirect=<the page asked for>`. The admin login follows it;
  * your own login route sends the user back with `reply.intended(fallback)` (or
@@ -25,14 +28,21 @@ import { setViewCacheHeaders } from './ViewService';
  *   reply.view('Dashboard', { user: req.authUser }));
  * ```
  */
-export function viewAuth(panel: Panel, opts?: { onAuthFailure?: 'redirect' | 'json' }): KratosMiddleware {
+export function viewAuth(
+	panel: Panel,
+	opts?: { onAuthFailure?: 'redirect' | 'json'; guard?: string | string[] },
+): KratosMiddleware {
 	const onAuthFailure = opts?.onAuthFailure ?? 'redirect';
+	const guards = guardList(opts?.guard);
 	return async (req, reply, next) => {
-		const authManager = panel.getAuthManager();
-		try {
-			await optionalAuthMiddleware(authManager)(req, reply, async () => {});
-		} catch {
-			// treat as unauthenticated
+		if (panel.getAuthService()) {
+			let answered = true;
+			const step = authStep(panel, { mode: 'optional', guard: guards ?? panel.getViewGuards() });
+			await step(req, reply, async () => {
+				answered = false;
+			});
+			// A refused credential (an invalid token, a write without its CSRF token) is answered
+			if (answered) return;
 		}
 
 		if (req.authUser) {
@@ -60,25 +70,17 @@ export function viewAuth(panel: Panel, opts?: { onAuthFailure?: 'redirect' | 'js
 }
 
 /**
- * CSRF protection (double-submit cookie) for non-GET routes. Verifies the signed
- * `kratosjs_csrf` cookie against the `X-Kratos-CSRF` header (or a `_csrf` field in a
- * JSON body). Add it to mutating view routes; the Views client router sends the header
- * automatically.
+ * CSRF protection for writes (POST, PUT, PATCH, DELETE): the Origin check (a request with
+ * neither `Origin` nor `Sec-Fetch-Site` is refused, 403) and the session-bound token in the
+ * `X-Kratos-CSRF` header (or a `_csrf` form field), 419 otherwise. The token is the session's
+ * (the views guards, or `guard`) or, before sign-in, the one bound to the flow cookie. Pages
+ * get it as the shared `csrfToken` prop; the Views client router sends it. Turned off by
+ * `views({ csrf: false })`.
  */
-export function csrfProtection(panel: Panel): KratosMiddleware {
+export function csrfProtection(panel: Panel, opts?: { guard?: string | string[] }): KratosMiddleware {
+	const guards = guardList(opts?.guard);
 	return async (req, reply, next) => {
-		const method = req.method.toUpperCase();
-		if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
-			await next();
-			return;
-		}
-		const bodyToken = (req.body as { _csrf?: unknown } | undefined)?._csrf;
-		const submitted = req.header(CSRF_HEADER) ?? (typeof bodyToken === 'string' ? bodyToken : undefined);
-		if (!verifyCsrfToken(req.cookies[csrfCookieName()], submitted, panel.getCsrfSecret())) {
-			const error = new HttpError(419, t('core:auth.csrf_mismatch'), { code: 'csrf_mismatch' });
-			sendError(reply, error, req, { legacyErrorField: true });
-			return;
-		}
-		await next();
+		if (!panel.getResolvedViewsConfig().csrf) return next();
+		if (await panel.verifyCsrf(req, reply, guards)) await next();
 	};
 }

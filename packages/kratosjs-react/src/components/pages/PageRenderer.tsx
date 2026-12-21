@@ -30,7 +30,7 @@ export function PageRenderer({ pageSlug, apiBaseUrl }: PageRendererProps) {
 				const queryString = searchParams.toString();
 				const url = `${apiBaseUrl}/pages/${pageSlug}${queryString ? `?${queryString}` : ''}`;
 
-				// Use authenticated fetch which handles token refresh automatically
+				// The session cookie goes along; a 401 also sends the user back to sign-in
 				const response = await authenticatedFetch(
 					url,
 					{
@@ -42,7 +42,7 @@ export function PageRenderer({ pageSlug, apiBaseUrl }: PageRendererProps) {
 				);
 
 				if (!response.ok) {
-					// If still 401 after refresh attempt, user needs to login
+					// 401: the session ended (AuthProvider shows the sign-in page)
 					if (response.status === 401) {
 						throw new Error('Unauthorized - Please login again');
 					}

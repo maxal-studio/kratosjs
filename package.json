@@ -121,7 +121,6 @@
 		"bcryptjs": "^3.0.3",
 		"i18next": "^26.3.1",
 		"i18next-icu": "^2.4.0",
-		"jsonwebtoken": "^9.0.3",
 		"vite": "^7.3.8"
 	},
 	"devDependencies": {
@@ -132,7 +131,6 @@
 		"@mikro-orm/mongodb": "^7.2.14",
 		"@mikro-orm/sqlite": "^7.2.14",
 		"@swc/core": "^1.15.41",
-		"@types/jsonwebtoken": "^9.0.10",
 		"@types/node": "^25.9.3",
 		"@types/react": "^19.2.17",
 		"@types/react-dom": "^19.2.3",

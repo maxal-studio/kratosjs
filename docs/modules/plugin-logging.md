@@ -28,7 +28,7 @@ The migration classes are **not** exported from the barrel; they are registered 
 - **Resource hooks** — for every resource already in `panel.getResources()` except `LoggerResource` (`:182-186`), via `panel.registerResourceHooks` (core merges with existing hooks, core `src/Panel.ts:2577-2590`). Mapping (`createLoggingHooks`, `:199-214`), each only if its operation is enabled:
     - `create`→`afterCreate`, `update`→`afterUpdate`, `delete`→`afterDelete`, `list`→`afterList`, `listRelated`→`afterListRelated`, `findById`→`afterFindById`, `action`→`afterAction`, `error`→`onError`.
 - **Media hooks** — only when `'media'` is enabled: `afterMediaUpload`, `afterMediaDelete`, `onMediaError` via `panel.registerMediaHooks` (`:190-196`). Rows get operation `media.upload` / `media.delete` / `media.error`.
-- **Auth hooks: none.** Logins, refreshes, 2FA and logouts are not logged.
+- **Auth hooks: none.** Logins, 2FA and logouts are not logged. Core 5.0 emits auth events (`panel.auth().on('signed_in' | 'sign_in_failed' | 'challenge_failed' | …)`, ids only; see `auth.md`) for the plugin to subscribe to (theme E).
 
 ## Row contents
 

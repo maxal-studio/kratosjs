@@ -174,7 +174,7 @@ export class ExpressAdapter extends KratosHttpAdapter {
 			// A panel route on a shared app: its headers and allowIps before the body is read
 			if (matched && !this.ownsApp && !this.admit(req, res)) return;
 			// Large-body routes that need a user: no credentials, no body read
-			if (requiresCredentials && !hasAuthCredentials(req.headers)) {
+			if (requiresCredentials && !hasAuthCredentials(req.headers, requiresCredentials)) {
 				this.sendErrorResponse(
 					res,
 					missingCredentialsResponse(error =>

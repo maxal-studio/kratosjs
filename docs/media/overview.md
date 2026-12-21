@@ -197,7 +197,7 @@ user can remove a file they just uploaded — what the admin client does when yo
 remove a file before saving — but never an arbitrary key. Files that belong to saved records
 are removed by the framework itself when the record is updated or deleted (no receipt needed).
 
-Receipts are signed with a key derived from your `auth({ jwt: { secret } })`, so they survive
+Receipts are signed with a key derived from your app secret (`auth({ secret })`), so they survive
 restarts and work across instances. Without auth they use a random per-process key.
 
 ### Authorization hooks

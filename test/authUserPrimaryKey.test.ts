@@ -1,13 +1,14 @@
 import { SqliteDriver } from '@mikro-orm/sqlite';
 import { EntitySchema } from '@mikro-orm/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Panel } from '../src';
+import { Panel, entityUsers } from '../src';
 import { hashPassword } from '../src/auth/password';
-import { InMemoryHttpAdapter } from '../src/http/testing';
+import { InMemoryHttpAdapter, MemoryAuthStore, createTestClient } from '../src/http/testing';
 
 /**
- * KJS-04: the default getUserById must not cast the token's user id with Number():
- * UUID primary keys resolved to { id: NaN } and /me + /refresh logged users out.
+ * KJS-04: the user lookup must not cast the stored user id with Number(): UUID primary keys
+ * resolved to { id: NaN } and logged users out. 5.0: entityUsers() reads the session row's
+ * user id (a string) by the entity's primary key; actingAs() and tokens take the same path.
  */
 const UuidUser = new EntitySchema<any>({
 	name: 'UuidUser',
@@ -37,7 +38,11 @@ async function boot(entity: EntitySchema<any>, id?: string) {
 			{ driver: SqliteDriver, dbName: ':memory:', entities: [UuidUser, NumericUser], allowGlobalContext: true },
 			{ migrate: false, updateSchema: true },
 		)
-		.auth({ jwt: { secret: 'a-test-secret-of-enough-length' }, userEntity: entity });
+		.auth({
+			secret: 'a-test-secret-that-is-long-enough-0123456789',
+			users: { default: entityUsers({ entity }) },
+			store: new MemoryAuthStore(),
+		});
 	await panel.start(0);
 	const em = panel.getEm().fork();
 	em.create(entity as any, {
@@ -46,24 +51,16 @@ async function boot(entity: EntitySchema<any>, id?: string) {
 		password: await hashPassword('secret', 4),
 	});
 	await em.flush();
-	return { adapter, base: `http://127.0.0.1:${adapter.getPort()}/kratosjs/api/auth` };
+	return { adapter, panel };
 }
 
-async function loginAndMe(base: string) {
-	const login = await fetch(`${base}/login`, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ provider: 'email', email: 'alice@example.com', password: 'secret' }),
-	});
-	expect(login.status).toBe(200);
-	const cookie = login.headers
-		.getSetCookie()
-		.map(c => c.split(';')[0])
-		.join('; ');
-	return fetch(`${base}/me`, { headers: { cookie } });
+async function loginAndMe(panel: Panel) {
+	const client = createTestClient(panel);
+	expect((await client.login({ email: 'alice@example.com', password: 'secret' })).status).toBe(200);
+	return client.get('/auth/me');
 }
 
-describe('default getUserById primary keys', () => {
+describe('entityUsers primary keys', () => {
 	const adapters: InMemoryHttpAdapter[] = [];
 	afterAll(async () => {
 		await Promise.all(adapters.map(a => a.close()));
@@ -71,19 +68,20 @@ describe('default getUserById primary keys', () => {
 
 	it('resolves a UUID primary key from the token (no Number() cast)', async () => {
 		const id = '0190b2a4-7c1e-7d3a-9f00-1234567890ab';
-		const { adapter, base } = await boot(UuidUser, id);
+		const { adapter, panel } = await boot(UuidUser, id);
 		adapters.push(adapter);
-		const me = await loginAndMe(base);
+		const me = await loginAndMe(panel);
 		expect(me.status).toBe(200);
-		const body = await me.json();
-		expect(JSON.stringify(body)).toContain(id);
+		expect(JSON.stringify(me.body)).toContain(id);
+		const acting = await createTestClient(panel).actingAs({ id });
+		expect(JSON.stringify((await acting.get('/auth/me')).body)).toContain(id);
 	});
 
 	it('still resolves a numeric primary key', async () => {
-		const { adapter, base } = await boot(NumericUser);
+		const { adapter, panel } = await boot(NumericUser);
 		adapters.push(adapter);
-		const me = await loginAndMe(base);
+		const me = await loginAndMe(panel);
 		expect(me.status).toBe(200);
-		expect(JSON.stringify(await me.json())).toContain('alice@example.com');
+		expect(JSON.stringify(me.body)).toContain('alice@example.com');
 	});
 });

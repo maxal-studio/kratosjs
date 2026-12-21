@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import path from 'path';
-import { Panel, LocalMediaAdapter, EmailAuthProvider } from '@maxal_studio/kratosjs';
+import { Panel, LocalMediaAdapter, entityUsers } from '@maxal_studio/kratosjs';
 import { ExpressAdapter } from '@maxal_studio/kratosjs-express';
 import { MongoDriver } from '@mikro-orm/mongodb';
 import { Migrator } from '@mikro-orm/migrations-mongodb';
@@ -51,17 +51,19 @@ const adminPanel = Panel.make('admin')
 	.registerMigrations([Migration20250100000000EnsureUserCollection]);
 
 adminPanel.auth({
-	jwt: {
-		secret: process.env.JWT_SECRET || 'your-secret-key-change-in-production',
-		accessTokenExpiry: '15m',
-		refreshTokenExpiry: '7d',
+	// The app secret (AUTH_SECRET, at least 32 random characters): sessions, CSRF tokens and
+	// signed media URLs are keyed from it. 'change-me' is a placeholder: it only warns in
+	// development, and production refuses to start with it.
+	secret: process.env.AUTH_SECRET || 'change-me',
+	// Email + password sign-in (the default method) into a session cookie; sessions live in
+	// this app's database (KratosJs adds its kratos_* tables to the ORM it builds).
+	users: {
+		default: entityUsers({
+			entity: User,
+			// To expose extra columns to the client (and req.authUser), add them once here:
+			// extendUser: (user) => ({ department: user.department }),
+		}),
 	},
-	// `userEntity` enables default validateCredentials + getUserById.
-	userEntity: User,
-	providers: [new EmailAuthProvider()],
-	// To expose extra columns to the client (and req.user), add them once via `extendUser`.
-	// It merges over the default user and applies to every provider and endpoint:
-	// extendUser: (user) => ({ department: user.department }),
 });
 
 adminPanel.useStatic('/assets', assetsPath);

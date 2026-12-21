@@ -69,9 +69,12 @@ panel.route('get', '/feed', { auth: 'optional' }, (req, reply) => reply.json({ p
 panel.route('post', '/reindex', adminRoute(panel), (req, reply) => reply.json({ ok: true }));
 ```
 
-`{ auth: 'required' }` answers `401` without a valid token (and when the panel has no
-`panel.auth()` at all) and sets `req.authUser`; `{ auth: 'optional' }` sets it when a valid
-token is sent and never blocks. Route options combine: `{ auth: 'required', bodyLimit: '10mb' }`.
+`{ auth: 'required' }` answers `401` without a valid session (and when the panel has no
+`panel.auth()` at all) and sets `req.authUser`; `{ auth: 'optional' }` sets it when one is sent
+and never blocks. Both accept the panel guard; `{ guard: 'web' }` names another session guard,
+and `{ guard: 'api', abilities: ['orders:read'] }` a [token guard](/authentication/overview#api-tokens).
+A write that a session cookie authenticates needs its CSRF token (see
+[CSRF](#redirecting-back-and-csrf)). Route options combine: `{ auth: 'required', bodyLimit: '10mb' }`.
 :::
 
 The other route options: `bodyLimit`, `schema`, `rateLimit`, `openapi`, `body` and
@@ -83,13 +86,13 @@ reads plain HTML form posts, parsed flat into string values (see
 
 Opt into cross-cutting concerns with exported middleware:
 
-| Middleware              | Effect                                                                                                                                                                                          |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `adminRoute(panel)`     | Prefix the API base path + require a signed-in user (401 without `panel.auth()`); `{ auth: 'optional' }` lets anonymous requests through.                                                       |
-| `requireAuth(panel)`    | Require auth (JSON 401), no path prefix. Same as `{ auth: 'required' }`.                                                                                                                        |
-| `optionalAuth(panel)`   | Attach the user when signed in; never block.                                                                                                                                                    |
-| `viewAuth(panel)`       | Protected page: browser → redirect to login (`?redirect=`), XHR → 409.                                                                                                                          |
-| `csrfProtection(panel)` | CSRF check on non-GET: the signed `kratosjs_csrf` cookie (`__Host-kratosjs_csrf` in production) against the `X-Kratos-CSRF` header (the client router sends it) or a `_csrf` field in the body. |
+| Middleware              | Effect                                                                                                                                                                            |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `adminRoute(panel)`     | Prefix the API base path + require a signed-in user (401 without `panel.auth()`); `{ auth: 'optional' }` lets anonymous requests through.                                         |
+| `requireAuth(panel)`    | Require auth (JSON 401), no path prefix. Same as `{ auth: 'required' }`.                                                                                                          |
+| `optionalAuth(panel)`   | Attach the user when signed in; never block.                                                                                                                                      |
+| `viewAuth(panel)`       | Protected page: browser → redirect to login (`?redirect=`), XHR → 409.                                                                                                            |
+| `csrfProtection(panel)` | CSRF check on non-GET: the Origin check, then the page's `csrfToken` in the `X-Kratos-CSRF` header (the client router sends it) or a `_csrf` field in the body (`419` otherwise). |
 
 ```typescript
 import { viewAuth } from '@maxal_studio/kratosjs';
@@ -106,28 +109,48 @@ send the user back with `reply.intended(fallback)` (a `303` redirect) or build t
 or control characters); anything else goes to `fallback` (default `'/'`).
 
 ```typescript
-import { csrfProtection, intendedPath } from '@maxal_studio/kratosjs';
+import { intendedPath } from '@maxal_studio/kratosjs';
 
 panel.views({ loginPath: '/login' });
 panel.route('get', '/login', (req, reply) => reply.view('auth/Login', { redirect: intendedPath(req, '/account') }));
-panel.route('post', '/login', csrfProtection(panel), async (req, reply) => {
-	// ...check the credentials and set the session cookies...
-	reply.intended('/account');
-});
 ```
 
-Post the form to the same URL (`router.post(page.url, data)`, so the query comes along) or
-include the `redirect` value in the body. `safeRedirectPath(value)` checks any other
-"return to" value by the same rule.
+The page signs in through the panel's sign-in route, with its `csrfToken` prop (before
+sign-in it is bound to the browser, which is what `/auth/login` checks), then goes on to the
+page it was sent from:
+
+```tsx
+import { router, useViewProps } from '@maxal_studio/kratosjs-react/views';
+
+export default function Login({ redirect }: { redirect: string }) {
+	const { csrfToken } = useViewProps<{ csrfToken: string }>();
+	async function signIn(email: string, password: string) {
+		const res = await fetch('/kratosjs/api/auth/login', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', 'X-Kratos-CSRF': csrfToken },
+			body: JSON.stringify({ provider: 'password', guard: 'web', email, password }),
+		});
+		if (res.ok) router.visit(redirect); // the next page gets the session's csrfToken
+	}
+	// ...a form that calls signIn...
+}
+```
+
+`guard` names the views' session guard (`views({ guard: 'web' })`; leave it out to sign into
+the panel guard). The answer may be `{ status: 'challenge' }` when two-factor is on; see
+[Extending the Login Flow](/authentication/extending-login). `safeRedirectPath(value)` checks
+any "return to" value by the same rule as `intendedPath`.
 
 A plain HTML `<form method="post">` (no client router) sends a urlencoded body: give the
-route `{ body: 'form' }`, or it answers `415`, and post the page's `csrf` prop as a hidden
-`<input name="_csrf">` for `csrfProtection(panel)`:
+route `{ body: 'form' }`, or it answers `415`, and post the page's `csrfToken` prop as a hidden
+`<input name="_csrf">`. With `panel.auth()` configured, a `{ body: 'form' }` route checks it
+itself (against the views guard's session, or before sign-in the browser's token); add
+`csrfProtection(panel)` on a panel without auth:
 
 ```typescript
-panel.route('post', '/login', { body: 'form' }, csrfProtection(panel), async (req, reply) => {
-	// req.body: { email: '…', password: '…', _csrf: '…' } — every value a string
-	reply.intended('/account');
+panel.route('post', '/contact', { body: 'form' }, async (req, reply) => {
+	// req.body: { email: '…', message: '…', _csrf: '…' } — every value a string
+	reply.redirect('/thanks');
 });
 ```
 
@@ -198,7 +221,7 @@ export default function Show() {
   `name` / `property` / `http-equiv` / `charset` / `itemprop`; `canonical`, `icon` and
   `manifest` links by `rel`; other links by `rel` + `href`), and a tag of the same identity
   in `views.html` is overridden while the page is shown, then restored.
-- **Shared props** on every page: `{ auth: { user }, locale, csrf }`. Add more with
+- **Shared props** on every page: `{ auth: { user }, locale, csrfToken }`. Add more with
   `panel.viewShare(fn)`. Mark a prop as fetch-on-demand with `lazyProp(fn)`.
 - Props are resolved **concurrently**: the `panel.viewShare()` functions, the public
   metadata and every function prop of `reply.view(component, props)` start together (a
@@ -384,7 +407,7 @@ panel.route('get', '/pricing', (_req, reply) =>
 ```
 
 Only do that for pages that show nothing personal: the HTML embeds the shared props
-(`auth.user`, `csrf`).
+(`auth.user`, `csrfToken`).
 
 ## Security headers
 
@@ -445,13 +468,18 @@ direction comes from `i18n({ directions })` (or the language itself, e.g. `ar` i
 
 - `reply.back({ errors })` goes to the `Referer` only when it is a page of this site; a
   Referer on another origin (or none) goes to `'/'`, or `reply.back(data, { fallback: '/contact' })`.
-- The CSRF cookie is signed with a key derived from the JWT secret, so a made-up token is
-  refused. In production it is named `__Host-kratosjs_csrf`: browsers accept that cookie only
-  from this exact host over HTTPS (`Secure`, `Path=/`, no `Domain`), so a sibling subdomain
-  can't plant one (not even a real token it fetched from the site). Outside production it is
-  `kratosjs_csrf`. Serve production over HTTPS (behind a TLS proxy is fine), or the browser
-  drops the cookie and every view form answers `419`. A page rendered before the upgrade gets a
-  new token on its next full load.
+- Every page gets a `csrfToken` prop (unless `views({ csrf: false })`). For a signed-in visitor
+  it is bound to their session (an HMAC of the session id with a key derived from the app
+  secret); before sign-in, to a random HttpOnly `kratos_flow` cookie (`__Host-kratos_flow` in
+  production). No cookie the page can read holds a token, so a script on a sibling subdomain
+  can neither read nor plant one.
+- Writes send it as `X-Kratos-CSRF` (the client router and `useForm` do) or as a `_csrf` form
+  field. A missing or wrong token answers `419 { code: 'csrf_mismatch' }`; a write from another
+  site, or one with neither `Origin` nor `Sec-Fetch-Site`, `403 { code: 'cross_site_request' }`.
+- The token changes when the visitor signs in, out, or the session gets a new id: the next
+  page visit brings the new one. Serve production over HTTPS (behind a TLS proxy is fine), or
+  the browser drops the `Secure` cookies and every view form answers `419`.
+- 4.x's `csrf` prop and its readable `kratosjs_csrf` cookie are gone: read `csrfToken`.
 
 ## Notes
 

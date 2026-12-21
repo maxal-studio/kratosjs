@@ -1,6 +1,8 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { AuthUser, LoginCredentials, PendingChallenge } from './types';
+import { AuthUser, LoginCredentials, LoginResult, PendingChallenge } from './types';
 import { AuthApiClient } from './authApiClient';
+import { UNAUTHORIZED_EVENT } from '../api/authenticatedFetch';
+import { sameApiBaseUrl } from '../api/csrf';
 
 interface AuthContextValue {
 	user: AuthUser | null;
@@ -12,7 +14,9 @@ interface AuthContextValue {
 	verifyChallenge: (payload: unknown) => Promise<void>;
 	/** Abandon the active challenge and return to the login form. */
 	cancelChallenge: () => void;
-	logout: () => Promise<void>;
+	/** Sign out; `{ everywhere: true }` ends every session of the user. */
+	logout: (options?: { everywhere?: boolean }) => Promise<void>;
+	/** Re-read the signed-in user (`GET /auth/me`). */
 	refreshUser: () => Promise<void>;
 }
 
@@ -22,8 +26,8 @@ const CHALLENGE_HASH = '#kratos_challenge=';
 
 /**
  * The login challenge an OAuth callback put in the URL fragment
- * (`#kratos_challenge=<json>`), removed from the address. Null when there is none or it
- * isn't a challenge.
+ * (`#kratos_challenge=<json>`: `{ type, data?, csrfToken? }`, `csrfToken` being the pending
+ * sign-in's), removed from the address. Null when there is none or it isn't a challenge.
  */
 export function takeChallengeFromHash(): PendingChallenge | null {
 	if (typeof window === 'undefined' || !window.location.hash.startsWith(CHALLENGE_HASH)) return null;
@@ -31,8 +35,14 @@ export function takeChallengeFromHash(): PendingChallenge | null {
 	window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
 	try {
 		const parsed = JSON.parse(decodeURIComponent(raw));
-		if (parsed && typeof parsed.type === 'string' && typeof parsed.challengeToken === 'string') {
-			return { type: parsed.type, challengeToken: parsed.challengeToken, data: parsed.data };
+		if (parsed && typeof parsed.type === 'string' && parsed.type !== '') {
+			return {
+				type: parsed.type,
+				data: parsed.data,
+				...(typeof parsed.csrfToken === 'string' && parsed.csrfToken !== ''
+					? { csrfToken: parsed.csrfToken }
+					: {}),
+			};
 		}
 	} catch {
 		// not a challenge
@@ -45,87 +55,45 @@ interface AuthProviderProps {
 	apiBaseUrl: string;
 }
 
+/**
+ * The admin session (5.0 session guards): the session is an HttpOnly cookie, restored with
+ * `GET /auth/me`. There is no token refresh: a 401 from the panel API (see
+ * `authenticatedFetch`) means signed out, and the user goes back to the sign-in page.
+ */
 export function AuthProvider({ children, apiBaseUrl }: AuthProviderProps) {
 	const [user, setUser] = useState<AuthUser | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [pendingChallenge, setPendingChallenge] = useState<PendingChallenge | null>(null);
 	const apiClient = useRef(new AuthApiClient(apiBaseUrl));
-	const refreshTimerRef = useRef<NodeJS.Timeout | null>(null);
 
-	const scheduleTokenRefresh = useCallback((expiresIn: number) => {
-		if (refreshTimerRef.current) {
-			clearTimeout(refreshTimerRef.current);
-		}
-
-		// Refresh 1 minute before expiry, minimum 1 minute
-		const refreshTime = Math.max((expiresIn - 60) * 1000, 60000);
-
-		refreshTimerRef.current = setTimeout(async () => {
-			try {
-				const tokens = await apiClient.current.refreshToken();
-				if (tokens?.expiresIn) {
-					scheduleTokenRefresh(tokens.expiresIn);
-				} else {
-					setUser(null);
-				}
-			} catch {
-				setUser(null);
-			}
-		}, refreshTime);
-	}, []);
-
-	/**
-	 * Fetch the current user from /auth/me.
-	 * On 401, attempts a silent token refresh via the cookie before giving up.
-	 * Seeds the proactive refresh timer when a refresh response includes expiresIn.
-	 */
+	/** Fetch the current user from /auth/me; signed out (401) or failing → null. */
 	const fetchUser = useCallback(async () => {
 		try {
 			const currentUser = await apiClient.current.getCurrentUser();
 			setUser(currentUser);
 			return currentUser;
-		} catch (error: any) {
-			if (error?.status === 401) {
-				try {
-					const tokens = await apiClient.current.refreshToken();
-					if (tokens) {
-						if (tokens.expiresIn) scheduleTokenRefresh(tokens.expiresIn);
-						const currentUser = await apiClient.current.getCurrentUser();
-						setUser(currentUser);
-						return currentUser;
-					}
-				} catch {
-					// refresh failed — fall through to null
-				}
-			}
+		} catch {
 			setUser(null);
 			return null;
 		}
-	}, [scheduleTokenRefresh]);
+	}, []);
 
-	/** Apply an `authenticated` result: set the user and seed the refresh timer. */
-	const applyAuthenticated = useCallback(
-		(authUser: AuthUser, expiresIn?: number) => {
+	/** Apply a login/challenge answer: the user, or the next step and its CSRF token. */
+	const applyResult = useCallback((result: LoginResult) => {
+		if (result.status === 'authenticated') {
 			setPendingChallenge(null);
-			setUser(authUser);
-			if (expiresIn) {
-				scheduleTokenRefresh(expiresIn);
-			}
-		},
-		[scheduleTokenRefresh],
-	);
+			setUser(result.user);
+		} else {
+			// Pause here: a challenge (e.g. 2FA) must be satisfied before the session starts.
+			setPendingChallenge({ ...result.challenge, csrfToken: result.csrfToken });
+		}
+	}, []);
 
 	const login = useCallback(
 		async (provider: string, credentials: LoginCredentials) => {
-			const result = await apiClient.current.login(provider, credentials);
-			if (result.status === 'authenticated') {
-				applyAuthenticated(result.user, result.tokens?.expiresIn);
-			} else {
-				// Pause here: a challenge (e.g. 2FA) must be satisfied before tokens are issued.
-				setPendingChallenge(result.challenge);
-			}
+			applyResult(await apiClient.current.login(provider, credentials));
 		},
-		[applyAuthenticated],
+		[applyResult],
 	);
 
 	const verifyChallenge = useCallback(
@@ -133,43 +101,42 @@ export function AuthProvider({ children, apiBaseUrl }: AuthProviderProps) {
 			if (!pendingChallenge) {
 				throw new Error('No challenge in progress');
 			}
-			const result = await apiClient.current.verifyChallenge(
-				pendingChallenge.challengeToken,
-				pendingChallenge.type,
-				payload,
+			applyResult(
+				await apiClient.current.verifyChallenge(pendingChallenge.type, payload, pendingChallenge.csrfToken),
 			);
-			if (result.status === 'authenticated') {
-				applyAuthenticated(result.user, result.tokens?.expiresIn);
-			} else {
-				// Chained step: replace with the next pending challenge.
-				setPendingChallenge(result.challenge);
-			}
 		},
-		[pendingChallenge, applyAuthenticated],
+		[pendingChallenge, applyResult],
 	);
 
 	const cancelChallenge = useCallback(() => {
 		setPendingChallenge(null);
 	}, []);
 
-	const logout = useCallback(async () => {
+	const logout = useCallback(async (options?: { everywhere?: boolean }) => {
 		try {
-			await apiClient.current.logout();
+			await apiClient.current.logout({ everywhere: options?.everywhere === true });
 		} catch {
 			// ignore
 		} finally {
 			setUser(null);
 			setPendingChallenge(null);
-			if (refreshTimerRef.current) {
-				clearTimeout(refreshTimerRef.current);
-				refreshTimerRef.current = null;
-			}
 		}
 	}, []);
 
 	const refreshUser = useCallback(async () => {
 		await fetchUser();
 	}, [fetchUser]);
+
+	// A 401 anywhere in the panel API: the session ended, back to sign-in
+	useEffect(() => {
+		const onUnauthorized = (event: Event) => {
+			const detail = (event as CustomEvent<{ apiBaseUrl?: string }>).detail;
+			if (detail?.apiBaseUrl && !sameApiBaseUrl(detail.apiBaseUrl, apiBaseUrl)) return;
+			setUser(null);
+		};
+		window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+		return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+	}, [apiBaseUrl]);
 
 	useEffect(() => {
 		const init = async () => {
@@ -183,12 +150,6 @@ export function AuthProvider({ children, apiBaseUrl }: AuthProviderProps) {
 		};
 
 		init();
-
-		return () => {
-			if (refreshTimerRef.current) {
-				clearTimeout(refreshTimerRef.current);
-			}
-		};
 	}, [fetchUser]);
 
 	const value: AuthContextValue = {

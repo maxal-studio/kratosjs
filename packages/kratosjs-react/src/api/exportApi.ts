@@ -16,7 +16,7 @@ export interface ExportOptions {
  * returned file. Used by header/bulk actions marked with `exportsTo(format)`.
  *
  * @param resourceUrl - The resource endpoint (e.g. `${apiBaseUrl}/users`)
- * @param apiBaseUrl - Panel API base (for token refresh)
+ * @param apiBaseUrl - Panel API base (keys the session's CSRF token)
  */
 export async function downloadExport(resourceUrl: string, apiBaseUrl: string, options: ExportOptions): Promise<void> {
 	const { format, action, query, recordIds } = options;

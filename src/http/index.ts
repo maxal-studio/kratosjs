@@ -25,7 +25,8 @@ export {
 	requestHasBody,
 } from './bodies';
 export type { RequestBodyKind, RouteBodyType } from './bodies';
-export { ACCESS_TOKEN_COOKIE, hasAuthCredentials, MISSING_CREDENTIALS } from './credentials';
+export { hasAuthCredentials, MISSING_CREDENTIALS } from './credentials';
+export type { CredentialSpec } from './credentials';
 export {
 	contentTypeFor,
 	untrustedFileHeaders,

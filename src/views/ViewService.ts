@@ -8,7 +8,6 @@ import type { AdminSpaDevServer } from '../http/adminSpa';
 import type { ResolvedViewsConfig, ViewReplyOptions } from './types';
 import { applyHtmlLang, isLanguageTag } from './htmlLang';
 import {
-	csrfCookieName,
 	FLASH_COOKIE,
 	VIEW_COMPONENT_HEADER,
 	VIEW_EXCEPT_HEADER,
@@ -23,7 +22,6 @@ import {
 	resolveProps,
 	serializeViewPage,
 } from './protocol';
-import { isCsrfTokenSigned, mintCsrfToken } from './csrf';
 import { decodeFlash } from './flash';
 
 /** The parts of Vite's `.vite/manifest.json` the server reads. */
@@ -184,24 +182,15 @@ export class ViewService {
 	): Promise<void> {
 		const status = options?.status ?? 200;
 		const isView = req.header(VIEW_HEADER) === 'true';
+		// The signed-in user of the views guards (a page without viewAuth shows who is signed
+		// in too), then the CSRF token bound to their session (or, signed out, to the flow cookie)
+		const auth = this.panel.getAuthService();
+		if (auth && !req.auth) await auth.resolveSessionUser(req, reply, this.panel.getViewGuards());
 		// The page carries `auth.user` and the CSRF token: no cache may keep it
 		const personal = req.authUser !== undefined || this.config.csrf;
 		setViewCacheHeaders(reply, isView ? 'json' : 'html', headersSet, personal);
 
-		// Mint the CSRF token up front on full loads so it is available in shared props.
-		// A missing or unsigned (planted) cookie is replaced.
-		const csrfCookie = csrfCookieName();
-		let csrfToken = req.cookies[csrfCookie];
-		const secret = !isView && this.config.csrf ? this.panel.getCsrfSecret() : undefined;
-		if (!isView && this.config.csrf && !isCsrfTokenSigned(csrfToken, secret)) {
-			csrfToken = mintCsrfToken(secret);
-			// Readable by the client router (double-submit); Secure in production
-			reply.cookie(csrfCookie, csrfToken, {
-				path: '/',
-				sameSite: 'lax',
-				secure: process.env.NODE_ENV === 'production',
-			});
-		}
+		const csrfToken = this.config.csrf ? await this.panel.csrfTokenFor(req, reply) : undefined;
 
 		// Partial-reload filtering only applies when the target component matches.
 		const only = parseHeaderList(req.header(VIEW_ONLY_HEADER));
@@ -270,7 +259,7 @@ export class ViewService {
 			}),
 		};
 		if (this.config.csrf) {
-			shared.csrf = csrfToken ?? req.cookies[csrfCookieName()] ?? null;
+			shared.csrfToken = csrfToken ?? null;
 		}
 		// Site-wide public metadata (SEO) — available to every view component as
 		// `usePage().props.publicMetadata` when `panel.publicMetadata(...)` is set — and the

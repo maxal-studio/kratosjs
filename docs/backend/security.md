@@ -1,20 +1,20 @@
 # Security
 
-A checklist for running a KratosJs panel in production. Most items are defaults since 4.0;
-the list says what each protects and where to change it.
+A checklist for running a KratosJs panel in production. Most items are defaults; the list
+says what each protects and where to change it.
 
 ## Before you go live
 
-| Check                                            | Why                                                                                        | Where                                                                                            |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
-| `NODE_ENV=production`                            | turns on HSTS, hides raw 500 messages, refuses weak secrets                                | your process manager                                                                             |
-| A random JWT secret of 32+ characters            | signs sessions, media receipts and private-file links; production refuses a weak one       | `auth({ jwt: { secret } })`, `openssl rand -hex 32`                                              |
-| No seeded demo admin                             | the CLI seeds `ADMIN_SEED_*` only outside production; remove any hard-coded login of yours | `src/seedAdminUser.ts`                                                                           |
-| `trustProxy` set to the proxies in front         | otherwise `req.ip` is the proxy's and sign-in limits count every user as one client        | [Behind a proxy](/backend/http-adapters#deploying-behind-a-proxy)                                |
-| CORS only for origins you own                    | no CORS headers by default; a listed origin can call the API with the user's cookie        | [CORS](/backend/http-adapters#cors)                                                              |
-| Body limits sized per route                      | 1mb by default (uploads 50mb); raise only the routes that need it                          | [Per-route body limits](/backend/http-adapters#per-route-body-limits)                            |
-| `npm audit --omit=dev` clean                     | the release checks of KratosJs run it; run it on your app too                              | CI                                                                                               |
-| Every `panel.route()` that needs a user has auth | `panel.route()` is public unless you add `{ auth: 'required' }` or `adminRoute(panel)`     | [API Routes](/backend/api-routes), [Protected routes](/authentication/overview#protected-routes) |
+| Check                                            | Why                                                                                                                     | Where                                                                                            |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `NODE_ENV=production`                            | turns on HSTS and `Secure`/`__Host-` cookies, hides raw 500 messages, refuses weak secrets and a panel without `auth()` | your process manager                                                                             |
+| A random app secret of 32+ characters            | keys session ids, tokens, CSRF, media receipts and private-file links; production refuses a weak one                    | `auth({ secret: process.env.AUTH_SECRET })`, `openssl rand -hex 32`                              |
+| No seeded demo admin                             | the CLI seeds `ADMIN_SEED_*` only outside production; remove any hard-coded login of yours                              | `src/seedAdminUser.ts`                                                                           |
+| `trustProxy` set to the proxies in front         | otherwise `req.ip` is the proxy's and sign-in limits count every user as one client                                     | [Behind a proxy](/backend/http-adapters#deploying-behind-a-proxy)                                |
+| CORS only for origins you own                    | no CORS headers by default; a listed origin can call the API with the user's cookie                                     | [CORS](/backend/http-adapters#cors)                                                              |
+| Body limits sized per route                      | 1mb by default (uploads 50mb); raise only the routes that need it                                                       | [Per-route body limits](/backend/http-adapters#per-route-body-limits)                            |
+| `npm audit --omit=dev` clean                     | the release checks of KratosJs run it; run it on your app too                                                           | CI                                                                                               |
+| Every `panel.route()` that needs a user has auth | `panel.route()` is public unless you add `{ auth: 'required' }` or `adminRoute(panel)`                                  | [API Routes](/backend/api-routes), [Protected routes](/authentication/overview#protected-routes) |
 
 ## What the panel does for you
 
@@ -29,17 +29,24 @@ frame-ancestors 'none'` on API answers and files, and on HTML (the admin client,
   is not JSON, so a form on another site can't post one they read. Plain HTML forms opt in per
   route with `{ body: 'form' }`; see
   [Request bodies](/backend/http-adapters#request-bodies-json-or-forms-on-opt-in-routes).
-- **Writes from other sites** that sign in with the auth cookie are refused
-  (`403 cross_site_request`); views forms carry a signed CSRF token. See
+- **Sessions in your database**: the browser holds only a random session id in an HttpOnly
+  cookie (`__Host-` and `Secure` in production, `SameSite=Strict` for the admin panel); the
+  session ends after 2 hours idle or 12 hours. Nothing a script can read holds a credential.
+- **Writes need a CSRF token**: every write a session cookie authenticates needs the
+  session's token (`419 csrf_mismatch`), and writes from other sites or without `Origin` are
+  refused (`403 cross_site_request`). See
   [Writes from other sites](/backend/http-adapters#writes-from-other-sites-csrf).
 - **Sign-in limits**: 10 failed sign-ins per email and 100 per IP in 15 minutes answer `429`
-  (`auth({ loginAttempts })`), and two-step challenges are limited too. With several instances,
-  share the counts with `panel.http({ rateLimitStore })`. See
+  (`auth({ loginAttempts })`), and two-step challenges are limited too. The counts live in the
+  database, so every instance shares them. Passwords over 72 bytes are refused, and an unknown
+  email takes as long to answer as a wrong password. See
   [Sign-in attempt limits](/authentication/overview#sign-in-attempt-limits).
-- **Sessions you can end**: `auth({ canSignIn })` blocks disabled users at every sign-in and,
-  with `userEntity`, on refresh and `/auth/me` (their session ends with the access token), and
-  `panel.revokeSessions(userId)` (with `userFields.sessionVersion`) ends a user's sessions after
-  a password or role change. See [Ending sessions](/authentication/overview#ending-sessions).
+- **Sessions you can end**: every request loads the user again, so `canSignIn` blocks a
+  disabled user at once, and `panel.auth().revokeSessions({ id })` ends a user's sessions and
+  tokens after a password or role change. See [Ending sessions](/authentication/overview#ending-sessions).
+- **API tokens only where you open them**: personal access tokens are hashed at rest, carry
+  abilities and expire, and only routes with `{ guard: 'api' }` accept them, never the admin
+  API. See [API tokens](/authentication/overview#api-tokens).
 - **Only what the form and table declare**: create and update save only the form's fields
   (`disabled()`, `readOnly()` and `hidden()` fields and fields a plugin locks are dropped unless
   `.dehydrated()`), select values must be among the options, lists filter and sort only by

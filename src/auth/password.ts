@@ -3,11 +3,15 @@ import { hash as bcryptHash, compare as bcryptCompare } from 'bcryptjs';
 /**
  * Hash a plaintext password. Produces a bcrypt `$2b$` hash, compatible with the
  * native `bcrypt` package, so hashes stay interchangeable across apps and seeders.
+ * A password over 72 bytes is refused (bcrypt would ignore the rest).
  *
  * @param plain - The plaintext password.
- * @param rounds - Cost factor (salt rounds). Defaults to 10.
+ * @param rounds - Cost factor (salt rounds). Defaults to 12.
  */
-export async function hashPassword(plain: string, rounds = 10): Promise<string> {
+export async function hashPassword(plain: string, rounds = 12): Promise<string> {
+	if (Buffer.byteLength(plain, 'utf8') > 72) {
+		throw new Error('[kratosjs] hashPassword: a password over 72 bytes cannot be hashed with bcrypt.');
+	}
 	return bcryptHash(plain, rounds);
 }
 

@@ -20,7 +20,10 @@ export default defineConfig({
 		// src/migrations. Running migrations never rewrites it, so tables and columns that
 		// plugins or updateSchema (development) add to the database do not leak into it.
 		snapshotOnMigrate: false,
-		// Never generate DROP TABLE for tables this config does not list (plugin tables)
+		// Never generate DROP TABLE for tables this config does not list: plugin tables, and
+		// KratosJs's kratos_* auth tables (sessions, API tokens), which its own migration
+		// creates on boot. Do not list authEntities() here: migration:create would then write
+		// those tables into your migration too, and it would fail on boot.
 		dropTables: false,
 	},
 });

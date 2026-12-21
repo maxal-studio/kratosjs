@@ -43,11 +43,12 @@ function stubAuthFetch() {
 		'fetch',
 		vi.fn(async (url: string | URL) => {
 			const u = String(url);
+			if (u.includes('/auth/csrf')) return resp({ csrfToken: 'pre-session' });
 			if (u.includes('/auth/login'))
-				return resp({ status: 'authenticated', user: { id: '1', email: 'a@b.c' }, tokens: { expiresIn: 900 } });
-			if (u.includes('/auth/me') || u.includes('/auth/refresh')) return resp(null, false, 401);
+				return resp({ status: 'authenticated', user: { id: '1', email: 'a@b.c' }, csrfToken: 'session' });
+			if (u.includes('/auth/me')) return resp({ code: 'missing_credentials' }, false, 401);
 			if (u.includes('/auth/providers'))
-				return resp({ providers: [{ name: 'email', label: 'Email', type: 'credentials' }] });
+				return resp({ providers: [{ name: 'password', label: 'Email', type: 'credentials' }] });
 			return resp({}, false, 404);
 		}),
 	);
