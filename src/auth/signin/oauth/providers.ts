@@ -4,7 +4,7 @@
  * them as sign-in methods.
  */
 import { getLogger } from '../../../http/logger.js';
-import { JwksCache, verifyIdToken } from './jwks.js';
+import { JwksCache, readBody, verifyIdToken } from './jwks.js';
 import { OAuthError } from './pkce.js';
 
 /** What a provider says about the person who signed in. */
@@ -17,6 +17,13 @@ export interface OAuthProfile {
 	email: string | null;
 	/** Whether the provider says it verified `email`. GitHub: only verified addresses are given. */
 	emailVerified: boolean;
+	/**
+	 * Whether the provider is the authority for `email` (it runs the mailbox), so the address
+	 * still belongs to this account: Google for a `gmail.com` address or a Workspace account's own
+	 * domain (`hd`). Only such an address links an account by email (`link: 'verifiedEmail'`).
+	 * A Google account made with another domain's address was verified once, at its creation.
+	 */
+	emailAuthoritative?: boolean;
 	name?: string;
 	avatarUrl?: string;
 	/** GitHub's login. */
@@ -57,8 +64,14 @@ export interface OAuthProviderSpec {
 	}): Promise<OAuthProfile>;
 }
 
+/** `fetch` that gives up after `ms` (a provider that hangs must not hold the callback). */
+export function fetchWithTimeout(fetchFn: typeof fetch, ms: number): typeof fetch {
+	return ((input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+		fetchFn(input, { ...init, signal: AbortSignal.timeout(ms) })) as typeof fetch;
+}
+
 async function json(res: Response, what: string): Promise<any> {
-	const text = await res.text();
+	const text = await readBody(res);
 	let body: any;
 	try {
 		body = text ? JSON.parse(text) : {};
@@ -157,6 +170,7 @@ export function githubSpec(endpoints: GitHubEndpoints = {}): OAuthProviderSpec {
 				subject: String(id),
 				email: email ? String(email) : null,
 				emailVerified: !!email,
+				emailAuthoritative: false,
 				...(typeof user.name === 'string' ? { name: user.name } : {}),
 				...(typeof user.login === 'string' ? { login: user.login } : {}),
 				...(typeof user.avatar_url === 'string' ? { avatarUrl: user.avatar_url } : {}),
@@ -220,11 +234,15 @@ export function googleSpec(
 				throw new OAuthError('wrong_domain', 'The Google account is not of the allowed domain');
 			}
 			const email = typeof claims.email === 'string' && claims.email !== '' ? claims.email : null;
+			const emailVerified = !!email && claims.email_verified === true;
+			const domain = email ? email.slice(email.lastIndexOf('@') + 1).toLowerCase() : '';
+			const hd = typeof claims.hd === 'string' ? claims.hd.toLowerCase() : undefined;
 			return {
 				provider: 'google',
 				subject: claims.sub as string,
 				email,
-				emailVerified: !!email && claims.email_verified === true,
+				emailVerified,
+				emailAuthoritative: emailVerified && (domain === 'gmail.com' || (hd !== undefined && hd === domain)),
 				...(typeof claims.name === 'string' ? { name: claims.name } : {}),
 				...(typeof claims.picture === 'string' ? { avatarUrl: claims.picture } : {}),
 				...(typeof claims.auth_time === 'number' ? { authTime: claims.auth_time } : {}),

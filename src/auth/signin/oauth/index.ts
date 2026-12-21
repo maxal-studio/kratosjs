@@ -25,7 +25,9 @@ import { t } from '../../../i18n/serverT.js';
 import { defineSignInMethod, SignInRefusal, type SignInMethod } from '../../methods.js';
 import type { BoundUserSource } from '../../users.js';
 import type { AuthUser } from '../../types.js';
+import { parseDuration } from '../../duration.js';
 import {
+	fetchWithTimeout,
 	githubSpec,
 	googleSpec,
 	type GitHubEndpoints,
@@ -70,6 +72,8 @@ interface OAuthCommonOptions {
 	label?: string;
 	/** A `fetch` to use (tests). Default: the global `fetch`. */
 	fetch?: typeof fetch;
+	/** How long one request to the provider may take (token, user, JWKS). Default `'10s'`. */
+	timeout?: string | number;
 }
 
 export interface GitHubOAuthOptions extends OAuthCommonOptions {
@@ -132,6 +136,14 @@ function check(options: OAuthCommonOptions, what: string): void {
 	}
 }
 
+/** The `fetch` of a method: the app's (or the global one), with the method's timeout. */
+function fetchOf(options: OAuthCommonOptions, what: string): () => typeof fetch {
+	const ms = parseDuration(options.timeout ?? '10s') * 1000;
+	if (!(ms > 0)) throw new Error(`[kratosjs] ${what} timeout must be at least a second.`);
+	const base = options.fetch ? () => options.fetch! : globalFetch;
+	return () => fetchWithTimeout(base(), ms);
+}
+
 function build(
 	spec: OAuthProviderSpec,
 	options: OAuthCommonOptions & {
@@ -141,7 +153,7 @@ function build(
 	},
 	icon: string,
 	label: string,
-	fetchOf: () => typeof fetch,
+	fetchFn: () => typeof fetch,
 ): SignInMethod {
 	const name = options.name ?? spec.name;
 	const internals: OAuthInternals = {
@@ -157,7 +169,7 @@ function build(
 		...(options.isPrivileged ? { isPrivileged: options.isPrivileged } : {}),
 		...(options.onNewIdentity ? { onNewIdentity: options.onNewIdentity } : {}),
 		...(options.notify ? { notify: options.notify } : {}),
-		fetch: fetchOf,
+		fetch: fetchFn,
 	};
 	const method = defineSignInMethod({
 		name,
@@ -193,13 +205,12 @@ export const oauth = {
 				"[kratosjs] oauth.github({ link: 'verifiedEmail' }) is not supported: GitHub is not OpenID Connect, so its emails are not linked to accounts. Users are found by GitHub id; use onNewIdentity to create them.",
 			);
 		}
-		const fetchOf = options.fetch ? () => options.fetch! : globalFetch;
 		return build(
 			githubSpec(options.endpoints),
 			{ ...options, link: 'never' },
 			'Github',
 			'Sign in with GitHub',
-			fetchOf,
+			fetchOf(options, 'oauth.github()'),
 		);
 	},
 	/** Google (OpenID Connect): ID tokens verified against Google's keys; users by `sub`. */
@@ -208,12 +219,12 @@ export const oauth = {
 		if (options.link !== undefined && options.link !== 'never' && options.link !== 'verifiedEmail') {
 			throw new Error("[kratosjs] oauth.google({ link }) must be 'never' or 'verifiedEmail'.");
 		}
-		const fetchOf = options.fetch ? () => options.fetch! : globalFetch;
+		const timed = fetchOf(options, 'oauth.google()');
 		const spec = googleSpec(
 			options.endpoints,
-			fetchOf,
+			timed,
 			options.hostedDomain ? { hostedDomain: options.hostedDomain } : {},
 		);
-		return build(spec, options, 'Chrome', 'Sign in with Google', fetchOf);
+		return build(spec, options, 'Chrome', 'Sign in with Google', timed);
 	},
 };

@@ -258,7 +258,10 @@ describe('requireFreshAuth on actions', () => {
 			static slug = 'things';
 			static entity = Thing;
 			static table() {
-				return TableBuilder.make().headerActions([Action.make('wipe').requireFreshAuth({ within: '5m' })]);
+				return TableBuilder.make().headerActions([
+					Action.make('wipe').requireFreshAuth({ within: '5m' }),
+					Action.make('export-things').exportsTo('csv').requireFreshAuth({ within: '5m' }),
+				]);
 			}
 			static actions() {
 				return {
@@ -280,7 +283,12 @@ describe('requireFreshAuth on actions', () => {
 						{ driver: SqliteDriver, dbName: ':memory:', entities: [Thing], allowGlobalContext: true },
 						{ migrate: false, updateSchema: true },
 					)
-					.resources([ThingResource as any]);
+					.resources([ThingResource as any])
+					.registerExporter('csv', () => ({
+						content: 'id',
+						contentType: 'text/csv',
+						filename: 'things.csv',
+					}));
 			},
 		});
 		try {
@@ -297,7 +305,15 @@ describe('requireFreshAuth on actions', () => {
 			expect(refused.status).toBe(403);
 			expect(refused.body.code).toBe('fresh_auth_required');
 			expect(ran).toEqual([]);
+			// The export endpoint runs an export action too: the same requirement holds there
+			const exportRefused = await client.post<{ code: string }>('/things/export', {
+				format: 'csv',
+				action: 'export-things',
+			});
+			expect(exportRefused.status).toBe(403);
+			expect(exportRefused.body.code).toBe('fresh_auth_required');
 			await client.post('/auth/confirm', { method: 'password', payload: { password: ALICE.password } });
+			expect((await client.post('/things/export', { format: 'csv', action: 'export-things' })).status).toBe(200);
 			const done = await client.post('/things/actions', {
 				action: 'wipe',
 				data: { recordIds: [], formData: {} },

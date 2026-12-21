@@ -49,12 +49,21 @@ app runs behind a proxy that changes the host. KratosJs uses `fetch` only (no SD
 | `allowPrivileged`          | `false`                                | Google: let `link: 'verifiedEmail'` link users with a required challenge (2FA) or `isPrivileged`                         |
 | `isPrivileged`             | none                                   | Google: `(user) => boolean`, users who must never link by email (admins)                                                 |
 | `hostedDomain`             | none                                   | Google: only accounts of this Workspace domain (`hd` claim checked)                                                      |
-| `notify`                   | none                                   | `({ kind: 'linked' \| 'unlinked', provider, user, guard }) => void`: send the user an email                              |
+| `notify`                   | none                                   | `({ kind: 'identity_linked' \| 'identity_unlinked', provider, user, guard }) => void`: send the user an email            |
+| `timeout`                  | `'10s'`                                | How long one request to the provider may take (token, user, emails, JWKS); answers over 1 MiB are refused too            |
 | `guards`, `name`, `label`  | every session guard, `github`/`google` | Which guards offer it, the method name, the button text                                                                  |
 
-`profile` is `{ provider, subject, email, emailVerified, name?, avatarUrl?, login?, raw }`.
-GitHub's `email` is the primary **verified** address (or another verified one), never an
-unverified one; with none, sign-in answers `email_not_verified`.
+`profile` is `{ provider, subject, email, emailVerified, emailAuthoritative, name?, avatarUrl?,
+login?, authTime?, raw }`. GitHub's `email` is the primary **verified** address (or another
+verified one), never an unverified one; with none, sign-in answers `email_not_verified`.
+
+::: warning onNewIdentity creates, it does not find
+Return a **new** user from `onNewIdentity`, never an existing one looked up by `profile.email`:
+that is linking by email, and an address a provider calls verified is not proof the person
+still owns it (a GitHub secondary address, a Google account made with a work address years
+ago). An existing user links from a signed-in session (below), or with Google's
+`link: 'verifiedEmail'` and its limits.
+:::
 
 ```typescript
 oauth.github({
@@ -70,12 +79,17 @@ oauth.github({
 ## Linking by email (Google)
 
 With `link: 'verifiedEmail'`, a Google account that is not linked yet signs in as the user with
-the same email when Google says the email is verified (`email_verified: true`). It never links:
+the same email when Google says the email is verified (`email_verified: true`) **and Google is
+the authority for the address** (`profile.emailAuthoritative`): a `@gmail.com` address, or a
+Workspace account whose `hd` is the address's own domain. A Google account made with an address
+of another domain was checked once, when it was created; whoever had that mailbox then may not
+have it now, so it is not linked by email (it goes to `onNewIdentity`). It never links:
 
 - on the panel guard (admins link from their profile instead, below);
 - a user with a required challenge (2FA) or for whom `isPrivileged(user)` is true, unless
   `allowPrivileged: true` (answer: `link_refused`);
-- an unverified email (the account goes to `onNewIdentity`).
+- an unverified email, or one Google is not the authority for (the account goes to
+  `onNewIdentity`).
 
 GitHub accepts only `link: 'never'`: GitHub's emails are not proven by the identity it returns.
 
@@ -94,6 +108,11 @@ An account already linked to another user answers `identity_in_use`. The callbac
 the session which started the link is still the browser's session, so a link started in one
 browser can't be finished in another.
 
+Unlinking the **last way a user can sign in** is refused with `409 last_sign_in_method`: the user
+keeps a password (with `password()` on the guard), email codes (`emailCode()` on the guard and an
+address), or an identity of another provider the guard offers. (Taken as recommended in the 5.0
+review; owner to confirm.)
+
 ## The flow
 
 1. The login page posts `POST /auth/oauth/<name>/start` `{ redirect }` (with the pre-session
@@ -106,13 +125,16 @@ browser can't be finished in another.
    token: RS256 only, signature against Google's JWKS (cached, refetched for an unknown key at
    most once a minute), `iss`, `aud`, `azp`, `exp`, `iat`, `nonce`.
 4. It signs in and redirects to `redirect` (a path on this site, or an origin listed in
-   `auth({ oauthRedirectOrigins })`). A two-factor step comes back as `?kratos_auth=challenge`;
+   `auth({ oauthRedirectOrigins })`; a path whose dot segments resolve to `//another-host` is
+   refused at the start with `400 invalid_redirect`). A two-factor step comes back as `?kratos_auth=challenge`;
    the admin client continues it.
 
 Failures are redirects too, with `?kratos_auth_error=<code>`: `access_denied`,
-`invalid_state` (expired, used, or another browser), `invalid_issuer`, `email_not_verified`,
+`invalid_state` (expired, used, or another browser), `invalid_issuer`, `invalid_request`,
+`invalid_id_token`, `jwks_unavailable`, `wrong_domain` (`hostedDomain`), `email_not_verified`,
 `identity_not_linked`, `link_refused`, `identity_in_use`, `link_session_mismatch`,
-`provider_error`, `sign_in_failed`. The admin login page shows them.
+`provider_error` (including a provider that timed out or answered too much), `sign_in_failed`,
+and a sign-in refusal's own code (`account_disabled`, ...). The admin login page shows them.
 
 Events: `signed_in` (method `github`/`google`), `sign_in_failed`, `identity_linked`,
 `identity_unlinked`.

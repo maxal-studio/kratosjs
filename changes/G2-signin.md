@@ -18,8 +18,17 @@
 - `GET /auth/csrf` answers `pendingChallenge: { type }` with `pendingCsrfToken`, so a sign-in that paused for 2FA (after OAuth, or a reload) continues.
 - Admin client: the login page renders a method's `button.fields`, email-code sign-in, OAuth buttons, "Forgot your password?" and reset links, and OAuth callback errors; a "Confirm it is you" dialog answers `fresh_auth_required` (password, email code, or a plugin's challenge component) and resends the request; `FreshAuthProvider`, `FreshAuthDialog` and `setFreshAuthHandler` are exported. The views router fetches the page's new `csrfToken` and resends a write once on 419.
 - The shared HTTP contract suite covers step-up and an OAuth round trip on every adapter.
+- Unlinking an identity that is the user's last way to sign in is refused with `409 last_sign_in_method` (a password with `password()`, email codes with `emailCode()`, or another provider's identity must remain); fresh auth is still required for an unlink that is allowed. Taken as recommended, owner to confirm. (Gamnoid #3, #16)
 
 ### Fixed
+
+- Review of G2: an OAuth `redirect` such as `/..//evil.example` (dot segments a URL parser folds into a protocol-relative `//evil.example`) passed the same-origin check and sent the browser to another host; such paths are refused (`400 invalid_redirect`). (Gamnoid #3)
+- Review of G2: Google `link: 'verifiedEmail'` linked any address with `email_verified: true`; it now links only addresses Google is the authority for (`@gmail.com`, or the Workspace `hd` domain's own), so a Google account made long ago with a work address can't take over the account of whoever has that address now. `profile.emailAuthoritative` says which. (Gamnoid #16)
+- Review of G2: a password reset token kept working after the password was changed another way (profile, admin, another reset); tokens are now bound to the current password hash. (H7)
+- Review of G2: an export action with `requireFreshAuth()` could run through the export endpoint without a confirmation; the endpoint checks it, and every action of the name is checked (not only the first). (Gamnoid #8)
+- Review of G2: OAuth requests to the provider had no timeout and no size limit; `timeout` (default `'10s'`) and a 1 MiB cap per answer (token, user, emails, JWKS). (Gamnoid #3)
+- Review of G2: code and reset addresses with `<>()[]\,;:"` (read by a mailer as a list or a display name) are refused with `email_invalid`. (Gamnoid #1)
+- Review of G2: the admin client follows an OAuth start answer only to an `http(s)` URL.
 
 - Deleting a user removed its sessions, tokens and identities in separate statements; it is one `AuthStore.deleteUser()` call, one transaction on SQL. (G1b review)
 - The admin login page ignored a custom method's `button.fields` and always asked for an email and a password.

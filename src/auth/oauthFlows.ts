@@ -10,7 +10,7 @@
  * used once: the callback deletes it before anything else.
  */
 import type { KratosReply, KratosRequest } from '../http/types.js';
-import { BadRequestError, HttpError, NotFoundError } from '../http/HttpError.js';
+import { BadRequestError, ConflictError, HttpError, NotFoundError } from '../http/HttpError.js';
 import { t } from '../i18n/serverT.js';
 import { getLogger } from '../http/logger.js';
 import { isSecureRequest } from './csrf.js';
@@ -18,6 +18,8 @@ import type { AuthService } from './AuthService.js';
 import type { StoredSession } from './store/types.js';
 import type { SignInMethod } from './methods.js';
 import { SignInRefusal } from './methods.js';
+import { isPasswordMethod } from './signin/password.js';
+import { emailCodeInternals } from './signin/emailCode.js';
 import { createPkce, OAuthError, randomValue, sameValue } from './signin/oauth/pkce.js';
 import { oauthInternals, OAUTH_USER, type OAuthInternals } from './signin/oauth/index.js';
 import type { OAuthProfile } from './signin/oauth/providers.js';
@@ -25,6 +27,8 @@ import type { OAuthProfile } from './signin/oauth/providers.js';
 export const OAUTH_FLOW_COOKIE = 'kratos_oauth_flow';
 const FLOW_TTL_MS = 10 * 60_000;
 const FLOW_ID = /^[A-Za-z0-9_-]{43}$/;
+/** The base same-origin paths are resolved against. */
+const LOCAL_BASE = 'http://kratos.invalid';
 
 interface FlowData {
 	provider: string;
@@ -60,7 +64,11 @@ export class OAuthFlows {
 		if (typeof value !== 'string' || value.length > 2048 || /[\u0000-\u001f\\]/.test(value)) throw refuse();
 		if (value.startsWith('/')) {
 			if (value.startsWith('//')) throw refuse();
-			return value;
+			// The path as a browser resolves it: dot segments (`/..//evil`, `/%2e%2e//evil`) can
+			// fold it into `//evil`, a protocol-relative URL of another host
+			const path = new URL(value, LOCAL_BASE);
+			if (path.origin !== LOCAL_BASE || path.pathname.startsWith('//')) throw refuse();
+			return `${path.pathname}${path.search}${path.hash}`;
 		}
 		let url: URL;
 		try {
@@ -254,6 +262,7 @@ export class OAuthFlows {
 				oauth.link === 'verifiedEmail' &&
 				oauth.spec.oidc &&
 				profile.emailVerified &&
+				profile.emailAuthoritative === true &&
 				guard !== this.auth.getPanelGuard() &&
 				source.findForSignIn
 			) {
@@ -374,6 +383,10 @@ export class OAuthFlows {
 		);
 		if (mine.length === 0)
 			throw new NotFoundError(t('core:auth.identity_not_found'), { code: 'identity_not_found' });
+		// Never the last way back in (a provider-only user would be locked out)
+		if (!(await this.hasOtherSignIn(auth.guard, auth.userSource, userId, auth.user.email, oauth.name))) {
+			throw new ConflictError(t('core:auth.last_sign_in_method'), { code: 'last_sign_in_method' });
+		}
 		for (const identity of mine)
 			await store.identities.delete(identity.userSource, identity.provider, identity.subject);
 		await this.auth.events.emit('identity_unlinked', {
@@ -389,9 +402,36 @@ export class OAuthFlows {
 		return mine.length;
 	}
 
+	/**
+	 * Whether the user can still sign in to `guard` without the identities of `provider`: a
+	 * password (a password method and a stored hash), email codes (an `emailCode()` method and
+	 * an address), or an identity of another provider the guard offers.
+	 */
+	private async hasOtherSignIn(
+		guard: string,
+		userSource: string,
+		userId: string,
+		email: unknown,
+		provider: string,
+	): Promise<boolean> {
+		const methods = this.auth.methodsFor(guard);
+		const identities = await this.auth.getStore().identities.listForUser(userSource, userId);
+		if (identities.some(i => i.provider !== provider && this.methodNamed(i.provider, guard))) return true;
+		if (methods.some(m => emailCodeInternals(m)) && typeof email === 'string' && email.includes('@')) return true;
+		if (methods.some(isPasswordMethod)) {
+			const source = this.auth.getUserSource(userSource)!;
+			const entity = source.passwordHashOf ? await source.findById(userId) : null;
+			if (entity && source.passwordHashOf!(entity)) return true;
+		}
+		return false;
+	}
+
 	private redirect(reply: KratosReply, target: string, params: Record<string, string>): void {
 		const isPath = target.startsWith('/');
-		const url = new URL(target, 'http://kratos.invalid');
+		let url = new URL(target, LOCAL_BASE);
+		// Never a protocol-relative path (a flow row written before the redirect checks)
+		if (isPath && (url.origin !== LOCAL_BASE || url.pathname.startsWith('//')))
+			url = new URL(this.auth.getPanelPath(), LOCAL_BASE);
 		for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
 		reply.redirect(isPath ? `${url.pathname}${url.search}${url.hash}` : url.toString(), 302);
 	}

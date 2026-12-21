@@ -118,6 +118,34 @@ describe('passwordReset()', () => {
 		expect(other.status).toBe(400);
 	});
 
+	it('a reset token stops working once the password changed another way (bound to the hash)', async () => {
+		const { client } = await requestReset();
+		const token = tokenOf('password_reset');
+		expect(token).not.toBe('');
+		// The user changes the password (a profile page, an admin) before the link is used
+		ctx.admins.update(1, { password: 'changed-elsewhere-password' });
+		const res = await client.post<{ code: string }>('/auth/password-reset/confirm', {
+			email: ALICE.email,
+			token,
+			password: 'an-attacker-password',
+		});
+		expect(res.status).toBe(400);
+		expect(res.body.code).toBe('invalid_reset_token');
+		await createTestClient(ctx.panel).login({ email: ALICE.email, password: 'changed-elsewhere-password' });
+	});
+
+	it('refuses addresses with mail-header characters (<>, commas, quotes)', async () => {
+		for (const email of ['<alice@example.com>', 'alice@example.com,', '"alice"@example.com', 'a;b@example.com']) {
+			const { res } = await requestReset(email);
+			expect({ email, status: res.status, code: (res.body as { code?: string }).code }).toEqual({
+				email,
+				status: 400,
+				code: 'email_invalid',
+			});
+		}
+		expect(mails).toEqual([]);
+	});
+
 	it('refuses a password over 72 bytes or shorter than 8 characters', async () => {
 		const { client } = await requestReset();
 		for (const value of ['short', 'é'.repeat(40)]) {

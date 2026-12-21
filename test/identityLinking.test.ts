@@ -162,6 +162,38 @@ describe('linking an identity (its own flow)', () => {
 		expect(notices).toEqual([{ kind: 'identity_unlinked', provider: 'google', userId: '1' }]);
 	});
 
+	it('refuses to unlink the last way a user can sign in (last_sign_in_method)', async () => {
+		// Carol signs in with Google only: no password, no other provider, no email codes
+		ctx.admins.add({ id: 3, email: 'carol@example.com', name: 'Carol' });
+		await ctx.store.identities.create({
+			userSource: 'admins',
+			provider: 'google',
+			subject: 'google-sub-1',
+			userId: '3',
+			emailAtLink: null,
+			createdAt: new Date(),
+		});
+		try {
+			const client = createTestClient(ctx.panel);
+			await client.csrfToken();
+			const started = await client.post<{ url: string }>('/auth/oauth/google/start', { redirect: '/admin' });
+			const { code, state } = stub.approve(started.body.url);
+			expect(errorOf(await callback(client, code, state))).toBeNull();
+			// Fresh (just signed in with Google), but it is the only way back in
+			const refused = await client.post<{ code: string }>('/auth/identities/google/unlink', {});
+			expect(refused.status).toBe(409);
+			expect(refused.body.code).toBe('last_sign_in_method');
+			expect(await ctx.store.identities.find('admins', 'google', 'google-sub-1')).toMatchObject({ userId: '3' });
+			// With a password set, the identity may go
+			ctx.admins.update(3, { password: 'carol-password' });
+			expect((await client.post('/auth/identities/google/unlink', {})).status).toBe(200);
+			expect(await ctx.store.identities.find('admins', 'google', 'google-sub-1')).toBeNull();
+		} finally {
+			await ctx.store.identities.deleteForUser('admins', '3');
+			ctx.admins.remove(3);
+		}
+	});
+
 	it('forgetUser removes sessions, tokens and identities in one store call', async () => {
 		await ctx.store.identities.create({
 			userSource: 'admins',

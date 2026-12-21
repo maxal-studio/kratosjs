@@ -200,6 +200,10 @@ export class AuthApiClient {
 			{ redirect },
 			'Could not start the sign-in',
 		);
+		// Only a web address (the provider's page): never `javascript:` or another scheme
+		if (typeof data?.url !== 'string' || !/^https?:\/\//i.test(data.url)) {
+			throw new Error('Could not start the sign-in');
+		}
 		return data.url;
 	}
 

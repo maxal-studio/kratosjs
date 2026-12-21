@@ -154,3 +154,61 @@ describe('oauth.github()', () => {
 		expect(res.body.providers.find(p => p.name === 'github')).toMatchObject({ type: 'oauth', icon: 'Github' });
 	});
 });
+
+describe('oauth.github(): provider answers that hang or are huge', () => {
+	it('gives up on a provider that does not answer within `timeout`, and on a body over 1 MiB', async () => {
+		const slow = stubProvider();
+		let mode: 'hang' | 'huge' = 'hang';
+		const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+			const url = String(input instanceof Request ? input.url : input);
+			if (url !== ENDPOINTS.user) return slow.fetch(input, init);
+			if (mode === 'huge') {
+				return new Response(JSON.stringify({ id: 1, pad: 'x'.repeat(2 * 1024 * 1024) }), {
+					headers: { 'content-type': 'application/json' },
+				});
+			}
+			// Never answers, unless the request is aborted
+			return new Promise<Response>((_resolve, reject) => {
+				init?.signal?.addEventListener('abort', () => reject(init.signal!.reason));
+			});
+		}) as typeof fetch;
+		const panel = await startAuthPanel({
+			auth: {
+				methods: [
+					password({ cost: 4 }),
+					oauth.github({
+						clientId: 'gh-id',
+						clientSecret: 'gh-secret',
+						endpoints: {
+							authorize: ENDPOINTS.authorize,
+							token: ENDPOINTS.token,
+							user: ENDPOINTS.user,
+							emails: ENDPOINTS.emails,
+						},
+						fetch: fetchFn,
+						timeout: '1s',
+					}),
+				],
+			},
+		});
+		try {
+			for (const which of ['hang', 'huge'] as const) {
+				mode = which;
+				const client = createTestClient(panel.panel);
+				await client.csrfToken();
+				const started = await client.post<{ url: string }>('/auth/oauth/github/start', { redirect: '/admin' });
+				const { code, state } = slow.approve(started.body.url);
+				const at = Date.now();
+				const res = await client.get('/auth/oauth/github/callback', { query: { code, state } });
+				expect(Date.now() - at).toBeLessThan(5000);
+				expect(res.status).toBe(302);
+				const error = new URL(res.headers.get('location') ?? '', 'http://x').searchParams.get(
+					'kratos_auth_error',
+				);
+				expect({ which, error }).toEqual({ which, error: 'provider_error' });
+			}
+		} finally {
+			await panel.stop();
+		}
+	}, 15_000);
+});

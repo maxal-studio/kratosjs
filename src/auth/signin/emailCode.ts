@@ -30,6 +30,7 @@ import {
 	afterResponse,
 	CodeCounters,
 	codeKeys,
+	ADDRESS,
 	normalizeAddress,
 	numericCode,
 	resolveCodeLimits,
@@ -109,7 +110,6 @@ export function emailCodeInternals(method: unknown): EmailCodeInternals | undefi
 
 const signInPurpose = (source: string) => `email-code:${source}`;
 const confirmPurpose = (source: string) => `email-code:confirm:${source}`;
-const ADDRESS = /^[^\s@]+@[^\s@]+$/;
 
 /** Passwordless sign-in with a mailed one-time code. See the file comment. */
 export function emailCode(options: EmailCodeOptions): SignInMethod {

@@ -21,6 +21,13 @@ export function normalizeAddress(email: string): string {
 	return email.normalize('NFKC').trim().toLowerCase();
 }
 
+/**
+ * An address a code or a link may be mailed to: one `@`, no spaces, and none of the characters
+ * a mail header gives a meaning to (`<>()[]\\,;:"`), so a mailer can't read it as a list or a
+ * display name with another address in it.
+ */
+export const ADDRESS = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+$/;
+
 /** A random numeric code of `length` digits (leading zeros kept). */
 export function numericCode(length: number): string {
 	let out = '';

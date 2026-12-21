@@ -149,6 +149,8 @@ describe('oauth.google(): the flow', () => {
 
 	it("link: 'verifiedEmail' links a verified address on a players guard", async () => {
 		const client = createTestClient(ctx.panel);
+		// A Workspace account of the address's own domain: Google is the authority for it
+		stub.idClaims = ({ nonce, clientId }) => ({ ...base(nonce, clientId), hd: 'example.com' });
 		const { location } = await roundTrip(client, { guard: 'web' });
 		expect(location.searchParams.get('kratos_auth_error')).toBeNull();
 		const identity = await ctx.store.identities.find('players', 'google', 'google-sub-1');
@@ -156,6 +158,20 @@ describe('oauth.google(): the flow', () => {
 		expect((await client.get<{ user: { id: string } }>('/auth/me', { query: { guard: 'web' } })).body.user.id).toBe(
 			'1',
 		);
+	});
+
+	it('links by email only an address Google is the authority for (gmail.com, or the hd domain)', async () => {
+		// A Google account made with an address of another domain (email_verified is true, but
+		// Google only checked it once): whoever had that mailbox then may not have it now
+		const client = createTestClient(ctx.panel);
+		const { location } = await roundTrip(client, { guard: 'web' });
+		expect(location.searchParams.get('kratos_auth_error')).toBe('identity_not_linked');
+		expect(await ctx.store.identities.find('players', 'google', 'google-sub-1')).toBeNull();
+		// A Workspace account of another domain than the address's: not linked either
+		stub.idClaims = ({ nonce, clientId }) => ({ ...base(nonce, clientId), hd: 'other.example' });
+		const other = await roundTrip(createTestClient(ctx.panel), { guard: 'web' });
+		expect(other.location.searchParams.get('kratos_auth_error')).toBe('identity_not_linked');
+		expect(created.map(c => c.email)).toEqual(['player@example.com', 'player@example.com']);
 	});
 
 	it('never links an unverified address', async () => {
@@ -168,6 +184,7 @@ describe('oauth.google(): the flow', () => {
 
 	it('never links by email a user with two-factor (privileged) unless allowPrivileged', async () => {
 		twoFactorFor = new Set(['player@example.com']);
+		stub.idClaims = ({ nonce, clientId }) => ({ ...base(nonce, clientId), hd: 'example.com' });
 		const client = createTestClient(ctx.panel);
 		const { location } = await roundTrip(client, { guard: 'web' });
 		expect(location.searchParams.get('kratos_auth_error')).toBe('link_refused');
@@ -333,6 +350,11 @@ describe('oauth.google(): callback rules', () => {
 			'//evil.example/x',
 			'javascript:alert(1)',
 			'/\\evil.example',
+			// Dot segments a URL parser folds into `//evil.example` (a protocol-relative redirect)
+			'/..//evil.example',
+			'/.//evil.example',
+			'/%2e%2e//evil.example',
+			'/a/..//evil.example',
 		]) {
 			const res = await start(client, { redirect });
 			expect({ redirect, status: res.status }).toEqual({ redirect, status: 400 });

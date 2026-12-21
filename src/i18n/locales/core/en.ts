@@ -115,6 +115,7 @@ const en = {
 	'auth.confirm_method_unknown': 'Unknown confirmation method "{method}".',
 	'auth.confirm_method_unavailable': 'You cannot confirm with "{method}".',
 	'auth.identity_not_found': 'No sign-in of this provider is linked to your account.',
+	'auth.last_sign_in_method': 'This is the only way you can sign in. Set a password or link another provider first.',
 	'auth.route_not_available': 'This sign-in route is not enabled.',
 
 	// Validation messages (shared shape with the client; rendered via `t()`).

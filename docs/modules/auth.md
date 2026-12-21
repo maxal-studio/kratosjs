@@ -182,7 +182,8 @@ options | name)`, `isFresh`, `registerConfirmMethod`, `listConfirmMethods`, `sta
   passed challenge; `POST /auth/confirm` stamps one and rotates the session. `acting_as` never
   counts; a token request is never fresh (403 `fresh_auth_required`, `details.reason: 'token'`).
   Required by `panel.route(…, { freshAuth })`, `requireFreshAuth(panel, opts)`,
-  `Action.requireFreshAuth()` (checked in `CrudController.handleAction`), `tokens.create({ req })`
+  `Action.requireFreshAuth()` (checked in `CrudController.handleAction` for every action of that
+  name, and in `handleExport` for the export action it runs), `tokens.create({ req })`
   and the names in `DEFAULT_FRESH_AUTH_ACTIONS` (plugins call `assertFreshAuth(req, '2fa.disable')`).
   Confirm methods: `password` (guard has `password()`), `emailCode`, then registered ones.
 - **Factor budget.** `factor:<method>:<source>:<id>` on `store.counters`, max 10 per 900 s:
@@ -192,9 +193,19 @@ options | name)`, `isFresh`, `registerConfirmMethod`, `listConfirmMethods`, `sta
 - **OAuth.** Flow row (stage `flow`, 10 min, data `{ provider, state, nonce, verifier, intent,
 redirect, redirectUri, initiator? }`), raw id in the HttpOnly Lax `kratos_oauth_flow` cookie,
   deleted on the callback (single use; one flow per browser). Sign-in: identity by
-  `(source, provider, subject)`; else `link: 'verifiedEmail'` (Google, OIDC, verified, not the
-  panel guard, not privileged) or `onNewIdentity`; then `signIn()` with `OAUTH_USER` credentials
-  (hooks, `canSignIn`, challenges). Link: the initiator session must still be the browser's.
+  `(source, provider, subject)`; else `link: 'verifiedEmail'` (Google, OIDC, verified and
+  `emailAuthoritative`: a `gmail.com` address or the `hd` domain's own; not the panel guard, not
+  privileged) or `onNewIdentity`; then `signIn()` with `OAUTH_USER` credentials (hooks,
+  `canSignIn`, challenges). Link: the initiator session must still be the browser's (the guard
+  cookie is compared when the browser sends it; a SameSite=Strict cookie is not sent on the
+  provider's redirect, and the HttpOnly flow cookie plus the live initiator row are the proof).
+  Redirect targets: a same-origin path as the URL parser resolves it (dot segments folding into
+  `//host` refused), or an `oauthRedirectOrigins` origin. Provider requests: `timeout` (10 s)
+  and answers capped at 1 MiB (`readBody` in `jwks.ts`). Unlink refuses the last way to sign in
+  (`409 last_sign_in_method`): it needs a password hash with a `password()` method, an
+  `emailCode()` method and an address, or an identity of another provider the guard offers.
+- **Password reset tokens** are hashed together with the user's current password hash, so a
+  token mailed before any password change (reset, profile, admin) stops working.
 - **Keys.** `deriveKey(purpose) = HMAC-SHA256(secret, "kratosjs:key:<purpose>")`, byte-identical
   to 4.x. Purposes used by core: `auth:sessions`, `auth:tokens`, `auth:csrf`; media signers derive
   from every secret and verify with previous ones.
@@ -213,8 +224,9 @@ redirect, redirectUri, initiator? }`), raw id in the HttpOnly Lax `kratos_oauth_
 - Mail (`send`) runs after the answer (`afterResponse`): tests wait a tick (`setImmediate`).
 - Tests never hit the network: OAuth tests pass `fetch` stubs (`test/oauthStub.ts`).
 - Not built: an OAuth confirm method (Google `prompt=login&max_age=0` reauth), so an OAuth-only
-  user without `emailCode()` gets `enrolment_required`; unlinking the last way to sign in is not
-  refused.
+  user without `emailCode()` gets `enrolment_required` (and cannot pass a fresh-auth step).
+- Code and reset addresses must match `ADDRESS` (`src/auth/codes.ts`): no spaces and none of
+  `<>()[]\,;:"`, so a mailer never reads one as a list or a display name.
 - Views without `panel.auth()` still get a CSRF token (flow cookie, a random per-process key).
 - The 4.x shared view prop `csrf` is `csrfToken`; the profile plugin's
   `getAuthManager().revokeSessions/renewSession` must move to `panel.auth()` (theme E).

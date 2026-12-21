@@ -3,6 +3,7 @@ import { BadRequestError, ForbiddenError, NotFoundError } from '../../http/HttpE
 import type { KratosRequest, KratosReply } from '../../http/types';
 import type { Panel } from '../../Panel';
 import { ActionRequest, ActionResponse } from '../types';
+import type { Action } from '../../tablebuilder/table/actions/Action';
 import { applyColumnFormatters, applyFieldFormatters } from '../../utils/dataFormatters';
 import {
 	getFileUploadFields,
@@ -451,6 +452,16 @@ export class CrudController {
 	 * the body, only those records are exported (bulk "export selected"). File
 	 * serialization is delegated to an exporter registered by a plugin.
 	 */
+	/** Throw 403 `fresh_auth_required` unless every action's `requireFreshAuth()` is met. */
+	private async assertActionsFresh(req: KratosRequest, actions: Action[]): Promise<void> {
+		const auth = this.panel.getAuthService();
+		if (!auth) return;
+		for (const action of actions) {
+			const fresh = action.getFreshAuth();
+			if (fresh) await auth.assertFreshAuth(req, fresh);
+		}
+	}
+
 	async handleExport(req: KratosRequest, reply: KratosReply): Promise<void> {
 		const registered = getPanelResource(req);
 		const MAX_EXPORT_ROWS = 10000;
@@ -501,6 +512,9 @@ export class CrudController {
 					return;
 				}
 			}
+
+			// An export action that asks for fresh authentication asks for it here too
+			await this.assertActionsFresh(req, actionsNamed(this.panel.resourceTable(registered), actionName));
 
 			// The columns this user sees (a plugin may hide some): the only ones exported
 			const visibleSchema = this.panel.hooks.tableSchemaFilter
@@ -818,12 +832,8 @@ export class CrudController {
 			const builder = actionBuilderFor(table, definition);
 			const sameName = actionsNamed(table, action);
 
-			// An action that asks for fresh authentication (any of its kinds of that name)
-			const fresh = sameName.map(a => a.getFreshAuth()).find(Boolean);
-			if (fresh) {
-				const auth = this.panel.getAuthService();
-				if (auth) await auth.assertFreshAuth(req, fresh);
-			}
+			// An action that asks for fresh authentication (every kind of that name)
+			await this.assertActionsFresh(req, sameName);
 
 			// An action that declares .writes() changes records: it needs canEdit too
 			if (definition.writes === true || sameName.some(a => a.isWriting())) {

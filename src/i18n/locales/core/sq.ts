@@ -101,6 +101,8 @@ const sq = {
 	'auth.confirm_method_unknown': 'Metodë konfirmimi e panjohur "{method}".',
 	'auth.confirm_method_unavailable': 'Nuk mund të konfirmoni me "{method}".',
 	'auth.identity_not_found': 'Asnjë hyrje e këtij ofruesi nuk është e lidhur me llogarinë tuaj.',
+	'auth.last_sign_in_method':
+		'Kjo është mënyra e vetme që keni për të hyrë. Vendosni më parë një fjalëkalim ose lidhni një ofrues tjetër.',
 	'auth.route_not_available': 'Kjo rrugë hyrjeje nuk është e aktivizuar.',
 
 	// Validation messages.

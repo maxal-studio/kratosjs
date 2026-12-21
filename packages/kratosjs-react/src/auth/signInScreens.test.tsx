@@ -129,6 +129,26 @@ describe('LoginPage (G2)', () => {
 		expect(new Headers(call[1]?.headers).get('X-Kratos-CSRF')).toBe('pre-session');
 	});
 
+	it('never goes to an OAuth start answer that is not an http(s) URL', async () => {
+		const assign = vi.fn();
+		vi.stubGlobal('location', { ...window.location, assign, href: window.location.href });
+		const fetchMock = makeFetch(
+			{ '/auth/oauth/github/start': () => json({ url: 'javascript:alert(document.cookie)' }) },
+			[
+				{ name: 'password', label: 'Email', type: 'credentials' },
+				{ name: 'github', label: 'GitHub', type: 'oauth' },
+			],
+		);
+		vi.stubGlobal('fetch', fetchMock);
+		renderLogin();
+		await userEvent.click(await screen.findByRole('button', { name: 'GitHub' }));
+		await waitFor(() =>
+			expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/auth/oauth/github/start'))).toBe(true),
+		);
+		await new Promise(resolve => setTimeout(resolve, 50));
+		expect(assign).not.toHaveBeenCalled();
+	});
+
 	it('offers "Forgot your password?" and posts the address', async () => {
 		const fetchMock = makeFetch({ '/auth/password-reset': () => json({ status: 'sent' }) }, [
 			{ name: 'password', label: 'Email', type: 'credentials' },

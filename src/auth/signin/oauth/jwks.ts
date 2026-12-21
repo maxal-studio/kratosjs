@@ -18,6 +18,30 @@ const DEFAULT_MAX_AGE_MS = 5 * 60_000;
 const MAX_MAX_AGE_MS = 24 * 60 * 60_000;
 const SKEW_SECONDS = 60;
 
+/** The most a provider answer may be (token, user, emails, JWKS): 1 MiB. */
+export const MAX_PROVIDER_BODY_BYTES = 1024 * 1024;
+
+/** A response body as text, refused past `max` bytes (read in chunks, never all at once). */
+export async function readBody(res: Response, max = MAX_PROVIDER_BODY_BYTES): Promise<string> {
+	const tooLarge = () => new OAuthError('provider_error', `The provider's answer is over ${max} bytes`);
+	if (Number(res.headers.get('content-length')) > max) throw tooLarge();
+	if (!res.body) return '';
+	const reader = res.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		size += value.byteLength;
+		if (size > max) {
+			await reader.cancel().catch(() => undefined);
+			throw tooLarge();
+		}
+		chunks.push(value);
+	}
+	return Buffer.concat(chunks).toString('utf8');
+}
+
 /** The `max-age` of a Cache-Control header in ms (0 for no-store/no-cache), or undefined. */
 export function cacheMaxAge(header: string | null): number | undefined {
 	if (!header) return undefined;
@@ -61,7 +85,13 @@ export class JwksCache {
 	private async load(): Promise<void> {
 		const res = await this.fetchFn()(this.url, { headers: { Accept: 'application/json' } });
 		if (!res.ok) throw new OAuthError('jwks_unavailable', `JWKS answered ${res.status}`);
-		const body = (await res.json()) as { keys?: Array<Record<string, unknown>> };
+		let body: { keys?: Array<Record<string, unknown>> };
+		try {
+			body = JSON.parse(await readBody(res));
+		} catch (error) {
+			if (error instanceof OAuthError) throw error;
+			throw new OAuthError('jwks_unavailable', 'The JWKS is not JSON');
+		}
 		const keys = new Map<string, KeyObject>();
 		for (const jwk of Array.isArray(body?.keys) ? body.keys : []) {
 			if (jwk.kty !== 'RSA' || typeof jwk.kid !== 'string') continue;

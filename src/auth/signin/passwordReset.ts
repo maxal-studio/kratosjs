@@ -29,6 +29,7 @@ import {
 	afterResponse,
 	CodeCounters,
 	codeKeys,
+	ADDRESS,
 	normalizeAddress,
 	randomToken,
 	resolveCodeLimits,
@@ -109,7 +110,6 @@ export function passwordResetInternals(method: unknown): PasswordResetInternals 
 	return method && typeof method === 'object' ? (method as any)[INTERNALS] : undefined;
 }
 
-const ADDRESS = /^[^\s@]+@[^\s@]+$/;
 const MAX_TTL_MS = 30 * 60_000;
 
 function addressOf(value: unknown): string {
@@ -149,6 +149,10 @@ export function passwordReset(options: PasswordResetOptions): SignInMethod {
 		getLogger().error('[kratosjs] passwordReset(): sending a mail failed', { error });
 	const send = (message: PasswordResetMessage) => afterResponse(() => options.send(message), logError);
 	const resetPurpose = (source: string) => `password-reset:${source}`;
+	// A reset token is bound to the password it replaces: once the password changed (another
+	// reset, a profile page, an admin), a token mailed before stops working
+	const boundToken = (users: BoundUserSource, user: unknown, token: string) =>
+		`${token}\u0000${(user ? users.passwordHashOf?.(user) : null) ?? ''}`;
 	const changePurpose = (source: string, userId: string) => `email-change:${source}:${userId}`;
 
 	const internals: PasswordResetInternals = {
@@ -170,7 +174,7 @@ export function passwordReset(options: PasswordResetOptions): SignInMethod {
 			await rt.store.codes.put({
 				purpose,
 				keyHash,
-				codeHash: codeKeys(rt.keys, purpose, address, token).codeHash,
+				codeHash: codeKeys(rt.keys, purpose, address, boundToken(users, user, token)).codeHash,
 				expiresAt,
 				maxAttempts,
 			});
@@ -202,12 +206,15 @@ export function passwordReset(options: PasswordResetOptions): SignInMethod {
 				throw new Error(`[kratosjs] passwordReset(): the user source "${users.name}" cannot set passwords.`);
 			}
 			const purpose = resetPurpose(users.name);
-			const { keyHash, codeHash } = codeKeys(rt.keys, purpose, address, token);
 			const counters = new CodeCounters('password-reset', limits, rt.store.counters);
+			const { keyHash } = codeKeys(rt.keys, purpose, address);
 			const blocked = await counters.blocked(keyHash, req.ip);
 			if (blocked !== null) throw tooMany(blocked);
+			// Looked up for every answer (the same work for known and unknown addresses)
+			const found = await users.findForSignIn(address);
+			const { codeHash } = codeKeys(rt.keys, purpose, address, boundToken(users, found, token));
 			const result = await rt.store.codes.consume(purpose, keyHash, codeHash, new Date(rt.now()));
-			const user = result === 'ok' ? await users.findForSignIn(address) : null;
+			const user = result === 'ok' ? found : null;
 			if (!user) {
 				await counters.failed(keyHash, req.ip);
 				await rt.events.emit('password_reset_failed', {
