@@ -18,6 +18,7 @@ function setSettings(json: string | undefined): void {
 afterEach(() => {
 	setSettings(undefined);
 	delete (window as unknown as Record<string, unknown>).__KRATOS_PANEL_PATH__;
+	delete (window as unknown as Record<string, unknown>).__KRATOS_API_BASE_PATH__;
 });
 
 describe('readAdminSettings', () => {
@@ -36,11 +37,15 @@ describe('readAdminSettings', () => {
 		expect(readAdminSettings().i18n).toEqual({ x: '</script> &' });
 	});
 
-	it('falls back to the window globals of an older shell, then to defaults', () => {
+	it('ignores window globals (DOM clobbering), using the defaults without the element', () => {
+		// The 4.x globals are not read: an injected <a id="__KRATOS_PANEL_PATH__"> or an
+		// older shell's script could set them. Server and client ship together.
 		(window as unknown as Record<string, unknown>).__KRATOS_PANEL_PATH__ = '/legacy';
-		expect(readAdminSettings().panelPath).toBe('/legacy');
-		delete (window as unknown as Record<string, unknown>).__KRATOS_PANEL_PATH__;
+		(window as unknown as Record<string, unknown>).__KRATOS_API_BASE_PATH__ = '//evil.example';
+		expect(readAdminSettings()).toEqual({ apiBasePath: '/api', panelPath: '/', i18n: {} });
 		setSettings('not json');
+		expect(readAdminSettings()).toEqual({ apiBasePath: '/api', panelPath: '/', i18n: {} });
+		setSettings('{"apiBasePath":"","panelPath":42}');
 		expect(readAdminSettings()).toEqual({ apiBasePath: '/api', panelPath: '/', i18n: {} });
 	});
 });

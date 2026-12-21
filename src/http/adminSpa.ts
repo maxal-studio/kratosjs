@@ -263,7 +263,8 @@ function replacePlaceholder(html: string, name: string, value: string): string {
 	for (const prefix of ['KRATOS', 'VALAJS']) {
 		const placeholder = `<!-- ${prefix}_${name} -->`;
 		if (html.includes(placeholder)) {
-			return html.replace(placeholder, value);
+			// A function: `$'`, `$&` in a title or a catalog value are text, not replacement patterns
+			return html.replace(placeholder, () => value);
 		}
 	}
 	return html;

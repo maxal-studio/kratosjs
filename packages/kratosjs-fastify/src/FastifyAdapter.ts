@@ -323,8 +323,13 @@ export class FastifyAdapter extends KratosHttpAdapter {
 	}
 
 	/**
-	 * Fastify has one not-found handler: the SPA fallback (unrouted GET/HEAD under the
-	 * panel path get the shell), then the panel's not-found handler, else a JSON 404.
+	 * The SPA fallback (unrouted GET/HEAD under the panel path get the shell), then the
+	 * panel's not-found handler, else a JSON 404. On an instance we own all of it is fastify's
+	 * one not-found handler. A shared instance has its owner's (NestJS sets its own at init:
+	 * a second `setNotFoundHandler` makes `app.listen()` throw), so there the shell is served
+	 * by `GET <panelPath>/*` routes instead, which hand other requests to the owner's 404
+	 * (`callNotFound()`), and the not-found handler is set only when the app asked for the
+	 * panel's (`customNotFound`).
 	 */
 	private installNotFoundHandler(): void {
 		if (this.notFoundInstalled) return;
@@ -332,18 +337,32 @@ export class FastifyAdapter extends KratosHttpAdapter {
 		this.notFoundInstalled = true;
 		const spa = this.spa;
 		const notFound = this.notFound;
-		this.app.setNotFoundHandler(async (request: FastifyRequest, fastifyReply: FastifyReply) => {
+
+		/** Answer with the shell when the request is the SPA's; false otherwise. */
+		const serveShell = async (request: FastifyRequest, fastifyReply: FastifyReply): Promise<boolean> => {
 			const pathname = request.url.split('?')[0];
-			if (spa?.shouldFallback(request.method, pathname)) {
-				if (!this.ownsApp && !this.admit(request, fastifyReply)) return;
-				const html =
-					spa.mode === 'production'
-						? spa.getIndexHtml()
-						: await (await spa.createDevServer()).renderIndexHtml(request.url);
-				// HTML type, no-cache (it names the current hashed assets) and the document CSP
-				fastifyReply.code(200).headers(spa.indexHeaders()).send(html);
-				return;
-			}
+			if (!spa?.shouldFallback(request.method, pathname)) return false;
+			if (!this.ownsApp && !this.admit(request, fastifyReply)) return true;
+			const html =
+				spa.mode === 'production'
+					? spa.getIndexHtml()
+					: await (await spa.createDevServer()).renderIndexHtml(request.url);
+			// HTML type, no-cache (it names the current hashed assets) and the document CSP
+			fastifyReply.code(200).headers(spa.indexHeaders()).send(html);
+			return true;
+		};
+
+		if (!this.ownsApp && spa?.shouldFallback('GET', spa.panelPath)) {
+			const shellRoute = async (request: FastifyRequest, fastifyReply: FastifyReply) => {
+				if (!(await serveShell(request, fastifyReply))) fastifyReply.callNotFound();
+			};
+			const paths = spa.panelPath === '/' ? ['/*'] : [spa.panelPath, `${spa.panelPath}/*`];
+			for (const url of paths) this.app.route({ method: 'GET', url, handler: shellRoute });
+		}
+		if (!this.ownsApp && !notFound) return;
+
+		this.app.setNotFoundHandler(async (request: FastifyRequest, fastifyReply: FastifyReply) => {
+			if (await serveShell(request, fastifyReply)) return;
 			if (notFound) {
 				const reply = createReply(new FastifyReplyDriver(fastifyReply));
 				await notFound(toKratosRequest(request, this.panel), reply);

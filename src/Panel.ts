@@ -2,6 +2,7 @@ import {
 	compileAddressList,
 	compileClientFilter,
 	compileTrustProxy,
+	trustsEveryAddress,
 	type TrustProxy,
 	type TrustProxyFn,
 } from './http/clientIp';
@@ -950,9 +951,9 @@ export class Panel {
 			if (options[key] !== undefined) parseByteSize(options[key]!); // fail fast on a typo
 		}
 		const next = { ...this._httpOptions, ...options };
-		if (next.allowIps !== undefined && next.trustProxy === true) {
+		if (next.allowIps !== undefined && trustsEveryAddress(next.trustProxy)) {
 			throw new Error(
-				'[kratosjs] panel.http({ allowIps }) with trustProxy: true would let any client pass by sending ' +
+				'[kratosjs] panel.http({ allowIps }) with trustProxy: true (or a /0 range) would let any client pass by sending ' +
 					'X-Forwarded-For. Set trustProxy to the number of proxies in front of the app (e.g. 1) or ' +
 					"their addresses (e.g. ['10.0.0.0/8']).",
 			);

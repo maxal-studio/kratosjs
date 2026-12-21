@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'fs';
+import http from 'http';
 import os from 'os';
 import path from 'path';
 import zlib from 'zlib';
@@ -40,7 +41,7 @@ const TRICKY_TITLE = 'Suite </title><script>alert("x")</script> & Co';
 
 /** The policy of HTML documents (views, `reply.html()`) in production (no media origins in the suite). */
 const DOCUMENT_CSP =
-	"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
+	"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; " +
 	"connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 /** The admin shell's: the admin client compiles serialized functions (`'unsafe-eval'`). */
@@ -864,6 +865,8 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			expect(res.headers.get('Access-Control-Allow-Methods')).toContain('POST');
 			expect((res.headers.get('Access-Control-Allow-Headers') ?? '').toLowerCase()).toContain('content-type');
 			expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+			expect(res.headers.get('x-frame-options')).toBe('DENY');
+			expect(res.headers.get('content-security-policy')).toBe(API_CSP);
 		});
 
 		const post = (url: string, body: BodyInit | undefined, contentType?: string) =>
@@ -891,6 +894,37 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 				const answer = await res.json();
 				expect(answer).toMatchObject({ code: 'unsupported_media_type', formatted: true });
 				expect(typeof answer.requestId).toBe('string');
+			}
+		});
+
+		it('refuses a non-JSON body on every spelling of a JSON route the router matches (#13)', async () => {
+			// Express and @koa/router match paths case-insensitively and with a trailing slash:
+			// the body check must match them the same way, or the body is parsed (Koa parsed
+			// forms) and the handler runs. A spelling the router does not match is a 404.
+			for (const spelling of ['/bodies/JSON', '/Bodies/Json/', '/bodies/json/', '/bodies/%6Ason']) {
+				for (const [type, body] of [
+					['application/x-www-form-urlencoded', 'a=1'],
+					['text/plain', '{"a":1}'],
+				]) {
+					const res = await post(spelling, body, type);
+					await res.arrayBuffer();
+					expect({ spelling, type, status: res.status }).toEqual({
+						spelling,
+						type,
+						status: res.status === 404 ? 404 : 415,
+					});
+				}
+			}
+		});
+
+		it('answers 401 before reading the body on every spelling of a requiresCredentials route', async () => {
+			for (const spelling of ['/limits/SIGNED-IN/1', '/Limits/signed-in/1/']) {
+				const res = await postJson(spelling, 1024);
+				await res.arrayBuffer();
+				expect({ spelling, status: res.status }).toEqual({
+					spelling,
+					status: res.status === 404 ? 404 : 401,
+				});
 			}
 		});
 
@@ -928,6 +962,46 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			const res = await post('/bodies/form', `a=${'x'.repeat(4 * 1024)}`, 'application/x-www-form-urlencoded');
 			expect(res.status).toBe(413);
 			expect(await res.json()).toMatchObject({ code: 'payload_too_large', formatted: true });
+		});
+
+		it('answers 413 from a declared Content-Length before the body arrives (JSON and form routes)', async () => {
+			// The client announces 8 MB and sends 1 kB: an adapter that waits for the whole body
+			// before refusing it never answers
+			const send = (url: string, contentType: string) =>
+				new Promise<{ status: number; body: string }>((resolve, reject) => {
+					const request = http.request(`${baseUrl}${url}`, {
+						method: 'POST',
+						headers: { 'Content-Type': contentType, 'Content-Length': String(8 * 1024 * 1024) },
+					});
+					const timer = setTimeout(() => {
+						request.destroy();
+						reject(new Error(`${url}: no answer before the body was sent`));
+					}, 3000);
+					request.on('response', response => {
+						let body = '';
+						response.on('data', chunk => (body += chunk));
+						response.on('end', () => {
+							clearTimeout(timer);
+							request.destroy();
+							resolve({ status: response.statusCode ?? 0, body });
+						});
+					});
+					request.on('error', error => {
+						clearTimeout(timer);
+						reject(error);
+					});
+					request.write(contentType === 'application/json' ? '{"a":"' : 'a=');
+					request.write('x'.repeat(1024));
+				});
+			for (const [url, type] of [
+				['/bodies/form', 'application/x-www-form-urlencoded'],
+				['/bodies/form', 'application/json'],
+				['/limits/tiny', 'application/json'],
+			]) {
+				const answer = await send(url, type);
+				expect({ url, type, status: answer.status }).toEqual({ url, type, status: 413 });
+				expect(JSON.parse(answer.body)).toMatchObject({ code: 'payload_too_large' });
+			}
 		});
 
 		it('sends JSON answers and errors with Cache-Control: no-store (#20)', async () => {
@@ -1000,6 +1074,28 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 				source: 'panel',
 				handler: async (_req, reply) => reply.json({ api: true }),
 			});
+			// Early refusals (413, 401) and a redirect carry the headers too
+			adapter.registerRoute({
+				method: 'POST',
+				path: '/kratosjs/api/tiny',
+				source: 'panel',
+				bodyLimit: '1kb',
+				handler: async (_req, reply) => reply.json({ ok: true }),
+			});
+			adapter.registerRoute({
+				method: 'POST',
+				path: '/kratosjs/api/signed-in',
+				source: 'panel',
+				bodyLimit: '1mb',
+				requiresCredentials: true,
+				handler: async (_req, reply) => reply.json({ ok: true }),
+			});
+			adapter.registerRoute({
+				method: 'GET',
+				path: '/kratosjs/api/go',
+				source: 'panel',
+				handler: async (_req, reply) => reply.redirect('/kratosjs/api/meta'),
+			});
 
 			const spa = new AdminSpaService(panel, {
 				appRoot,
@@ -1041,10 +1137,31 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 				['admin asset', await fetch(`${baseUrl}/assets/app.js`)],
 				['static file', await fetch(`${baseUrl}/files/note.txt`)],
 				['415', await fetch(`${baseUrl}/kratosjs/api/meta`, { method: 'POST', body: 'x' })],
+				['HEAD route', await fetch(`${baseUrl}/kratosjs/api/meta`, { method: 'HEAD' })],
+				['HEAD shell', await fetch(`${baseUrl}/some/client/route`, { method: 'HEAD' })],
+				[
+					'413',
+					await fetch(`${baseUrl}/kratosjs/api/tiny`, {
+						method: 'POST',
+						headers: { 'Content-Type': 'application/json' },
+						body: JSON.stringify({ a: 'x'.repeat(4096) }),
+					}),
+				],
+				[
+					'401 before the body',
+					await fetch(`${baseUrl}/kratosjs/api/signed-in`, {
+						method: 'POST',
+						headers: { 'Content-Type': 'application/json' },
+						body: '{}',
+					}),
+				],
+				['redirect', await fetch(`${baseUrl}/kratosjs/api/go`, { redirect: 'manual' })],
 			];
 			if (ownsServer) {
 				// The adapter's own 404 (no route, file or shell for a POST)
 				answers.push(['404', await fetch(`${baseUrl}/kratosjs/api/nope`, { method: 'POST' })]);
+				// An OPTIONS request (cors is off here: the adapter's own answer)
+				answers.push(['OPTIONS', await fetch(`${baseUrl}/kratosjs/api/meta`, { method: 'OPTIONS' })]);
 			}
 			for (const [what, res] of answers) {
 				await res.arrayBuffer();
@@ -1061,7 +1178,26 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 					'strict-transport-security': 'max-age=15552000',
 				});
 				const csp = res.headers.get('content-security-policy');
-				expect({ what, csp }).toEqual({ what, csp: what === 'shell' ? SHELL_CSP : API_CSP });
+				expect({ what, csp }).toEqual({ what, csp: what.endsWith('shell') ? SHELL_CSP : API_CSP });
+			}
+		});
+
+		itOwned('sends the security headers on a server error outside the routes (an unreadable file)', async () => {
+			// Root reads any file: the error this provokes does not happen there
+			if (process.getuid?.() === 0) return;
+			const locked = path.join(appRoot, 'locked.txt');
+			fs.writeFileSync(locked, 'secret');
+			fs.chmodSync(locked, 0);
+			try {
+				const res = await fetch(`${baseUrl}/files/locked.txt`);
+				await res.arrayBuffer();
+				expect(res.status).toBeGreaterThanOrEqual(400);
+				expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+				expect(res.headers.get('x-frame-options')).toBe('DENY');
+				expect(res.headers.get('content-security-policy')).toMatch(/^default-src 'none'/);
+			} finally {
+				fs.chmodSync(locked, 0o644);
+				fs.rmSync(locked);
 			}
 		});
 

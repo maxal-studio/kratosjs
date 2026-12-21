@@ -72,7 +72,11 @@ export class BodyLimitTable {
 		const limit = route.bodyLimit ? parseByteSize(route.bodyLimit) : this.defaultBytes;
 		const requiresCredentials = route.requiresCredentials === true;
 		const list = this.routes.get(method) ?? [];
-		list.push({ regex: compileRoutePath(route.path), limit, requiresCredentials, body: route.body ?? 'json' });
+		// Case-insensitive, like Express's and @koa/router's default matching: a request the
+		// router sends to the route must get the route's body rules (`/AUTH/login` too), or its
+		// body would be parsed with the defaults. Matching more than the router is the safe side.
+		const regex = new RegExp(compileRoutePath(route.path).source, 'i');
+		list.push({ regex, limit, requiresCredentials, body: route.body ?? 'json' });
 		this.routes.set(method, list);
 	}
 

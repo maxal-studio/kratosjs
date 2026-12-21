@@ -2,6 +2,7 @@ import type { Panel } from '../Panel';
 import { answeredError, sendError } from './errors';
 import { adapterErrors } from './errorFormat';
 import { setReplySecurityHeaders } from './reply';
+import { clientAddressForAllowList } from './request';
 import type { KratosHandler, KratosReply, KratosRequest } from './types';
 
 /** What an `onResponse` hook learns about the finished request. */
@@ -29,7 +30,7 @@ export function withRequestLifecycle(panel: Panel, handler: KratosHandler): Krat
 		reply.header('X-Request-Id', req.id);
 		const securityHeaders = panel.getSecurityHeaderSet?.();
 		if (securityHeaders) setReplySecurityHeaders(reply, securityHeaders);
-		if (panel.isClientIpAllowed && !panel.isClientIpAllowed(req.ip)) {
+		if (panel.isClientIpAllowed && !panel.isClientIpAllowed(clientAddressForAllowList(req))) {
 			sendError(reply, adapterErrors.ipNotAllowed(), req);
 			return;
 		}

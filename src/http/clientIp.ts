@@ -39,6 +39,18 @@ export function compileTrustProxy(value: TrustProxy | undefined): TrustProxyFn {
 }
 
 /**
+ * True when a {@link TrustProxy} setting trusts any address as a proxy: `true`, or a list
+ * with a `/0` range (`0.0.0.0/0`, `::/0`). Then the client can pick its own address with
+ * `X-Forwarded-For`, so `allowIps` refuses it.
+ */
+export function trustsEveryAddress(value: TrustProxy | undefined): boolean {
+	if (value === true) return true;
+	if (typeof value !== 'string' && !Array.isArray(value)) return false;
+	const entries = Array.isArray(value) ? value : value.split(',');
+	return entries.some(entry => /\/0+$/.test(entry.trim()));
+}
+
+/**
  * Compile addresses / CIDRs / keywords (`loopback`, `linklocal`, `uniquelocal`), as an
  * array or a comma-separated string, into a membership test; throws on an invalid entry
  * (the message names `option`).

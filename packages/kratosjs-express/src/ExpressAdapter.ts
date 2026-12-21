@@ -22,6 +22,7 @@ import {
 	bodyParserError,
 	missingCredentialsResponse,
 	classifyRequestBody,
+	declaresBodyOver,
 	parseFormBody,
 	FORM_CONTENT_TYPE,
 	NotFoundError,
@@ -194,6 +195,15 @@ export class ExpressAdapter extends KratosHttpAdapter {
 				this.sendErrorResponse(
 					res,
 					this.panel.errorResponse(adapterErrors.unsupportedMediaType(), toKratosRequest(req, this.panel)),
+				);
+				return;
+			}
+			// A declared body over the limit: 413 now (body-parser would wait for all of it)
+			if (kind !== 'none' && declaresBodyOver(req.headers, limit)) {
+				req.resume();
+				this.sendErrorResponse(
+					res,
+					this.panel.errorResponse(adapterErrors.payloadTooLarge(), toKratosRequest(req, this.panel)),
 				);
 				return;
 			}

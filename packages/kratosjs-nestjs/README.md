@@ -104,10 +104,10 @@ Nest then binds the port when you call `app.listen()`.
 
 ## Fastify note
 
-On Fastify the panel **API** works out of the box. The admin **SPA fallback** registers a
-fastify `setNotFoundHandler`, which can collide with Nest's own not-found handler — so for the
-full admin UI prefer Express, or serve the built SPA separately and use
-`panel.adminClient(false)`.
+On Fastify the panel API and the admin UI both work: the admin client's pages are served by
+`GET <panelPath>/*` routes, and fastify's not-found handler stays Nest's. With the admin
+client at `/`, that route is `GET /*`: if your app has its own `/*` route, mount the panel
+under a path (`/admin`).
 
 On Fastify the body limit is fixed at instance creation, so set it on Nest's
 `FastifyAdapter` rather than relying on `bodyParser: false`.

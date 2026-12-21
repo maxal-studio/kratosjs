@@ -25,6 +25,7 @@ import {
 	missingCredentialsResponse,
 	adapterErrors,
 	classifyRequestBody,
+	declaresBodyOver,
 	parseFormBody,
 	readRawBody,
 	BODY_TOO_LARGE,
@@ -206,7 +207,16 @@ export class KoaAdapter extends KratosHttpAdapter {
 		// files, the admin client, preflights, 404s); on a shared app only on the panel's own
 		if (this.ownsApp) {
 			this.app.use(async (ctx, next) => {
-				if (this.admit(ctx)) await next();
+				if (!this.admit(ctx)) return;
+				try {
+					await next();
+				} catch (error) {
+					// Koa's own error answer removes every header set so far (the security
+					// headers too): answer in the panel's error shape, with them
+					if (ctx.headerSent || !ctx.writable) throw error;
+					this.sendErrorResponse(ctx, this.panel.errorResponse(error, toKratosRequest(ctx, this.panel)));
+					ctx.set(this.securityHeaders);
+				}
 			});
 		}
 		this.app.use((ctx, next) => this.bodyMiddleware(ctx, next));
@@ -258,6 +268,15 @@ export class KoaAdapter extends KratosHttpAdapter {
 			this.sendErrorResponse(
 				ctx,
 				this.panel.errorResponse(adapterErrors.unsupportedMediaType(), toKratosRequest(ctx, this.panel)),
+			);
+			return;
+		}
+		// A declared body over the limit: 413 before it is read
+		if (matched && kind !== 'none' && declaresBodyOver(ctx.headers, limit)) {
+			ctx.req.resume();
+			this.sendErrorResponse(
+				ctx,
+				this.panel.errorResponse(adapterErrors.payloadTooLarge(), toKratosRequest(ctx, this.panel)),
 			);
 			return;
 		}

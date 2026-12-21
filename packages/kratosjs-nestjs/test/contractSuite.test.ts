@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { Controller, Get, Module, type INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { FastifyAdapter as NestFastifyPlatform, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import fastify, { type FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -17,13 +18,9 @@ import { NestAdapter } from '../src/index.js';
 
 /**
  * The NestJS integration runs the same HTTP contract suite as every adapter: the panel
- * mounted onto an app Nest owns. Nest answers CORS, unknown paths and owns the server's
- * settings, so the suite skips those tests (`ownsServer: false`).
- *
- * Express: a real Nest app (`@nestjs/platform-express`). Fastify: `@nestjs/platform-fastify`
- * is not a dev dependency of this repo, so the Fastify run mounts NestAdapter over a
- * stand-in Nest application around a shared fastify instance (what platform-fastify
- * hands NestAdapter through `getHttpAdapter().getInstance()`).
+ * mounted onto an app Nest owns, on both of Nest's platforms (`@nestjs/platform-express`
+ * and `@nestjs/platform-fastify`), as an app's main.ts does it. Nest answers CORS, unknown
+ * paths and owns the server's settings, so the suite skips those tests (`ownsServer: false`).
  */
 
 @Controller()
@@ -92,7 +89,7 @@ class NestExpressHost extends NestHost {
 	}
 }
 
-/** What NestAdapter reads from a Nest application on platform-fastify. */
+/** What NestAdapter reads from a Nest application (the close() tests' bare fastify instance). */
 function standInNestApp(instance: FastifyInstance): INestApplication {
 	return {
 		getHttpAdapter: () => ({ getInstance: () => instance, getType: () => 'fastify' }),
@@ -101,17 +98,19 @@ function standInNestApp(instance: FastifyInstance): INestApplication {
 }
 
 class NestFastifyHost extends NestHost {
-	instance?: FastifyInstance;
+	app?: NestFastifyApplication;
 	protected async createNest(): Promise<NestAdapter> {
-		this.instance = fastify();
-		this.instance.get('/nest-owned', async () => ({ nest: true }));
-		return new NestAdapter(standInNestApp(this.instance), new FastifyAdapter({ app: this.instance }));
+		// Nest's defaults (its own body parsers on): KratosJs reads the panel's bodies itself
+		this.app = await NestFactory.create<NestFastifyApplication>(AppModule, new NestFastifyPlatform(), {
+			logger: false,
+		});
+		return new NestAdapter(this.app, new FastifyAdapter({ app: this.app.getHttpAdapter().getInstance() }));
 	}
 	protected async listenNest(port: number): Promise<void> {
-		await this.instance!.listen({ port, host: '127.0.0.1' });
+		await this.app!.listen(port, '127.0.0.1');
 	}
 	protected async closeNest(): Promise<void> {
-		await this.instance?.close();
+		await this.app?.close();
 	}
 }
 
@@ -123,7 +122,7 @@ runHttpAdapterContractSuite({
 });
 
 runHttpAdapterContractSuite({
-	name: 'NestAdapter (Nest on Fastify, stand-in app)',
+	name: 'NestAdapter (Nest on Fastify)',
 	createAdapter: () => new NestFastifyHost(),
 	test: { describe, it, expect, beforeAll, afterAll },
 	ownsServer: false,

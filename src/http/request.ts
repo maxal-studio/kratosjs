@@ -93,6 +93,7 @@ export function buildKratosRequest(init: KratosRequestInit): KratosRequest {
 				...options,
 			}),
 	};
+	allowListAddresses.set(request, allowListAddress(init, headers));
 	return request;
 }
 
@@ -148,6 +149,30 @@ export function stripPrototypeKeys<T>(value: T, depth = 0): T {
 	}
 	for (const key of Object.keys(record)) stripPrototypeKeys(record[key], depth + 1);
 	return value;
+}
+
+/** The address `panel.http({ allowIps })` checks, per request (see {@link clientAddressForAllowList}). */
+const allowListAddresses = new WeakMap<KratosRequest, string | undefined>();
+
+const TRUST_NOBODY: TrustProxyFn = () => false;
+
+/** The connecting socket, through `X-Forwarded-For` only with the panel's own `trustProxy`. */
+function allowListAddress(
+	init: KratosRequestInit,
+	headers: Record<string, string | string[] | undefined>,
+): string | undefined {
+	const trust = (init.panel as { getTrustProxyFn?: () => TrustProxyFn | undefined }).getTrustProxyFn?.();
+	return resolveClientIp(init.remoteAddress ?? init.ip, headers['x-forwarded-for'], trust ?? TRUST_NOBODY);
+}
+
+/**
+ * The client address `panel.http({ allowIps })` checks for a request: the one adapters
+ * check (`AdapterInitContext.clientAllowed`), resolved from the connecting socket with the
+ * panel's `trustProxy` only. `req.ip` may instead be the framework's own pick when
+ * `trustProxy` is unset (a shared Express app with `trust proxy` on). @internal
+ */
+export function clientAddressForAllowList(req: KratosRequest): string | undefined {
+	return allowListAddresses.has(req) ? allowListAddresses.get(req) : req.ip;
 }
 
 /** `req.ip`: resolved through trusted proxies when `panel.http({ trustProxy })` is set. */

@@ -194,7 +194,10 @@ The panel API, `/auth/*` and every `panel.route()` read **JSON only**. Any other
 HTML form (`application/x-www-form-urlencoded`), `multipart/form-data`, `text/plain`, or a body
 without a `Content-Type` — gets `415 { "code": "unsupported_media_type" }` before it is read,
 on every adapter. Requests without a body (GET, an empty POST) are not affected. So a form on
-another site can't post to the panel's routes with a body they read.
+another site can't post to the panel's routes with a body they read. Only `application/json`
+counts as JSON (any `charset`): `application/merge-patch+json` and other `+json` types get
+`415` too. A body whose `Content-Length` is over the route's limit gets `413` before it is
+sent.
 
 A route that takes a plain HTML form (no JavaScript) opts in with `body: 'form'`:
 
@@ -259,14 +262,23 @@ admin client's shell) get the document policy instead:
 
 ```text
 default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
-img-src 'self' data: blob: <media origins>; connect-src 'self'; frame-ancestors 'none';
+img-src 'self' data: blob: <media origins>; media-src (the same); connect-src 'self'; frame-ancestors 'none';
 base-uri 'none'; form-action 'self'
 ```
 
 - `<media origins>` are where your media adapters' files load from (S3: the bucket's URL,
   `endpoint` and `publicUrl`; local storage: an absolute `publicUrl`), so images show.
+- `media-src` lists the same places, so videos and audio from your media adapters play.
 - The admin shell's `script-src` also has `'unsafe-eval'`: the admin client compiles the
-  functions resources send (`visible(record => …)`, column formatters). Views do not get it.
+  functions resources send (`visible(record => …)`, column formatters) with `new Function`.
+  Views do not get it. What it costs: the policy still blocks injected `<script>` tags,
+  inline scripts and scripts from other origins, but a script the page already runs may turn
+  a string into code (`eval`, `new Function`, `setTimeout('…')`). An HTML-injection bug in the
+  admin client is then easier to turn into script execution. If your resources use no
+  functions (`visible(true)`, or a structured condition such as `{ op: 'eq', field: 'type', value: 'post' }`),
+  you can take it out with
+  `adminCsp: base => base.replace(" 'unsafe-eval'", '')`; a resource that does use one then
+  fails in the browser with a CSP error.
 - With `NODE_ENV=development`, `script-src` adds `'unsafe-inline'` and `connect-src` adds
   `ws: wss:`, for Vite's inline scripts and its HMR websocket.
 - `form-action 'self'`: forms post to this origin only. OAuth sign-in starts with a link
@@ -421,9 +433,13 @@ admin client, CORS preflights and 404s, on every adapter. On an app you passed t
 only the panel's own answers are checked.
 
 The client is the connecting address, or the one `trustProxy` resolves from
-`X-Forwarded-For`. `panel.http()` refuses `allowIps` with `trustProxy: true`, which would let a
-client pick its own address: behind a proxy set a hop count (`trustProxy: 1`) or the proxies'
-addresses. A VPN, or the proxy's own allow-list, is the stronger fence; `allowIps` is a
+`X-Forwarded-For` (IPv4-mapped IPv6 addresses such as `::ffff:10.0.0.5` count as their IPv4
+address). `panel.http()` refuses `allowIps` with `trustProxy: true` or a `/0` range
+(`'0.0.0.0/0'`), which would let a client pick its own address: behind a proxy set a hop
+count (`trustProxy: 1`) or the proxies' addresses, and make sure clients can reach the app
+only through that proxy (with a hop count, a client that connects directly names its own
+address). On an app you passed to the adapter, the address is the connecting one resolved
+with the panel's `trustProxy`, not your framework's `trust proxy` setting. A VPN, or the proxy's own allow-list, is the stronger fence; `allowIps` is a
 second line behind it.
 
 ### Static files: caching and precompression

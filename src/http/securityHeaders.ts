@@ -60,7 +60,7 @@ export const API_CSP = "default-src 'none'; frame-ancestors 'none'";
 /**
  * The default policy of HTML documents (admin shell, views):
  * `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
- * img-src 'self' data: blob: <imgOrigins>; connect-src 'self'; frame-ancestors 'none';
+ * img-src 'self' data: blob: <imgOrigins>; media-src (the same); connect-src 'self'; frame-ancestors 'none';
  * base-uri 'none'; form-action 'self'`.
  *
  * `development` (NODE_ENV=development) lets the Vite dev server's inline scripts and
@@ -88,6 +88,8 @@ export function documentCsp(
 		script.join(' '),
 		"style-src 'self' 'unsafe-inline'",
 		`img-src ${img}`,
+		// Videos and audio from the same places (VideoColumn, media previews)
+		`media-src ${img}`,
 		options.development ? "connect-src 'self' ws: wss:" : "connect-src 'self'",
 		...(options.frameAncestors === false ? [] : [`frame-ancestors ${options.frameAncestors ?? "'none'"}`]),
 		"base-uri 'none'",

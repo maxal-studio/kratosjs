@@ -6,6 +6,10 @@ import { Panel, S3MediaAdapter } from '../src';
 import { InMemoryHttpAdapter } from '../src/http/testing';
 import { transformAdminIndexHtml } from '../src/http/adminSpa';
 import { classifyRequestBody, parseFormBody } from '../src/http/bodies';
+import { compileClientFilter } from '../src/http/clientIp';
+import { withRequestLifecycle } from '../src/http/lifecycle';
+import { createReply } from '../src/http/reply';
+import { buildKratosRequest } from '../src/http/request';
 import { documentCsp, resolveDocumentSecurityHeaders, resolveSecurityHeaders } from '../src/http/securityHeaders';
 
 // Theme D (5.0): the panel-level parts of #19 (allowIps), #20/#39 (security headers) and
@@ -53,6 +57,56 @@ describe('panel.http({ allowIps }) (#19)', () => {
 		expect(() => Panel.make('x').http({ allowIps: '10.0.0.0/8', trustProxy: true })).toThrow(/allowIps/);
 		expect(() => Panel.make('x').http({ trustProxy: true }).http({ allowIps: '10.0.0.0/8' })).toThrow(/allowIps/);
 		expect(() => Panel.make('x').http({ allowIps: '10.0.0.0/8' }).http({ trustProxy: true })).toThrow(/allowIps/);
+	});
+
+	it('refuses a trustProxy list that trusts every address (/0), like trustProxy: true', () => {
+		for (const trustProxy of ['0.0.0.0/0', ['10.0.0.0/8', '::/0']]) {
+			expect(() => Panel.make('x').http({ allowIps: '10.0.0.0/8', trustProxy })).toThrow(/allowIps.*trustProxy/s);
+			expect(() => Panel.make('x').http({ trustProxy }).http({ allowIps: '10.0.0.0/8' })).toThrow(/allowIps/);
+		}
+		expect(() => Panel.make('x').http({ allowIps: '10.0.0.0/8', trustProxy: '10.0.0.0/8' })).not.toThrow();
+	});
+
+	it('matches IPv4-mapped IPv6 clients and entries, and CIDR edges', () => {
+		const filter = compileClientFilter(['203.0.113.0/24', '::ffff:198.51.100.0/120', '2001:db8::/32'], undefined);
+		expect(filter('::ffff:203.0.113.255', {})).toBe(true);
+		expect(filter('::ffff:cb00:7101', {})).toBe(true); // 203.0.113.1, hex form
+		expect(filter('203.0.114.0', {})).toBe(false);
+		expect(filter('198.51.100.7', {})).toBe(true);
+		expect(filter('2001:db8:ffff::1', {})).toBe(true);
+		expect(filter('2001:db9::1', {})).toBe(false);
+		expect(filter(undefined, {})).toBe(false);
+		expect(filter('not-an-ip', {})).toBe(false);
+	});
+
+	it("checks the client the adapters check, not the framework's req.ip (shared apps)", async () => {
+		// A shared Express/Koa app may trust X-Forwarded-For itself (`trust proxy`): its req.ip
+		// is then the client's pick. The panel's own check (e.g. its not-found page there) must
+		// use the connecting address, as the adapters do.
+		const panel = Panel.make('x').http({ allowIps: '203.0.113.0/24' });
+		const handler = withRequestLifecycle(panel, async (_req, reply) => reply.json({ ok: true }));
+		const answer = async (init: { ip?: string; remoteAddress?: string }) => {
+			const reply = createReply({
+				setStatus: () => undefined,
+				setHeader: () => undefined,
+				appendHeader: () => undefined,
+				sendBody: () => undefined,
+				raw: undefined,
+			});
+			const req = buildKratosRequest({
+				method: 'GET',
+				url: '/',
+				protocol: 'http',
+				headers: {},
+				panel,
+				raw: undefined,
+				...init,
+			});
+			await handler(req, reply);
+			return reply.statusCode;
+		};
+		expect(await answer({ ip: '203.0.113.9', remoteAddress: '198.51.100.1' })).toBe(403);
+		expect(await answer({ ip: '198.51.100.1', remoteAddress: '203.0.113.9' })).toBe(200);
 	});
 
 	it('fails fast on an entry that is not an address or CIDR', () => {
@@ -114,6 +168,34 @@ describe('document security headers (#20, #39)', () => {
 		expect(resolveDocumentSecurityHeaders(false)).toEqual({});
 	});
 
+	it('writes a title or a catalog value with $ patterns as is (no String.replace specials)', () => {
+		// `$'`, `$&` and `` $` `` in a replacement string insert parts of the document
+		const panel = Panel.make('admin').title("Shop $' $& $` $$");
+		const template =
+			'<head><!-- KRATOS_PANEL_TITLE --></head><body><!-- KRATOS_PANEL_SETTINGS --><p>tail</p></body>';
+		const html = transformAdminIndexHtml(panel, template);
+		expect(html).toContain('<title>Shop $&#39; $&amp; $` $$</title></head>');
+		expect(html.match(/<p>tail<\/p>/g)).toHaveLength(1);
+		const settings = /<script type="application\/json" id="kratos-settings">([^<]*)<\/script>/.exec(html);
+		expect(JSON.parse(settings![1]).apiBasePath).toBe('/kratosjs/api');
+	});
+
+	it("lets media adapters' videos and audio play (media-src), blob: previews too", () => {
+		const panel = Panel.make('admin').mediaAdapters([
+			new S3MediaAdapter({
+				name: 's3',
+				bucket: 'clips',
+				region: 'eu-west-1',
+				accessKeyId: 'x',
+				secretAccessKey: 'y',
+			} as never),
+		]);
+		for (const set of ['document', 'admin'] as const) {
+			const csp = panel.getSecurityHeaderSet()[set]['Content-Security-Policy'];
+			expect(csp).toContain("media-src 'self' data: blob: https://clips.s3.eu-west-1.amazonaws.com;");
+		}
+	});
+
 	it('escapes the favicon path in the shell', () => {
 		const panel = Panel.make('admin').favicon('/x.svg" onload="alert(1)');
 		const html = transformAdminIndexHtml(panel, '<head><!-- KRATOS_PANEL_FAVICON --></head>');
@@ -145,6 +227,32 @@ describe('bodies (#13)', () => {
 		expect(body).toEqual({ '__proto__[x]': '1', a: '1', 'b c': 'd e' });
 		expect(Object.getPrototypeOf(body)).toBe(Object.prototype);
 		expect(({} as any).x).toBeUndefined();
+	});
+});
+
+describe("theme C's form block submit route takes theme D's rules (#13, #35)", () => {
+	it('is JSON-only (415 before auth or the body) and not served by viewsOnly()', async () => {
+		const adapter = new InMemoryHttpAdapter();
+		const panel = Panel.make('admin').httpAdapter(adapter).adminClient(false);
+		await panel.start(0);
+		try {
+			const submit = `${panel.getBasePath()}/pages/:page/blocks/:block/submit`;
+			expect(panel.printRoutes()).toContain(`POST ${submit} (panel)`);
+			const res = await fetch(
+				`http://127.0.0.1:${adapter.getPort()}${panel.getBasePath()}/pages/p/blocks/b/submit`,
+				{
+					method: 'POST',
+					headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+					body: 'email=a%40example.com',
+				},
+			);
+			expect(res.status).toBe(415);
+			expect(await res.json()).toMatchObject({ code: 'unsupported_media_type' });
+		} finally {
+			await panel.stop();
+		}
+		const site = Panel.make('web').httpAdapter(new InMemoryHttpAdapter()).viewsOnly();
+		expect(site.printRoutes()).not.toContain('/blocks/');
 	});
 });
 

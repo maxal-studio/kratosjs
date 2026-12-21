@@ -18,6 +18,7 @@ export {
 	BODY_TOO_LARGE,
 	FORM_CONTENT_TYPE,
 	classifyRequestBody,
+	declaresBodyOver,
 	mediaTypeOf,
 	parseFormBody,
 	readRawBody,

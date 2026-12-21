@@ -393,7 +393,7 @@ the document Content-Security-Policy:
 
 ```text
 default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
-img-src 'self' data: blob: <media origins>; connect-src 'self'; frame-ancestors 'none';
+img-src 'self' data: blob: <media origins>; media-src (the same); connect-src 'self'; frame-ancestors 'none';
 base-uri 'none'; form-action 'self'
 ```
 

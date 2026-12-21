@@ -105,8 +105,12 @@ Panel routes read **JSON only**, unless `route.body === 'form'`. Before reading 
 | `'form'`        | (`body: 'form'` routes only) read the raw body (`readRawBody(stream, limit)`), then `parseFormBody()` |
 | `'unsupported'` | answer `panel.errorResponse(adapterErrors.unsupportedMediaType(), req)` (`415`) unread                |
 
-Never let the framework's own form or multipart parser fill `req.body` on a panel route. On an
-app the user passed in, the app's own routes keep their parsers.
+A body whose declared `Content-Length` is over the route's limit (`declaresBodyOver(headers,
+limit)`) gets the `413` before it is read, so the client is not left uploading it. Never let the
+framework's own form or multipart parser fill `req.body` on a panel route. On an app the user
+passed in, the app's own routes keep their parsers. `BodyLimitTable` matches paths
+case-insensitively with an optional trailing slash: it must match every request your router
+sends to a panel route, or that request gets the defaults (no `415`, no early `401`).
 
 Per request, build the neutral request/reply and invoke the handler:
 

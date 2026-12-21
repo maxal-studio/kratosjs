@@ -29,6 +29,16 @@ export function requestHasBody(headers: Headers): boolean {
 	return length !== undefined && Number(length) > 0;
 }
 
+/**
+ * True when the request declares (`Content-Length`) a body over `limit` bytes. Adapters
+ * answer it with `adapterErrors.payloadTooLarge()` (413) before reading the body, so the
+ * client is not left uploading a body that will be refused.
+ */
+export function declaresBodyOver(headers: Headers, limit: number): boolean {
+	const declared = Number(headerOf(headers, 'content-length'));
+	return Number.isFinite(declared) && declared > limit;
+}
+
 /** The request's media type, lower-cased and without parameters (`''` when there is none). */
 export function mediaTypeOf(headers: Headers): string {
 	return (headerOf(headers, 'content-type') ?? '').split(';')[0].trim().toLowerCase();
@@ -79,10 +89,17 @@ export function parseFormBody(body: string | Buffer): Record<string, string> {
 export const BODY_TOO_LARGE = Symbol('kratosjs.body-too-large');
 
 /**
- * Read a request stream into a Buffer up to `limit` bytes. Over the limit the rest is
- * drained (so the client reads the 413) and {@link BODY_TOO_LARGE} is returned.
+ * Read a request stream into a Buffer up to `limit` bytes. A request whose declared
+ * `Content-Length` is over the limit gets {@link BODY_TOO_LARGE} at once, before its body
+ * arrives (the rest is drained in the background, so the client reads the 413); one that
+ * goes over while streaming (chunked) gets it at the end, the rest drained, not kept.
  */
 export function readRawBody(stream: NodeJS.ReadableStream, limit: number): Promise<Buffer | typeof BODY_TOO_LARGE> {
+	const headers = (stream as { headers?: Headers }).headers;
+	if (headers && declaresBodyOver(headers, limit)) {
+		stream.resume();
+		return Promise.resolve(BODY_TOO_LARGE);
+	}
 	return new Promise((resolve, reject) => {
 		const chunks: Buffer[] = [];
 		let total = 0;

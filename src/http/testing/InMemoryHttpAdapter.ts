@@ -263,9 +263,11 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 
 	private matchRoute(method: string, pathname: string): MatchedRoute | undefined {
 		const pathSegments = pathname.split('/').filter(Boolean);
+		// HEAD runs the GET route (Node sends the headers without the body), like every framework
+		const routeMethod = method === 'HEAD' ? 'GET' : method;
 
 		for (const { route, segments } of this.routes) {
-			if (route.method !== method || segments.length !== pathSegments.length) {
+			if (route.method !== routeMethod || segments.length !== pathSegments.length) {
 				continue;
 			}
 

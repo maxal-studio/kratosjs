@@ -35,22 +35,18 @@ function readElement(): Partial<AdminSettings> {
 }
 
 /**
- * The admin settings: the JSON element, else the `window.__KRATOS_*__` globals an older
- * server (or a custom shell) set, else the defaults.
+ * The admin settings from the JSON element, else the defaults (`'/api'`, `'/'`, `{}`).
+ * The 4.x `window.__KRATOS_*__` / `__VALAJS_*__` globals are not read: the server no longer
+ * sets them (it ships with this client), and a global is something injected HTML can
+ * clobber (`<a id="__KRATOS_API_BASE_PATH__">`).
  */
 export function readAdminSettings(): AdminSettings {
 	const fromElement = readElement();
-	const legacy = (typeof window === 'undefined' ? {} : window) as unknown as Record<string, unknown>;
-	const pick = <T>(value: unknown, ...fallbacks: unknown[]): T | undefined =>
-		[value, ...fallbacks].find(candidate => candidate !== undefined && candidate !== null && candidate !== '') as
-			| T
-			| undefined;
+	const text = (value: unknown, fallback: string) => (typeof value === 'string' && value !== '' ? value : fallback);
+	const i18n = fromElement.i18n;
 	return {
-		apiBasePath:
-			pick<string>(fromElement.apiBasePath, legacy.__KRATOS_API_BASE_PATH__, legacy.__VALAJS_API_BASE_PATH__) ??
-			'/api',
-		panelPath:
-			pick<string>(fromElement.panelPath, legacy.__KRATOS_PANEL_PATH__, legacy.__VALAJS_PANEL_PATH__) ?? '/',
-		i18n: pick<ClientI18nConfig>(fromElement.i18n, legacy.__KRATOS_I18N__, legacy.__VALAJS_I18N__) ?? {},
+		apiBasePath: text(fromElement.apiBasePath, '/api'),
+		panelPath: text(fromElement.panelPath, '/'),
+		i18n: i18n && typeof i18n === 'object' ? i18n : {},
 	};
 }

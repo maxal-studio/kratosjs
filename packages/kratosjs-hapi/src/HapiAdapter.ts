@@ -24,6 +24,7 @@ import {
 	missingCredentialsResponse,
 	adapterErrors,
 	classifyRequestBody,
+	declaresBodyOver,
 	parseFormBody,
 } from '@maxal_studio/kratosjs';
 import type { ClientFilter, ErrorResponse, ServerOptions } from '@maxal_studio/kratosjs';
@@ -211,6 +212,7 @@ export class HapiAdapter extends KratosHttpAdapter {
 
 	registerRoute(route: RouteDefinition): void {
 		const form = route.body === 'form';
+		const maxBytes = route.bodyLimit ? parseByteSize(route.bodyLimit) : this.defaultBodyLimit;
 		this.server.route({
 			method: route.method,
 			path: toHapiPath(route.path),
@@ -222,7 +224,7 @@ export class HapiAdapter extends KratosHttpAdapter {
 					? {}
 					: {
 							payload: {
-								maxBytes: route.bodyLimit ? parseByteSize(route.bodyLimit) : this.defaultBodyLimit,
+								maxBytes,
 								// Form routes: the raw body, parsed below (forms flat, by core)
 								...(form ? { parse: false, output: 'data' as const } : {}),
 							},
@@ -243,9 +245,19 @@ export class HapiAdapter extends KratosHttpAdapter {
 								);
 								return this.errorAnswer(h, answer).takeover();
 							}
-							if (classifyRequestBody(request.method, request.headers, route.body) === 'unsupported') {
+							const kind = classifyRequestBody(request.method, request.headers, route.body);
+							if (kind === 'unsupported') {
 								const answer = this.panel.errorResponse(
 									adapterErrors.unsupportedMediaType(),
+									toKratosRequest(request, this.panel),
+								);
+								return this.errorAnswer(h, answer).takeover();
+							}
+							// A declared body over the limit: 413 now (Hapi would read all of it first)
+							if (kind !== 'none' && declaresBodyOver(request.headers, maxBytes)) {
+								request.raw.req.resume();
+								const answer = this.panel.errorResponse(
+									adapterErrors.payloadTooLarge(),
 									toKratosRequest(request, this.panel),
 								);
 								return this.errorAnswer(h, answer).takeover();
