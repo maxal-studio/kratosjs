@@ -50,6 +50,8 @@ export function runAuthContractSection(
 			store = new MemoryAuthStore();
 			const adapter = createAdapter();
 			panel = Panel.make('contract-auth').httpAdapter(adapter).adminClient(false);
+			// X-Forwarded-Proto decides Secure/__Host- (only the https case sends it)
+			panel.http({ trustProxy: true });
 			panel.auth({
 				secret: SECRET,
 				users: { admins, players },
@@ -244,6 +246,60 @@ export function runAuthContractSection(
 			} finally {
 				challengeOn = false;
 			}
+		});
+
+		it('logs out everywhere: every session of the user ends', async () => {
+			const { client: first } = await signIn('second@example.com', 'second-password');
+			const { client: second } = await signIn('second@example.com', 'second-password');
+			expect((await first.post('/auth/logout', { everywhere: true })).status).toBe(200);
+			expect((await second.get('/whoami', { root: true })).status).toBe(401);
+		});
+
+		it('ignores an Authorization header of another scheme (Basic, from a proxy)', async () => {
+			const { client } = await signIn();
+			const basic = { Authorization: 'Basic c3RhZ2luZzpwYXNz' };
+			expect((await client.get('/whoami', { root: true, headers: basic })).status).toBe(200);
+			expect((await client.post('/write', {}, { root: true, headers: basic })).status).toBe(200);
+		});
+
+		it('over https (trustProxy) uses a __Host- Secure cookie and clears it with Secure on logout', async () => {
+			const https = { 'X-Forwarded-Proto': 'https' };
+			const cookieOf = (res: Response, name: string) =>
+				res.headers.getSetCookie().find(line => line.startsWith(`${name}=`));
+			const csrf = await fetch(`${baseUrl}/kratosjs/api/auth/csrf`, { headers: https });
+			const flow = cookieOf(csrf, '__Host-kratos_flow');
+			expect(flow).toMatch(/Secure/);
+			const { csrfToken } = (await csrf.json()) as { csrfToken: string };
+			const host = new URL(baseUrl).host;
+			const write = (path: string, token: string, cookie: string, body: unknown) =>
+				fetch(`${baseUrl}/kratosjs/api${path}`, {
+					method: 'POST',
+					headers: {
+						...https,
+						'Content-Type': 'application/json',
+						Origin: `https://${host}`,
+						'X-Kratos-CSRF': token,
+						Cookie: cookie,
+					},
+					body: JSON.stringify(body),
+				});
+			const login = await write('/auth/login', csrfToken, flow!.split(';')[0], {
+				provider: 'password',
+				email: 'admin@example.com',
+				password: 'admin-password',
+			});
+			expect(login.status).toBe(200);
+			const session = cookieOf(login, '__Host-kratos_admin_session');
+			expect(session).toMatch(/Secure/);
+			expect(session).toMatch(/Path=\//);
+			expect(session).not.toMatch(/Domain=/i);
+			const { csrfToken: sessionToken } = (await login.json()) as { csrfToken: string };
+			const logout = await write('/auth/logout', sessionToken, session!.split(';')[0], {});
+			expect(logout.status).toBe(200);
+			await logout.arrayBuffer();
+			const cleared = cookieOf(logout, '__Host-kratos_admin_session');
+			expect(cleared).toMatch(/^__Host-kratos_admin_session=;/);
+			expect(cleared).toMatch(/Secure/);
 		});
 
 		it('answers non-JSON bodies on the panel API with 415', async () => {

@@ -375,3 +375,59 @@ describe('start() rules', () => {
 		expect(Number(rows[0].n)).toBe(1);
 	});
 });
+
+describe('review (G1b)', () => {
+	it('maps jwt.cookie.sameSite onto the panel guard', async () => {
+		const panel = await start4x({ jwt: { secret: SECRET, cookie: { sameSite: 'lax' } }, userEntity: User });
+		const session = await createTestClient(panel).login({ email: 'alice@example.com', password: 'alice-password' });
+		const line = session.headers.getSetCookie().find(value => value.startsWith('kratos_admin_session='));
+		expect(line).toMatch(/SameSite=Lax/);
+	});
+
+	it('ends sessions on the MikroORM store (sqlite): revokeSessions, logout everywhere, rotation', async () => {
+		const panel = await start4x({ jwt: { secret: SECRET }, userEntity: User });
+		const count = async () => {
+			const rows = await panel
+				.getEm()
+				.fork()
+				.getConnection()
+				.execute('select count(*) as n from kratos_sessions');
+			return Number(rows[0].n);
+		};
+		const signIn = async () => {
+			const client = createTestClient(panel);
+			await client.login({ email: 'alice@example.com', password: 'alice-password' });
+			return client;
+		};
+		const id = (await (await signIn()).get<{ user: { id: string } }>('/auth/me')).body.user.id;
+
+		// revokeSessions: every session of the user, on the next request
+		const a = await signIn();
+		const b = await signIn();
+		expect((await a.get('/auth/me')).status).toBe(200);
+		expect(await count()).toBe(3);
+		await panel.auth().revokeSessions({ id });
+		expect(await count()).toBe(0);
+		expect((await a.get('/auth/me')).status).toBe(401);
+		expect((await b.get('/auth/me')).status).toBe(401);
+
+		// logout { everywhere }: the other browser is signed out too
+		const c = await signIn();
+		const d = await signIn();
+		expect((await c.post('/auth/logout', { everywhere: true })).status).toBe(200);
+		expect((await d.get('/auth/me')).status).toBe(401);
+		expect(await count()).toBe(0);
+
+		// a second sign-in in one browser replaces its session (a new id; the old row is gone)
+		const e = await signIn();
+		const first = e.cookie('kratos_admin_session');
+		await e.login({ email: 'alice@example.com', password: 'alice-password' });
+		expect(e.cookie('kratos_admin_session')).not.toBe(first);
+		expect(await count()).toBe(1);
+		const old = await fetch(`${e.baseUrl}/kratosjs/api/auth/me`, {
+			headers: { Cookie: `kratos_admin_session=${first}` },
+		});
+		await old.arrayBuffer();
+		expect(old.status).toBe(401);
+	});
+});

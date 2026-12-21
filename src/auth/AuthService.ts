@@ -330,8 +330,10 @@ export class AuthService {
 			return this.checkAbilities(req, reply, requirement);
 		}
 
+		// Only a Bearer credential is a token: another scheme (the `Basic` a browser repeats on
+		// every request behind a password-protected proxy) is not ours and changes nothing
 		const authorization = req.header('authorization');
-		if (authorization !== undefined) {
+		if (authorization !== undefined && isBearer(authorization)) {
 			const tokenGuards = requirement.guards
 				.map(name => this.options.guards[name])
 				.filter((guard): guard is ResolvedTokenGuard => guard?.kind === 'token');
@@ -1336,6 +1338,14 @@ export class AuthService {
 			}
 		}
 	}
+}
+
+/**
+ * Whether an `Authorization` header carries a bearer token (the token guards' credential).
+ * Other schemes (`Basic` from a password-protected proxy) are left to whoever uses them. @internal
+ */
+export function isBearer(authorization: string): boolean {
+	return /^bearer(?:\s|$)/i.test(authorization.trim());
 }
 
 function pendingCookie(guard: ResolvedSessionGuard): string {

@@ -2325,8 +2325,23 @@ export class Panel {
 			});
 		}
 		const guards: Record<string, ResolvedGuard> = {};
+		// Each session guard needs cookies of its own (its session and its pending sign-in): a
+		// sign-in to one would otherwise delete the other's session
+		const cookieOwners = new Map<string, string>();
 		for (const [name, definition] of Object.entries(resolved.guards)) {
-			guards[name] = resolveGuard(name, definition, resolved.panelGuard);
+			const guard = resolveGuard(name, definition, resolved.panelGuard);
+			if (guard.kind === 'session') {
+				for (const cookie of [guard.cookieName, `${guard.cookieName}_pending`]) {
+					const owner = cookieOwners.get(cookie);
+					if (owner) {
+						throw new Error(
+							`[kratosjs] sessionGuard('${name}') and sessionGuard('${owner}') use the same cookie "${cookie}": give each guard its own cookie name.`,
+						);
+					}
+					cookieOwners.set(cookie, name);
+				}
+			}
+			guards[name] = guard;
 		}
 		// Core's tables go into the app's database unless the app brings its own store
 		const store = resolved.store ?? (this._ownAuthStore ??= registerAuthStore(this._ormManager));

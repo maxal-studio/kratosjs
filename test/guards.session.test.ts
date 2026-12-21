@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { memoryUsers, MemoryAuthStore, createTestClient } from '../src/http/testing';
-import { sessionGuard } from '../src';
+import { Panel, sessionGuard } from '../src';
 import { ALICE, BOB, SECRET, setCookies, startAuthPanel } from './authPanel';
 
 /**
@@ -350,6 +350,94 @@ describe('sessionGuard: credential precedence', () => {
 			['out', { guard: 'admin', userSource: 'admins', userId: '1', everywhere: false, ip: expect.any(String) }],
 		]);
 		expect(JSON.stringify(events)).not.toContain('alice-password');
+	});
+});
+
+describe('sessionGuard: review (G1b)', () => {
+	it('treats an Authorization header of another scheme (Basic, from a password-protected proxy) as no token', async () => {
+		const client = ctx.client();
+		await client.login({ email: ALICE.email, password: 'alice-password' });
+		const basic = { Authorization: `Basic ${Buffer.from('staging:pass').toString('base64')}` };
+		expect((await client.get('/whoami', { root: true, headers: basic })).body).toMatchObject({ id: '1' });
+		expect((await client.post('/write', {}, { root: true, headers: basic })).status).toBe(200);
+		expect((await client.get('/meta', { headers: basic })).status).toBe(200);
+		// Signed out it is still a 401 for a missing session, not an invalid token
+		const anonymous = await ctx.client().get<{ code: string }>('/whoami', { root: true, headers: basic });
+		expect(anonymous.status).toBe(401);
+		expect(anonymous.body.code).toBe('missing_credentials');
+	});
+
+	it('clears __Host- cookies with Secure on logout over https (a browser ignores the clearing otherwise)', async () => {
+		const local = await startAuthPanel({ configure: panel => panel.http({ trustProxy: true }) });
+		try {
+			const https = { 'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': '127.0.0.1' };
+			const csrf = await fetch(local.url('/kratosjs/api/auth/csrf'), { headers: https });
+			const flow = setCookies(csrf.headers)['__Host-kratos_flow'].split(';')[0];
+			const { csrfToken } = (await csrf.json()) as { csrfToken: string };
+			const login = await fetch(local.url('/kratosjs/api/auth/login'), {
+				method: 'POST',
+				headers: {
+					...https,
+					'Content-Type': 'application/json',
+					Origin: 'https://127.0.0.1',
+					'X-Kratos-CSRF': csrfToken,
+					Cookie: flow,
+				},
+				body: JSON.stringify({ provider: 'password', email: ALICE.email, password: 'alice-password' }),
+			});
+			const session = setCookies(login.headers)['__Host-kratos_admin_session'].split(';')[0];
+			const { csrfToken: sessionCsrf } = (await login.json()) as { csrfToken: string };
+			const logout = await fetch(local.url('/kratosjs/api/auth/logout'), {
+				method: 'POST',
+				headers: {
+					...https,
+					'Content-Type': 'application/json',
+					Origin: 'https://127.0.0.1',
+					'X-Kratos-CSRF': sessionCsrf,
+					Cookie: `${flow}; ${session}`,
+				},
+				body: '{}',
+			});
+			expect(logout.status).toBe(200);
+			const cleared = setCookies(logout.headers)['__Host-kratos_admin_session'];
+			expect(cleared).toMatch(/^__Host-kratos_admin_session=;/);
+			expect(cleared).toMatch(/Secure/);
+			expect(cleared).toMatch(/Path=\//);
+			expect(cleared).not.toMatch(/Domain=/i);
+			// A dead __Host- cookie is cleared the same way on the next request
+			const me = await fetch(local.url('/kratosjs/api/auth/me'), { headers: { ...https, Cookie: session } });
+			expect(setCookies(me.headers)['__Host-kratos_admin_session']).toMatch(/Secure/);
+		} finally {
+			await local.stop();
+		}
+	});
+
+	it('refuses two session guards with the same cookie', () => {
+		const users = memoryUsers([ALICE]);
+		const panel = () => (Panel as any).make('dup').adminClient(false);
+		expect(() =>
+			panel().auth({
+				secret: SECRET,
+				store: new MemoryAuthStore(),
+				users: { a: users },
+				guards: {
+					admin: sessionGuard({ users: 'a', cookie: { name: 'shared' } }),
+					web: sessionGuard({ users: 'a', cookie: { name: 'shared' } }),
+				},
+			}),
+		).toThrow(/same cookie "shared"/);
+		// A guard's pending cookie is <name>_pending: another guard may not take it
+		expect(() =>
+			panel().auth({
+				secret: SECRET,
+				store: new MemoryAuthStore(),
+				users: { a: users },
+				guards: {
+					admin: sessionGuard({ users: 'a', cookie: { name: 'x' } }),
+					web: sessionGuard({ users: 'a', cookie: { name: 'x_pending' } }),
+				},
+			}),
+		).toThrow(/same cookie "x_pending"/);
 	});
 });
 

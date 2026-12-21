@@ -5,6 +5,7 @@ import { composeHandler, localeContextStep, contextRunnerStep } from '../http/pi
 import { sendError } from '../http/errors';
 import { setRouteSecurityHeaders } from '../http/reply';
 import { authStep } from '../auth/middleware';
+import { isBearer } from '../auth/AuthService';
 import { ValidationError } from '../resource/types';
 import { isHttpError } from '../http/HttpError';
 import { acceptsHtml, describeViewError, fallbackErrorHtml } from './errors';
@@ -256,6 +257,10 @@ export function composeRoute(
 		steps.push(async (req, reply, next) => {
 			const auth = panel.getAuthService();
 			if (!auth || !panel.getResolvedViewsConfig().csrf) return next();
+			// A bearer token is no cookie: no browser sends it on its own, and with it the auth
+			// step consults token guards only (never a cookie session)
+			const authorization = req.header('authorization');
+			if (authorization !== undefined && isBearer(authorization)) return next();
 			const routeGuards = route.admin?.guard ?? route.options?.guard;
 			const guards = routeGuards === undefined ? panel.getViewGuards() : [routeGuards].flat();
 			if (await auth.verifyCsrf(req, reply, guards)) await next();

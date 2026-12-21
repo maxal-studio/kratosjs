@@ -3,7 +3,7 @@
  *
  * | 4.x                                                   | 5.0                                              |
  * | ----------------------------------------------------- | ------------------------------------------------ |
- * | `jwt: { secret, accessTokenExpiry, refreshTokenExpiry, cookie }` | `secret` (one-time warning); expiries ignored (warning); `cookie.secure`/`domain` mapped |
+ * | `jwt: { secret, accessTokenExpiry, refreshTokenExpiry, cookie }` | `secret` (one-time warning); expiries ignored (warning); `cookie.secure`/`domain`/`sameSite` mapped |
  * | `userEntity`, `userFields`, `canSignIn`, `serializeUser`, `extendUser`, `getUserById`, `verifyPassword` | `users.default = entityUsers(…)` (`getUserById` → `findById`) |
  * | `providers: [new EmailAuthProvider(…)]`              | `password()`                                     |
  * | `providers: [new GitHubAuthProvider(…)]`             | throws: use `oauth.github({ link, onNewIdentity })` |
@@ -188,14 +188,19 @@ export function resolveAuthConfig(config: AuthConfig): ResolvedAuthConfig {
 			);
 		}
 		const cookie: { domain?: string; secure?: boolean; prefix?: boolean } = {};
-		const jwtCookie = config.jwt?.cookie as { domain?: string; secure?: boolean } | undefined;
+		const jwtCookie = config.jwt?.cookie;
 		if (jwtCookie?.secure !== undefined) cookie.secure = jwtCookie.secure;
 		if (jwtCookie?.domain !== undefined) {
 			cookie.domain = jwtCookie.domain;
 			cookie.prefix = false; // a __Host- cookie cannot have a domain
 		}
 		guards = {
-			[panelGuard]: sessionGuard({ users: sourceNames[0], ...(Object.keys(cookie).length ? { cookie } : {}) }),
+			[panelGuard]: sessionGuard({
+				users: sourceNames[0],
+				...(Object.keys(cookie).length ? { cookie } : {}),
+				// 4.x `cookie.sameSite` still applies (a cross-site admin set 'none')
+				...(jwtCookie?.sameSite !== undefined ? { sameSite: jwtCookie.sameSite } : {}),
+			}),
 		};
 	}
 	const panel = guards[panelGuard];

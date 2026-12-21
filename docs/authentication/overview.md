@@ -246,8 +246,9 @@ panel.route('post', '/api/scores', { guard: 'api', abilities: ['scores:write'] }
   holds every ability. `req.auth.can('scores:write')` checks one in a handler.
 - A token created by a request that is itself authenticated by a token can grant only what
   that token has. Creating is limited to 10 tokens an hour per user.
-- A request with an `Authorization` header is checked against token guards only: an invalid
-  token is `401`, never a fallback to the cookie.
+- A request with an `Authorization: Bearer` header is checked against token guards only: an
+  invalid token is `401`, never a fallback to the cookie. Other schemes (the `Basic` header of a
+  password-protected staging proxy) are ignored.
 
 ## Several kinds of users
 

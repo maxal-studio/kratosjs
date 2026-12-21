@@ -74,9 +74,15 @@ secret)`; abilities default to none, `'*'` only when given; creation limited to 
 
 ## Request rules
 
-- **Credential precedence.** An `Authorization` header means token guards only: a valid cookie
-  never rescues a bad or unaccepted token, and a header the route's guards cannot read answers
-  401 even on `auth: 'optional'` routes.
+- **Credential precedence.** An `Authorization: Bearer` header means token guards only: a valid
+  cookie never rescues a bad or unaccepted token, and a bearer the route's guards cannot read
+  answers 401 even on `auth: 'optional'` routes. Another scheme (`Basic`, which a browser repeats
+  on every request behind a password-protected proxy) is not a token and changes nothing
+  (`isBearer()` in AuthService.ts; the form-route CSRF step skips bearer requests the same way).
+- **`__Host-` cookies are cleared with `Secure`** (`serializeClearCookie`): a browser ignores a
+  Set-Cookie of a `__Host-`/`__Secure-` name without it, the clearing one too. The test client's
+  jar refuses such lines like a browser, so a test catches a cookie that would not clear.
+- Two session guards may not share a cookie (or one guard's `<name>_pending`): `auth()` throws.
 - **The panel API takes only the `panelGuard`** (session). Tokens never reach it.
 - **Routes:** `panel.route(method, path, { auth, guard, abilities }, handler)`; `guard` or
   `abilities` alone mean `auth: 'required'`; the default guard is the panel guard. Missing

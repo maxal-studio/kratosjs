@@ -57,7 +57,7 @@ panel.auth({
 
 - `sessionGuard({ users, idle = '2h', absolute = '12h', sameSite, cookie: { name, domain, secure, prefix } })`: cookie `kratos_<guard>_session` (`__Host-` + `Secure` in production and on https; `trustProxy` decides the protocol). `SameSite=Strict` for the panel guard, `Lax` for others. `domain` needs `prefix: false`.
 - `tokenGuard({ users, prefix = 'kjs', maxLifetime = '90d', allowNoExpiry = false, maxPerUser = 20, grantable })`: personal access tokens `kjs_<id>_<secret>` sent as `Authorization: Bearer`. Only a keyed hash is stored.
-- **The panel API (resources, `/meta`, media) accepts only the panel guard's session.** Tokens are for your own routes (`adminRoute(panel)` uses the panel guard too, unless the route's options name a `guard`). A request with an `Authorization` header is checked against token guards only (no cookie fallback; an invalid token is 401).
+- **The panel API (resources, `/meta`, media) accepts only the panel guard's session.** Tokens are for your own routes (`adminRoute(panel)` uses the panel guard too, unless the route's options name a `guard`). A request with an `Authorization: Bearer` header is checked against token guards only (no cookie fallback; an invalid token is 401); other schemes (`Basic` from a staging proxy) are ignored.
 
 ## Protecting your routes
 

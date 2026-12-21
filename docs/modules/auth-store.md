@@ -163,7 +163,7 @@ codes, counters }`. Sessions are selected on `absolute_expires_at` too, which ha
   start's `migrator.up()` (MikroORM ignores the folder while a list is set), so the app's own
   `orm.migrator` and its folder keep working.
 - **An app's MikroORM CLI config that generates migrations by schema diff must NOT list
-  `authEntities()`** (checked in G1b on SQLite): the generated migration then contains
+  `authEntities()`** (checked in G1b and again in its review on SQLite with MikroORM 7.2): the generated migration then contains
   `create table kratos_*`, and at the next boot KratosJs's own auth migration runs first and the
   app's fails with "table `kratos_access_tokens` already exists". Keep `dropTables: false` in that
   config instead (the CLI template does), so a diff never drops the `kratos_*` tables. Only

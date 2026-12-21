@@ -27,6 +27,9 @@ beforeAll(async () => {
 			panel.route('get', '/api/me', { guard: 'api' }, (req, reply) =>
 				reply.json({ user: req.auth!.user.id, can: req.auth!.can('scores:write') }),
 			);
+			panel.route('post', '/api/form', { guard: 'api', body: 'form' }, (req, reply) =>
+				reply.json({ user: req.auth!.user.id, body: req.body }),
+			);
 			panel.route('get', '/either', { guard: ['admin', 'api'] }, (req, reply) =>
 				reply.json({ guard: req.auth!.guard }),
 			);
@@ -174,6 +177,57 @@ describe('tokenGuard: personal access tokens', () => {
 			body: '{}',
 		});
 		expect(res.status).toBe(200);
+	});
+});
+
+describe('tokenGuard: review (G1b)', () => {
+	it('takes a bearer token on a form route without a CSRF token (the form CSRF step left it to the auth step)', async () => {
+		const token = await create();
+		const res = await fetch(ctx.url('/api/form'), {
+			method: 'POST',
+			headers: {
+				Authorization: `Bearer ${token.plainText}`,
+				'Content-Type': 'application/x-www-form-urlencoded',
+			},
+			body: 'name=Ada',
+		});
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ user: '1', body: { name: 'Ada' } });
+		// Without a token the form route still answers 401 (a cookie write still needs its CSRF token)
+		const anonymous = await fetch(ctx.url('/api/form'), {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: ctx.url('') },
+			body: 'name=Ada',
+		});
+		expect(anonymous.status).not.toBe(200);
+	});
+
+	it('answers 401 (never 500) for malformed bearer tokens', async () => {
+		const token = await create();
+		const [, id, secret] = token.plainText.split('_');
+		const malformed = [
+			'Bearer',
+			'Bearer ',
+			'Bearer kjs',
+			'Bearer kjs__',
+			`Bearer kjs_${id}`,
+			`Bearer kjs_${id}_${secret}_extra`,
+			`Bearer kjs_${id}_${secret.slice(1)}`,
+			`Bearer kjs_${id}_${secret}x`,
+			`Bearer KJS_${id}_${secret}`,
+			`Bearer kjs_${id.toLowerCase()}_${secret}`,
+			`Bearer kjs_${id}_${secret.slice(0, 39)}!`,
+			`Bearer kjs_${'a'.repeat(5000)}_${secret}`,
+			`Bearer kjs_${id}_${secret} trailing`,
+			`Bearer kjs_${id}%5F${secret}`,
+		];
+		for (const header of malformed) {
+			const res = await fetch(ctx.url('/api/me'), { headers: { Authorization: header } });
+			expect({ header, status: res.status }).toEqual({ header, status: 401 });
+		}
+		// The genuine token still works (lowercase scheme too)
+		const ok = await fetch(ctx.url('/api/me'), { headers: { Authorization: `bearer ${token.plainText}` } });
+		expect(ok.status).toBe(200);
 	});
 });
 

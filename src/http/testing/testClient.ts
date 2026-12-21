@@ -123,6 +123,18 @@ export function createTestClient(
 			if (index < 1) continue;
 			const name = pair.slice(0, index).trim();
 			const value = pair.slice(index + 1).trim();
+			// Like a browser: a `__Host-`/`__Secure-` Set-Cookie (setting or clearing) without
+			// `Secure` is ignored, and a `__Host-` one also needs `Path=/` and no `Domain`
+			const attrs = attributes.map(attribute => attribute.trim().toLowerCase());
+			if (name.startsWith('__Host-') || name.startsWith('__Secure-')) {
+				if (!attrs.includes('secure')) continue;
+				if (
+					name.startsWith('__Host-') &&
+					(!attrs.includes('path=/') || attrs.some(attribute => attribute.startsWith('domain=')))
+				) {
+					continue;
+				}
+			}
 			const expired = attributes.some(attribute => {
 				const [key, raw] = attribute.split('=').map(part => part.trim().toLowerCase());
 				return (
