@@ -157,8 +157,8 @@ codes, counters }`. Sessions are selected on `absolute_expires_at` too, which ha
   transactions): sessions first, so a half-done delete never leaves the user signed in.
   `AuthService.forgetUser` (a resource delete of an `entityUsers` user) is this one call.
 - **OAuth flow rows (G2)** are `sessions` rows with `stage: 'flow'`, a 10-minute
-  `expiresAt`/`absoluteExpiresAt`, `userId` null (the initiator's id for a link flow) and `data` = `{ provider, state, nonce, verifier,
-intent, redirect, redirectUri, initiator? }` (PKCE verifier and nonce are secrets: the row is
+  `expiresAt`/`absoluteExpiresAt`, `userId` null (the initiator's id for a link or confirm flow) and `data` = `{ provider, state, nonce, verifier,
+intent ('signin' | 'link' | 'confirm'), redirect, redirectUri, initiator? }` (PKCE verifier and nonce are secrets: the row is
   found only by the hash of the cookie's raw id, like a session). The callback deletes the row
   before it exchanges the code (single use); `prune()` removes the abandoned ones.
 - **Code purposes (G2)**: `email-code:<source>` (key = the address), `email-code:confirm:<source>`
@@ -181,9 +181,17 @@ intent, redirect, redirectUri, initiator? }` (PKCE verifier and nonce are secret
   app's fails with "table `kratos_access_tokens` already exists". Keep `dropTables: false` in that
   config instead (the CLI template does), so a diff never drops the `kratos_*` tables. Only
   `panel.orm(existingOrm)` apps list `...authEntities(kind)` in the ORM they build.
-- **`migration:create --initial` fails once the app has booted** (the auth migration is recorded
-  as executed: "Initial migration cannot be created, as some migrations already exist"). Run
-  `--initial` on an empty database; a core/CLI fix is a follow-up.
+- **`migration:create --initial` fails once the app has booted** (checked in wave 6 on SQLite,
+  MikroORM 7.2.14): the boot records `Migration20261221000000KratosAuthStore` (and any plugin
+  migration) in `mikro_orm_migrations`, and MikroORM's `validateInitialMigration` refuses any
+  executed migration ("Initial migration cannot be created, as some migrations already exist").
+  A plain `migration:create` then finds no changes when `updateSchema` already made the tables.
+  Not fixed in core: the auth and plugin migrations must be recorded where the app's migrator
+  sees them (`migrate: true` runs them in one list), and moving them to their own table would
+  not help apps with plugin migrations. The sequence is documented in `docs/database/overview.md`
+  ("The first migration") and the skill's gotchas: run `--initial` before the first boot, or
+  against an empty database (`DATABASE_NAME=…`), then start on a fresh database or record the
+  migration as executed in the old one.
 
 ## Tests
 

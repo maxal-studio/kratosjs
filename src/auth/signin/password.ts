@@ -8,6 +8,8 @@
  *   `lazy: true` (the user source does both: Gamnoid #28).
  * - Failed attempts are counted per email and per IP in the auth store's counters (database):
  *   a memory rate-limit store or a Redis outage never multiplies or disables them.
+ * - The user's password factor budget (`factorAttempts`) is spent too; an unknown email spends
+ *   one of its own, so its answers (401, then 429) are a known account's.
  */
 import crypto from 'node:crypto';
 import { getRounds } from 'bcryptjs';
@@ -127,23 +129,26 @@ export function password(options: PasswordOptions = {}): SignInMethod {
 			} else {
 				user = await users.findForSignIn!(email);
 				// The password's budget is the user's, shared with POST /auth/confirm (Gamnoid #38);
-				// `loginAttempts: false` turns it off for sign-in too
+				// `loginAttempts: false` turns it off for sign-in too. An unknown email spends a
+				// budget of its own (keyed by the address): with `loginAttempts.perIdentifier` above
+				// `factorAttempts.max`, a 429 must not tell which addresses have an account
 				const budget = limits ? factors : undefined;
-				const blocked = user && budget ? await budget.blocked('password', users.name, users.idOf(user)) : null;
+				const budgetId = user ? users.idOf(user) : `unknown:${identity}`;
+				const blocked = budget ? await budget.blocked('password', users.name, budgetId) : null;
 				if (blocked !== null) {
 					throw new SignInRefusal(429, t('core:auth.too_many_attempts'), {
 						code: 'too_many_attempts',
 						reason: 'rate_limited',
-						userId: users.idOf(user),
+						...(user ? { userId: users.idOf(user) } : {}),
 						retryAfter: blocked,
 					});
 				}
 				hash = user ? (users.passwordHashOf!(user) ?? undefined) : undefined;
 				const check = users.verifyPassword ?? verifyPassword;
 				ok = hash ? await check(plain, hash) : (await verifyPassword(plain, await dummyHash(cost)), false);
-				if (user && budget) {
-					if (ok) await budget.succeeded('password', users.name, users.idOf(user));
-					else await budget.failed('password', users.name, users.idOf(user));
+				if (budget) {
+					if (ok) await budget.succeeded('password', users.name, budgetId);
+					else await budget.failed('password', users.name, budgetId);
 				}
 			}
 			if (!user || !ok) {

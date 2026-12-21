@@ -141,6 +141,28 @@ class LedgerResource extends BaseResource {
 	}
 }
 
+const Archive = new EntitySchema<any>({
+	name: 'Archive',
+	properties: {
+		id: { type: 'number', primary: true, autoincrement: true },
+		title: { type: 'string' },
+	} as any,
+});
+
+/** A table that opted out of exports (`exportable(false)`). */
+class ArchiveResource extends BaseResource {
+	static slug = 'archives';
+	static entity = Archive;
+	static form() {
+		return FormBuilder.make().schema([TextInput.make('title')]);
+	}
+	static table() {
+		return TableBuilder.make()
+			.columns([TextColumn.make('title')])
+			.exportable(false);
+	}
+}
+
 let adapter: InMemoryHttpAdapter;
 let api: string;
 let mine: number;
@@ -163,10 +185,15 @@ beforeAll(async () => {
 		.httpAdapter(adapter)
 		.adminClient(false)
 		.orm(
-			{ driver: SqliteDriver, dbName: ':memory:', entities: [Hold, Ledger, Ticket], allowGlobalContext: true },
+			{
+				driver: SqliteDriver,
+				dbName: ':memory:',
+				entities: [Hold, Ledger, Ticket, Archive],
+				allowGlobalContext: true,
+			},
 			{ migrate: false, updateSchema: true },
 		)
-		.resources([HoldResource, LedgerResource, TicketResource] as any)
+		.resources([HoldResource, LedgerResource, TicketResource, ArchiveResource] as any)
 		.registerExporter('csv', rows => ({
 			content: JSON.stringify(rows),
 			contentType: 'text/csv',
@@ -188,6 +215,7 @@ beforeAll(async () => {
 	const l = em.create(Ledger, { title: 'L' });
 	const t1 = em.create(Ticket, { status: 'open' });
 	const t2 = em.create(Ticket, { status: 'closed' });
+	em.create(Archive, { title: 'Old' });
 	await em.flush();
 	openTicket = t1.id;
 	closedTicket = t2.id;
@@ -332,5 +360,52 @@ describe('.writes() actions need canEdit', () => {
 		const body = await (await send('/ledgers/schema/table', 'ann', undefined, 'GET')).json();
 		const names = body.schema.actions.map((a: any) => a.name);
 		expect(names).toEqual(['preview']);
+	});
+});
+
+describe('export endpoint rules (wave 6)', () => {
+	it('an export without an action name is refused when the table has export actions for the format', async () => {
+		// ann may not see the 'exportAll' header action: a plain export must not skip that
+		const ann = await send('/holds/export', 'ann', { format: 'csv' });
+		expect(ann.status).toBe(400);
+		expect((await ann.json()).code).toBe('export_action_required');
+		// Same for bulk export actions (tickets' 'exportSome')
+		const tickets = await send('/tickets/export', 'ann', { format: 'csv', recordIds: [closedTicket] });
+		expect(tickets.status).toBe(400);
+	});
+
+	it('a table without export actions for the format still exports without an action name', async () => {
+		const res = await send('/ledgers/export', 'ann', { format: 'csv' });
+		expect(res.status).toBe(200);
+	});
+
+	it('a table that is not exportable is refused for every exporter (403 export_disabled)', async () => {
+		const res = await send('/archives/export', 'ann', { format: 'csv' });
+		expect(res.status).toBe(403);
+		expect((await res.json()).code).toBe('export_disabled');
+	});
+});
+
+describe('record actions need records (wave 6)', () => {
+	it('a row action posted without recordIds is refused with 400 and does not run', async () => {
+		const res = await send('/holds/actions', 'ann', { action: 'approve', data: {} });
+		expect(res.status).toBe(400);
+		expect((await res.json()).code).toBe('records_required');
+		expect(ran).toEqual([]);
+	});
+
+	it('a bulk action posted without recordIds is refused with 400', async () => {
+		const res = await send('/holds/actions', 'ann', {
+			action: 'approveMany',
+			data: { recordIds: [] },
+			isBulk: true,
+		});
+		expect(res.status).toBe(400);
+		expect(ran).toEqual([]);
+	});
+
+	it('a header action still runs without records', async () => {
+		expect((await send('/holds/actions', 'boss', { action: 'audit', data: {} })).status).toBe(200);
+		expect(ran).toEqual(['audit']);
 	});
 });

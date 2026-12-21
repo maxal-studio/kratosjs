@@ -33,10 +33,12 @@ design is section 3 of `docs/plans/2026-12-21-issues-plan.md`.
   request/confirm (`passwordResetInternals()`); not a sign-in method (`authenticate` refuses).
 - `signin/oauth/` (#3, #16) — `index.ts` `oauth.github()`/`oauth.google()` (`oauthInternals()`,
   `OAUTH_USER` symbol the callback signs in with), `providers.ts` (`githubSpec`, `googleSpec`,
-  `OAuthProfile`), `jwks.ts` (`JwksCache`, `verifyIdToken`: RS256 pinned, kid required, refetch an
-  unknown kid at most once a minute), `pkce.ts` (`createPkce`, `sameValue`, `OAuthError`).
-- `oauthFlows.ts` — `OAuthFlows`: flow rows, `kratos_oauth_flow` cookie, callback (signin + link),
-  redirect checks (`oauthRedirectOrigins`), unlink.
+  `OAuthProfile`; `spec.reauthenticates`: Google yes, GitHub no), `jwks.ts` (`JwksCache`,
+  `verifyIdToken`: RS256 pinned, kid required, refetch an unknown kid at most once a minute, never
+  twice in one call when the cache had expired), `pkce.ts` (`createPkce`, `sameValue`, `OAuthError`).
+- `oauthFlows.ts` — `OAuthFlows`: flow rows, `kratos_oauth_flow` cookie, callback (signin, link,
+  confirm), redirect checks (`oauthRedirectOrigins`), unlink, `confirmMethod(oauth)` (the OAuth
+  confirm method of a provider that re-authenticates).
 - `codes.ts` — `CodeCounters` (send/failure limits per address and IP), `codeKeys` (keyed HMACs of
   address and code), `normalizeAddress`, `afterResponse` (mail after the answer).
 - `freshAuth.ts` (#8, #38) — `requireFreshAuth()`, `ConfirmMethod`, `FreshAuthConfig`,
@@ -125,25 +127,27 @@ secret)`; abilities default to none, `'*'` only when given; creation limited to 
 - **Old cookies.** `kratosjs_access_token` / `kratosjs_refresh_token` are ignored and cleared on
   the first answer that runs auth.
 - **Production refusals at `start()`:** no `panel.auth()` without `panel.auth(false)` (views-only
-  panels excepted); `MemoryAuthStore` unless `NODE_ENV` is `development` or `test`.
+  panels excepted); `MemoryAuthStore` unless `NODE_ENV` is `development` or `test`. A warning
+  (not a refusal) for every OAuth method without `redirectUri`: its callback URL is then built
+  from each request's `Host` header.
 
 ## Routes (under `${basePath}/auth`, JSON only)
 
-| Route                                                                                      | Answer                                                                                                                                              |
-| ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /providers`                                                                           | `{ providers: AuthButtonConfig[] }` (methods of the guard)                                                                                          |
-| `GET /csrf`                                                                                | `{ csrfToken, pendingCsrfToken? }` (session or flow token; the pending sign-in's token when one exists)                                             |
-| `POST /login` `{ provider \| method, ...creds }`                                           | needs the pre-session token; `{ status: 'authenticated', user, csrfToken }` or `{ status: 'challenge', challenge: { type, data? }, csrfToken }`     |
-| `POST /challenge` `{ type, payload }`                                                      | needs the pending token; next challenge or authenticated; 401 `verification_failed`/`challenge_expired`, 429 `challenge_locked`/`too_many_attempts` |
-| `GET /me`                                                                                  | `{ user, csrfToken }`, or 401 with `details.csrfToken`                                                                                              |
-| `POST /logout` `{ everywhere? }`                                                           | deletes the session (every session of the user with `everywhere`)                                                                                   |
-| `POST /email-code` `{ email }`                                                             | login CSRF; `{ status: 'sent' }` always (with `emailCode()`)                                                                                        |
-| `POST /password-reset` `{ email }`, `/password-reset/confirm` `{ email, token, password }` | login CSRF; `sent` always / `reset` (revokes every session and token of the user)                                                                   |
-| `POST /email-change` `{ email }`, `/email-change/confirm` `{ email, token }`               | session + fresh `email.change` / session; confirm rotates the session                                                                               |
-| `GET /confirm`, `POST /confirm/start` `{ method }`, `POST /confirm` `{ method, payload }`  | step-up; `{ status: 'confirmed', method, csrfToken }` (rotates the session)                                                                         |
-| `POST /oauth/:provider/start` `{ redirect }`                                               | login CSRF; `{ url }`, sets the flow cookie                                                                                                         |
-| `GET /oauth/:provider/callback`                                                            | always a 302: `redirect`, `?kratos_auth=challenge\|linked` or `?kratos_auth_error=<code>`                                                           |
-| `GET /identities`, `POST /identities/:provider/link` `{ redirect }`, `/unlink`             | session; link and unlink need fresh `identities.link`/`identities.unlink`                                                                           |
+| Route                                                                                                | Answer                                                                                                                                              |
+| ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /providers`                                                                                     | `{ providers: AuthButtonConfig[] }` (methods of the guard)                                                                                          |
+| `GET /csrf`                                                                                          | `{ csrfToken, pendingCsrfToken? }` (session or flow token; the pending sign-in's token when one exists)                                             |
+| `POST /login` `{ provider \| method, ...creds }`                                                     | needs the pre-session token; `{ status: 'authenticated', user, csrfToken }` or `{ status: 'challenge', challenge: { type, data? }, csrfToken }`     |
+| `POST /challenge` `{ type, payload }`                                                                | needs the pending token; next challenge or authenticated; 401 `verification_failed`/`challenge_expired`, 429 `challenge_locked`/`too_many_attempts` |
+| `GET /me`                                                                                            | `{ user, csrfToken }`, or 401 with `details.csrfToken`                                                                                              |
+| `POST /logout` `{ everywhere? }`                                                                     | deletes the session (every session of the user with `everywhere`)                                                                                   |
+| `POST /email-code` `{ email }`                                                                       | login CSRF; `{ status: 'sent' }` always (with `emailCode()`)                                                                                        |
+| `POST /password-reset` `{ email }`, `/password-reset/confirm` `{ email, token, password }`           | login CSRF; `sent` always / `reset` (revokes every session and token of the user)                                                                   |
+| `POST /email-change` `{ email }`, `/email-change/confirm` `{ email, token }`                         | session + fresh `email.change` / session; confirm rotates the session                                                                               |
+| `GET /confirm`, `POST /confirm/start` `{ method, redirect? }`, `POST /confirm` `{ method, payload }` | step-up; `{ status: 'confirmed', method, csrfToken }` (rotates the session); an OAuth method's start answers `{ status: 'redirect', url }`          |
+| `POST /oauth/:provider/start` `{ redirect }`                                                         | login CSRF; `{ url }`, sets the flow cookie                                                                                                         |
+| `GET /oauth/:provider/callback`                                                                      | always a 302: `redirect`, `?kratos_auth=challenge\|linked\|confirmed` or `?kratos_auth_error=<code>`                                                |
+| `GET /identities`, `POST /identities/:provider/link` `{ redirect }`, `/unlink`                       | session; link and unlink need fresh `identities.link`/`identities.unlink`                                                                           |
 
 `?guard=` (or `guard` in the body) picks a session guard (default: the panel guard). There is no
 `/refresh`. `GET /csrf` also answers `pendingChallenge: { type }` with `pendingCsrfToken`.
@@ -185,11 +189,34 @@ options | name)`, `isFresh`, `registerConfirmMethod`, `listConfirmMethods`, `sta
   `Action.requireFreshAuth()` (checked in `CrudController.handleAction` for every action of that
   name, and in `handleExport` for the export action it runs), `tokens.create({ req })`
   and the names in `DEFAULT_FRESH_AUTH_ACTIONS` (plugins call `assertFreshAuth(req, '2fa.disable')`).
-  Confirm methods: `password` (guard has `password()`), `emailCode`, then registered ones.
+  Confirm methods: `password` (guard has `password()`), `emailCode`, the OAuth methods whose
+  provider re-authenticates (Google, named like the method), then registered ones. A method's
+  `verify` that throws counts as a wrong answer (the budget is spent; an `HttpError` keeps its
+  answer, anything else is a 401 `verification_failed`); a sign-in challenge of a confirm
+  method's factor that throws spends the budget too.
+- **OAuth confirm (wave 6).** `ConfirmMethod.redirect: true` (and `label`): `POST /auth/confirm`
+  refuses it (400 `confirm_use_start`, no budget spent); `POST /auth/confirm/start { method:
+'google', redirect? }` checks the budget (429) and starts a flow with intent `confirm`, bound
+  to the session (`initiator`), whose authorize URL adds `prompt=login&max_age=0`
+  (`ConfirmMethodContext.reply` sets the flow cookie). The callback checks the initiator as for
+  a link, then: the subject must be an identity of that user (`confirm_identity_mismatch`), and
+  the ID token's `auth_time` must be after the flow's creation (60 s skew) and not in the
+  future (`reauthentication_required`); both spend the method's factor budget. On success it
+  stamps `confirmations[<method>]` and rotates the initiator row like `POST /auth/confirm`
+  (`confirmSessionByRedirect`: the provider's redirect does not carry the SameSite=Strict
+  session cookie, so the row is found by the flow's `initiator` hash; the new id's cookie is set
+  on the callback's 302, the old id stays unconfirmed for its 10 s grace, so a copy of it is
+  never made fresh; review fix), and redirects with `?kratos_auth=confirmed`. Available to users with an identity of that provider.
+  GitHub is not one (no re-login parameter): a GitHub-only user without `emailCode()` still gets
+  `enrolment_required`. The admin's confirm dialog shows a redirect method as a button that
+  goes to the provider and comes back to the page.
 - **Factor budget.** `factor:<method>:<source>:<id>` on `store.counters`, max 10 per 900 s:
   `blocked` (count ≥ max → 429) before the check, `failed` increments, `succeeded` resets. Shared
   by password sign-in (only when `loginAttempts` is on), `/auth/confirm`, and sign-in challenges
-  of a confirm method's `challengeTypes`.
+  of a confirm method's `challengeTypes`. Password sign-in with an unknown email spends a budget
+  of its own (`factor:password:<source>:unknown:<sha256(source\0email)>`), so with
+  `loginAttempts.perIdentifier` above `factorAttempts.max` the 429 comes after as many tries for
+  an unknown address as for an account (no account enumeration; wave 6).
 - **OAuth.** Flow row (stage `flow`, 10 min, data `{ provider, state, nonce, verifier, intent,
 redirect, redirectUri, initiator? }`), raw id in the HttpOnly Lax `kratos_oauth_flow` cookie,
   deleted on the callback (single use; one flow per browser). Sign-in: identity by
@@ -223,8 +250,11 @@ redirect, redirectUri, initiator? }`), raw id in the HttpOnly Lax `kratos_oauth_
   `setPasswordHash`/`setEmail` for reset and email-change tests.
 - Mail (`send`) runs after the answer (`afterResponse`): tests wait a tick (`setImmediate`).
 - Tests never hit the network: OAuth tests pass `fetch` stubs (`test/oauthStub.ts`).
-- Not built: an OAuth confirm method (Google `prompt=login&max_age=0` reauth), so an OAuth-only
-  user without `emailCode()` gets `enrolment_required` (and cannot pass a fresh-auth step).
+- OAuth confirm exists only for Google (and other providers with `spec.reauthenticates`): a
+  GitHub-only user without `emailCode()` gets `enrolment_required` and cannot pass a fresh-auth
+  step (link/unlink included). Offer `emailCode()` to such users.
+- Set `redirectUri` on every OAuth method in production (start warns): without it the callback
+  URL comes from the request's `Host` header, which a proxy may rewrite.
 - Code and reset addresses must match `ADDRESS` (`src/auth/codes.ts`): no spaces and none of
   `<>()[]\,;:"`, so a mailer never reads one as a list or a display name.
 - Views without `panel.auth()` still get a CSRF token (flow cookie, a random per-process key).
@@ -234,7 +264,10 @@ redirect, redirectUri, initiator? }`), raw id in the HttpOnly Lax `kratos_oauth_
 ## Tests
 
 - Core (G2): `emailCode`, `passwordReset`, `freshAuth`, `oauthGoogle`, `oauthGithub`,
-  `identityLinking`; `memoryAuthStore`/`authStore.sqlite` (`deleteUser`).
+  `identityLinking`; `memoryAuthStore`/`authStore.sqlite` (`deleteUser`). Wave 6: `oauthGoogle`
+  ("a confirm method for fresh auth"), `oauthGithub` (not a confirm method), `oauthJwks`,
+  `freshAuth` (throwing verify / challenge), `signInRules` (unknown-email budget), `authShim`
+  (production `redirectUri` warning).
 - Core: `guards.session`, `guards.token`, `passwordSignIn` (#28, lazy password, resource delete),
   `challengesPending` (#49), `csrfSession`, `signInRules` (limits, hooks, errors, steps, roles,
   rate limits by user), `authShim` (every 4.x row, secret rotation, start rules), `challengeAttemptStore`,

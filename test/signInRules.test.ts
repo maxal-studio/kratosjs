@@ -104,6 +104,29 @@ describe('login attempt limits', () => {
 	});
 });
 
+describe('the password factor budget answers alike for unknown accounts (wave 6)', () => {
+	let ctx: Awaited<ReturnType<typeof startAuthPanel>>;
+	beforeAll(async () => {
+		// More sign-in tries per address than per factor: the factor budget says 429 first
+		ctx = await startAuthPanel({
+			auth: { loginAttempts: { perIdentifier: 20, perIp: 1000 }, factorAttempts: { max: 3 } },
+		});
+	});
+	afterAll(() => ctx.stop());
+
+	it('an unknown email is blocked after as many failures as a known one', async () => {
+		const answers = async (email: string) => {
+			const statuses: number[] = [];
+			for (let i = 0; i < 5; i++) statuses.push((await signIn(ctx, { email, password: 'nope' })).status);
+			return statuses;
+		};
+		const known = await answers(BOB.email);
+		const unknown = await answers('nobody@example.com');
+		expect(known).toEqual([401, 401, 401, 429, 429]);
+		expect(unknown).toEqual(known);
+	});
+});
+
 describe('hooks, errors and malformed requests', () => {
 	let ctx: Awaited<ReturnType<typeof startAuthPanel>>;
 	const calls: string[] = [];

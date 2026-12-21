@@ -215,6 +215,8 @@ const sq = {
 	'auth.email_code': 'Kod me email',
 	'auth.authenticator_app': 'Aplikacioni i vërtetimit',
 	'auth.send_code': 'Më dërgo një kod',
+	'auth.confirm_redirect_hint':
+		'Do të hyni përsëri te ofruesi, pastaj do të ktheheni në këtë faqe. Pastaj provoni përsëri.',
 	'auth.code_sent': 'Nëse {email} ka një llogari, një kod është rrugës.',
 	'auth.code_send_failed': 'Kodi nuk u dërgua',
 	'auth.use_another_email': 'Përdor një email tjetër',

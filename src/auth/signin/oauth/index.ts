@@ -19,6 +19,11 @@
  *   Otherwise `onNewIdentity(profile)` may create the user (return the raw user) or refuse
  *   (null).
  * - Linking to the signed-in user is its own flow: `POST /auth/identities/:provider/link`.
+ * - Google is also a confirm method for fresh auth (named like the method): `POST
+ *   /auth/confirm/start { method: 'google', redirect? }` answers `{ status: 'redirect', url }`
+ *   with `prompt=login&max_age=0`; the callback accepts only an identity of the signed-in user
+ *   whose ID token `auth_time` is after the flow started. GitHub cannot force a re-login, so it
+ *   is not one.
  */
 import type { KratosRequest } from '../../../http/types.js';
 import { t } from '../../../i18n/serverT.js';
@@ -102,6 +107,8 @@ export interface GoogleOAuthOptions extends OAuthCommonOptions {
 export interface OAuthInternals {
 	kind: 'oauth';
 	name: string;
+	/** The sign-in button's label (also the confirm dialog's, for a provider that re-authenticates). */
+	label: string;
 	spec: OAuthProviderSpec;
 	clientId: string;
 	clientSecret: string;
@@ -159,6 +166,7 @@ function build(
 	const internals: OAuthInternals = {
 		kind: 'oauth',
 		name,
+		label: options.label ?? label,
 		spec,
 		clientId: options.clientId,
 		clientSecret: options.clientSecret,

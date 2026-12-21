@@ -28,6 +28,8 @@ import { FlowCsrf, isSecureRequest, sessionCsrfData, submittedCsrfToken } from '
 import { verifyPassword } from './password.js';
 import { isPasswordMethod, MAX_PASSWORD_BYTES } from './signin/password.js';
 import { emailCodeInternals } from './signin/emailCode.js';
+import { oauthInternals } from './signin/oauth/index.js';
+import { OAuthFlows } from './oauthFlows.js';
 import {
 	NOT_A_CONFIRMATION,
 	resolveFreshAuth,
@@ -142,6 +144,9 @@ export class AuthService {
 	private readonly now: () => number;
 	private readonly flow: FlowCsrf;
 	private readonly confirmMethods = new Map<string, ConfirmMethod>();
+	/** The confirm methods of OAuth methods (Google), by method name. */
+	private readonly oauthConfirms = new Map<string, ConfirmMethod>();
+	private oauthFlowsInstance?: OAuthFlows;
 	/** One attempt budget per user per factor, shared by sign-in, challenges and `/auth/confirm`. */
 	readonly factors: FactorBudget;
 
@@ -998,6 +1003,8 @@ export class AuthService {
 		try {
 			ok = await challenge.verify(user, payload, ctx);
 		} catch (error) {
+			// A check that throws still spends an attempt of the factor's budget
+			if (factor) await this.factors.failed(factor.name, row.userSource, row.userId!);
 			await this.runHook('onLoginFailure', error, ctx);
 			await this.events.emit('sign_in_failed', {
 				guard: guard.name,
@@ -1282,12 +1289,25 @@ export class AuthService {
 		return false;
 	}
 
-	/** Every confirm method of a guard: password, email code, and the registered ones. */
+	/**
+	 * Every confirm method of a guard: password, email code, the OAuth methods whose provider
+	 * forces a re-login (Google), and the registered ones.
+	 */
 	private confirmMethodsOf(guardName: string): ConfirmMethod[] {
 		const out = new Map<string, ConfirmMethod>();
 		const methods = this.methodsFor(guardName);
 		if (methods.some(isPasswordMethod)) out.set('password', this.passwordConfirm);
 		for (const method of methods) {
+			const oauth = oauthInternals(method);
+			if (oauth?.spec.reauthenticates) {
+				let confirm = this.oauthConfirms.get(oauth.name);
+				if (!confirm) {
+					confirm = this.oauthFlows().confirmMethod(oauth);
+					this.oauthConfirms.set(oauth.name, confirm);
+				}
+				out.set(oauth.name, confirm);
+				continue;
+			}
 			const internals = emailCodeInternals(method);
 			if (!internals) continue;
 			out.set(
@@ -1350,15 +1370,76 @@ export class AuthService {
 	}
 
 	/** `GET /auth/confirm`: the methods the signed-in user can confirm with. @internal */
-	async listConfirmMethods(req: KratosRequest): Promise<Array<{ name: string; challengeType?: string }>> {
+	async listConfirmMethods(req: KratosRequest): Promise<ReturnType<typeof describeConfirmMethod>[]> {
 		return (await this.availableConfirmMethods(req)).map(describeConfirmMethod);
 	}
 
-	/** `POST /auth/confirm/start { method }`: a method's first step (an email code). @internal */
-	async startConfirm(req: KratosRequest, methodName: unknown): Promise<unknown> {
+	/**
+	 * `POST /auth/confirm/start { method }`: a method's first step (an email code; for a redirect
+	 * method, `{ status: 'redirect', url }`). @internal
+	 */
+	async startConfirm(req: KratosRequest, methodName: unknown, reply?: KratosReply): Promise<unknown> {
 		const method = await this.confirmMethodNamed(req, methodName);
 		if (!method.start) return { status: 'ready' };
-		return (await method.start(req.auth!.user, this.confirmContext(req))) ?? { status: 'ready' };
+		if (method.redirect) {
+			// A spent budget is not worth a trip to the provider
+			const auth = req.auth!;
+			const blocked = await this.factors.blocked(method.name, auth.userSource, String(auth.user.id));
+			if (blocked !== null) {
+				throw new TooManyRequestsError(t('core:auth.too_many_attempts'), {
+					code: 'too_many_attempts',
+					retryAfter: blocked,
+				});
+			}
+		}
+		return (await method.start(req.auth!.user, { ...this.confirmContext(req), reply })) ?? { status: 'ready' };
+	}
+
+	/** The OAuth flows (the confirm methods of OAuth providers start them). */
+	private oauthFlows(): OAuthFlows {
+		this.oauthFlowsInstance ??= new OAuthFlows(this);
+		return this.oauthFlowsInstance;
+	}
+
+	/** The keyed hash of the request's session (the auth step found it), or undefined. @internal */
+	sessionIdHashOf(req: KratosRequest): string | undefined {
+		return sessionHandleOf(req)?.idHash;
+	}
+
+	/**
+	 * Stamp a stored session as freshly confirmed with `method` and give it a new id, as
+	 * `POST /auth/confirm` does (an OAuth confirmation: the provider's callback does not carry
+	 * the SameSite=Strict session cookie, so the session that started the flow is found by its
+	 * id; the flow cookie proved it is this browser). The new id's cookie is set on the
+	 * callback's answer; the old id keeps working unconfirmed for the rotation grace, so a copy
+	 * of it held elsewhere is never made fresh. @internal
+	 */
+	async confirmSessionByRedirect(
+		req: KratosRequest,
+		reply: KratosReply,
+		idHash: string,
+		method: string,
+	): Promise<void> {
+		const store = this.options.store;
+		const row = await store.sessions.find(idHash);
+		if (!row || row.stage !== 'active' || row.rotatedAt) {
+			throw new HttpError(401, t('core:auth.unauthorized_no_token'), { code: 'missing_credentials' });
+		}
+		const guard = this.sessionGuard(row.guard);
+		const now = this.now();
+		const raw = newSessionId();
+		const next: StoredSession = {
+			...row,
+			idHash: this.options.keys.mac('auth:sessions', raw),
+			lastSeenAt: new Date(now),
+			expiresAt: new Date(Math.min(now + guard.idleMs, row.absoluteExpiresAt.getTime())),
+			confirmations: { ...row.confirmations, [method]: now },
+		};
+		delete next.rotatedAt;
+		// Throws when another request rotated it first: the confirmation is then not kept
+		await store.sessions.rotate(idHash, next, ROTATION_GRACE_MS);
+		this.cache.delete(idHash);
+		this.setSessionCookie(req, reply, guard, raw, next.absoluteExpiresAt.getTime() - now);
 	}
 
 	private async confirmMethodNamed(req: KratosRequest, methodName: unknown): Promise<ConfirmMethod> {
@@ -1402,6 +1483,12 @@ export class AuthService {
 		payload: unknown,
 	): Promise<{ status: 'confirmed'; method: string; csrfToken: string }> {
 		const method = await this.confirmMethodNamed(req, methodName);
+		// A redirect method (an OAuth re-login) answers through the provider's callback
+		if (method.redirect) {
+			throw new BadRequestError(t('core:auth.confirm_use_start', { method: method.name }), {
+				code: 'confirm_use_start',
+			});
+		}
 		const auth = req.auth!;
 		const userId = String(auth.user.id);
 		const who = { guard: auth.guard, userSource: auth.userSource, userId, method: method.name, ip: req.ip };
@@ -1413,10 +1500,23 @@ export class AuthService {
 				retryAfter: blocked,
 			});
 		}
-		const ok = await method.verify(auth.user, payload, this.confirmContext(req));
+		// A check that fails with an error is a wrong answer for the budget (a method that
+		// throws on some payloads must not give unlimited tries); an HttpError keeps its answer
+		let ok: boolean;
+		let thrown: unknown;
+		try {
+			ok = await method.verify(auth.user, payload, this.confirmContext(req));
+		} catch (error) {
+			ok = false;
+			thrown = error;
+			if (!(error instanceof HttpError)) {
+				getLogger().error(`[kratosjs] confirm method "${method.name}" verify failed`, { error });
+			}
+		}
 		if (!ok) {
 			await this.factors.failed(method.name, auth.userSource, userId);
 			await this.events.emit('fresh_auth_failed', { ...who, reason: 'verification_failed' });
+			if (thrown instanceof HttpError) throw thrown;
 			throw new HttpError(401, t('core:auth.verification_failed'), { code: 'verification_failed' });
 		}
 		await this.factors.succeeded(method.name, auth.userSource, userId);
@@ -1741,8 +1841,18 @@ export function isBearer(authorization: string): boolean {
 	return /^bearer(?:\s|$)/i.test(authorization.trim());
 }
 
-function describeConfirmMethod(method: ConfirmMethod): { name: string; challengeType?: string } {
-	return { name: method.name, ...(method.challengeTypes?.[0] ? { challengeType: method.challengeTypes[0] } : {}) };
+function describeConfirmMethod(method: ConfirmMethod): {
+	name: string;
+	challengeType?: string;
+	label?: string;
+	redirect?: true;
+} {
+	return {
+		name: method.name,
+		...(method.challengeTypes?.[0] ? { challengeType: method.challengeTypes[0] } : {}),
+		...(typeof method.label === 'string' ? { label: method.label } : {}),
+		...(method.redirect ? { redirect: true as const } : {}),
+	};
 }
 
 function pendingCookie(guard: ResolvedSessionGuard): string {

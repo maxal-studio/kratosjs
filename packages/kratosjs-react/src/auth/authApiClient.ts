@@ -239,6 +239,23 @@ export class AuthApiClient {
 	}
 
 	/**
+	 * Start a redirect confirm method (an OAuth re-login): the provider's URL to go to. The
+	 * provider comes back to `redirect` (a path of this site) with `?kratos_auth=confirmed`.
+	 */
+	async startRedirectConfirm(method: string, redirect: string): Promise<string> {
+		const data = await this.postSignedIn<{ url?: unknown }>(
+			'confirm/start',
+			{ method, redirect },
+			'Could not start the confirmation',
+		);
+		// Only a web address (the provider's page): never `javascript:` or another scheme
+		if (typeof data?.url !== 'string' || !/^https?:\/\//i.test(data.url)) {
+			throw new Error('Could not start the confirmation');
+		}
+		return data.url;
+	}
+
+	/**
 	 * Confirm who you are (`POST /auth/confirm { method, payload }`): the session counts as
 	 * fresh and gets a new id (its new CSRF token is kept). Rejects with `code`
 	 * `verification_failed` (401), `too_many_attempts` (429), `confirm_method_unavailable` (400).

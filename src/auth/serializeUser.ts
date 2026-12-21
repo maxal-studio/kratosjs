@@ -8,10 +8,12 @@ import { formatUserDisplayName } from './formatUserDisplayName';
  * `panel.auth()`.
  *
  * `role` is intentionally **not** included — it is not a core concept (base entities are
- * role-free). The permissions plugin (and any role-aware app) contributes it via
- * `extendUser`, e.g. `extendUser: (user) => ({ role: user.role })`, which is then normalized
- * to an id. To expose any extra column, prefer `extendUser` (additive) or provide your own
- * `serializeUser` — you never touch a provider.
+ * role-free). The permissions plugin puts it on the user by wrapping the user source's
+ * `serialize` (`BoundUserSource.serialize`, in `src/auth/users.ts`) when the result has no
+ * `role`; a role-aware app can return it itself from `extendUser`, e.g. `extendUser: (user) =>
+ * ({ role: user.role })`. Either way it is normalized to an id. To expose any extra column,
+ * prefer `extendUser` (additive) or provide your own `serializeUser` — you never touch a
+ * sign-in method.
  */
 export const defaultSerializeUser: SerializeUser = async (user, { fields, resolveMediaUrl }): Promise<AuthUser> => {
 	const avatarUrl = await resolveMediaUrl(user[fields.image]);

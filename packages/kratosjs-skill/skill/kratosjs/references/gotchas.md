@@ -186,3 +186,19 @@ MySQL and MariaDB commit each `create`/`alter`/`drop` at once: a migration that 
 ## 19. (5.0) Core's auth tables: `kratos_*`
 
 5.0 keeps sign-in state in the app's database: `kratos_sessions`, `kratos_access_tokens`, `kratos_identities`, `kratos_auth_codes`, `kratos_auth_counters`. With `panel.orm({ ... })` KratosJs adds their entities and runs their migration itself (needs `@mikro-orm/migrations`, else start asks for `updateSchema: true`). With `panel.orm(existingOrm)`, list `...authEntities('sql')` (or `'mongo'`) in that ORM's `entities`. An app that runs its own migrations (`{ migrate: false, updateSchema: false }`) adds `...authMigrations('postgresql')` (or `'mysql'`, `'mariadb'`, `'sqlite'`) to its list; start then only checks the tables exist and runs no DDL. Do not list `authEntities()` in a MikroORM CLI config that generates migrations by schema diff: a migration generated on an empty database would create the `kratos_*` tables a second time and fail at boot; keep `migrations: { dropTables: false }` there instead (the CLI template does), so a diff never drops them. MongoDB: the indexes are ensured at every start. On MySQL/MariaDB create them with the migration (it makes them `utf8mb4_bin`); tables made by `updateSchema` take the database's case- and accent-insensitive collation.
+
+## 20. (5.0) `migration:create --initial` only on a database the app never booted
+
+The first boot records KratosJs's auth migration (and plugin migrations) in `mikro_orm_migrations`; MikroORM then refuses `--initial` ("Initial migration cannot be created, as some migrations already exist"), and a plain `migration:create` finds nothing because `updateSchema` already made the tables. Run `npm run migration:create -- --initial` before the first `npm run dev`, or against an empty database (`DATABASE_NAME=scratch npm run migration:create -- --initial`; SQLite: a new file), add the class to `src/migrations/index.ts`, then boot on a fresh database (or drop the dev database first).
+
+## 21. (5.0) Export and actions name what they run
+
+`POST /:slug/export` without `action` answers 400 `export_action_required` when the table has an `exportsTo(format)` action (it would skip that action's conditions and `requireFreshAuth()`); name the action, as the admin does. `exportable(false)` is refused by core for every exporter (403 `export_disabled`). A row or bulk action posted without `recordIds` answers 400 `records_required`; only a header action runs without records. An official plugin's custom client calls must send these too.
+
+## 22. (5.0) Page widgets follow their resource's access, not its scope
+
+A widget block on a page is left out for a user who cannot read the resource that defines the widget, or whose `tableSchemaFilter` hides that widget (the permissions plugin's widget grants). A widget's render function runs its own query: `scope` hooks are **not** applied, on pages or on the resource's widgets endpoint. Filter per user or tenant inside the render function (`getRequestContext().auth`).
+
+## 23. (5.0) OAuth: set `redirectUri` in production; only Google confirms
+
+Without `redirectUri` the callback URL comes from the request's `Host` header; a production `start()` warns for each such method. For step-up (`requireFreshAuth()`), `oauth.google()` is a confirm method (a re-login with `prompt=login&max_age=0`, checked by the ID token's `auth_time`); `oauth.github()` is not, so a GitHub-only user without `emailCode()` gets `enrolment_required`. A custom `ConfirmMethod` whose `verify` throws counts as a failed attempt.

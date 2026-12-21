@@ -22,6 +22,7 @@ import { ALICE, BOB, startAuthPanel } from './authPanel';
  */
 const codes: string[] = [];
 let totpUsers = new Set<string>(['2']);
+let flakyOn = false;
 let ctx: Awaited<ReturnType<typeof startAuthPanel>>;
 
 beforeAll(async () => {
@@ -35,6 +36,14 @@ beforeAll(async () => {
 				challengeTypes: ['2fa-totp'],
 				isAvailable: user => totpUsers.has(user.id),
 				verify: (_user, payload) => (payload as { code?: string })?.code === '123456',
+			});
+			// A method whose check fails with an error (a provider outage, a bug)
+			panel.registerConfirmMethod({
+				name: 'flaky',
+				isAvailable: () => flakyOn,
+				verify: () => {
+					throw new Error('the check broke');
+				},
 			});
 			panel.route('post', '/danger', { auth: 'required' }, requireFreshAuth(panel), (_req, reply) =>
 				reply.json({ ok: true }),
@@ -63,6 +72,7 @@ afterAll(async () => {
 afterEach(async () => {
 	codes.length = 0;
 	totpUsers = new Set(['2']);
+	flakyOn = false;
 	vi.useRealTimers();
 	for (const key of ctx.store.counterKeys()) await ctx.store.counters.reset(key);
 });
@@ -153,6 +163,18 @@ describe('requireFreshAuth()', () => {
 		expect(ctx.store.counterKeys()).toContain('factor:totp:admins:2');
 	});
 
+	it('a confirm method whose verify throws counts the attempt as a failure (wave 6)', async () => {
+		flakyOn = true;
+		const client = await acting(1);
+		const statuses: number[] = [];
+		for (let i = 0; i < 11; i++) {
+			statuses.push((await client.post('/auth/confirm', { method: 'flaky', payload: {} })).status);
+		}
+		expect(statuses.slice(0, 10).every(status => status === 401)).toBe(true);
+		expect(statuses[10]).toBe(429);
+		expect(ctx.store.counterKeys()).toContain('factor:flaky:admins:1');
+	});
+
 	it('shares the password budget with sign-in', async () => {
 		const client = await acting(1);
 		for (let i = 0; i < 10; i++) {
@@ -241,6 +263,38 @@ describe('requireFreshAuth()', () => {
 			await client.login({ email: BOB.email, password: BOB.password });
 			await client.post('/auth/challenge', { type: '2fa-totp', payload: { code: '123456' } });
 			expect((await client.post('/danger-totp', {}, { root: true })).status).toBe(200);
+		} finally {
+			await panel2.stop();
+		}
+	});
+});
+
+describe('a throwing sign-in challenge of a confirm method (wave 6)', () => {
+	it("spends an attempt of the factor's budget", async () => {
+		const panel2 = await startAuthPanel({
+			auth: { methods: [password({ cost: 4 })] },
+			configure: panel => {
+				panel.registerAuthChallenge({
+					type: '2fa-totp',
+					isRequired: user => user.id === '2',
+					verify: () => {
+						throw new Error('the check broke');
+					},
+				});
+				panel.registerConfirmMethod({
+					name: 'totp',
+					challengeTypes: ['2fa-totp'],
+					isAvailable: () => true,
+					verify: () => false,
+				});
+			},
+		});
+		try {
+			const client = createTestClient(panel2.panel);
+			await client.login({ email: BOB.email, password: BOB.password });
+			const res = await client.post('/auth/challenge', { type: '2fa-totp', payload: { code: '1' } });
+			expect(res.status).toBeGreaterThanOrEqual(400);
+			expect(panel2.store.counterKeys()).toContain('factor:totp:admins:2');
 		} finally {
 			await panel2.stop();
 		}

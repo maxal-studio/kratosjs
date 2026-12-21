@@ -12,6 +12,7 @@ const sq = {
 	'action.no_permission_bulk': 'Nuk keni leje për të vepruar mbi këto regjistrime',
 	'action.no_valid_records': 'Nuk u gjetën regjistrime të vlefshme',
 	'action.not_available': 'Ky veprim nuk është i disponueshëm për këtë regjistrim',
+	'action.records_required': 'Zgjidhni regjistrimet mbi të cilat do të kryhet ky veprim',
 
 	// Records / access.
 	'record.not_found': 'Regjistrimi nuk u gjet',
@@ -27,6 +28,8 @@ const sq = {
 	// Export.
 	'export.no_exporter': 'Nuk ka eksportues të regjistruar për formatin "{format}"',
 	'export.no_permission': 'Nuk keni leje për të eksportuar këtë burim',
+	'export.disabled': 'Kjo tabelë nuk mund të eksportohet',
+	'export.action_required': 'Jepni emrin e veprimit të eksportit për eksportin "{format}"',
 
 	'access.operation_disabled': 'Veprimi {operation} është i çaktivizuar për këtë burim',
 
@@ -100,6 +103,7 @@ const sq = {
 	'auth.confirm_method_required': 'Zgjidhni si të konfirmoni që jeni ju.',
 	'auth.confirm_method_unknown': 'Metodë konfirmimi e panjohur "{method}".',
 	'auth.confirm_method_unavailable': 'Nuk mund të konfirmoni me "{method}".',
+	'auth.confirm_use_start': 'Konfirmoni me "{method}" përmes POST /auth/confirm/start: ju hyni përsëri te ofruesi.',
 	'auth.identity_not_found': 'Asnjë hyrje e këtij ofruesi nuk është e lidhur me llogarinë tuaj.',
 	'auth.last_sign_in_method':
 		'Kjo është mënyra e vetme që keni për të hyrë. Vendosni më parë një fjalëkalim ose lidhni një ofrues tjetër.',

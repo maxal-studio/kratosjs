@@ -360,4 +360,47 @@ describe('step-up in the admin (Gamnoid #8)', () => {
 		await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 		await waitFor(() => expect(done).toEqual([403]));
 	});
+
+	it('a redirect method (Google) sends the browser to the provider to sign in again (wave 6)', async () => {
+		setCsrfToken('/api', 'session-1');
+		window.history.replaceState(null, '', '/admin/users?page=2');
+		const assign = vi.fn();
+		vi.stubGlobal('location', { ...window.location, assign, href: window.location.href });
+		const fetchMock = makeFetch(
+			{
+				'/api/danger': () =>
+					json(
+						{
+							code: 'fresh_auth_required',
+							details: { methods: [{ name: 'google', label: 'Sign in with Google', redirect: true }] },
+						},
+						403,
+					),
+				'/auth/confirm/start': () =>
+					json({ status: 'redirect', url: 'https://accounts.example/auth?prompt=login' }),
+			},
+			[],
+		);
+		vi.stubGlobal('fetch', fetchMock);
+		render(
+			<AuthChallengeRegistryProvider customAuthChallenges={{}}>
+				<FreshAuthProvider apiBaseUrl="/api">
+					<button
+						onClick={() =>
+							void authenticatedFetch('/api/danger', { method: 'POST', body: '{}' }, '/api').catch(
+								() => undefined,
+							)
+						}>
+						go
+					</button>
+				</FreshAuthProvider>
+			</AuthChallengeRegistryProvider>,
+		);
+		await userEvent.click(screen.getByRole('button', { name: 'go' }));
+		await userEvent.click(await screen.findByRole('button', { name: 'Sign in with Google' }));
+		await waitFor(() => expect(assign).toHaveBeenCalledWith('https://accounts.example/auth?prompt=login'));
+		expect(bodyOf(fetchMock, '/auth/confirm/start')).toEqual({ method: 'google', redirect: '/admin/users?page=2' });
+		// Never POST /auth/confirm for it
+		expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/auth/confirm'))).toBe(false);
+	});
 });

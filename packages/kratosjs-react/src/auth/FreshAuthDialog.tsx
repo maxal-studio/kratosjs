@@ -59,6 +59,7 @@ export function FreshAuthProvider({ apiBaseUrl, children }: { apiBaseUrl: string
 
 /** A method's tab label: the known ones are translated, others show their name. */
 function methodLabel(method: ConfirmMethodInfo, t: (key: string) => string): string {
+	if (method.label) return method.label;
 	if (method.name === 'password') return t('core:auth.password');
 	if (method.name === 'emailCode') return t('core:auth.email_code');
 	if (method.name === 'totp') return t('core:auth.authenticator_app');
@@ -129,6 +130,22 @@ export function FreshAuthDialog({ apiBaseUrl, methods, onDone }: FreshAuthDialog
 		}
 	};
 
+	/** A redirect method: go to the provider, which signs the user in again and comes back here. */
+	const goToProvider = async () => {
+		setSubmitting(true);
+		setError(null);
+		try {
+			const url = await apiClient.startRedirectConfirm(
+				selected.name,
+				window.location.pathname + window.location.search,
+			);
+			window.location.assign(url);
+		} catch (err: any) {
+			setError(err?.message || t('core:auth.verification_failed'));
+			setSubmitting(false);
+		}
+	};
+
 	const ChallengeComponent = selected.challengeType ? registry[selected.challengeType] : undefined;
 	const isPassword = selected.name === 'password';
 
@@ -167,7 +184,15 @@ export function FreshAuthDialog({ apiBaseUrl, methods, onDone }: FreshAuthDialog
 					</div>
 				)}
 
-				{ChallengeComponent ? (
+				{selected.redirect ? (
+					<div className="space-y-4">
+						{error && <ErrorAlert message={error} onDismiss={() => setError(null)} />}
+						<p className="text-sm text-fg-secondary">{t('core:auth.confirm_redirect_hint')}</p>
+						<Button type="button" className="w-full" loading={submitting} onClick={goToProvider}>
+							{methodLabel(selected, t)}
+						</Button>
+					</div>
+				) : ChallengeComponent ? (
 					<ChallengeComponent
 						onSubmit={async payload => {
 							await submit(payload);

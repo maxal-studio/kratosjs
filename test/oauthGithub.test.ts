@@ -212,3 +212,22 @@ describe('oauth.github(): provider answers that hang or are huge', () => {
 		}
 	}, 15_000);
 });
+
+describe('oauth.github() and fresh auth (wave 6)', () => {
+	it('is not a confirm method: GitHub cannot force a re-login', async () => {
+		await ctx.store.identities.create({
+			userSource: 'admins',
+			provider: 'github',
+			subject: '4242',
+			userId: '1',
+			emailAtLink: null,
+			createdAt: new Date(),
+		});
+		const client = createTestClient(ctx.panel);
+		await client.actingAs({ id: 1 });
+		const res = await client.get<{ methods: Array<{ name: string }> }>('/auth/confirm');
+		expect(res.body.methods.map(m => m.name)).not.toContain('github');
+		const refused = await client.post<{ code: string }>('/auth/confirm/start', { method: 'github' });
+		expect(refused.body.code).toBe('confirm_method_unknown');
+	});
+});

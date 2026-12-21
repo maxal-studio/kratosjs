@@ -14,6 +14,7 @@ import { SchemaValidator } from '../../validators/SchemaValidator';
 import { resolveFormOptions } from '../../formbuilder/perRequestOptions';
 import { optionsContextOf } from '../perRequestOptions';
 import { getRequestContext } from '../../RequestContextStorage';
+import { checkOperationAccess } from '../access';
 
 /**
  * Page endpoints: the serialized page definition with executed widget data
@@ -158,7 +159,10 @@ export class PageController {
 	 * Run the widgets of serialized blocks (tabs included). Each widget's data comes from
 	 * the resource widget of the same name (every resource's widgets() runs at most once,
 	 * the first resource wins); a colour function of that widget is resolved with the data
-	 * onto the block.
+	 * onto the block. A widget block of a resource the user cannot read, or whose table
+	 * hides the widget from the user (`tableSchemaFilter`), is left out, as in the resource
+	 * widgets answer. The render function's own query is not scoped (no `scope` hooks):
+	 * it gets the EntityManager and must scope what it counts itself.
 	 */
 	private async withWidgetData(
 		blocks: any[],
@@ -175,6 +179,23 @@ export class PageController {
 				}
 			}
 			return widgetIndex.get(name);
+		};
+
+		// Per resource: the widget names this user may see (read access, then the table's
+		// widgets after the panel's tableSchemaFilter), computed once per answer
+		const allowedByResource = new Map<RegisteredResource, Promise<Set<string>>>();
+		const allowedNames = (registered: RegisteredResource): Promise<Set<string>> => {
+			let allowed = allowedByResource.get(registered);
+			if (!allowed) {
+				allowed = this.widgetsShownTo(registered, user);
+				allowedByResource.set(registered, allowed);
+			}
+			return allowed;
+		};
+		const shown = async (name: string): Promise<boolean> => {
+			const found = findWidget(name);
+			// A widget no resource defines has no data to leak (null, as before)
+			return !found || (await allowedNames(found.registered)).has(name);
 		};
 
 		const runs = new Map<string, Promise<any>>();
@@ -197,31 +218,57 @@ export class PageController {
 		};
 
 		const widgetData: Record<string, any> = {};
+		const hidden = Symbol('hidden');
 		const visit = async (list: any[]): Promise<any[]> =>
-			Promise.all(
-				list.map(async block => {
-					if (block?.type === 'widget' && block.widget?.name) {
-						const name = block.widget.name as string;
-						const data = await run(name);
-						widgetData[name] = data;
-						const color = findWidget(name)?.widget.resolveColor(data, { name, user });
-						return color !== undefined ? { ...block, widget: { ...block.widget, color } } : block;
-					}
-					if (block?.type === 'tabs' && Array.isArray(block.tabs)) {
-						return {
-							...block,
-							tabs: await Promise.all(
-								block.tabs.map(async (tab: any) =>
-									Array.isArray(tab.blocks) ? { ...tab, blocks: await visit(tab.blocks) } : tab,
+			(
+				await Promise.all(
+					list.map(async block => {
+						if (block?.type === 'widget' && block.widget?.name) {
+							const name = block.widget.name as string;
+							if (!(await shown(name))) return hidden;
+							const data = await run(name);
+							widgetData[name] = data;
+							const color = findWidget(name)?.widget.resolveColor(data, { name, user });
+							return color !== undefined ? { ...block, widget: { ...block.widget, color } } : block;
+						}
+						if (block?.type === 'tabs' && Array.isArray(block.tabs)) {
+							return {
+								...block,
+								tabs: await Promise.all(
+									block.tabs.map(async (tab: any) =>
+										Array.isArray(tab.blocks) ? { ...tab, blocks: await visit(tab.blocks) } : tab,
+									),
 								),
-							),
-						};
-					}
-					return block;
-				}),
-			);
+							};
+						}
+						return block;
+					}),
+				)
+			).filter(block => block !== hidden);
 
 		return { blocks: await visit(blocks), widgetData };
+	}
+
+	/** The names of a resource's widgets this user may see (none without read access). */
+	private async widgetsShownTo(registered: RegisteredResource, user: AuthUser | undefined): Promise<Set<string>> {
+		const access = await checkOperationAccess(this.panel, registered, 'read', user);
+		if (!access.allowed) return new Set();
+		const widgets = this.panel.buildResourceWidgets(registered);
+		if (!this.panel.hooks.tableSchemaFilter) return new Set(widgets.keys());
+		const resourceInstance = this.panel.createResourceInstance(registered);
+		const visible = await this.panel.hooks.tableSchemaFilter(
+			{
+				...resourceInstance.getTableSchema(),
+				widgets: Array.from(widgets.values()).map(widget => widget.toJSON()),
+			},
+			registered.resourceClass.getSlug(),
+			user,
+		);
+		return new Set(
+			((visible?.widgets ?? []) as any[])
+				.map(widget => widget?.name)
+				.filter((name): name is string => typeof name === 'string' && widgets.has(name)),
+		);
 	}
 }
 

@@ -13,6 +13,14 @@ class ReadRefused {
 	constructor(readonly error: unknown) {}
 }
 
+/** A copy of the row without these fields (a row with none of them is returned as is). */
+function withoutFields(row: any, fields: string[]): any {
+	if (!row || typeof row !== 'object' || !fields.some(field => field in row)) return row;
+	const copy = { ...row };
+	for (const field of fields) delete copy[field];
+	return copy;
+}
+
 /** Shortest query searched. */
 const MIN_QUERY_LENGTH = 2;
 /** Resources searched at the same time. */
@@ -74,7 +82,8 @@ export class SearchController {
 	 * Search one resource the way its own list does: through `resource.list()`, so its
 	 * `beforeList`/`afterList` hooks (where an app scopes rows) run, then the panel's
 	 * `dataFilter`. Answers the table's columns only; the title and featured image are
-	 * computed from the full rows, as the resource defines them.
+	 * computed from the full rows, as the resource defines them, without the columns the
+	 * user's table hides (a `recordTitleAttribute` naming one gives no title).
 	 */
 	private async searchResource(
 		slug: string,
@@ -88,12 +97,17 @@ export class SearchController {
 			if (!access.allowed) return null;
 
 			const resourceInstance = this.panel.createResourceInstance(registered);
-			let tableSchema = resourceInstance.getTableSchema();
+			const fullTable = resourceInstance.getTableSchema();
+			let tableSchema = fullTable;
 			// The columns this user sees (a plugin may hide some)
 			if (this.panel.hooks.tableSchemaFilter) {
 				tableSchema = await this.panel.hooks.tableSchemaFilter({ ...tableSchema }, slug, req.authUser);
 			}
 			const tableColumnNames = (tableSchema.columns ?? []).map((col: any) => col.name);
+			// Columns of the table this user may not see: never in a title or featured image
+			const hiddenColumns = ((fullTable.columns ?? []) as any[])
+				.map(col => col?.name)
+				.filter((name): name is string => typeof name === 'string' && !tableColumnNames.includes(name));
 			// Only fields the user's table shows may be searched
 			const searchFields = ResourceClass.getGloballySearchableAttributes().filter(field =>
 				tableColumnNames.includes(field),
@@ -131,10 +145,13 @@ export class SearchController {
 
 			const transformedResults = await Promise.all(
 				visible.map(async (record: any) => {
-					const full = await this.panel.media.transformFieldsToUrls(
-						fullById.get(idOf(record)) ?? record,
-						formSchema,
-						'form',
+					const full = withoutFields(
+						await this.panel.media.transformFieldsToUrls(
+							fullById.get(idOf(record)) ?? record,
+							formSchema,
+							'form',
+						),
+						hiddenColumns,
 					);
 					const title = ResourceClass.computeRecordTitle?.(full);
 					const featuredImage = ResourceClass.getRecordFeaturedImage?.(full);

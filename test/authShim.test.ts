@@ -9,6 +9,8 @@ import {
 	GitHubAuthProvider,
 	Panel,
 	entityUsers,
+	oauth,
+	password,
 	sessionGuard,
 	type KratosLogger,
 } from '../src';
@@ -354,6 +356,35 @@ describe('start() rules', () => {
 			.adminClient(false)
 			.auth({ secret: SECRET, users: { default: memoryUsers([ALICE]) }, store: new MemoryAuthStore() });
 		await expect(panel.start(0)).rejects.toThrow(/MemoryAuthStore.*tests and development/);
+	});
+
+	it('warns at a production start about an OAuth method without redirectUri (wave 6)', async () => {
+		process.env.NODE_ENV = 'production';
+		// A store that is not a MemoryAuthStore instance (production refuses that one)
+		const store = new Proxy(new MemoryAuthStore(), { getPrototypeOf: () => Object.prototype });
+		const panel = Panel.make('admin')
+			.httpAdapter(new InMemoryHttpAdapter())
+			.adminClient(false)
+			.auth({
+				secret: SECRET,
+				users: { default: memoryUsers([ALICE]) },
+				store,
+				methods: [
+					password(),
+					oauth.google({ clientId: 'id', clientSecret: 'secret' }),
+					oauth.github({
+						name: 'gh',
+						clientId: 'id',
+						clientSecret: 'secret',
+						redirectUri: 'https://app.example/cb',
+					}),
+				],
+			});
+		started.push(panel);
+		await panel.start(0);
+		const oauthWarnings = warnings.filter(w => w.includes('redirectUri'));
+		expect(oauthWarnings).toHaveLength(1);
+		expect(oauthWarnings[0]).toMatch(/"google".*Host/);
 	});
 
 	it('needs panel.orm() for the auth tables (describeOrmNeeds counts schema contributions)', async () => {

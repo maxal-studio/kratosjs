@@ -21,6 +21,7 @@ const en = {
 	'action.no_permission_bulk': 'You do not have permission to act on these records',
 	'action.no_valid_records': 'No valid records found',
 	'action.not_available': 'This action is not available for this record',
+	'action.records_required': 'Select the records to run this action on',
 
 	// Records / access.
 	'record.not_found': 'Record not found',
@@ -36,6 +37,8 @@ const en = {
 	// Export.
 	'export.no_exporter': 'No exporter registered for format "{format}"',
 	'export.no_permission': 'You do not have permission to export this resource',
+	'export.disabled': 'This table cannot be exported',
+	'export.action_required': 'Name the export action for the "{format}" export',
 
 	// Access.
 	'access.operation_disabled': '{operation} operation is disabled for this resource',
@@ -114,6 +117,8 @@ const en = {
 	'auth.confirm_method_required': 'Choose how to confirm it is you.',
 	'auth.confirm_method_unknown': 'Unknown confirmation method "{method}".',
 	'auth.confirm_method_unavailable': 'You cannot confirm with "{method}".',
+	'auth.confirm_use_start':
+		'Confirm with "{method}" through POST /auth/confirm/start: it signs you in again at the provider.',
 	'auth.identity_not_found': 'No sign-in of this provider is linked to your account.',
 	'auth.last_sign_in_method': 'This is the only way you can sign in. Set a password or link another provider first.',
 	'auth.route_not_available': 'This sign-in route is not enabled.',

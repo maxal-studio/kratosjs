@@ -213,6 +213,8 @@ const en = {
 	'auth.email_code': 'Email code',
 	'auth.authenticator_app': 'Authenticator app',
 	'auth.send_code': 'Send me a code',
+	'auth.confirm_redirect_hint':
+		'You will sign in again with the provider, then come back to this page. Then try again.',
 	'auth.code_sent': 'If {email} has an account, a code is on its way.',
 	'auth.code_send_failed': 'Could not send a code',
 	'auth.use_another_email': 'Use another email',

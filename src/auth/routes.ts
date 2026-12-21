@@ -20,7 +20,7 @@
  * | POST   | `/email-change`                   | `{ email }` (session, fresh auth) → `{ status: 'sent' }` |
  * | POST   | `/email-change/confirm`           | `{ email, token }` (session) → `{ status: 'changed' }`   |
  * | GET    | `/confirm`                        | `{ methods }` the session's user can confirm with        |
- * | POST   | `/confirm/start`                  | `{ method }`: a method's first step (send a code)        |
+ * | POST   | `/confirm/start`                  | `{ method, redirect? }`: send a code, or an OAuth URL    |
  * | POST   | `/confirm`                        | `{ method, payload }` → `{ status: 'confirmed' }`        |
  * | POST   | `/oauth/:provider/start`          | `{ guard?, redirect? }` → `{ url }` (login CSRF)         |
  * | GET    | `/oauth/:provider/callback`       | the provider's redirect back: answers with a redirect   |
@@ -317,7 +317,7 @@ function g2Routes(auth: AuthService, guardOf: (req: KratosRequest) => string): R
 			handler: handle(async (req, reply) => {
 				const guard = guardOf(req);
 				if (!(await session(req, reply, guard))) return;
-				reply.json(await auth.startConfirm(req, bodyOf(req).method));
+				reply.json(await auth.startConfirm(req, bodyOf(req).method, reply));
 			}),
 		},
 		{
