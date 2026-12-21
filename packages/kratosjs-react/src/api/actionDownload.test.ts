@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { executeAction } from './actionsApi';
-import { saveActionDownload } from './actionDownload';
+import { REVOKE_AFTER_MS, saveActionDownload } from './actionDownload';
 import { mockFetch, restoreFetch } from '../test/mockFetch';
 
 /**
@@ -58,6 +58,18 @@ describe('action downloads', () => {
 		expect(document.body.contains(clicks[0])).toBe(false);
 		expect(window.location.href).toBe(before);
 		expect(openSpy).not.toHaveBeenCalled();
+	});
+
+	it('revokes the blob URL, after the browser has had time to read it', () => {
+		vi.useFakeTimers();
+		try {
+			saveActionDownload(html);
+			expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+			vi.advanceTimersByTime(REVOKE_AFTER_MS);
+			expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:http://admin.test/1');
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('never uses the declared content type, even an allowed one', () => {

@@ -33,6 +33,7 @@ export class PageController {
 
 			// Serialize page (blocks() can use Page.getContext() inside)
 			let pageData = await PageClass.toJSON();
+			assertUniqueFormBlockNames(pageData.blocks ?? [], pageSlug);
 
 			// Filter page blocks if hook is registered
 			if (this.panel.hooks.pageBlocksFilter && pageData.blocks) {
@@ -68,6 +69,10 @@ export class PageController {
 			if (!PageClass) return;
 
 			const instances = await PageClass.blocks();
+			assertUniqueFormBlockNames(
+				instances.map(b => b.toJSON()),
+				pageSlug,
+			);
 			const block = findFormBlock(instances, blockName);
 			const notFound = () =>
 				sendError(reply, new NotFoundError(t('core:page.block_not_found', { block: blockName })));
@@ -220,21 +225,45 @@ export class PageController {
 	}
 }
 
-/** The form block of that name among blocks (tabs included). */
+/** The form block with an `onSubmit` of that name among blocks (tabs included). */
 function findFormBlock(blocks: Block[], name: string): FormBlock | undefined {
 	for (const block of blocks) {
-		if (block instanceof FormBlock && block.getName() === name) return block;
+		if (block instanceof FormBlock && block.getName() === name && block.getSubmitHandler()) return block;
 		const nested = findFormBlock(block.getChildBlocks(), name);
 		if (nested) return nested;
 	}
 	return undefined;
 }
 
+/**
+ * Form blocks with an `onSubmit` must have names unique on their page: the submit route
+ * finds the block by name, and the `pageBlocksFilter` check must be about that block.
+ */
+function assertUniqueFormBlockNames(blocks: any[], pageSlug: string): void {
+	const seen = new Set<string>();
+	const walk = (list: any[]) => {
+		for (const block of list) {
+			if (block?.type === 'form' && block.handlesSubmit && typeof block.name === 'string') {
+				if (seen.has(block.name)) {
+					throw new Error(
+						`[kratosjs] page "${pageSlug}": two form blocks are named "${block.name}"; a FormBlock with onSubmit needs a name unique on its page`,
+					);
+				}
+				seen.add(block.name);
+			}
+			if (block?.type === 'tabs' && Array.isArray(block.tabs)) {
+				for (const tab of block.tabs) if (Array.isArray(tab?.blocks)) walk(tab.blocks);
+			}
+		}
+	};
+	walk(blocks);
+}
+
 /** Whether serialized blocks (tabs included) hold a form block of that name. */
 function hasFormBlockNamed(blocks: any[], name: string): boolean {
 	return blocks.some(
 		block =>
-			(block?.type === 'form' && block.name === name) ||
+			(block?.type === 'form' && block.handlesSubmit === true && block.name === name) ||
 			(block?.type === 'tabs' &&
 				Array.isArray(block.tabs) &&
 				block.tabs.some((tab: any) => Array.isArray(tab.blocks) && hasFormBlockNamed(tab.blocks, name))),

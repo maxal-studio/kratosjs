@@ -53,14 +53,14 @@ export abstract class Block {
 		return this;
 	}
 
-	/**
-	 * Serialize block to JSON
-	 */
 	/** Blocks nested in this one (a tabs block's tabs); used to find a form block by name. */
 	getChildBlocks(): Block[] {
 		return [];
 	}
 
+	/**
+	 * Serialize block to JSON
+	 */
 	abstract toJSON(): SerializedBlock;
 
 	/**

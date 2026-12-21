@@ -139,6 +139,49 @@ describe('async per-request select options (Gamnoid #43)', () => {
 		expect(refused.status).toBe(400);
 	});
 
+	// An async function compiled to ES2016 or older (Babel, tsc with an old target) is a plain
+	// function returning a promise; its destructuring runs when it is called without arguments
+	const compiledAsync = function (context: any) {
+		const { user } = context;
+		return Promise.resolve({ [`${user.id}-1`]: `${user.id} one` });
+	};
+
+	it('a select filter takes a function that is not an AsyncFunction (compiled async, sync)', async () => {
+		const promised = SelectFilter.make('a').options(compiledAsync as any);
+		expect(promised.toJSON()).toMatchObject({ options: {}, asyncOptions: true });
+		expect(await promised.resolveOptions({ user: { id: 'ann' } as any })).toEqual({ 'ann-1': 'ann one' });
+
+		const plain = SelectFilter.make('b').options((({ user }: any) => ({ [user.id]: 'Me' })) as any);
+		expect(plain.toJSON()).toMatchObject({ options: {}, asyncOptions: true });
+		expect(await plain.resolveOptions({ user: { id: 'bob' } as any })).toEqual({ bob: 'Me' });
+	});
+
+	it('a select input takes a compiled async function and a function returning a promise', async () => {
+		const compiled = SelectInput.make('lookup').options(compiledAsync as any);
+		expect(compiled.toJSON()).toMatchObject({ asyncOptions: true });
+		expect((compiled.toJSON() as any).options).toBeUndefined();
+		expect(await compiled.resolveOptions({ user: { id: 'ann' } as any })).toEqual({ 'ann-1': 'ann one' });
+
+		const promised = SelectInput.make('other').options((() => Promise.resolve({ x: 'X' })) as any);
+		expect(promised.toJSON()).toMatchObject({ asyncOptions: true });
+		expect(await promised.resolveOptions({})).toEqual({ x: 'X' });
+
+		// A plain function returning options is still evaluated when the form is built
+		expect(
+			SelectInput.make('fixed')
+				.options(() => ({ y: 'Y' }))
+				.toJSON(),
+		).toMatchObject({ options: { y: 'Y' } });
+		// One that throws without declaring a parameter still throws
+		expect(() =>
+			SelectInput.make('broken')
+				.options(() => {
+					throw new Error('boom');
+				})
+				.toJSON(),
+		).toThrow('boom');
+	});
+
 	it('static options still work as before', () => {
 		const json = SelectFilter.make('status').options({ open: 'Open' }).toJSON();
 		expect(json.options).toEqual({ open: 'Open' });

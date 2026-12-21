@@ -47,24 +47,35 @@ export function allowedDownloadType(contentType: string | undefined): string {
 }
 
 /**
+ * Invisible format characters that can disguise a name: bidirectional overrides and
+ * isolates (`invoice\u202Efdp.exe` shows as `invoiceexe.pdf`), zero-width characters and
+ * the byte order mark.
+ */
+const INVISIBLE_FORMAT_CHARACTERS = /[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+
+/**
  * A file name safe to offer for saving: the last path segment, without control
- * characters, quotes or characters file systems refuse, without leading dots, at most
- * 200 characters (the extension kept), `download` when nothing is left.
+ * characters, quotes, characters file systems refuse or invisible format characters
+ * (bidirectional overrides, zero-width), without leading dots, at most 200 characters (the
+ * extension kept, never splitting a character), `download` when nothing is left.
  */
 export function sanitizeDownloadFilename(name: string): string {
 	let base = String(name ?? '')
+		.normalize('NFC')
 		.split(/[\\/]/)
 		.pop()!
+		.replace(INVISIBLE_FORMAT_CHARACTERS, '')
 		// Control characters, quotes and reserved characters become one underscore
 		// eslint-disable-next-line no-control-regex -- control characters are what is removed
-		.replace(/[\u0000-\u001f\u007f"'`<>:|?*]+/g, '_')
+		.replace(/[\u0000-\u001f\u007f-\u009f"'`<>:|?*]+/g, '_')
 		.replace(/\s+/g, ' ')
 		.trim()
 		.replace(/^[.\s_]+/, '');
-	if (base.length > MAX_FILENAME_LENGTH) {
-		const dot = base.lastIndexOf('.');
-		const ext = dot > 0 && base.length - dot <= 16 ? base.slice(dot) : '';
-		base = base.slice(0, MAX_FILENAME_LENGTH - ext.length) + ext;
+	const chars = Array.from(base);
+	if (chars.length > MAX_FILENAME_LENGTH) {
+		const dot = chars.lastIndexOf('.');
+		const ext = dot > 0 && chars.length - dot <= 16 ? chars.slice(dot) : [];
+		base = [...chars.slice(0, MAX_FILENAME_LENGTH - ext.length), ...ext].join('');
 	}
 	return base || 'download';
 }

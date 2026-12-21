@@ -7,6 +7,9 @@ export interface ActionDownloadPayload {
 	size?: number;
 }
 
+/** How long the blob URL of a saved file lives. */
+export const REVOKE_AFTER_MS = 40_000;
+
 /** The only type a downloaded file's Blob ever gets. */
 export const DOWNLOAD_BLOB_TYPE = 'application/octet-stream';
 
@@ -37,7 +40,8 @@ export function saveActionDownload(download: ActionDownloadPayload): void {
 		anchor.click();
 	} finally {
 		anchor.remove();
-		// Revoked after the click has been handled
-		setTimeout(() => URL.revokeObjectURL(url), 0);
+		// Revoked once the browser has read it: revoking right after the click can cancel the
+		// download in some browsers (FileSaver.js waits 40 s for the same reason)
+		setTimeout(() => URL.revokeObjectURL(url), REVOKE_AFTER_MS);
 	}
 }

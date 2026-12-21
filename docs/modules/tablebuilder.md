@@ -40,7 +40,7 @@ Editable columns: `beforeStateUpdated/afterStateUpdated((newValue, record) => �
 ### Filters
 
 - `Filter.make(name).label(s).default(v)` (`filters/Filter.ts`). The filter **name is the entity field** filtered.
-- `SelectFilter.options(Record<string,string> | async ({ user, em }) => Record)` (Gamnoid #43): an `async` function is kept (`_optionsFn`) and serialized as `options: {}, asyncOptions: true`; `SchemaController.handleTableSchema` fills it per request (`resolveTableOptions`, `src/panel/perRequestOptions.ts`). A non-async function throws. `multiple()`, `placeholder()`.
+- `SelectFilter.options(Record<string,string> | async ({ user, em }) => Record)` (Gamnoid #43): any function (async, returning a promise, or sync: transpiled async code is not an `AsyncFunction`) is kept (`_optionsFn`), never called at build time, and serialized as `options: {}, asyncOptions: true`; `SchemaController.handleTableSchema` fills it per request (`resolveTableOptions`, `src/panel/perRequestOptions.ts`). `multiple()`, `placeholder()`.
 - `TernaryFilter` (`nullable` default `true`, true/false labels), `DateFilter` (sends `{from, to}`), `CustomFilter.component(name).componentProps({})` (client component; structured value allowed if it has no `$` keys, `listQuery.ts:46-62`), `QueryBuilderFilter.constraints([...])`.
 - Server semantics (`MikroOrmAdapter.ts:310-352`): `{from,to}` → `$gte from`, `$lte to` with `to` set to 23:59:59.999 **server local time**; array → `$in`; scalar → equality. Values are not checked against `SelectFilter` options.
 

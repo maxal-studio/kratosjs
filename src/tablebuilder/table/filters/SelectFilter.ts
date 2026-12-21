@@ -1,10 +1,6 @@
 import { Filter } from './Filter';
 import { SerializedFilter } from '../../types';
-import {
-	isPerRequestOptions,
-	type OptionsContext,
-	type PerRequestOptions,
-} from '../../../formbuilder/perRequestOptions.js';
+import type { OptionsContext, PerRequestOptions } from '../../../formbuilder/perRequestOptions.js';
 
 /**
  * SelectFilter for dropdown filtering
@@ -16,17 +12,13 @@ export class SelectFilter extends Filter {
 	protected _multiple: boolean = false;
 
 	/**
-	 * Set filter options: a record, or an `async ({ user, em }) => options` function
-	 * resolved on the server per request (in the table schema endpoint).
+	 * Set filter options: a record, or a function `({ user, em }) => options` (async, or
+	 * returning a promise or a record) called on the server per request, in the table
+	 * schema endpoint. It is never called when the table is built.
 	 * @example SelectFilter.make('lookup').options(async ({ user, em }) => myOpenLookups(em, user))
 	 */
 	options(options: Record<string, string> | PerRequestOptions): this {
 		if (typeof options === 'function') {
-			if (!isPerRequestOptions(options)) {
-				throw new Error(
-					`[kratosjs] SelectFilter "${this._name}": options(fn) takes an async function ({ user, em }) => options`,
-				);
-			}
 			this._optionsFn = options;
 			this._options = {};
 		} else {

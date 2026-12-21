@@ -59,4 +59,21 @@ describe('TableBlockRenderer for a resource', () => {
 		await waitFor(() => expect(list).toBeDefined());
 		expect((list!.body as any).filters).toEqual({ id: [7] });
 	});
+
+	it('an empty recordIds list shows no rows and lists nothing (the list drops empty filters)', async () => {
+		render(
+			<MemoryRouter>
+				<ResourceModalProvider>
+					<TableBlockRenderer
+						block={{ type: 'table', resource: 'accounts', recordIds: [], recordKey: 'id' }}
+						apiBaseUrl={API}
+					/>
+				</ResourceModalProvider>
+			</MemoryRouter>,
+		);
+		// Give a list request the time to happen
+		await new Promise(resolve => setTimeout(resolve, 50));
+		expect(screen.queryByText('a@example.com')).not.toBeInTheDocument();
+		expect(requests.some(r => r.url.endsWith('/accounts/list'))).toBe(false);
+	});
 });

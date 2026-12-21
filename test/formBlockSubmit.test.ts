@@ -16,6 +16,7 @@ import {
 	WidgetBlock,
 } from '../src';
 import { InMemoryHttpAdapter } from '../src/http/testing';
+import { AuthProvider } from '../src/auth/AuthProvider';
 
 /**
  * Gamnoid #5: no core route handled a FormBlock's submit, nothing validated it, and it was
@@ -44,9 +45,16 @@ class AccountResource extends BaseResource {
 		return TableBuilder.make().columns([TextColumn.make('email')]);
 	}
 	static widgets() {
-		return [StatsWidget.make('accounts_total').render(async (em, entity) => em.count(entity, {}))];
+		return [
+			StatsWidget.make('accounts_total').render(async (em, entity) => {
+				widgetRuns.count++;
+				return em.count(entity, {});
+			}),
+		];
 	}
 }
+
+const widgetRuns = { count: 0 };
 
 const submissions: any[] = [];
 
@@ -85,7 +93,39 @@ class Support extends Page {
 	}
 }
 
-const gates = { page: true, dropLookup: false };
+/** One widget shown in three blocks (one in a tab): it runs once per page answer. */
+class Stats extends Page {
+	static slug = 'stats';
+	static label = 'Stats';
+	static async blocks() {
+		return [
+			WidgetBlock.make(StatsWidget.make('accounts_total')),
+			WidgetBlock.make(StatsWidget.make('accounts_total')),
+			TabsBlock.make().tab('More', [WidgetBlock.make(StatsWidget.make('accounts_total'))]),
+		];
+	}
+}
+
+/** Two submit-handling form blocks of one name: refused (the route finds blocks by name). */
+class Dupes extends Page {
+	static slug = 'dupes';
+	static label = 'Dupes';
+	static async blocks() {
+		const form = () => FormBuilder.make().schema([TextInput.make('z')]);
+		return [
+			FormBlock.make(form())
+				.name('same')
+				.onSubmit(async () => ({ message: 'first' })),
+			TabsBlock.make().tab('T', [
+				FormBlock.make(form())
+					.name('same')
+					.onSubmit(async () => ({ message: 'second' })),
+			]),
+		];
+	}
+}
+
+const gates = { page: true, dropLookup: false, dropWidgets: false, dropTabs: false };
 
 let adapter: InMemoryHttpAdapter;
 let api: string;
@@ -109,7 +149,7 @@ beforeAll(async () => {
 			{ migrate: false, updateSchema: true },
 		)
 		.resources([AccountResource] as any)
-		.pages([Support]);
+		.pages([Support, Stats, Dupes]);
 	panel.use(async (req, _reply, next) => {
 		const id = req.headers['x-test-user'];
 		if (typeof id === 'string') (req as any).authUser = { id };
@@ -117,7 +157,12 @@ beforeAll(async () => {
 	});
 	panel.registerPageAccessCheckHook(() => gates.page);
 	panel.registerPageBlocksFilterHook(blocks =>
-		gates.dropLookup ? blocks.filter((b: any) => b.name !== 'lookup') : blocks,
+		blocks.filter(
+			(b: any) =>
+				!(gates.dropLookup && b.name === 'lookup') &&
+				!(gates.dropWidgets && b.type === 'widget') &&
+				!(gates.dropTabs && b.type === 'tabs'),
+		),
 	);
 	await panel.start(0);
 	api = `http://127.0.0.1:${adapter.getPort()}/kratosjs/api`;
@@ -134,6 +179,9 @@ beforeEach(() => {
 	submissions.length = 0;
 	gates.page = true;
 	gates.dropLookup = false;
+	gates.dropWidgets = false;
+	gates.dropTabs = false;
+	widgetRuns.count = 0;
 });
 
 describe('FormBlock.onSubmit (Gamnoid #5)', () => {
@@ -194,9 +242,104 @@ describe('FormBlock.onSubmit (Gamnoid #5)', () => {
 		expect(submissions).toEqual([]);
 	});
 
+	it('the returned blocks go through pageBlocksFilter like the page answer', async () => {
+		gates.dropWidgets = true;
+		const { status, body } = await submit('lookup', { email: 'a@example.com' });
+		expect(status).toBe(200);
+		expect(body.blocks.map((b: any) => b.type)).toEqual(['table']);
+		// A filtered widget does not run and sends no data
+		expect(body.widgetData).toBeUndefined();
+		expect(widgetRuns.count).toBe(0);
+	});
+
+	it('refuses a block inside a tabs block the pageBlocksFilter removed', async () => {
+		gates.dropTabs = true;
+		expect((await submit('nested', { x: '1' })).status).toBe(404);
+	});
+
+	it('refuses two submit-handling form blocks of one name on a page', async () => {
+		expect((await fetch(`${api}/pages/dupes`)).status).toBe(500);
+		expect((await submit('same', { z: '1' }, 'dupes')).status).toBe(500);
+	});
+
 	it('answers 404 for an unknown page, an unknown block, or a block without onSubmit', async () => {
 		expect((await submit('lookup', {}, 'missing')).status).toBe(404);
 		expect((await submit('nope', {})).status).toBe(404);
 		expect((await submit('plain', { note: 'x' })).status).toBe(404);
+	});
+});
+
+describe('page widgets (Gamnoid #10)', () => {
+	it('a widget shown in several blocks runs once per page answer', async () => {
+		const body = await (await fetch(`${api}/pages/stats`)).json();
+		expect(body.widgetData).toEqual({ accounts_total: 1 });
+		expect(widgetRuns.count).toBe(1);
+	});
+});
+
+describe('the submit route requires auth and refuses cross-site cookie writes', () => {
+	const staff = { id: 'staff-1', email: 'staff@example.com' };
+	class StaffProvider extends AuthProvider {
+		constructor() {
+			super({ name: 'test', label: 'Test' });
+		}
+		async authenticate(credentials: any): Promise<any> {
+			return credentials?.password === 'secret' ? { ...staff } : null;
+		}
+	}
+
+	let authed: InMemoryHttpAdapter;
+	let url: string;
+	let cookie: string;
+
+	beforeAll(async () => {
+		authed = new InMemoryHttpAdapter();
+		const panel = Panel.make('admin')
+			.httpAdapter(authed)
+			.adminClient(false)
+			.orm(
+				{ driver: SqliteDriver, dbName: ':memory:', entities: [Account], allowGlobalContext: true },
+				{ migrate: false, updateSchema: true },
+			)
+			.resources([AccountResource] as any)
+			.pages([Support])
+			.auth({
+				jwt: { secret: 'a-test-secret-of-enough-length' },
+				providers: [new StaffProvider()],
+				getUserById: async id => (id === staff.id ? staff : null),
+			});
+		await panel.start(0);
+		const base = `http://127.0.0.1:${authed.getPort()}/kratosjs/api`;
+		url = `${base}/pages/support/blocks/nested/submit`;
+		const login = await fetch(`${base}/auth/login`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ provider: 'test', email: staff.email, password: 'secret' }),
+		});
+		expect(login.status).toBe(200);
+		cookie = login.headers
+			.getSetCookie()
+			.find(c => c.startsWith('kratosjs_access_token='))!
+			.split(';')[0];
+	});
+
+	afterAll(async () => {
+		await authed.close();
+	});
+
+	const post = (headers: Record<string, string>) =>
+		fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: '{"x":"1"}' });
+
+	it('answers 401 without a session', async () => {
+		expect((await post({})).status).toBe(401);
+	});
+
+	it('runs for a same-origin request with the session cookie', async () => {
+		expect((await post({ Cookie: cookie, 'Sec-Fetch-Site': 'same-origin' })).status).toBe(200);
+	});
+
+	it('refuses the session cookie on a cross-site request (403)', async () => {
+		const res = await post({ Cookie: cookie, 'Sec-Fetch-Site': 'cross-site', Origin: 'https://evil.example' });
+		expect(res.status).toBe(403);
 	});
 });

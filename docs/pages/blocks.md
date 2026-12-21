@@ -57,6 +57,10 @@ rows and row actions come from the resource's endpoints, with all of its access 
 TableBlock.forResource('accounts').recordIds([account.id]).title('Account');
 ```
 
+`recordIds([])` shows an empty table. The list is the resource's own, so the user sees
+only rows the resource lets them list (its `scope` hook, `dataFilter`); `recordIds` narrows
+what is shown, it grants nothing.
+
 ## FormBlock
 
 Display forms that submit to custom endpoints:
@@ -122,7 +126,8 @@ What the route does, in order:
    data; the client renders them under the form. A `redirect` navigates.
 
 Build the block inside the page's `blocks()` (it runs per request), so its form can depend
-on the user.
+on the user. The `name` of a block with `onSubmit` must be unique on its page (tabs
+included): two such blocks of one name make the page and the submit answer 500.
 
 ## TabsBlock
 

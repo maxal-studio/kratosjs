@@ -34,8 +34,11 @@ SelectInput.make('lookup').options(async ({ user, em }) => {
   before a write, an action's form data or a form block's submit is validated: the value
   must be one of the options resolved for that request. When the function returns no
   options, no value is accepted.
-- Only an `async` function (or one returning a promise) is resolved per request; a plain
-  function is still called once when the form is built.
+- An `async` function is resolved per request and never called when the form is built. A
+  plain function that returns a promise, or that throws without the request context (an
+  `async` function compiled to ES2016 or older), is resolved per request too, but it is
+  called once without arguments when the form is built to find that out: prefer `async`.
+  A plain function that returns options is still called once when the form is built.
 - The admin client caches schemas per session: new options show after a reload.
 
 ## Multiple Selection

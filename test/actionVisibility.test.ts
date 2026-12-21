@@ -43,7 +43,13 @@ class HoldResource extends BaseResource {
 			.bulkActions([
 				BulkAction.make('approveMany').visible(({ record, user }) => record?.requestedBy !== user?.id),
 			])
-			.headerActions([Action.make('audit').visible(({ user }) => user?.id === 'boss')]);
+			.headerActions([
+				Action.make('audit').visible(({ user }) => user?.id === 'boss'),
+				// An export action runs on the export endpoint, not the action endpoint
+				Action.make('exportAll')
+					.exportsTo('csv')
+					.visible(({ user }) => user?.id === 'boss'),
+			]);
 	}
 	static actions() {
 		const run = (name: string) => async () => {
@@ -56,6 +62,47 @@ class HoldResource extends BaseResource {
 			note: run('note'),
 			approveMany: run('approveMany'),
 			audit: run('audit'),
+		};
+	}
+}
+
+/**
+ * A row and a bulk action of one name: the action endpoint gets only the name, so the
+ * bulk action's condition must hold too (the row one has none).
+ */
+const Ticket = new EntitySchema<any>({
+	name: 'Ticket',
+	properties: {
+		id: { type: 'number', primary: true, autoincrement: true },
+		status: { type: 'string' },
+	} as any,
+});
+
+class TicketResource extends BaseResource {
+	static slug = 'tickets';
+	static entity = Ticket;
+	static form() {
+		return FormBuilder.make().schema([TextInput.make('status')]);
+	}
+	static table() {
+		return TableBuilder.make()
+			.columns([TextColumn.make('status')])
+			.actions([Action.make('close')])
+			.bulkActions([
+				BulkAction.make('close')
+					.visible(({ record }) => record?.status !== 'closed')
+					.writes(),
+				BulkAction.make('exportSome')
+					.exportsTo('csv')
+					.visible(({ record }) => record?.status !== 'closed'),
+			]);
+	}
+	static actions() {
+		return {
+			close: async () => {
+				ran.push('close');
+				return { success: true };
+			},
 		};
 	}
 }
@@ -100,6 +147,8 @@ let mine: number;
 let other: number;
 let closed: number;
 let ledger: number;
+let openTicket: number;
+let closedTicket: number;
 
 const send = (path: string, user: string, body?: unknown, method = 'POST') =>
 	fetch(`${api}${path}`, {
@@ -114,10 +163,15 @@ beforeAll(async () => {
 		.httpAdapter(adapter)
 		.adminClient(false)
 		.orm(
-			{ driver: SqliteDriver, dbName: ':memory:', entities: [Hold, Ledger], allowGlobalContext: true },
+			{ driver: SqliteDriver, dbName: ':memory:', entities: [Hold, Ledger, Ticket], allowGlobalContext: true },
 			{ migrate: false, updateSchema: true },
 		)
-		.resources([HoldResource, LedgerResource] as any);
+		.resources([HoldResource, LedgerResource, TicketResource] as any)
+		.registerExporter('csv', rows => ({
+			content: JSON.stringify(rows),
+			contentType: 'text/csv',
+			filename: 'rows.csv',
+		}));
 	// The signed-in user comes from a test header (no auth manager in this panel)
 	panel.use(async (req, _reply, next) => {
 		const id = req.headers['x-test-user'];
@@ -132,7 +186,11 @@ beforeAll(async () => {
 	const b = em.create(Hold, { title: 'Other', requestedBy: 'bob', status: 'open' });
 	const c = em.create(Hold, { title: 'Closed', requestedBy: 'bob', status: 'closed' });
 	const l = em.create(Ledger, { title: 'L' });
+	const t1 = em.create(Ticket, { status: 'open' });
+	const t2 = em.create(Ticket, { status: 'closed' });
 	await em.flush();
+	openTicket = t1.id;
+	closedTicket = t2.id;
 	mine = a.id;
 	other = b.id;
 	closed = c.id;
@@ -214,6 +272,46 @@ describe('per-record action visibility (Gamnoid #7)', () => {
 		expect((await send('/holds/actions', 'ann', { action: 'audit', data: {} })).status).toBe(403);
 		expect((await send('/holds/actions', 'boss', { action: 'audit', data: {} })).status).toBe(200);
 		expect(ran).toEqual(['audit']);
+	});
+});
+
+describe('conditions on every execution path (review)', () => {
+	it('a row and a bulk action of one name: every condition of that name is enforced', async () => {
+		// The row 'close' has no condition; the bulk 'close' hides it for a closed ticket
+		const refused = await send('/tickets/actions', 'ann', { action: 'close', data: { recordIds: [closedTicket] } });
+		expect(refused.status).toBe(403);
+		const ok = await send('/tickets/actions', 'ann', { action: 'close', data: { recordIds: [openTicket] } });
+		expect(ok.status).toBe(200);
+		expect(ran).toEqual(['close']);
+	});
+
+	it('the list shows the merged state of actions sharing a name', async () => {
+		const body = await (await send('/tickets/list', 'ann', {})).json();
+		const byId = new Map(body.data.map((row: any) => [row.id, row.__actions]));
+		expect((byId.get(closedTicket) as any).close.visible).toBe(false);
+		expect((byId.get(openTicket) as any).close.visible).toBe(true);
+	});
+
+	it('a header export action is refused on the export endpoint when its condition hides it', async () => {
+		const ann = await send('/holds/export', 'ann', { format: 'csv', action: 'exportAll' });
+		expect(ann.status).toBe(403);
+		const boss = await send('/holds/export', 'boss', { format: 'csv', action: 'exportAll' });
+		expect(boss.status).toBe(200);
+	});
+
+	it('a bulk export action is refused when one selected record hides it', async () => {
+		const refused = await send('/tickets/export', 'ann', {
+			format: 'csv',
+			action: 'exportSome',
+			recordIds: [openTicket, closedTicket],
+		});
+		expect(refused.status).toBe(403);
+		const ok = await send('/tickets/export', 'ann', {
+			format: 'csv',
+			action: 'exportSome',
+			recordIds: [openTicket],
+		});
+		expect(ok.status).toBe(200);
 	});
 });
 

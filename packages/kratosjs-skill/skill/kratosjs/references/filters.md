@@ -29,7 +29,7 @@ static table() {
 
 `QueryBuilderFilter` and `CustomFilter` have matching client components (`QueryBuilderFilterComponent`, `CustomFilterComponent`) exported from `@maxal_studio/kratosjs-react` when you need to customize rendering.
 
-`SelectFilter.options(async ({ user, em }) => ({ value: label }))` computes the options on the server per request (in the table schema endpoint), e.g. "my open lookups". Only an `async` function is accepted. Values are not checked against the options: scope what the user may list with the resource's `scope` hook.
+`SelectFilter.options(async ({ user, em }) => ({ value: label }))` computes the options on the server per request (in the table schema endpoint), e.g. "my open lookups". Any function (async or not) is called per request, never at build time. Values are not checked against the options: scope what the user may list with the resource's `scope` hook.
 
 ## Notes
 

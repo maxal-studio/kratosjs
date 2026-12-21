@@ -145,6 +145,11 @@ this record`. Hiding in the UI is not the only check.
   fields a condition reads (`requestedBy`, `status`) in a column or in `extraFields`. When
   the action runs, the records are loaded whole.
 - A condition that throws counts as hidden.
+- Actions that share a name (a row `close` and a bulk `close`) share their conditions: the
+  action endpoint only gets the name, so every condition of that name must hold, and the
+  list shows the merged state (hidden if one hides, greyed if one disables).
+- An export action (`exportsTo('csv')`) runs on the export endpoint; its conditions are
+  enforced there too (for each selected record, or without a record for a header action).
 
 #### Actions that change records: `writes()`
 
@@ -255,7 +260,7 @@ The action handler receives an object (`ActionHandlerData`) with:
   `actionAccessCheck` hook allows the action.
 - Each target record is one the user can open (the resource's find hooks) and may run
   the action on (the panel's `dataFilter` hook with `'action'` and `{ action }`). An id the
-  user cannot open is skipped; a record `dataFilter` refuses refuses the action (403).
+  user cannot open is skipped; a record the `dataFilter` refuses refuses the action (403).
 - The action's `visible` / `disabled` conditions hold for every target record (403
   otherwise; for a header action, evaluated without a record).
 - `formData` passes the action form's validation (required fields, rules, types). Only
@@ -298,13 +303,15 @@ static actions(): Record<string, ActionHandler> {
 ```
 
 - The file name is sanitized (last path segment, no control characters, quotes or
-  reserved characters, no leading dots, at most 200 characters).
+  reserved characters, no bidirectional-override or zero-width characters, no leading
+  dots, at most 200 characters). It travels in the JSON answer, never in a header.
 - `contentType` must be one of `text/csv`, `application/json`, `text/plain`,
   `application/pdf`, `application/zip`, `image/png`; anything else is sent as
   `application/octet-stream`.
 - The admin client always saves the file through a Blob typed `application/octet-stream`
   and a temporary `<a download>`; it never opens it (an HTML file cannot run in the admin
-  origin).
+  origin). The blob URL is revoked 40 seconds later.
+- The handler has already run when a bad download (over 10 MB, wrong shape) is refused.
 - A body over 10 MB is a server error (500). For larger files, serve them from your own
   route (`panel.route()`) and return a `redirect` to it; signed one-time download URLs are
   planned for 5.1.

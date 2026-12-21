@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { TableRenderer } from '../../TableRenderer';
 import { getTableSchema } from '../../api/resourceApi';
 import { translate } from '../../i18n/activeLocale';
+import { EmptyState } from '../ui/EmptyState';
 
 export interface TableBlockRendererProps {
 	block: any;
@@ -15,6 +16,16 @@ export interface TableBlockRendererProps {
  */
 export function TableBlockRenderer({ block, apiBaseUrl }: TableBlockRendererProps) {
 	if (block.resource && apiBaseUrl) {
+		// `recordIds([])` (e.g. a lookup that found nothing) shows no rows: an empty id filter
+		// is dropped by the list endpoint and would list every record the user may see
+		if (Array.isArray(block.recordIds) && block.recordIds.length === 0) {
+			return (
+				<EmptyState
+					title={translate('core:table.no_records')}
+					description={translate('core:table.no_records_hint')}
+				/>
+			);
+		}
 		return <ResourceTableBlock block={block} apiBaseUrl={apiBaseUrl} />;
 	}
 

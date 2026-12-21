@@ -46,7 +46,8 @@ SelectFilter.make('lookupId')
 	});
 ```
 
-A non-`async` function throws. The filter's values are not checked against its options on
+Any function is called per request (an `async` one, one returning a promise, or one
+returning the options), never when the table is built. The filter's values are not checked against its options on
 the server (any value of the filtered field may be sent); scope what a user may list with
 the resource's `scope` hook. The admin client caches table schemas per session.
 

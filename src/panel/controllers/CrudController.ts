@@ -20,7 +20,8 @@ import { t } from '../../i18n/serverT';
 import { getRequestContext } from '../../RequestContextStorage';
 import { getLogger } from '../../http/logger';
 import {
-	actionAllowedFor,
+	actionsAllowedFor,
+	actionsNamed,
 	actionStatesFor,
 	conditionalRecordActions,
 	hasConditionalRecordActions,
@@ -538,6 +539,20 @@ export class CrudController {
 				}
 			}
 
+			// A named export action's visible/disabled conditions hold (for each selected
+			// record, or without a record), as on the action endpoint
+			if (
+				actionName !== 'export' &&
+				!(await actionsAllowedFor(
+					actionsNamed(this.panel.resourceTable(registered), actionName),
+					selected ? rows : [],
+					authUser,
+				))
+			) {
+				sendError(reply, new ForbiddenError(t('core:action.not_available')));
+				return;
+			}
+
 			// Apply the same post-processing the list endpoint uses. Selected rows the hook
 			// removes refuse the export (as for an action): the user asked for those rows
 			if (this.panel.hooks.dataFilter && rows.length > 0) {
@@ -795,11 +810,14 @@ export class CrudController {
 				}
 			}
 
-			// The action's builder: its visible/disabled conditions and its form's options
-			const builder = actionBuilderFor(this.panel.resourceTable(registered), definition);
+			// The action's builder (its form's options), and every action of that name: the
+			// request names no kind, so a row and a bulk action of one name must all allow it
+			const table = this.panel.resourceTable(registered);
+			const builder = actionBuilderFor(table, definition);
+			const sameName = actionsNamed(table, action);
 
 			// An action that declares .writes() changes records: it needs canEdit too
-			if (definition.writes === true || builder?.isWriting()) {
+			if (definition.writes === true || sameName.some(a => a.isWriting())) {
 				const editAccess = await checkOperationAccess(this.panel, registered, 'update', req.authUser);
 				if (!editAccess.allowed) {
 					sendError(reply, new ForbiddenError(editAccess.message));
@@ -850,7 +868,7 @@ export class CrudController {
 
 			// visible/disabled conditions hold for every target record (a header action:
 			// without a record), not only in the UI
-			if (!(await actionAllowedFor(builder, records, req.authUser))) {
+			if (!(await actionsAllowedFor(sameName, records, req.authUser))) {
 				sendError(reply, new ForbiddenError(t('core:action.not_available')));
 				return;
 			}

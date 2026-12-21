@@ -13,24 +13,24 @@ export function hasConditionalRecordActions(table: TableBuilder): boolean {
 
 /**
  * The row and bulk actions the user is offered (in `visibleSchema`, after the panel's
- * `tableSchemaFilter`) that have a `visible` or `disabled` condition. A row action wins
- * over a bulk action of the same name.
+ * `tableSchemaFilter`) that have a `visible` or `disabled` condition. Actions that share a
+ * name (a row and a bulk `approve`) are all returned: the action endpoint cannot tell them
+ * apart, so their states are merged (see {@link actionStatesFor}).
  */
 export function conditionalRecordActions(table: TableBuilder, visibleSchema: SerializedTable | undefined): Action[] {
 	const offered = new Set(
 		[...(visibleSchema?.actions ?? []), ...(visibleSchema?.bulkActions ?? [])].map((a: any) => a?.name),
 	);
-	const byName = new Map<string, Action>();
-	for (const action of [...table.getActions(), ...table.getBulkActions()]) {
-		if (!action.hasConditions() || !offered.has(action.getName()) || byName.has(action.getName())) continue;
-		byName.set(action.getName(), action);
-	}
-	return [...byName.values()];
+	return [...table.getActions(), ...table.getBulkActions()].filter(
+		action => action.hasConditions() && offered.has(action.getName()),
+	);
 }
 
 /**
  * The state of each conditional action for each record (in the records' order), or
- * `undefined` when no offered action has a condition.
+ * `undefined` when no offered action has a condition. Actions sharing a name merge: visible
+ * when every one is visible, disabled when one is disabled (as {@link actionAllowedFor}
+ * enforces).
  */
 export async function actionStatesFor(
 	actions: Action[],
@@ -42,11 +42,37 @@ export async function actionStatesFor(
 		records.map(async record => {
 			const states: Record<string, ActionState> = {};
 			for (const action of actions) {
-				states[action.getName()] = await action.stateFor({ record, user });
+				const state = await action.stateFor({ record, user });
+				const seen = states[action.getName()];
+				states[action.getName()] = seen
+					? { visible: seen.visible && state.visible, disabled: seen.disabled || state.disabled }
+					: state;
 			}
 			return states;
 		}),
 	);
+}
+
+/**
+ * Every row, bulk and header action of the table with this name. The action endpoint
+ * receives only a name, so each of them must allow the run.
+ */
+export function actionsNamed(table: TableBuilder, name: string): Action[] {
+	return [...table.getActions(), ...table.getBulkActions(), ...table.getHeaderActions()].filter(
+		action => action.getName() === name,
+	);
+}
+
+/** {@link actionAllowedFor} for every action of the list (all must allow the run). */
+export async function actionsAllowedFor(
+	actions: Action[],
+	records: any[],
+	user: AuthUser | undefined,
+): Promise<boolean> {
+	for (const action of actions) {
+		if (!(await actionAllowedFor(action, records, user))) return false;
+	}
+	return true;
 }
 
 /**
