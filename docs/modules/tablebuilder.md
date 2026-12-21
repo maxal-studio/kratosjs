@@ -28,13 +28,13 @@ Classes: `Column, TableBuilder, TextColumn, IconColumn, ImageColumn, VideoColumn
 
 ### TableBuilder (`table/TableBuilder.ts`)
 
-`columns([])`, `filters([])`, `tabs([{key,label,icon?,queryBuilder,default?}])`, `queryBuilder(rules)` (always-applied rules, sent as `__alwaysApplied`, `CrudController.ts:349-355`), `actions([])`, `bulkActions([])`, `headerActions([])`, `defaultSort(col, dir='asc')`, `paginate(true|false|n)`, `simplePagination()` (no count query), `recordsPerPageSelectOptions([])`, `paginationPageOptions([])`, `extremePaginationLinks(n)`, `striped()`, `searchable()`, `filtersLayout('inline'|'dropdown'|'sidebar')`, `poll('10s')`, `deferLoading()`, `showColumnSettings()`, `contentGrid()`, `gridColumns(n)`, `defaultLayout('table'|'grid')`, `allowLayoutSwitch()`, `extraFields([])`, `populate([{path, fields?, populate?}])`, `grouping({by, metrics})`/`groupBy()`/`metrics()`, `exportable()`.
+`columns([])`, `filters([])`, `tabs([{key,label,icon?,queryBuilder,default?}])`, `queryBuilder(rules)` (always-applied rules, sent as `__alwaysApplied`, `CrudController.ts:349-355`), `actions([])`, `bulkActions([])`, `headerActions([])`, `defaultSort(col, dir='asc')`, `paginate(true|false|n)`, `simplePagination()` (no count query), `requireSearch()` (no rows read until a search is given; answers `needsSearch: true`, Gamnoid #17), `recordsPerPageSelectOptions([])`, `paginationPageOptions([])`, `extremePaginationLinks(n)`, `striped()`, `searchable()`, `filtersLayout('inline'|'dropdown'|'sidebar')`, `poll('10s')`, `deferLoading()`, `showColumnSettings()`, `contentGrid()`, `gridColumns(n)`, `defaultLayout('table'|'grid')`, `allowLayoutSwitch()`, `extraFields([])`, `populate([{path, fields?, populate?}])`, `grouping({by, metrics})`/`groupBy()`/`metrics()`, `exportable()`.
 
 ### Columns (`Column.ts`)
 
 `label(str|fn)`, `hidden(cond)`, `visible(cond)`, `disabled/enabled(cond)`, `sortable(cond)` / `sortUsing(dbColumn)`, `toggleable(cond=true, hiddenByDefault=false)`, `width`, `wrap`, `color(c|fn)` / `colors({value: color})`, `deeplink({resource|page, id: str|(value,row)=>id, edit?})` (validated, throws, `concerns/CanHaveDeeplink.ts:25-39`; serialized only by `TextColumn`/`ImageColumn`), `gridSpanFull()`,
 `formatStateUsing((value,row) => any|Promise)` (per row, rows in parallel) / `formatStatesUsing(rows => any[]|Map)` (one call per page; Map keyed by `id ?? _id`, `dataFormatters.ts:26-38`) — mutually exclusive, last one wins (`Column.ts:70-94`).
-Searchable columns only: `searchable(cond)` / `searchUsing(['a','b->c'])` (`concerns/CanBeSearchable.ts`) — on `TextColumn`, `BadgeColumn`, `SelectColumn`, `TagsColumn`, `TextInputColumn`. Other column types have no `searchable` method.
+Searchable columns only: `searchable(cond | { mode: 'contains'|'prefix'|'exact' })` (a non-default mode is serialized as `searchMode`) / `searchUsing(['a','b->c'])` (`concerns/CanBeSearchable.ts`) — on `TextColumn`, `BadgeColumn`, `SelectColumn`, `TagsColumn`, `TextInputColumn`. Other column types have no `searchable` method.
 Editable columns: `beforeStateUpdated/afterStateUpdated((newValue, record) => …)` (`concerns/CanUpdateState.ts`) — serialized with `toString()` and run in the browser (`SelectColumn.ts:60-69`, `CheckboxColumn.ts:17-22`).
 
 ### Filters
@@ -76,7 +76,7 @@ Serialized: `{type:'action'|'bulk-action', name, label, icon, color, requiresCon
 
 ## Search matching (`MikroOrmAdapter.ts:360-383`, `:284-289`)
 
-Search text is split on whitespace; **every term must match at least one searchable field** (`$and` of `$or`s). SQL: `$like '%term%'` (LIKE wildcards escaped); Mongo: case-insensitive regex. Fields = `searchUsing` columns or the column name, deduped (`BaseResource.getSearchableFields`, `src/BaseResource.ts:342-361`).
+Search text is split on whitespace; **every term must match at least one `contains`/`prefix` field** (`$and` of `$or`s); an `exact` field matches the whole search text instead (ORed with the rest). SQL: `LIKE ? ESCAPE '!'` (`ILIKE` on PostgreSQL), case-insensitive, `%`/`_` literal; Mongo: case-insensitive escaped regex (see `data-adapters.md`). Modes reach the adapter as `params.searchModes` (`searchModesOf`, `src/panel/listQuery.ts`). Fields = `searchUsing` columns or the column name, deduped (`BaseResource.getSearchableFields`, `src/BaseResource.ts:342-361`).
 
 ## Gotchas
 

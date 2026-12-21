@@ -60,6 +60,8 @@ const sq = {
 
 	'table.no_records': 'Nuk u gjetën regjistrime',
 	'table.no_records_hint': 'Provoni të ndryshoni kërkimin ose filtrat.',
+	'table.needs_search': 'Kërkoni për të parë regjistrimet',
+	'table.needs_search_hint': 'Kjo tabelë shfaq regjistrime vetëm për një kërkim.',
 	'table.filters': 'Filtra',
 	'table.row_actions': 'Veprime rreshti',
 

@@ -34,6 +34,7 @@ KratosJs provides the following lifecycle hooks:
 - **`beforeAction`**: Executed before a custom/bulk/header action handler runs
 - **`afterAction`**: Executed after a custom action handler returns
 - **`onError`**: Executed once when any operation (including a thrown hook) fails
+- **`onRead`**: Executed once per read request (list, view, global search, export, relation list) with the rows about to be sent; throw to refuse
 
 ## Lifecycle Order
 
@@ -51,13 +52,13 @@ the validated data:
  any thrown error ──► onError (once) ──► error answer
 ```
 
-| Step                            | Sees                                                 | Use it to                                                       |
-| ------------------------------- | ---------------------------------------------------- | --------------------------------------------------------------- |
-| `beforeValidate`                | the raw request body                                 | normalise input the rules should check (trim, lowercase)        |
-| validation                      | —                                                    | apply the form's rules; fields not in the form are dropped      |
-| `afterValidate`                 | the validated data                                   | transform validated values (hash a password, parse JSON)        |
-| `beforeCreate` / `beforeUpdate` | the validated data (`ctx.output.previous` on update) | add server-side fields (`createdBy`), check permissions, reject |
-| `afterCreate` / `afterUpdate`   | the saved record in `ctx.output.records`             | side effects (audit, notifications)                             |
+| Step                            | Sees                                                     | Use it to                                                       |
+| ------------------------------- | -------------------------------------------------------- | --------------------------------------------------------------- |
+| `beforeValidate`                | the raw request body                                     | normalise input the rules should check (trim, lowercase)        |
+| validation                      | —                                                        | apply the form's rules; fields not in the form are dropped      |
+| `afterValidate`                 | the validated data                                       | transform validated values (hash a password, parse JSON)        |
+| `beforeCreate` / `beforeUpdate` | the validated data (`ctx.output.previous` on update)     | add server-side fields (`createdBy`), check permissions, reject |
+| `afterCreate` / `afterUpdate`   | the stored record (every column) in `ctx.output.records` | side effects (audit, notifications)                             |
 
 Values a `before*` hook adds or changes are saved as they are: they are not validated and
 not filtered by the form (only the entity's own properties are written).
@@ -169,10 +170,11 @@ List hooks can modify queries and results:
 ```typescript
 beforeList: [
 	async (ctx: HookContext) => {
-		// Modify query before execution
-		if (ctx.input.query) {
-			ctx.input.query.active = true; // Only show active records
-		}
+		// Only show active records
+		ctx.input.params = {
+			...ctx.input.params,
+			filters: { ...ctx.input.params?.filters, active: true },
+		};
 	},
 ],
 afterList: [
@@ -188,11 +190,65 @@ afterList: [
 ],
 ```
 
+### Scoping reads with `ctx.scope`
+
+To limit what a user can read (a tenant, an owner), set `ctx.scope` to a where object in
+`beforeList` **and** `beforeFindById`. It is ANDed into every read of the request: the list
+and its count, a single record, the records a bulk action or bulk delete loads, relation
+lists, global search and exports. The client cannot set it, and an empty `{}` matches
+nothing:
+
+```typescript
+const byTenant = (ctx: HookContext) => {
+	ctx.scope = { tenant: ctx.user?.tenantId };
+};
+
+static hooks(): ResourceHooks {
+	return { beforeList: [byTenant], beforeFindById: [byTenant] };
+}
+```
+
+::: warning Changed in v5: filters fail closed
+The panel drops a filter the client sent empty (`''`, `null`, `[]`, a range with no ends)
+**before** your hooks run, so `ctx.input.params.filters` holds only filters that filter.
+A value a hook sets is applied exactly: `[]` matches nothing, `null` is `IS NULL`. A
+relation filter (`author->name`) on an unknown relation throws.
+:::
+
+When `dataFilter` (a panel hook) removes rows from a page, `pagination.total` still counts
+them and the answer has `totalIsApproximate: true`; `ctx.scope` gives exact totals.
+
+List rows carry only the table's columns and `extraFields`; add a field an `afterList` or
+`onRead` hook needs to `TableBuilder.extraFields([...])`.
+
+## Read Hooks
+
+`onRead` runs once per read request, after the rows are read and after the panel's
+`dataFilter`, before they are formatted and sent. `operation` is `'list'`, `'view'`,
+`'search'`, `'export'` or `'relation'`. It does not run for widgets or for the records
+an action loads. Throw to refuse the request (an `HttpError` keeps its status); in global
+search a refusal leaves the resource out:
+
+```typescript
+import { TooManyRequestsError, type ReadEvent } from '@maxal_studio/kratosjs';
+
+onRead: [
+	async ({ operation, records, user }: ReadEvent) => {
+		if (operation === 'export' && records.length > 1000 && !user?.isAdmin) {
+			throw new TooManyRequestsError('Export limited to 1000 rows');
+		}
+		await auditReads(user, operation, records.map(r => r.id));
+	},
+],
+```
+
 ## List Related Hooks
 
-`listRelated` runs when fetching related records (hasMany relations). It has its own
-hooks and emits `operation: 'listRelated'`, so you can treat related listings differently
-from top-level lists:
+`listRelated` runs when fetching related records (hasMany relations). It runs the list
+hooks first (`beforeList`, then `beforeListRelated`; after the read `afterList`, then
+`afterListRelated`), so a `beforeList` that scopes a resource also scopes it inside a
+parent's relation panel. `ctx.operation` is `'listRelated'`, so a list hook can tell the
+two apart. The parent id and relation are re-applied after the hooks:
 
 ```typescript
 beforeListRelated: [

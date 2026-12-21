@@ -1,5 +1,5 @@
 import type { SerializedTable } from '../tablebuilder/types';
-import { ValidationError } from '../resource/types';
+import { ValidationError, type QueryResult, type SearchMode } from '../resource/types';
 
 /** The most rows one list page may ask for, unless the table offers a larger page size. */
 export const DEFAULT_MAX_PER_PAGE = 100;
@@ -61,15 +61,55 @@ function checkFilterValue(name: string, value: unknown, custom: boolean): void {
 	refuse(name);
 }
 
-/** Every rule (and nested group rule) must use one of the filter's own constraints. */
+/** An empty client value: no value, an empty string or an empty list. */
+const isEmptyValue = (v: unknown) => v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0);
+
+/** Operators that need no value. */
+const VALUELESS_OPERATORS = new Set(['isNull', 'is_null', 'isNotNull', 'is_not_null']);
+
+/**
+ * A client filter value with its empty parts removed (`undefined` when nothing is left):
+ * `''` and `null` are "no filter", empty strings leave a list (and an empty list is "no
+ * filter"), and the empty end of a `{ from, to }` range is left out. The hooks then never
+ * see a client's empty value, and the adapter can apply every value it gets.
+ */
+function normalizeFilterValue(value: unknown): unknown {
+	if (value === undefined || value === null || value === '') return undefined;
+	if (Array.isArray(value)) {
+		const items = value.filter(item => item !== '' && item !== undefined);
+		return items.length > 0 ? items : undefined;
+	}
+	if (value && typeof value === 'object' && !(value instanceof Date)) {
+		const keys = Object.keys(value as object);
+		if (keys.length > 0 && keys.every(k => k === 'from' || k === 'to')) {
+			const range: Record<string, unknown> = {};
+			for (const key of keys) {
+				const end = (value as Record<string, unknown>)[key];
+				if (end !== undefined && end !== null && end !== '') range[key] = end;
+			}
+			return Object.keys(range).length > 0 ? range : undefined;
+		}
+	}
+	return value;
+}
+
+/**
+ * Every rule (and nested group rule) must use one of the filter's own constraints. Returns
+ * the rules without the client's empty ones (no value for an operator that needs one, empty
+ * groups), so the adapter applies every rule it gets.
+ */
 function checkRules(name: string, rules: unknown, fields: Set<string>, depth = 0): any[] {
 	if (!Array.isArray(rules) || depth > 5) refuse(name);
+	const kept: any[] = [];
 	for (const rule of rules as any[]) {
 		if (!rule || typeof rule !== 'object') refuse(name);
 		if (rule.type === 'or') {
 			const groups = rule.data?.groups;
 			if (!Array.isArray(groups)) refuse(name);
-			for (const group of groups) checkRules(name, group?.rules, fields, depth + 1);
+			const keptGroups = groups
+				.map((group: any) => ({ ...group, rules: checkRules(name, group?.rules, fields, depth + 1) }))
+				.filter((group: any) => group.rules.length > 0);
+			if (keptGroups.length > 0) kept.push({ ...rule, data: { ...rule.data, groups: keptGroups } });
 			continue;
 		}
 		const settings = rule.data?.settings;
@@ -79,8 +119,10 @@ function checkRules(name: string, rules: unknown, fields: Set<string>, depth = 0
 		if (!(value === null || value === undefined || isScalar(value))) {
 			if (!Array.isArray(value) || !value.every(v => v === null || isScalar(v))) refuse(name);
 		}
+		if (isEmptyValue(value) && !VALUELESS_OPERATORS.has(rule.data?.operator)) continue;
+		kept.push(rule);
 	}
-	return rules as any[];
+	return kept;
 }
 
 /**
@@ -97,6 +139,10 @@ function checkRules(name: string, rules: unknown, fields: Set<string>, depth = 0
  * - `sort`: only a sortable column (else the table's default sort applies).
  * - `page` from 1; `perPage` from 1 up to the largest page size the table offers
  *   (100 by default); `search` text up to 200 characters.
+ * - Empty values are removed (Gamnoid #40): `''`, `null`, empty lists, the empty end of a
+ *   range and rules without a value never reach the resource's hooks, so a hook can tell
+ *   "the client sent nothing" (`undefined`) from its own values, which the adapter then
+ *   applies strictly (an empty list matches nothing).
  *
  * An unknown filter or a value with operators answers 400. Pass the table schema
  * the user sees (after `tableSchemaFilter`), so hidden columns cannot be used.
@@ -143,8 +189,10 @@ export function sanitizeListQuery(table: SerializedTable, body: Record<string, a
 	if (input.filters !== undefined && input.filters !== null) {
 		if (typeof input.filters !== 'object' || Array.isArray(input.filters)) refuse('filters');
 		const filters: Record<string, any> = {};
-		for (const [name, value] of Object.entries(input.filters as Record<string, unknown>)) {
-			if (value === undefined || value === null || value === '') continue;
+		for (const [name, sent] of Object.entries(input.filters as Record<string, unknown>)) {
+			// The client's empty values are removed here, before any hook sees the filters
+			const value = normalizeFilterValue(sent);
+			if (value === undefined) continue;
 			const definition = declared.find(f => f?.name === name && f?.type !== 'queryBuilder');
 			if (!definition && !KEY_FILTERS.has(name)) refuse(name);
 			checkFilterValue(name, value, definition?.type === 'custom' || definition?.component !== undefined);
@@ -170,7 +218,8 @@ export function sanitizeListQuery(table: SerializedTable, body: Record<string, a
 			if (!definition) refuse(name);
 			const fields = new Set<string>((definition.constraints ?? []).map((c: any) => c?.name).filter(Boolean));
 			if (Array.isArray(rules) && rules.length === 0) continue;
-			builders[name] = checkRules(name, rules, fields);
+			const kept = checkRules(name, rules, fields);
+			if (kept.length > 0) builders[name] = kept;
 		}
 		if (Object.keys(builders).length > 0) out.queryBuilders = builders;
 	}
@@ -184,4 +233,34 @@ export function listedFields(tableSchema: any): string[] {
 		...(tableSchema.columns ?? []).map((column: any) => column?.name),
 		...((tableSchema.extraFields as string[] | undefined) ?? []),
 	].filter((name): name is string => typeof name === 'string' && name !== '');
+}
+
+/**
+ * How the search matches each searchable field of a table (`searchable({ mode })`): every
+ * field of a column that is not `'contains'` (the default), keyed by field (`searchUsing`
+ * fields take their column's mode). Undefined when every field is `'contains'`.
+ */
+export function searchModesOf(tableSchema: any): Record<string, SearchMode> | undefined {
+	const modes: Record<string, SearchMode> = {};
+	for (const column of (tableSchema?.columns ?? []) as any[]) {
+		if (column?.searchable !== true || !column.searchMode || column.searchMode === 'contains') continue;
+		const fields: string[] =
+			Array.isArray(column.searchColumns) && column.searchColumns.length > 0
+				? column.searchColumns
+				: [column.name];
+		for (const field of fields) modes[field] = column.searchMode;
+	}
+	return Object.keys(modes).length > 0 ? modes : undefined;
+}
+
+/**
+ * The answer of a list whose table requires a search (`requireSearch()`) while none is given:
+ * no rows, nothing read.
+ */
+export function needsSearchAnswer(perPage = 10): QueryResult {
+	return {
+		data: [],
+		pagination: { page: 1, limit: perPage, total: 0, pages: 0, hasNext: false, hasPrev: false },
+		needsSearch: true,
+	};
 }

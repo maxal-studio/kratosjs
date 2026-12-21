@@ -67,8 +67,9 @@ export class SchemaValidator {
 		// Validate types for provided fields (also normalizes select values)
 		this.validateTypes(schema, validated);
 
-		// For updates, required is not enforced (partial updates allowed); all
-		// other declared rules still apply to the fields that are present.
+		// For updates, required is enforced only for the fields the payload sends (partial
+		// updates allowed: a field left out keeps its stored value, a field sent empty is
+		// refused); all other declared rules apply to the fields that are present.
 		this.validateRules(schema, validated, { enforceRequired: false, operation: 'edit' });
 
 		// Filter fields
@@ -447,7 +448,10 @@ export class SchemaValidator {
 
 		// Honor a flat `required: true` flag (hand-built/plugin schemas) as an
 		// implicit required rule, in addition to any rules under `validation`.
-		if (opts.enforceRequired && (component as any).required === true) {
+		if (
+			(component as any).required === true &&
+			(opts.enforceRequired || (component.name !== undefined && component.name in (data ?? {})))
+		) {
 			out.push('required');
 		}
 
@@ -462,7 +466,9 @@ export class SchemaValidator {
 			}
 
 			if (typeof rule !== 'string') continue;
-			if (!opts.enforceRequired && rule === 'required') continue;
+			// On update, `required` applies to a field the payload sends (an empty value is refused)
+			if (!opts.enforceRequired && rule === 'required' && !(component.name && component.name in (data ?? {})))
+				continue;
 			if (!resolveValidationCondition(condition, { data, operation: opts.operation })) continue;
 
 			out.push(rule);

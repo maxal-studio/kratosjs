@@ -4,6 +4,8 @@ import type { Panel } from '../../Panel';
 import { checkOperationAccess } from '../access';
 import type { RegisteredResource } from '../types';
 import { getLogger } from '../../http/logger';
+import { TableValidator } from '../../validators/TableValidator';
+import { searchModesOf } from '../listQuery';
 
 /** Shortest query searched. */
 const MIN_QUERY_LENGTH = 2;
@@ -39,6 +41,8 @@ export class SearchController {
 
 			// Searchable resources first (cheap), then each one's access and query, a few at a time
 			const candidates = [...this.panel.getResources()].filter(([, registered]) => {
+				// `static globallySearchable = false` keeps a resource out of global search
+				if (registered.resourceClass.globallySearchable === false) return false;
 				const fields = registered.resourceClass.getGloballySearchableAttributes();
 				return Array.isArray(fields) && fields.length > 0;
 			});
@@ -90,9 +94,12 @@ export class SearchController {
 			);
 			if (searchFields.length === 0) return null;
 
+			const searchModes = searchModesOf(tableSchema);
 			const listed = await resourceInstance.list({
 				search: searchQuery,
 				searchFields,
+				// The columns' own modes (an `exact` column stays exact here)
+				...(searchModes ? { searchModes } : {}),
 				page: 1,
 				perPage: RESULTS_PER_RESOURCE,
 				skipCount: true,
@@ -101,6 +108,9 @@ export class SearchController {
 			if (this.panel.hooks.dataFilter && visible.length > 0) {
 				visible = await this.panel.hooks.dataFilter(visible, slug, 'list', req.authUser);
 			}
+			// The rows were read for this user and are about to be sent (metering, audit); a
+			// refusal leaves this resource out of the results
+			await resourceInstance.runOnRead('search', visible);
 			if (visible.length === 0) return null;
 
 			// Full rows for the title and featured image (one query)
@@ -118,11 +128,9 @@ export class SearchController {
 					);
 					const title = ResourceClass.computeRecordTitle?.(full);
 					const featuredImage = ResourceClass.getRecordFeaturedImage?.(full);
-					const transformedRecord = await this.panel.media.transformFieldsToUrls(
-						record,
-						tableSchema,
-						'table',
-					);
+					const [transformedRecord] = TableValidator.filterColumns(tableSchema, [
+						await this.panel.media.transformFieldsToUrls(record, tableSchema, 'table'),
+					]);
 					return {
 						_id: record._id ?? record.id,
 						title: title || record._id || record.id,

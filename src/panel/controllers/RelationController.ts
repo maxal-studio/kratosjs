@@ -8,7 +8,7 @@ import { checkOperationAccess, getFilteredCapabilitiesBySlug } from '../access';
 import type { RegisteredResource } from '../types';
 import { getPanelResource } from './utils';
 import { applyUserFormSchema, filterRecordFor } from '../recordAccess';
-import { listedFields, sanitizeListQuery } from '../listQuery';
+import { listedFields, needsSearchAnswer, sanitizeListQuery, searchModesOf } from '../listQuery';
 import { t } from '../../i18n/serverT';
 
 /**
@@ -141,12 +141,19 @@ export class RelationController {
 				: tableSchema;
 			const query = sanitizeListQuery(visibleSchema, req.body);
 
+			// A related table that requires a search reads nothing until one is given
+			if ((tableSchema.requireSearch || visibleSchema?.requireSearch) && !query.search) {
+				reply.json(needsSearchAnswer(query.perPage ?? 10));
+				return;
+			}
+
 			const result = await relatedResourceInstance.listRelated({
 				parentId: id,
 				relation,
 				page: query.page ?? 1,
 				perPage: query.perPage ?? 10,
 				search: query.search,
+				...(searchModesOf(tableSchema) ? { searchModes: searchModesOf(tableSchema) } : {}),
 				sort: query.sort,
 				sortDirection: query.sortDirection,
 				filters: query.filters ?? {},
@@ -165,13 +172,17 @@ export class RelationController {
 					'list',
 					req.authUser,
 				);
+				// The total stays the stored count, marked approximate (as for the list)
 				if (visible.length < result.data.length) {
 					result.data = visible;
-					result.pagination = { ...result.pagination, total: visible.length };
+					result.totalIsApproximate = true;
 				}
 			}
 
-			// Apply column formatters and media transform (table schema filtering done in Resource.listRelated)
+			// The related rows were read for this user and are about to be sent (metering, audit)
+			await relatedResourceInstance.runOnRead('relation', result.data);
+
+			// Apply column formatters and media transform
 			if (tableSchema && result.data.length > 0) {
 				// Apply column formatters if any columns have formatters
 				const tableBuilder = this.panel.resourceTable(relatedResource);
@@ -182,6 +193,9 @@ export class RelationController {
 					result.data.map((row: any) => this.panel.media.transformFieldsToUrls(row, tableSchema, 'table')),
 				);
 			}
+
+			// Only the related table's columns leave
+			result.data = relatedResourceInstance.tableColumns(result.data);
 
 			reply.json(result);
 		} catch (error: any) {
@@ -240,13 +254,15 @@ export class RelationController {
 			// Field formatters and media URLs apply to the record (not to the result wrapper)
 			const visible = await filterRecordFor(this.panel, relatedResource, created, 'findById', req.authUser);
 			const formattedCreated = visible ? await applyFieldFormatters(visible, formBuilder) : {};
-			const record = await this.panel.media.transformFieldsToUrls(
+			const shown = await this.panel.media.transformFieldsToUrls(
 				formattedCreated,
 				resourceInstance.getFormSchema(),
 				'form',
 			);
 
-			const recordTitle = relatedResource.resourceClass.computeRecordTitle?.(record);
+			// The title from the stored row; the record leaves with the form's fields only
+			const recordTitle = relatedResource.resourceClass.computeRecordTitle?.(shown);
+			const record = resourceInstance.formFields(shown);
 
 			// One envelope for single-record answers: { data: record, message, metadata }
 			this.panel.invalidateNavigationBadges(relatedResource.resourceClass.getSlug());

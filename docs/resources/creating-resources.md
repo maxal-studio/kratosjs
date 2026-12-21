@@ -168,6 +168,64 @@ See [Relations](./relations.md) for one-to-many, many-to-many (via a join resour
 
 See [Hooks](./hooks.md) for lifecycle hooks like `beforeCreate`, `afterUpdate`, etc.
 
+## Read-Only Resources
+
+A resource whose records are written elsewhere (an audit log, an append-only ledger) can be
+read-only: list, view, export and actions work, create, edit and delete (bulk delete and
+relation creates too) answer 403 `read_only` and the admin hides their buttons, whatever a
+permissions plugin grants:
+
+```typescript
+export class AuditLogResource extends BaseResource {
+	static slug = 'audit-log';
+	static entity = AuditLog;
+	static readOnly = true;
+}
+```
+
+If the database itself refuses a write (PostgreSQL `42501`, MySQL `1142`, for example a
+trigger that guards an append-only table), any resource answers 403 `read_only` instead of
+a server error.
+
+## Custom Write Handlers
+
+`static handlers` replaces the panel's own save with your function for `create`, `update`
+or `delete`. It runs inside a database transaction (`em.transactional`): everything it
+writes commits together when it returns and rolls back when it throws. Validation and the
+hooks still run around it, and the panel reads the stored record again afterwards for the
+after-hooks and the answer.
+
+```typescript
+import { BaseResource, type ResourceHandlers } from '@maxal_studio/kratosjs';
+
+export class SaveResource extends BaseResource {
+	static slug = 'saves';
+	static entity = Save;
+
+	static handlers: ResourceHandlers = {
+		// Return the created record (or an object with its primary key)
+		create: async ({ data, em, user }) => {
+			const save = em.create(Save, { ...data, ownerId: user.id, revision: 1 });
+			em.create(Ledger, { entry: `create ${data.slot}` });
+			await em.flush();
+			return save;
+		},
+		update: async ({ id, data, previous, em }) => {
+			// PostgreSQL: serialise writers of one save with an advisory lock held until commit
+			await em.execute('select pg_advisory_xact_lock(?)', [Number(id)]);
+			const save = await em.findOneOrFail(Save, { id: Number(id) });
+			em.assign(save, { ...data, revision: save.revision + 1 });
+			em.create(Ledger, { entry: `update ${id} from revision ${previous?.revision}` });
+		},
+		delete: async ({ ids, em }) => {
+			await em.nativeDelete(Save, { id: { $in: ids.map(Number) } });
+		},
+	};
+}
+```
+
+On MongoDB, transactions need a replica set.
+
 ## Next Steps
 
 - [Forms](../forms/overview.md) - All available form field types

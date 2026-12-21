@@ -120,19 +120,24 @@ describe('Resource hook pipeline', () => {
 		expect(onError).toHaveBeenCalledWith('action');
 	});
 
-	it('listRelated uses its own hooks and operation, not the list hooks', async () => {
-		const afterList = vi.fn();
-		const afterListRelated = vi.fn();
+	// Gamnoid #45: a relation list also runs the related resource's list hooks
+	it('listRelated runs the list hooks, then its own, with operation listRelated', async () => {
+		const calls: string[] = [];
 		const resource = makeResource({
-			afterList: [async () => afterList()],
-			afterListRelated: [async (ctx: HookContext) => afterListRelated(ctx.operation)],
+			beforeList: [async (ctx: HookContext) => void calls.push(`beforeList:${ctx.operation}`)],
+			beforeListRelated: [async (ctx: HookContext) => void calls.push(`beforeListRelated:${ctx.operation}`)],
+			afterList: [async (ctx: HookContext) => void calls.push(`afterList:${ctx.operation}`)],
+			afterListRelated: [async (ctx: HookContext) => void calls.push(`afterListRelated:${ctx.operation}`)],
 		});
 
 		await resource.listRelated({ parentId: 1, relation: {} as any });
 
-		expect(afterList).not.toHaveBeenCalled();
-		expect(afterListRelated).toHaveBeenCalledTimes(1);
-		expect(afterListRelated).toHaveBeenCalledWith('listRelated');
+		expect(calls).toEqual([
+			'beforeList:listRelated',
+			'beforeListRelated:listRelated',
+			'afterList:listRelated',
+			'afterListRelated:listRelated',
+		]);
 	});
 });
 

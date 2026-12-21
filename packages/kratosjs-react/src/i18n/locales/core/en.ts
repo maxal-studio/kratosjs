@@ -43,6 +43,8 @@ const en = {
 	// Tables.
 	'table.no_records': 'No records found',
 	'table.no_records_hint': 'Try adjusting your search or filters.',
+	'table.needs_search': 'Search to see records',
+	'table.needs_search_hint': 'This table shows records only for a search.',
 	'table.filters': 'Filters',
 	'table.row_actions': 'Row actions',
 

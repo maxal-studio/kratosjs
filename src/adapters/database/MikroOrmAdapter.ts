@@ -1,7 +1,7 @@
 import { EntityManager, EntityMetadata, EntityName, MikroORM, Utils, raw, wrap } from '@mikro-orm/core';
-import { DataAdapter } from './DataAdapter';
+import { DataAdapter, type AdapterReadOptions } from './DataAdapter';
 import { NotFoundError } from '../../http/HttpError';
-import { QueryParams, QueryResult, RelationQueryParams, QueryBuilderRule } from '../../resource/types';
+import { QueryParams, QueryResult, RelationQueryParams, QueryBuilderRule, SearchMode } from '../../resource/types';
 import type {
 	CountMetric,
 	SumMetric,
@@ -16,12 +16,59 @@ import type {
 	GroupingConfig,
 } from '../../tablebuilder/types';
 import { getLogger } from '../../http/logger';
+import { sqlDialect, type SqlDialect } from '../../orm/sqlSchema';
 
 /** Escape special regex characters for safe use inside a RegExp */
 const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** Escape special LIKE characters (%, _, \) for safe use inside a LIKE pattern */
+/** Escape special LIKE characters (%, _, \) with a backslash (MikroORM's `$like`/`$ilike`, no ESCAPE clause) */
 const escapeLike = (value: string): string => value.replace(/[\\%_]/g, '\\$&');
+
+/** The SQL dialects the search fragments are written for (MariaDB uses MySQL's). */
+export type SearchDialect = SqlDialect;
+
+/**
+ * The escape character of the search fragments. Not a backslash: MySQL reads a backslash in a
+ * string literal as an escape itself (`ESCAPE '\'` is a syntax error there unless
+ * NO_BACKSLASH_ESCAPES is set), SQLite has no default LIKE escape at all.
+ */
+const LIKE_ESCAPE = '!';
+
+/**
+ * The SQL fragment and the bound LIKE pattern a search term needs on a dialect: `?? like ?
+ * escape '!'` (SQLite, MySQL, MariaDB; case-insensitive for ASCII there) or `?? ilike ? escape
+ * '!'` (PostgreSQL), with `%`, `_` and `!` in the term escaped. `??` is the column (an
+ * identifier the ORM quotes), `?` the pattern (a bound parameter). Gamnoid #17.
+ */
+export function searchFragment(
+	dialect: SearchDialect,
+	mode: 'contains' | 'prefix' | 'suffix',
+	term: string,
+): { sql: string; pattern: string } {
+	const escaped = String(term).replace(/[!%_]/g, `${LIKE_ESCAPE}$&`);
+	const pattern = mode === 'prefix' ? `${escaped}%` : mode === 'suffix' ? `%${escaped}` : `%${escaped}%`;
+	const operator = dialect === 'postgresql' ? 'ilike' : 'like';
+	return { sql: `?? ${operator} ? escape '${LIKE_ESCAPE}'`, pattern };
+}
+
+/** A `{ from, to }` range filter value: a plain object with only `from`/`to` keys. */
+function isRangeValue(value: unknown): value is { from?: any; to?: any } {
+	if (!value || typeof value !== 'object' || Array.isArray(value) || value instanceof Date) return false;
+	if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) return false;
+	const keys = Object.keys(value);
+	return keys.length > 0 && keys.every(key => key === 'from' || key === 'to');
+}
+
+/** Whether query-builder input holds at least one rule. */
+function hasQueryBuilderRules(input: Record<string, QueryBuilderRule[]> | QueryBuilderRule[]): boolean {
+	if (Array.isArray(input)) return input.length > 0;
+	return Object.values(input).some(rules => Array.isArray(rules) && rules.length > 0);
+}
+
+/** The own keys of a where object, symbols (raw SQL fragments) included. */
+function whereEntries(where: Record<string | symbol, any>): [string | symbol, any][] {
+	return Reflect.ownKeys(where).map(key => [key, (where as any)[key]]);
+}
 
 /** Numeric-ish property types used to coerce string ids to numbers */
 const NUMERIC_TYPES = new Set([
@@ -191,46 +238,59 @@ export class MikroOrmAdapter extends DataAdapter {
 	}
 
 	/**
-	 * Find a single record by ID
+	 * Find a single record by ID. A malformed id (not a number for a numeric key, not an
+	 * ObjectId for a Mongo key) is not found; any other failure (the database) throws.
+	 * `options.scope` is ANDed into the lookup.
 	 */
-	async findById(id: any): Promise<any | null> {
-		try {
-			const entity = await this.em.findOne(this.entity, {
-				[this.pk]: this.coerceId(id),
-			} as any);
-			return entity ? this.serialize(entity) : null;
-		} catch {
-			// Invalid id format (e.g. malformed ObjectId)
-			return null;
-		}
+	async findById(id: any, options: AdapterReadOptions = {}): Promise<any | null> {
+		if (!this.isUsableId(id)) return null;
+		const where = await this.scopedWhere({ [this.pk]: this.coerceId(id) }, options.scope);
+		const entity = await this.em.findOne(
+			this.entity,
+			where as any,
+			options.refresh ? ({ refresh: true } as any) : undefined,
+		);
+		return entity ? this.serialize(entity) : null;
 	}
 
 	/**
-	 * Find multiple records by IDs (batch operation)
-	 * Returns records in the same order as the input IDs where possible
+	 * Find multiple records by IDs (batch operation). Returns records in the same order as
+	 * the input IDs; ids that are missing, malformed or out of `options.scope` are left out.
 	 */
-	async findByIds(ids: any[]): Promise<any[]> {
-		// An id that can't be a numeric key is left out (it matches no record)
-		const numeric = this.hasNumericPk();
-		const usable = numeric ? ids.filter(id => !Number.isNaN(Number(id))) : ids;
+	async findByIds(ids: any[], options: AdapterReadOptions = {}): Promise<any[]> {
+		const usable = ids.filter(id => this.isUsableId(id));
 		if (usable.length === 0) return [];
-		try {
-			const coerced = usable.map(id => this.coerceId(id));
-			const entities = await this.em.find(this.entity, {
-				[this.pk]: { $in: coerced },
-			} as any);
-			const map = new Map<string, any>();
-			for (const entity of entities) {
-				map.set(String((entity as any)[this.pk]), this.serialize(entity));
-			}
-			return usable.map(id => map.get(String(id))).filter((doc): doc is any => doc !== undefined);
-		} catch (error) {
-			// One malformed id (e.g. not an ObjectId) fails the whole query: load the ids one
-			// by one instead, so the others are still found (findById skips a bad one)
-			getLogger().debug('findByIds: query failed, loading the ids one by one', { error });
-			const rows = await Promise.all(usable.map(id => this.findById(id)));
-			return rows.filter((doc): doc is any => doc !== null && doc !== undefined);
+		const coerced = usable.map(id => this.coerceId(id));
+		const where = await this.scopedWhere({ [this.pk]: { $in: coerced } }, options.scope);
+		const entities = await this.em.find(this.entity, where as any);
+		const map = new Map<string, any>();
+		for (const entity of entities) {
+			map.set(String((entity as any)[this.pk]), this.serialize(entity));
 		}
+		return usable.map(id => map.get(String(id))).filter((doc): doc is any => doc !== undefined);
+	}
+
+	/**
+	 * Whether `id` can be a key of this entity: a number for a numeric key, a 24-hex string
+	 * (or an ObjectId) for a Mongo ObjectId key. Such an id matches no record; any other id
+	 * is queried, and a failing query is an error, not "not found".
+	 */
+	private isUsableId(id: any): boolean {
+		if (id === null || id === undefined || id === '') return false;
+		if (this.hasNumericPk()) return !Number.isNaN(Number(id));
+		const prop: any = this.meta.properties[this.pk];
+		const type = String(prop?.type ?? '').toLowerCase();
+		if (this.isMongo() && (type === 'objectid' || this.pk === '_id')) {
+			if (typeof id === 'string') return /^[0-9a-f]{24}$/i.test(id);
+			return typeof id === 'object'; // an ObjectId instance
+		}
+		return true;
+	}
+
+	/** `base` ANDed with a scope (a hook's `ctx.scope`), relation filters resolved. */
+	private async scopedWhere(base: Record<string, any>, scope?: Record<string | symbol, any>): Promise<any> {
+		if (scope === undefined) return base;
+		return this.resolveRelationFilters(this.mergeWhere([base, scope]));
 	}
 
 	/** The primary key's property name (`id`, `_id`, or e.g. `code`). */
@@ -280,38 +340,59 @@ export class MikroOrmAdapter extends DataAdapter {
 	// Where-clause building
 	// ============================================================================
 
-	/** Case-insensitive "contains" condition for the current platform */
-	private containsCondition(value: string): any {
-		if (this.isMongo()) {
-			return new RegExp(escapeRegex(String(value)), 'i');
+	/** The SQL dialect of the search fragments (undefined: another platform, `$like` is used). */
+	private searchDialect(): SearchDialect | undefined {
+		try {
+			return sqlDialect(this.em.getPlatform());
+		} catch {
+			return undefined;
 		}
-		return { $like: `%${escapeLike(String(value))}%` };
-	}
-
-	/** Case-insensitive "starts with" condition for the current platform */
-	private startsWithCondition(value: string): any {
-		if (this.isMongo()) {
-			return new RegExp(`^${escapeRegex(String(value))}`, 'i');
-		}
-		return { $like: `${escapeLike(String(value))}%` };
-	}
-
-	/** Case-insensitive "ends with" condition for the current platform */
-	private endsWithCondition(value: string): any {
-		if (this.isMongo()) {
-			return new RegExp(`${escapeRegex(String(value))}$`, 'i');
-		}
-		return { $like: `%${escapeLike(String(value))}` };
 	}
 
 	/**
-	 * Build a where object from KratosJs filters
+	 * A case-insensitive "contains" / "starts with" / "ends with" condition on a field, as a
+	 * where object. MongoDB: a RegExp with the term escaped. SQL: a raw `LIKE ? ESCAPE '!'`
+	 * (`ILIKE` on PostgreSQL) on the field's column, so `%` and `_` in the term match only
+	 * themselves on every dialect. A relation path (`a->b`, `a.b`) keeps MikroORM's
+	 * `$like`/`$ilike` (backslash-escaped), which has no ESCAPE clause.
+	 */
+	private likeWhere(field: string, mode: 'contains' | 'prefix' | 'suffix', term: string): any {
+		const value = String(term);
+		if (this.isMongo()) {
+			const body = escapeRegex(value);
+			const source = mode === 'prefix' ? `^${body}` : mode === 'suffix' ? `${body}$` : body;
+			return { [this.mapField(field)]: new RegExp(source, 'i') };
+		}
+		const dialect = this.searchDialect();
+		const prop: any =
+			field.includes('->') || field.includes('.') ? undefined : this.meta.properties[this.mapField(field)];
+		const column = prop?.fieldNames?.[0];
+		if (!dialect || !column || prop.persist === false || prop.formula) {
+			const escaped = escapeLike(value);
+			const pattern = mode === 'prefix' ? `${escaped}%` : mode === 'suffix' ? `%${escaped}` : `%${escaped}%`;
+			return {
+				[field.includes('->') ? field : this.mapField(field)]: {
+					[dialect === 'postgresql' ? '$ilike' : '$like']: pattern,
+				},
+			};
+		}
+		const fragment = searchFragment(dialect, mode, value);
+		return { [raw((alias: string) => `${alias}.${fragment.sql}`, [column, fragment.pattern]) as any]: [] };
+	}
+
+	/**
+	 * Build a where object from KratosJs filters. Strict: the filters reach here after the
+	 * hooks (the client's empty values were removed before them), so every value is applied
+	 * as given and only `undefined` means "no filter":
+	 * - `null` is `IS NULL`, `''` an equality, an array `$in` (an empty one matches nothing);
+	 * - a `{ from, to }` range applies the ends that are set; a range with neither throws.
 	 */
 	private buildInternalFiltersQuery(filters: Record<string, any>): any {
 		const query: any = {};
+		const empty = (v: unknown) => v === undefined || v === null || v === '';
 
 		for (const [rawKey, value] of Object.entries(filters)) {
-			if (value === undefined || value === null || value === '') {
+			if (value === undefined) {
 				continue;
 			}
 
@@ -319,32 +400,29 @@ export class MikroOrmAdapter extends DataAdapter {
 			const key = rawKey.includes('->') ? rawKey : this.mapField(rawKey);
 
 			// Date range filters ({ from, to })
-			if (
-				typeof value === 'object' &&
-				!Array.isArray(value) &&
-				!(value instanceof Date) &&
-				(value.from !== undefined || value.to !== undefined)
-			) {
+			if (isRangeValue(value)) {
 				const range: any = {};
-				if (value.from) {
+				if (!empty(value.from)) {
 					range.$gte = new Date(value.from);
 				}
-				if (value.to) {
+				if (!empty(value.to)) {
 					const toDate = new Date(value.to);
 					toDate.setHours(23, 59, 59, 999);
 					range.$lte = toDate;
 				}
-				if (Object.keys(range).length > 0) {
-					query[key] = range;
+				if (Object.keys(range).length === 0) {
+					throw new Error(
+						`[kratosjs] Filter "${rawKey}" on "${this.entityName}" is a range with neither "from" nor "to": ` +
+							'set an end or leave the filter undefined.',
+					);
 				}
+				query[key] = range;
 			}
-			// Arrays (multi-select filters)
+			// Arrays (multi-select filters): an empty one matches nothing
 			else if (Array.isArray(value)) {
-				if (value.length > 0) {
-					query[key] = { $in: value };
-				}
+				query[key] = { $in: value };
 			}
-			// Scalars (booleans, strings, numbers)
+			// Scalars (booleans, strings, numbers, null)
 			else {
 				query[key] = value;
 			}
@@ -357,29 +435,34 @@ export class MikroOrmAdapter extends DataAdapter {
 	 * Build search conditions across searchable fields.
 	 * Space-separated terms are AND'ed; each term must match at least one field.
 	 */
-	private buildInternalSearchQuery(search: string, fields: string[]): any {
+	private buildInternalSearchQuery(search: string, fields: string[], modes: Record<string, SearchMode> = {}): any {
 		if (!search || fields.length === 0) {
 			return {};
 		}
 
-		const terms = search
-			.trim()
-			.split(/\s+/)
-			.filter(term => term.length > 0);
+		const whole = search.trim();
+		const terms = whole.split(/\s+/).filter(term => term.length > 0);
 
 		if (terms.length === 0) {
 			return {};
 		}
 
-		const termCondition = (term: string) => ({
-			$or: fields.map(field => ({ [this.mapField(field)]: this.containsCondition(term) })),
-		});
+		// Fields in `exact` mode match the whole search text; the others every term
+		const exact = fields.filter(field => modes[field] === 'exact');
+		const fuzzy = fields.filter(field => modes[field] !== 'exact');
+		const alternatives: any[] = [];
 
-		if (terms.length === 1) {
-			return termCondition(terms[0]);
+		if (fuzzy.length > 0) {
+			const termCondition = (term: string) => ({
+				$or: fuzzy.map(field => this.likeWhere(field, modes[field] === 'prefix' ? 'prefix' : 'contains', term)),
+			});
+			alternatives.push(terms.length === 1 ? termCondition(terms[0]) : { $and: terms.map(termCondition) });
+		}
+		for (const field of exact) {
+			alternatives.push({ [this.mapField(field)]: whole });
 		}
 
-		return { $and: terms.map(termCondition) };
+		return alternatives.length === 1 ? alternatives[0] : { $or: alternatives };
 	}
 
 	/**
@@ -419,7 +502,7 @@ export class MikroOrmAdapter extends DataAdapter {
 				const orConditions: any[] = [];
 				for (const group of data.groups) {
 					const groupQuery = this.buildInternalQueryBuilderQuery(group.rules);
-					if (Object.keys(groupQuery).length > 0) {
+					if (Reflect.ownKeys(groupQuery).length > 0) {
 						orConditions.push(groupQuery);
 					}
 				}
@@ -499,21 +582,21 @@ export class MikroOrmAdapter extends DataAdapter {
 
 				case 'contains':
 					if (value) {
-						conditions.push({ [field]: this.containsCondition(value) });
+						conditions.push(this.likeWhere(field, 'contains', value));
 					}
 					break;
 
 				case 'startsWith':
 				case 'starts_with':
 					if (value) {
-						conditions.push({ [field]: this.startsWithCondition(value) });
+						conditions.push(this.likeWhere(field, 'prefix', value));
 					}
 					break;
 
 				case 'endsWith':
 				case 'ends_with':
 					if (value) {
-						conditions.push({ [field]: this.endsWithCondition(value) });
+						conditions.push(this.likeWhere(field, 'suffix', value));
 					}
 					break;
 
@@ -542,7 +625,8 @@ export class MikroOrmAdapter extends DataAdapter {
 					break;
 
 				case 'in':
-					if (Array.isArray(value) && value.length > 0) {
+					// An empty list matches nothing (the client's empty rules are removed before the hooks)
+					if (Array.isArray(value)) {
 						conditions.push({ [field]: { $in: value } });
 					}
 					break;
@@ -690,9 +774,12 @@ export class MikroOrmAdapter extends DataAdapter {
 	 * joins into the same query (to-many relations are paginated through a subquery).
 	 * MongoDB (no joins): the related ids are loaded first and the condition becomes an
 	 * `$in` on the relation.
+	 *
+	 * Fails closed: a filter on an unknown relation (or one without target metadata, or
+	 * whose lookup fails) throws instead of being dropped, which would widen the list.
 	 */
 	private async resolveRelationFilters(query: any): Promise<any> {
-		if (!query || typeof query !== 'object' || Object.keys(query).length === 0) {
+		if (!query || typeof query !== 'object' || Reflect.ownKeys(query).length === 0) {
 			return query;
 		}
 
@@ -703,52 +790,51 @@ export class MikroOrmAdapter extends DataAdapter {
 			else resolved[key] = condition;
 		};
 
-		for (const [key, value] of Object.entries(query)) {
-			if (key.includes('->')) {
+		for (const [key, value] of whereEntries(query)) {
+			if (typeof key === 'string' && key.includes('->')) {
 				const [relationPath, ...nestedParts] = key.split('->');
 				const nestedField = nestedParts.join('.');
 				const prop = this.meta.properties[relationPath];
 
 				if (!prop || !prop.type) {
-					getLogger().warn(
-						`Relation "${relationPath}" not found on entity "${this.entityName}". ` +
-							`Cannot resolve filter "${key}".`,
+					throw new Error(
+						`[kratosjs] Relation "${relationPath}" not found on entity "${this.entityName}": ` +
+							`cannot apply the filter "${key}".`,
 					);
+				}
+
+				const targetMeta = prop.targetMeta;
+				if (!targetMeta) {
+					throw new Error(
+						`[kratosjs] "${relationPath}" on "${this.entityName}" is not a relation: ` +
+							`cannot apply the filter "${key}".`,
+					);
+				}
+				const targetField = this.mapField(nestedField, targetMeta);
+
+				if (!this.isMongo()) {
+					// { author: { name: value } } / { author: { company: { name: value } } }
+					const condition = targetField
+						.split('.')
+						.reduceRight<any>((inner, part) => ({ [part]: inner }), value);
+					add(relationPath, condition);
 					continue;
 				}
 
-				try {
-					const targetMeta = prop.targetMeta;
-					if (!targetMeta) {
-						getLogger().warn(`Relation "${relationPath}" has no target metadata; cannot resolve "${key}".`);
-						continue;
-					}
-					const targetField = this.mapField(nestedField, targetMeta);
-
-					if (!this.isMongo()) {
-						// { author: { name: value } } / { author: { company: { name: value } } }
-						const condition = targetField
-							.split('.')
-							.reduceRight<any>((inner, part) => ({ [part]: inner }), value);
-						add(relationPath, condition);
-						continue;
-					}
-
-					const targetPk = targetMeta.primaryKeys[0];
-					const matching = await this.em.find(targetMeta.class, { [targetField]: value } as any, {
-						fields: [targetPk] as any,
-					});
-					const ids = matching.map((doc: any) => doc[targetPk]);
-					add(relationPath, { $in: ids });
-				} catch (error) {
-					getLogger().warn(`Failed to resolve relation filter for ${key}`, { error });
-				}
+				const targetPk = targetMeta.primaryKeys[0];
+				const matching = await this.em.find(targetMeta.class, { [targetField]: value } as any, {
+					fields: [targetPk] as any,
+				});
+				const ids = matching.map((doc: any) => doc[targetPk]);
+				add(relationPath, { $in: ids });
 			} else if (key === '$and' || key === '$or') {
 				if (Array.isArray(value)) {
 					const conditions = await Promise.all(
 						value.map(condition => this.resolveRelationFilters(condition)),
 					);
 					resolved[key] = key === '$and' && resolved.$and ? [...resolved.$and, ...conditions] : conditions;
+				} else {
+					resolved[key] = value;
 				}
 			} else {
 				resolved[key] = value;
@@ -758,16 +844,25 @@ export class MikroOrmAdapter extends DataAdapter {
 		return resolved;
 	}
 
+	/** A condition no record matches. */
+	private matchNothing(): Record<string, any> {
+		return { [this.pk]: { $in: [] } };
+	}
+
 	/**
-	 * Merge multiple where parts; conflicting top-level keys are pushed into `$and`
+	 * Merge where parts into one (all must match); conflicting top-level keys are pushed
+	 * into `$and`. `undefined`/`null` parts are skipped (nothing was asked); an **empty**
+	 * part (`{}`) matches nothing: it stands for a condition that was asked for and came
+	 * out empty, and dropping it would widen the query.
 	 */
 	private mergeWhere(parts: any[]): any {
 		const result: any = {};
 		const and: any[] = [];
 
-		for (const part of parts) {
-			if (!part || Object.keys(part).length === 0) continue;
-			for (const [key, value] of Object.entries(part)) {
+		for (const given of parts) {
+			if (given === undefined || given === null) continue;
+			const part = typeof given === 'object' && Reflect.ownKeys(given).length === 0 ? this.matchNothing() : given;
+			for (const [key, value] of whereEntries(part)) {
 				if (key === '$and' && Array.isArray(result.$and)) {
 					result.$and = [...result.$and, ...(value as any[])];
 				} else if (key in result) {
@@ -788,21 +883,27 @@ export class MikroOrmAdapter extends DataAdapter {
 	/**
 	 * Builds a MikroORM where object from QueryParams for use in widgets/hooks.
 	 * Returns the same where object used in list queries; can be passed to em.count()/em.find().
+	 * Includes `params.scope` (a hook's `ctx.scope`).
 	 */
 	async buildFiltersQuery(params: QueryParams): Promise<any> {
 		const parts: any[] = [];
 
-		if (params.filters && Object.keys(params.filters).length > 0) {
+		// A part is added only when something was asked for: it then must come out non-empty
+		if (params.filters && Object.values(params.filters).some(value => value !== undefined)) {
 			parts.push(this.buildInternalFiltersQuery(params.filters));
 		}
 
-		if (params.queryBuilders && Object.keys(params.queryBuilders).length > 0) {
+		if (params.queryBuilders && hasQueryBuilderRules(params.queryBuilders)) {
 			parts.push(this.buildInternalQueryBuilderQuery(params.queryBuilders));
 		}
 
 		const searchFields = params.searchFields ?? this.searchableFields;
-		if (params.search && searchFields.length > 0) {
-			parts.push(this.buildInternalSearchQuery(params.search, searchFields));
+		if (params.search && params.search.trim() !== '' && searchFields.length > 0) {
+			parts.push(this.buildInternalSearchQuery(params.search, searchFields, params.searchModes));
+		}
+
+		if (params.scope !== undefined) {
+			parts.push(params.scope);
 		}
 
 		const merged = this.mergeWhere(parts);
@@ -1169,7 +1270,7 @@ export class MikroOrmAdapter extends DataAdapter {
 
 		qb.select(selects);
 
-		if (where && Object.keys(where).length > 0) {
+		if (where && Reflect.ownKeys(where).length > 0) {
 			qb.where(where);
 		}
 
@@ -1200,7 +1301,7 @@ export class MikroOrmAdapter extends DataAdapter {
 		const em = this.em as any; // MongoEntityManager
 		const pipeline: any[] = [];
 
-		if (where && Object.keys(where).length > 0) {
+		if (where && Reflect.ownKeys(where).length > 0) {
 			const matched = await this.em.find(this.entity, where, { fields: [this.pk] as any });
 			const ids = matched.map((doc: any) => doc[this.pk]);
 			pipeline.push({ $match: { _id: { $in: ids } } });
@@ -1331,7 +1432,7 @@ export class MikroOrmAdapter extends DataAdapter {
 		}
 
 		const where = {
-			$or: searchableFields.map(field => ({ [this.mapField(field)]: this.containsCondition(query) })),
+			$or: searchableFields.map(field => this.likeWhere(field, 'contains', query)),
 		};
 
 		const entities = await this.em.find(this.entity, where as any, { limit });

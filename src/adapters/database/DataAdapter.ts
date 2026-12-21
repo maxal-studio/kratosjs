@@ -1,6 +1,19 @@
 import { QueryParams, QueryResult, RelationQueryParams } from '../../resource/types';
 
 /**
+ * Options of the adapter's reads by id.
+ */
+export interface AdapterReadOptions {
+	/**
+	 * A filter the record must also match (a hook's `ctx.scope`): a record outside it is
+	 * "not found". An adapter must apply it; one that ignores it serves records out of scope.
+	 */
+	scope?: Record<string | symbol, any>;
+	/** Read the stored row again even when the request's identity map holds it. */
+	refresh?: boolean;
+}
+
+/**
  * Abstract base class for database adapters
  * The built-in implementation is MikroOrmAdapter, which supports both SQL
  * (MySQL, MariaDB, PostgreSQL, SQLite) and NoSQL (MongoDB) via MikroORM drivers.
@@ -16,16 +29,19 @@ export abstract class DataAdapter {
 	/**
 	 * Find a single record by ID
 	 * @param id - The record ID
-	 * @returns The record or null if not found
+	 * @param options - `scope`: a filter the record must also match
+	 * @returns The record, or null when no record has this id (or it is out of `scope`). A
+	 *   malformed id is not found; any other failure (the database) must throw.
 	 */
-	abstract findById(id: any): Promise<any | null>;
+	abstract findById(id: any, options?: AdapterReadOptions): Promise<any | null>;
 
 	/**
 	 * Find multiple records by IDs (batch operation)
 	 * @param ids - Array of record IDs
+	 * @param options - `scope`: a filter the records must also match
 	 * @returns Array of records (in same order as IDs where possible)
 	 */
-	abstract findByIds(ids: any[]): Promise<any[]>;
+	abstract findByIds(ids: any[], options?: AdapterReadOptions): Promise<any[]>;
 
 	/** The primary key's property name in the records this adapter returns. Default `id`. */
 	getPrimaryKeyName(): string {
@@ -56,6 +72,8 @@ export abstract class DataAdapter {
 
 	/**
 	 * Builds a database-specific query/filter from QueryParams for use in widgets/hooks.
+	 * It must include `params.scope` (ANDed) and fail closed: a value it cannot apply
+	 * throws, an empty list matches nothing, only `undefined` means "no filter".
 	 * This allows widgets to build queries with the same filters as the current list view.
 	 *
 	 * For MikroOrmAdapter this returns a MikroORM `where` object usable with

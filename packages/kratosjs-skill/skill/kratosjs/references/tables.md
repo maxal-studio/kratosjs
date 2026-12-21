@@ -75,4 +75,6 @@ See `references/actions.md`. Do not add view/edit/delete here — they're built 
 
 ## Query & layout methods
 
-`.searchable()`, `.paginate(n)`, `.simplePagination()` (no count query; previous/next only — for large tables), `.paginationPageOptions([...])`, `.defaultSort(field, 'asc'|'desc')`, `.filters([...])` (→ `references/filters.md`), `.groupBy(field)` / `.grouping(...)`, `.metrics([...])`, `.tabs([...])`, `.poll(ms)`, `.striped()`, `.exportable()`, `.queryBuilder(...)`, `.defaultLayout(...)`, `.gridColumns(...)`, `.showColumnSettings()`.
+`.searchable()`, `.paginate(n)`, `.simplePagination()` (no count query; previous/next only — for large tables), `.requireSearch()` (v5: no rows until a search is given; answers `needsSearch: true`), `.paginationPageOptions([...])`, `.defaultSort(field, 'asc'|'desc')`, `.filters([...])` (→ `references/filters.md`), `.groupBy(field)` / `.grouping(...)`, `.metrics([...])`, `.tabs([...])`, `.poll(ms)`, `.striped()`, `.exportable()`, `.queryBuilder(...)`, `.defaultLayout(...)`, `.gridColumns(...)`, `.showColumnSettings()`.
+
+Column search modes (v5): `TextColumn.make('email').searchable({ mode: 'exact' })` (whole search text), `'prefix'`, or `'contains'` (default). `contains`/`prefix` are case-insensitive everywhere and treat `%`/`_` literally.

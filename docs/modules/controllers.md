@@ -39,32 +39,32 @@ Paths are prefixed with `panel.getBasePath()` (`pipeline.ts:228`). Routes are re
 
 Every route runs the same chain (`pipeline.ts:144-171`): ORM context → locale context → `panel.getMiddleware()` → auth → (resolveResource) → full request context → handler. In the table, "auth req" means `authMiddleware`. **It is only added when an auth manager is configured** (`pipeline.ts:157`). Without auth, every "auth req" route is open.
 
-| Method | Path                                              | Handler                                                       | Auth           | Access checks in the handler                                                                           |
-| ------ | ------------------------------------------------- | ------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------ |
-| GET    | `/meta`                                           | inline → `panel.getMetadata` (`pipeline.ts:242`)              | optional       | `metadataFilter` (see `panel.md`)                                                                      |
-| GET    | `/meta/badges`                                    | inline → `panel.getBadges` (`:251`), `?resources=a,b&pages=c` | optional       | see `panel.md`                                                                                         |
-| \*     | `/auth/*`                                         | `authManager.getRouteDefinitions()` (`:268-279`)              | none           | see `auth.md`                                                                                          |
-| GET    | `/pages/:page`                                    | `PageController.handlePageData`                               | req            | `pageAccessCheck`, `pageBlocksFilter`                                                                  |
-| POST   | `/global-search`                                  | `SearchController.handleGlobalSearch`                         | req            | read (`canView`) for each resource, `tableSchemaFilter`, `dataFilter('list')`                          |
-| POST   | `/media/upload`                                   | `MediaController.handleUpload` (upload body limit)            | req            | `mediaUploadAccessCheck` (see `media.md`)                                                              |
-| POST   | `/media/delete`                                   | `MediaController.handleDelete`                                | req            | `mediaDeleteAccessCheck`, or else a valid receipt                                                      |
-| GET    | `/media/file/:bucket/:token`                      | `MediaController.handlePrivateFile`                           | none           | the signed URL (local adapter only)                                                                    |
-| GET    | `/:resource/schema/form`                          | `SchemaController.handleFormSchema`                           | req + resource | **none** (capabilities are only reported)                                                              |
-| GET    | `/:resource/schema/table`                         | `SchemaController.handleTableSchema`                          | req + resource | **none** (capabilities are only reported)                                                              |
-| POST   | `/:resource`                                      | `CrudController.handleCreate`                                 | req + resource | `canCreate`                                                                                            |
-| GET    | `/:resource/relations`                            | `RelationController.handleRelations`                          | req + resource | related `canView`, **only if `capabilitiesFilter` is set**                                             |
-| POST   | `/:resource/:id/relations/:relationName/list`     | `RelationController.handleRelationData`                       | req + resource | parent `canView`, related `canView`, parent `dataFilter('findById')`                                   |
-| POST   | `/:resource/:id/relations/:relationName`          | `RelationController.handleCreateRelation`                     | req + resource | parent `canView`, related `canCreate`, parent `dataFilter('findById')`                                 |
-| PATCH  | `/:resource/:id/relations/:relationName/:pivotId` | `RelationController.handleUpdateRelation`                     | req + resource | always 400 `relation.update_unsupported`                                                               |
-| POST   | `/:resource/media/upload`                         | `MediaController.handleUpload`                                | req + resource | `canCreate \|\| canEdit`, plus the upload hook                                                         |
-| POST   | `/:resource/media/delete`                         | `MediaController.handleDelete`                                | req + resource | `canCreate \|\| canEdit`, plus the delete hook or receipt                                              |
-| GET    | `/:resource/:id`                                  | `CrudController.handleFindById`                               | req + resource | `canView`, find hooks, `dataFilter('findById')`                                                        |
-| POST   | `/:resource/list`                                 | `CrudController.handleList`                                   | req + resource | `canView`, `tableSchemaFilter`, `dataFilter('list')`                                                   |
-| POST   | `/:resource/widgets`                              | `CrudController.handleWidgets`                                | req + resource | `canView`, `tableSchemaFilter` (widgets), `beforeList`                                                 |
-| POST   | `/:resource/export`                               | `CrudController.handleExport`                                 | req + resource | `canView`, the action must be an `exportsTo(format)` action, `actionAccessCheck`, `dataFilter('list')` |
-| POST   | `/:resource/update/:id`                           | `CrudController.handleUpdate`                                 | req + resource | `canEdit`, find hooks, `dataFilter('update')`                                                          |
-| POST   | `/:resource/bulk-delete`                          | `CrudController.handleDelete` (`{ ids }`)                     | req + resource | `canDelete`, find hooks, `dataFilter('delete')`                                                        |
-| POST   | `/:resource/actions`                              | `CrudController.handleAction`                                 | req + resource | `canView`, declared in the filtered table, `actionAccessCheck`, `dataFilter('update')` on targets      |
+| Method | Path                                              | Handler                                                       | Auth           | Access checks in the handler                                                                                                       |
+| ------ | ------------------------------------------------- | ------------------------------------------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/meta`                                           | inline → `panel.getMetadata` (`pipeline.ts:242`)              | optional       | `metadataFilter` (see `panel.md`)                                                                                                  |
+| GET    | `/meta/badges`                                    | inline → `panel.getBadges` (`:251`), `?resources=a,b&pages=c` | optional       | see `panel.md`                                                                                                                     |
+| \*     | `/auth/*`                                         | `authManager.getRouteDefinitions()` (`:268-279`)              | none           | see `auth.md`                                                                                                                      |
+| GET    | `/pages/:page`                                    | `PageController.handlePageData`                               | req            | `pageAccessCheck`, `pageBlocksFilter`                                                                                              |
+| POST   | `/global-search`                                  | `SearchController.handleGlobalSearch`                         | req            | read (`canView`) for each resource not `globallySearchable = false`, `tableSchemaFilter`, `dataFilter('list')`, `onRead('search')` |
+| POST   | `/media/upload`                                   | `MediaController.handleUpload` (upload body limit)            | req            | `mediaUploadAccessCheck` (see `media.md`)                                                                                          |
+| POST   | `/media/delete`                                   | `MediaController.handleDelete`                                | req            | `mediaDeleteAccessCheck`, or else a valid receipt                                                                                  |
+| GET    | `/media/file/:bucket/:token`                      | `MediaController.handlePrivateFile`                           | none           | the signed URL (local adapter only)                                                                                                |
+| GET    | `/:resource/schema/form`                          | `SchemaController.handleFormSchema`                           | req + resource | **none** (capabilities are only reported)                                                                                          |
+| GET    | `/:resource/schema/table`                         | `SchemaController.handleTableSchema`                          | req + resource | **none** (capabilities are only reported)                                                                                          |
+| POST   | `/:resource`                                      | `CrudController.handleCreate`                                 | req + resource | `canCreate`                                                                                                                        |
+| GET    | `/:resource/relations`                            | `RelationController.handleRelations`                          | req + resource | related `canView`, **only if `capabilitiesFilter` is set**                                                                         |
+| POST   | `/:resource/:id/relations/:relationName/list`     | `RelationController.handleRelationData`                       | req + resource | parent `canView`, related `canView`, parent `dataFilter('findById')`                                                               |
+| POST   | `/:resource/:id/relations/:relationName`          | `RelationController.handleCreateRelation`                     | req + resource | parent `canView`, related `canCreate`, parent `dataFilter('findById')`                                                             |
+| PATCH  | `/:resource/:id/relations/:relationName/:pivotId` | `RelationController.handleUpdateRelation`                     | req + resource | always 400 `relation.update_unsupported`                                                                                           |
+| POST   | `/:resource/media/upload`                         | `MediaController.handleUpload`                                | req + resource | `canCreate \|\| canEdit`, plus the upload hook                                                                                     |
+| POST   | `/:resource/media/delete`                         | `MediaController.handleDelete`                                | req + resource | `canCreate \|\| canEdit`, plus the delete hook or receipt                                                                          |
+| GET    | `/:resource/:id`                                  | `CrudController.handleFindById`                               | req + resource | `canView`, find hooks, `dataFilter('findById')`                                                                                    |
+| POST   | `/:resource/list`                                 | `CrudController.handleList`                                   | req + resource | `canView`, `tableSchemaFilter`, `dataFilter('list')`                                                                               |
+| POST   | `/:resource/widgets`                              | `CrudController.handleWidgets`                                | req + resource | `canView`, `tableSchemaFilter` (widgets), `beforeList`                                                                             |
+| POST   | `/:resource/export`                               | `CrudController.handleExport`                                 | req + resource | `canView`, the action must be an `exportsTo(format)` action, `actionAccessCheck`, `dataFilter('export')`, `onRead('export')`       |
+| POST   | `/:resource/update/:id`                           | `CrudController.handleUpdate`                                 | req + resource | `canEdit`, find hooks, `dataFilter('update')`                                                                                      |
+| POST   | `/:resource/bulk-delete`                          | `CrudController.handleDelete` (`{ ids }`)                     | req + resource | `canDelete`, find hooks, `dataFilter('delete')`                                                                                    |
+| POST   | `/:resource/actions`                              | `CrudController.handleAction`                                 | req + resource | `canView`, declared in the filtered table, `actionAccessCheck`, `dataFilter('action', { action })` on targets                      |
 
 A "resource" route answers 404 `resource_not_found` for an unknown slug (`pipeline.ts:111-127`).
 
@@ -76,25 +76,29 @@ A "resource" route answers 404 `resource_not_found` for an unknown slug (`pipeli
 - **`authorizeRecordIds`** (`recordAccess.ts:63-92`): de-duplicates and stringifies ids and drops `null`, `undefined` and `''`. It loads them with `resource.findManyById` (see `resource.md`); ids the find hooks hide count as missing. The found records then go through `dataFilter(op)`. **If any record is dropped, the result is `{ ids: [], denied: true }`** and the whole request is refused (`:88-90`). `rows` holds the full rows only on the path without find hooks.
 - **Panel filter hooks are single-slot.** Each `register*Hook` assigns a single field (`Panel.ts:2653-2748`), so a second plugin registering `dataFilter`, `capabilitiesFilter` and so on **replaces** the first.
 
-### `dataFilter(records, slug, operation, user)`: the operation names used
+### `dataFilter(records, slug, operation, user, details?)`: the operation names used
 
-| Where                                              | operation  | when records are dropped                                               |
-| -------------------------------------------------- | ---------- | ---------------------------------------------------------------------- |
-| `GET /:resource/:id` (`CrudController.ts:150-162`) | `findById` | 403 `record.access_denied_view`                                        |
-| create answer (`:94`)                              | `findById` | the record is **still created**, and the reply is `201 { data: null }` |
-| update target (`:529`)                             | `update`   | 403 `record.access_denied_update`                                      |
-| update answer (`:555`)                             | `findById` | `data: null`                                                           |
-| bulk delete (`:606-621`)                           | `delete`   | any drop → 403 for all. None found → 404                               |
-| actions with `recordIds` (`:721-739`)              | `update`   | any drop → 403 `action.no_permission_bulk`. None found → 404           |
-| list (`:224-240`)                                  | `list`     | rows removed, `total` rewritten (see Gotchas)                          |
-| export, both paths (`:471-473`)                    | `list`     | rows removed silently                                                  |
-| relation parent (`RelationController.ts:49-60`)    | `findById` | 403                                                                    |
-| relation list (`:161-172`)                         | `list`     | rows removed, `total = visible.length`                                 |
-| relation create answer (`:241-242`)                | `findById` | the reply is `data: {}`                                                |
-| global search (`SearchController.ts:101-103`)      | `list`     | rows removed                                                           |
-| widgets, page widgets                              | —          | **never called**                                                       |
+`dataFilter` gets **stored rows** (every column on by-id reads; on lists the list projection: columns + `extraFields`). `authorizeRecordIds` passes the full rows. After `dataFilter` the read endpoints call `resource.runOnRead(operation, rows)` (`'view'`, `'list'`, `'relation'`, `'export'`, `'search'`), then formatters/media, then cut the answer with `formFields` / `tableColumns`.
 
-`DataOperation` also contains `'create'` and `'read'` (`PanelHooks.ts:4`), but no controller passes either.
+| Where                                              | operation               | when records are dropped                                               |
+| -------------------------------------------------- | ----------------------- | ---------------------------------------------------------------------- |
+| `GET /:resource/:id` (`CrudController.ts:150-162`) | `findById`              | 403 `record.access_denied_view`                                        |
+| create answer (`:94`)                              | `findById`              | the record is **still created**, and the reply is `201 { data: null }` |
+| update target (`:529`)                             | `update`                | 403 `record.access_denied_update`                                      |
+| update answer (`:555`)                             | `findById`              | `data: null`                                                           |
+| bulk delete (`:606-621`)                           | `delete`                | any drop → 403 for all. None found → 404                               |
+| actions with `recordIds`                           | `action` (`{ action }`) | any drop → 403 `action.no_permission_bulk`. None found → 404           |
+| list                                               | `list`                  | rows removed, `total` kept, `totalIsApproximate: true`                 |
+| export, both paths                                 | `export` (`{ format }`) | rows removed silently                                                  |
+| relation parent (`RelationController.ts:49-60`)    | `findById`              | 403                                                                    |
+| relation list                                      | `list`                  | rows removed, `total` kept, `totalIsApproximate: true`                 |
+| relation create answer (`:241-242`)                | `findById`              | the reply is `data: {}`                                                |
+| global search (`SearchController.ts:101-103`)      | `list`                  | rows removed                                                           |
+| widgets, page widgets                              | —                       | **never called**                                                       |
+
+`DataOperation` also contains `'create'` and `'read'` (`PanelHooks.ts`), but no controller passes either. `'action'` and `'export'` are new in 5.0 (Gamnoid #31, #12).
+
+**`requireSearch()` tables** (Gamnoid #17): list, relation list and export without a `search` answer `needsSearchAnswer(perPage)` (`listQuery.ts`: `{ data: [], pagination: { total: 0, … }, needsSearch: true }`) before any hook or read; export sends an empty file. `buildListParams`, the relation list and global search pass `searchModes` from `searchModesOf(tableSchema)`.
 
 ## List query parsing (`listQuery.ts:104-179`)
 
@@ -122,14 +126,13 @@ A "resource" route answers 404 `resource_not_found` for an unknown slug (`pipeli
 
 ## Gotchas
 
-- **`dataFilter` sees trimmed records.** `findById` records carry only form fields plus `id`/`_id` (`Resource.ts:315`), and list rows carry only columns plus `extraFields` (`Resource.ts:407`). An ownership check on, say, `ownerId` sees `undefined` unless the field is in the form or table, or listed in `extraFields`. `authorizeRecordIds` also passes the filtered `records` rather than `fullRecords` (`recordAccess.ts:81`).
-- **List pagination `total` is wrong after `dataFilter` removes rows.** The code sets `total = filteredData.length`, which is the page's remaining count, not the overall total (`CrudController.ts:237`). The relation list does the same (`RelationController.ts:170`). `pages`, `hasNext` and similar fields are left stale.
+- **List rows carry only columns plus `extraFields`.** `dataFilter`, `afterList` and `onRead` on a list see only those fields; an ownership check on `ownerId` needs it in `extraFields`. By-id reads carry every column.
+- **After `dataFilter` removes rows `total` is an upper bound** (`totalIsApproximate: true`). Scope with `ctx.scope` for exact counts.
 - **Widgets ignore `dataFilter`.** Widget aggregates include rows that `dataFilter` would hide (`CrudController.ts:309-327`, `PageController.ts:72-75`).
-- **Swallowed errors become "missing" records.** With find hooks, `findManyById` turns any error into a missing record (`Resource.ts:367`). So a DB failure or a `ForbiddenError` thrown by `beforeFindById` during bulk delete or an action becomes a **404**, not a 500 or 403 (`CrudController.ts:618-620`, `:736-738`).
 - An action handler that returns `undefined` crashes at `result.success` with a TypeError, which gives a 500 (`CrudController.ts:757`). A handler result with `success: false` gives 400 with its message.
-- **Actions only need `canView`.** A resource with `canEdit = false` can still run row and bulk actions. The only per-record check is `dataFilter('update')` (`CrudController.ts:678`, `:726`).
+- **Actions only need `canView`.** A resource with `canEdit = false` (or `readOnly`) can still run row and bulk actions. The only per-record check is `dataFilter('action')`.
+- **`readOnly` resources keep their write routes**; they answer 403 `read_only` (from `getFilteredCapabilities` and `Resource.assertWritable`). Any write's database permission error (pg `42501`, mysql `1142`) is 403 `read_only` too.
 - **`GET /:resource/relations` does not check `canView`** without a `capabilitiesFilter` (`RelationController.ts:74`). It still lists relations to resources with `canView = false`. The schema endpoints never refuse.
-- **Relation create can store the wrong foreign key.** It reads `parentRecord[localKey]` from the **form-filtered** parent (`RelationController.ts:44`, `:235`). A `localKey` other than `id`/`_id` that is not a form field falls back to the URL id string.
 - **Auth is not enforced without an auth manager.** Without `panel.auth(...)`, routes marked `auth: 'required'` get no auth step (`pipeline.ts:157`).
 - `excluded` resources still get every API route (`resolveResourceStep` only looks the slug up, `pipeline.ts:114`).
 - In `handleAction`, when `refreshBadges` is set the badges are invalidated twice: all of them (`undefined`), then the slug again (`CrudController.ts:760-762`). This is harmless but redundant.
@@ -141,5 +144,6 @@ Run one file with `npx vitest run test/<name>.test.ts`.
 - `listQuerySecurity.test.ts`: filters, operators, tabs, sort, the `perPage` cap, the global search hooks.
 - `relationSearchAccess.test.ts`: relation and search access, `capabilitiesFilter`, the export action check.
 - `writeAuthorization.test.ts`: update, delete and action scoping with `dataFilter`, `formSchemaFilter`, the relation foreign key.
+- 5.0: `dataOperations`, `onReadHook`, `scopeChannel`, `hooksSeeStoredRows`, `listTotalApproximate`, `readOnlyResource`, `searchModes`.
 - `exportVisibleColumns.test.ts`, `perfBatchRecords.test.ts`, `findManyIds.test.ts`, `perfTableWidgets.test.ts`, `perfSimplePagination.test.ts`, `perfRelationFilters.test.ts`, `perfListProjection.test.ts`, `perfResourceBuilds.test.ts`.
 - `formSchemaRelationships.test.ts` (enrich), `controllerErrors.test.ts`, `panelHttp.test.ts` (the route pipeline, custom-route precedence), `mediaController.test.ts`, `panelUploadMedia.test.ts` (media, see `media.md`).

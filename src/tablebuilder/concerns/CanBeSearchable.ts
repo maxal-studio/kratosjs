@@ -1,4 +1,4 @@
-import { Constructor, Resolvable } from '../types';
+import { Constructor, Resolvable, SearchMode, SearchableOptions } from '../types';
 
 /**
  * Mixin that adds searchable functionality to a column
@@ -7,9 +7,15 @@ export function CanBeSearchable<TBase extends Constructor>(Base: TBase): TBase &
 	return class extends Base {
 		public _isSearchable: Resolvable<boolean> = false;
 		public _searchColumns?: string[];
+		public _searchMode?: SearchMode;
 
-		searchable(condition: Resolvable<boolean> = true): this {
-			this._isSearchable = condition;
+		searchable(condition: Resolvable<boolean> | SearchableOptions = true): this {
+			if (condition !== null && typeof condition === 'object') {
+				this._isSearchable = true;
+				this._searchMode = condition.mode;
+			} else {
+				this._isSearchable = condition;
+			}
 			return this;
 		}
 
@@ -29,12 +35,21 @@ export function CanBeSearchable<TBase extends Constructor>(Base: TBase): TBase &
 		getSearchColumns(): string[] | undefined {
 			return this._searchColumns;
 		}
+
+		getSearchMode(): SearchMode | undefined {
+			return this._searchMode;
+		}
 	};
 }
 
 export interface CanBeSearchable {
-	searchable(condition?: Resolvable<boolean>): this;
+	/**
+	 * Make the column searchable. `searchable({ mode: 'exact' })` sets how it matches:
+	 * `'contains'` (default), `'prefix'` or `'exact'` (the whole search text, for identifiers).
+	 */
+	searchable(condition?: Resolvable<boolean> | SearchableOptions): this;
 	searchUsing(columns: string[]): this;
 	isSearchable(): boolean;
 	getSearchColumns(): string[] | undefined;
+	getSearchMode(): SearchMode | undefined;
 }

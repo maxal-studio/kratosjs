@@ -26,6 +26,11 @@ export async function getFilteredCapabilities(
 		capabilities = await panel.hooks.capabilitiesFilter(capabilities, resource.resourceClass.getSlug(), user);
 	}
 
+	// A read-only resource stays read-only, whatever a plugin grants
+	if (resource.resourceClass.readOnly === true) {
+		capabilities = { ...capabilities, canCreate: false, canEdit: false, canDelete: false };
+	}
+
 	return capabilities;
 }
 

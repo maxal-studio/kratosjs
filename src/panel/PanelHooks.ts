@@ -1,7 +1,21 @@
 import { PanelMetadata } from './types';
 import { AuthUser } from '../auth/types';
 
-export type DataOperation = 'create' | 'read' | 'update' | 'delete' | 'list' | 'findById';
+/**
+ * The operation a `dataFilter` hook is asked about. `'action'`: the records a row or bulk
+ * action runs on (the action's name is in the hook's `details.action`); `'export'`: the rows
+ * an export writes (`details.format`). Since 5.0 (Gamnoid #31, #12): before, actions were
+ * checked as `'update'` and exports as `'list'`.
+ */
+export type DataOperation = 'create' | 'read' | 'update' | 'delete' | 'list' | 'findById' | 'action' | 'export';
+
+/** What else a `dataFilter` hook is told about the operation. */
+export interface DataFilterDetails {
+	/** For `'action'`: the action's name. */
+	action?: string;
+	/** For `'export'`: the export format (`'csv'`). */
+	format?: string;
+}
 
 export interface ResourceCapabilities {
 	canCreate: boolean;
@@ -19,6 +33,7 @@ export type DataFilterHook = (
 	resourceSlug: string,
 	operation: DataOperation,
 	user?: AuthUser,
+	details?: DataFilterDetails,
 ) => Promise<any[]> | any[];
 export type CapabilitiesFilterHook = (
 	capabilities: ResourceCapabilities,

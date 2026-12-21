@@ -2,7 +2,7 @@ import { FormBuilder } from './formbuilder';
 import { TableBuilder } from './tablebuilder';
 import type { Panel } from './Panel';
 import type { ActionHandler, NavigationBadge } from './panel/types';
-import type { RelationConfig, SerializedRelation, ResourceHooks } from './resource/types';
+import type { RelationConfig, SerializedRelation, ResourceHooks, ResourceHandlers } from './resource/types';
 import type { Widget } from './widgets/Widget';
 import type { RequestContext } from './RequestContext';
 import { getRequestContext } from './RequestContextStorage';
@@ -102,6 +102,13 @@ export abstract class BaseResource {
 	static globallySearchableAttributes?: string[];
 
 	/**
+	 * `false` keeps the resource out of global search, whatever its
+	 * `globallySearchableAttributes` (Gamnoid #17: a lookup resource whose list requires an
+	 * exact search must not be listed by a partial global search).
+	 */
+	static globallySearchable?: boolean;
+
+	/**
 	 * Field name for featured image in search results
 	 * Used to display images in global search results
 	 */
@@ -139,6 +146,21 @@ export abstract class BaseResource {
 	 * Set to false to disable delete functionality
 	 */
 	static canDelete?: boolean;
+
+	/**
+	 * A read-only resource (Gamnoid #24): list, view, export and actions only. Create, edit,
+	 * delete and bulk delete are refused (and reported off, so the admin hides their
+	 * controls) whatever `canCreate`/`canEdit`/`canDelete` or a plugin's capabilitiesFilter
+	 * say. Actions still run (their handlers do their own writes).
+	 */
+	static readOnly?: boolean;
+
+	/**
+	 * The app's own writes (Gamnoid #25): `{ create?, update?, delete? }` replace the adapter's
+	 * write for those operations, inside `em.transactional()`, with validation and the hooks
+	 * still around them. See {@link ResourceHandlers}.
+	 */
+	static handlers?: ResourceHandlers;
 
 	/**
 	 * Whether records can be viewed for this resource
@@ -306,7 +328,12 @@ export abstract class BaseResource {
 	 * Defaults to true if not specified
 	 */
 	static getCanCreate(): boolean {
-		return this.canCreate !== false; // Default to true if undefined
+		return this.readOnly !== true && this.canCreate !== false; // Default to true if undefined
+	}
+
+	/** Whether the resource is read-only (`static readOnly = true`). */
+	static isReadOnly(): boolean {
+		return this.readOnly === true;
 	}
 
 	/**
@@ -314,7 +341,7 @@ export abstract class BaseResource {
 	 * Defaults to true if not specified
 	 */
 	static getCanEdit(): boolean {
-		return this.canEdit !== false; // Default to true if undefined
+		return this.readOnly !== true && this.canEdit !== false; // Default to true if undefined
 	}
 
 	/**
@@ -322,7 +349,7 @@ export abstract class BaseResource {
 	 * Defaults to true if not specified
 	 */
 	static getCanDelete(): boolean {
-		return this.canDelete !== false; // Default to true if undefined
+		return this.readOnly !== true && this.canDelete !== false; // Default to true if undefined
 	}
 
 	/**
@@ -452,6 +479,7 @@ export abstract class BaseResource {
 	 * @returns Array of field names to search globally
 	 */
 	static getGloballySearchableAttributes(): string[] {
+		if (this.globallySearchable === false) return [];
 		return this.globallySearchableAttributes || [];
 	}
 

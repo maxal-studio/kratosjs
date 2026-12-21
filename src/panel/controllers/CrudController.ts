@@ -15,7 +15,7 @@ import { TableValidator } from '../../validators/TableValidator';
 import { getPanelResource } from './utils';
 import { applyUserFormSchema, authorizeRecordIds, filterRecordFor } from '../recordAccess';
 import { SchemaValidator } from '../../validators/SchemaValidator';
-import { listedFields, sanitizeListQuery } from '../listQuery';
+import { listedFields, needsSearchAnswer, sanitizeListQuery, searchModesOf } from '../listQuery';
 import { t } from '../../i18n/serverT';
 import { getRequestContext } from '../../RequestContextStorage';
 import { getLogger } from '../../http/logger';
@@ -95,7 +95,7 @@ export class CrudController {
 
 			// Field formatters and media URLs apply to the record (not to the result wrapper)
 			const formattedRecord = visible ? await applyFieldFormatters(visible, formBuilder) : null;
-			const record = formattedRecord
+			const shown = formattedRecord
 				? await this.panel.media.transformFieldsToUrls(
 						formattedRecord,
 						resourceInstance.getFormSchema(),
@@ -103,8 +103,10 @@ export class CrudController {
 					)
 				: null;
 
-			// One envelope for single-record answers: { data: record, message, metadata }
-			const recordTitle = record ? registered.resourceClass.computeRecordTitle?.(record) : undefined;
+			// One envelope for single-record answers: { data: record, message, metadata }; the
+			// title is computed from the stored row, the record leaves with the form's fields only
+			const recordTitle = shown ? registered.resourceClass.computeRecordTitle?.(shown) : undefined;
+			const record = resourceInstance.formFields(shown);
 			this.panel.invalidateNavigationBadges(registered.resourceClass.getSlug());
 			reply.header('X-KratosJs-Refresh-Badges', 'true');
 			reply.status(201).json({
@@ -161,6 +163,9 @@ export class CrudController {
 				result = filtered[0];
 			}
 
+			// The record was read for this user and is about to be sent (metering, audit)
+			await resourceInstance.runOnRead('view', [result]);
+
 			// Apply field formatters if any fields have formatters
 			const formBuilder = this.panel.resourceForm(registered);
 			result = await applyFieldFormatters(result, formBuilder);
@@ -172,12 +177,12 @@ export class CrudController {
 				'form',
 			);
 
-			// Compute record title
+			// Compute record title (from the stored row)
 			const recordTitle = registered.resourceClass.computeRecordTitle?.(transformedResult);
 
-			// Wrap response in data/metadata structure
+			// Wrap response in data/metadata structure: only the form's fields leave
 			reply.json({
-				data: transformedResult,
+				data: resourceInstance.formFields(transformedResult),
 				metadata: {
 					...(recordTitle ? { recordTitle } : {}),
 				},
@@ -216,6 +221,12 @@ export class CrudController {
 
 			const params = this.buildListParams(req, tableSchema, filteredTableSchema);
 
+			// A table that requires a search reads nothing until one is given
+			if ((tableSchema.requireSearch || filteredTableSchema?.requireSearch) && !params.search) {
+				reply.json(needsSearchAnswer(params.perPage));
+				return;
+			}
+
 			// Get authenticated user
 			const authUser = req.authUser;
 			let result = await resourceInstance.list(params);
@@ -228,16 +239,17 @@ export class CrudController {
 					'list',
 					authUser,
 				);
-				// Update result with filtered data and adjust pagination
+				// The total stays the stored count; when the hook removed rows the answer says it
+				// is approximate (a dataFilter cannot be pushed into the query: ctx.scope can)
 				result = {
 					...result,
 					data: filteredData,
-					pagination: {
-						...result.pagination,
-						total: filteredData.length < result.data.length ? filteredData.length : result.pagination.total,
-					},
+					...(filteredData.length < result.data.length ? { totalIsApproximate: true } : {}),
 				};
 			}
+
+			// The rows were read for this user and are about to be sent (metering, audit)
+			await resourceInstance.runOnRead('list', result.data ?? []);
 
 			// Apply column formatters if any columns have formatters
 			if (result.data && result.data.length > 0) {
@@ -251,6 +263,9 @@ export class CrudController {
 					result.data.map((row: any) => this.panel.media.transformFieldsToUrls(row, tableSchema, 'table')),
 				);
 			}
+
+			// Only the table's columns leave (hooks, dataFilter and formatters saw the rows as loaded)
+			result.data = resourceInstance.tableColumns(result.data ?? []);
 
 			// Widgets have their own request (POST /:resource/widgets): paging, sorting and
 			// refreshing the table do not recompute them
@@ -360,6 +375,8 @@ export class CrudController {
 			search: query.search,
 			// A column a plugin hides from this user is not searched either
 			...hiddenColumnSearchFields(tableSchema, visibleSchema, this.panel.getDefaultSearchableFields()),
+			// How each column matches (searchable({ mode }))
+			...(searchModesOf(tableSchema) ? { searchModes: searchModesOf(tableSchema) } : {}),
 			sort: query.sort,
 			sortDirection: query.sortDirection,
 			filters: query.filters,
@@ -456,21 +473,26 @@ export class CrudController {
 					: allowedIds.length > 0
 						? await registered.adapter.findByIds(allowedIds)
 						: [];
-				rows = TableValidator.filterColumns(visibleSchema, rows);
 			} else {
-				const params = {
-					...this.buildListParams(req, tableSchema, visibleSchema),
-					page: 1,
-					perPage: MAX_EXPORT_ROWS,
-				};
-				const result = await resourceInstance.list(params);
-				rows = result.data || [];
+				const listParams = this.buildListParams(req, tableSchema, visibleSchema);
+				const params = { ...listParams, page: 1, perPage: MAX_EXPORT_ROWS };
+				// A table that requires a search exports nothing without one
+				if ((tableSchema.requireSearch || visibleSchema?.requireSearch) && !listParams.search) {
+					rows = [];
+				} else {
+					const result = await resourceInstance.list(params);
+					rows = result.data || [];
+				}
 			}
 
 			// Apply the same post-processing the list endpoint uses.
 			if (this.panel.hooks.dataFilter && rows.length > 0) {
-				rows = await this.panel.hooks.dataFilter(rows, registered.resourceClass.getSlug(), 'list', authUser);
+				rows = await this.panel.hooks.dataFilter(rows, registered.resourceClass.getSlug(), 'export', authUser, {
+					format,
+				});
 			}
+			// The rows were read for this user and are about to be exported (metering, audit)
+			await resourceInstance.runOnRead('export', rows);
 			if (rows.length > 0) {
 				const tableBuilder = this.panel.resourceTable(registered);
 				rows = await applyColumnFormatters(rows, tableBuilder);
@@ -556,12 +578,14 @@ export class CrudController {
 
 			// Field formatters and media URLs apply to the record (not to the result wrapper)
 			const formattedRecord = visible ? await applyFieldFormatters(visible, formBuilder) : null;
-			const record = formattedRecord
+			const shown = formattedRecord
 				? await this.panel.media.transformFieldsToUrls(formattedRecord, formSchema, 'form')
 				: null;
 
-			// One envelope for single-record answers: { data: record, message, metadata }
-			const recordTitle = record ? registered.resourceClass.computeRecordTitle?.(record) : undefined;
+			// One envelope for single-record answers: { data: record, message, metadata }; the
+			// title is computed from the stored row, the record leaves with the form's fields only
+			const recordTitle = shown ? registered.resourceClass.computeRecordTitle?.(shown) : undefined;
+			const record = resourceInstance.formFields(shown);
 			this.panel.invalidateNavigationBadges(registered.resourceClass.getSlug());
 			reply.header('X-KratosJs-Refresh-Badges', 'true');
 			reply.json({
@@ -713,8 +737,9 @@ export class CrudController {
 					? SchemaValidator.validateCreate(definition.form, data.formData ?? {})
 					: (data.formData ?? {});
 
-			// The target records: ids the user can open (find hooks) and may update
-			// (dataFilter), loaded whole for the handler. Header actions have none.
+			// The target records: ids the user can open (find hooks) and may run this action on
+			// (dataFilter 'action', with the action's name), loaded whole for the handler.
+			// Header actions have none.
 			const recordIds = Array.isArray(data.recordIds) ? data.recordIds : [];
 			let records: any[] = [];
 			if (recordIds.length > 0) {
@@ -723,8 +748,9 @@ export class CrudController {
 					registered,
 					resourceInstance,
 					recordIds,
-					'update',
+					'action',
 					req.authUser,
+					{ action },
 				);
 				if (authorized.denied) {
 					sendError(reply, new ForbiddenError(t('core:action.no_permission_bulk')));

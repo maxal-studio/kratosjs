@@ -59,37 +59,60 @@ before they get here, in `src/panel/listQuery.ts` (`sanitizeListQuery`). See `co
 
 ## Read paths
 
-- `findById` (`:196`): `findOne({ pk: coerceId(id) })`. Any thrown error returns `null`.
-- `findByIds` (`:212`): with a numeric pk, ids that are not numbers are dropped first. One `$in` query.
-  The result follows input order, and missing ids are skipped. If the query throws (a malformed ObjectId),
-  it falls back to one `findById` per id (`:227-233`).
+- `findById(id, options?)`: `findOne({ pk: coerceId(id) })` ANDed with `options.scope` (a hook's `ctx.scope`,
+  see `AdapterReadOptions` in `DataAdapter.ts`); `options.refresh` re-reads past the identity map. An id that
+  cannot be a key (`NaN` for a numeric pk, not 24 hex characters for an ObjectId pk) answers `null`; **a database
+  error throws** (Gamnoid #44).
+- `findByIds(ids, options?)`: with a numeric pk, ids that are not numbers are dropped first. One `$in` query,
+  scoped like `findById`. The result follows input order, and missing ids are skipped. No per-id fallback.
 - `serialize` (`:143`): `wrap(entity).toObject()`, then `aliasIds`, which recursively (depth ≤ 4) adds `_id`
   wherever `id` exists and `id` wherever `_id` exists.
 
 ## Where-clause building (`buildFiltersQuery`, `:792`)
 
-`parts = [filters, queryBuilders, search]`, then `mergeWhere(parts)`, then `resolveRelationFilters(merged)`.
+`parts = [filters, queryBuilders, search, params.scope]`, each pushed only when requested (filters with a defined
+value, query-builder rules, a non-blank search; the scope whenever it is set), then `mergeWhere(parts)`, then
+`resolveRelationFilters(merged)`. Keys are read with `Reflect.ownKeys`: the search fragments are MikroORM `raw()`
+symbol keys.
+
+**Fail closed (Gamnoid #40).** The panel normalises the client's list query before the hooks run
+(`normalizeFilterValue` in `src/panel/listQuery.ts`: `''`, `null`, `[]`, empty range ends and empty-valued
+query-builder rules are dropped). Past that, anything that reaches the adapter filters: a hook that sets a value
+gets exactly that condition.
 
 ### `buildInternalFiltersQuery(filters)` (`:310`)
 
 For each `[key, value]`:
 
-- **`undefined`, `null` or `''` is skipped** (`:314`). `false` and `0` are kept as equality.
+- **Only `undefined` is skipped.** `null` is `IS NULL`; `''`, `false` and `0` are equality.
 - Key: `a->b` is kept as-is (resolved later). Otherwise `mapField` maps `id`/`_id` (and a Mongo
   serialized pk) to the real pk (`:114`).
-- **Range**: a non-array, non-Date object with a `from` or `to` key (`:322`). A truthy `from` gives `$gte: new Date(from)`.
+- **Range**: a plain object whose only keys are `from`/`to` (`isRangeValue`). A truthy `from` gives `$gte: new Date(from)`.
   A truthy `to` gives `$lte: new Date(to)` with `setHours(23,59,59,999)` (end of the day, **in server local time**).
-  When both are empty, no condition is added.
-- **Array**: `{ $in: value }`, **only when `length > 0`**. An empty array is ignored, so it adds no filter (`:342-346`).
+  **When both are empty it throws** (`[kratosjs] Filter "x" on "E" is a range with neither "from" nor "to"`).
+- **Array**: `{ $in: value }`, **also when empty**: `[]` matches nothing (MikroORM compiles `$in: []` to `1 = 0`).
 - Anything else (string, number, boolean, _or an object without `from`/`to`_) is used as the condition verbatim (`:349`).
 
-### Search (`buildInternalSearchQuery`, `:360`)
+### Search (`buildInternalSearchQuery(search, fields, modes)`)
 
-The search string is trimmed and split on whitespace. Each term becomes `{ $or: fields.map(f => contains(term)) }`.
-One term returns that `$or`. Several terms return `{ $and: [...] }`: every term must match some field.
-The fields come from `params.searchFields ?? this.searchableFields` (`:803`). Without fields there is no search.
-`contains`, `startsWith` and `endsWith` (`:284-305`) give a case-insensitive `RegExp` on Mongo and `$like` with
-`%`, `_` and `\` backslash-escaped on SQL.
+The search string is trimmed and split on whitespace. Fields come from `params.searchFields ?? this.searchableFields`;
+`params.searchModes` (from the table's `searchable({ mode })` columns, `searchModesOf` in `listQuery.ts`) says how
+each matches (Gamnoid #17):
+
+- `contains` (default) / `prefix` fields: each term becomes `{ $or: fields.map(f => likeWhere(f, mode, term)) }`;
+  several terms are ANDed (every term must match some field).
+- `exact` fields: `{ field: wholeTrimmedSearch }`.
+- Both kinds: `{ $or: [ fuzzyPart, ...exactFields ] }`.
+
+`likeWhere(field, mode, term)` is shared with query-builder `contains`/`startsWith`/`endsWith` and global search:
+
+- **Mongo**: a case-insensitive `RegExp` of the escaped term (`^` / `$` anchored for prefix / suffix).
+- **SQL, own column**: a `raw()` fragment built by the exported pure function `searchFragment(dialect, mode, term)`:
+  `?? like ? escape '!'` (SQLite, MySQL, MariaDB) or `?? ilike ? escape '!'` (PostgreSQL), with `!`, `%`, `_` in the
+  term escaped by `!`. The column is `prop.fieldNames[0]`, bound as an identifier (`??`). `!` and not `\`: MySQL
+  reads a backslash in a string literal as an escape itself. Dialect from `sqlDialect(platform)` (`src/orm/sqlSchema.ts`).
+- **SQL, relation path (`a->b`, `a.b`), formula or non-persisted property**: MikroORM `$like` (`$ilike` on
+  PostgreSQL) with backslash escaping (no ESCAPE clause there, so on SQLite such a term with `%`/`_` matches nothing).
 
 ### Query-builder rules (`buildInternalQueryBuilderQuery`, `:389`)
 
@@ -101,7 +124,7 @@ The fields come from `params.searchFields ?? this.searchableFields` (`:803`). Wi
 - Operators (`:470-677`): `equals`/`=` (with date: `$gte` start of day to `$lte` end of day, local time),
   `notEquals`/`not_equals`/`!=`, `contains`, `startsWith`/`starts_with`, `endsWith`/`ends_with` (all three skipped when the value is falsy),
   `greaterThan`/`>`, `greaterThanOrEqual`/`>=`, `lessThan`/`<`, `lessThanOrEqual`/`<=` (no empty check),
-  `in`/`notIn` (skipped when the array is empty), `isNull`/`isNotNull`,
+  `in` (an empty array is `$in: []`: matches nothing) / `notIn` (skipped when empty), `isNull`/`isNotNull`,
   `between`/`notBetween` (date: `{from,to}` or `[a,b]`; number: `[min,max]`, where between also accepts one open bound
   but notBetween needs both; other types: `[a,b]`), `before`/`after` (date: before the start of day, or after the end of day).
   Unknown operators log a warning and are ignored.
@@ -109,8 +132,9 @@ The fields come from `params.searchFields ?? this.searchableFields` (`:803`). Wi
 
 ### `mergeWhere` (`:764`)
 
-Empty parts are skipped. A top-level key that is already present moves the later copy into `$and`. A `$and` arriving
-when `result.$and` is already an array is concatenated.
+`undefined`/`null` parts are skipped; **an empty `{}` part becomes "match nothing"** (`matchNothing()` =
+`{ [pk]: { $in: [] } }`), so an empty `ctx.scope` hides everything. A top-level key that is already present moves the
+later copy into `$and`. A `$and` arriving when `result.$and` is already an array is concatenated.
 
 ### `resolveRelationFilters` (`:694`)
 
@@ -118,7 +142,8 @@ when `result.$and` is already an array is concatenated.
   MikroORM joins (`:728-735`). **Mongo**: first `em.find(target, { field: value }, { fields: [pk] })`, then
   `{ rel: { $in: ids } }` (`:737-742`).
 - Two filters on the same relation are both applied through `$and` (`add`, `:700`). `$and`/`$or` arrays are resolved recursively.
-- An unknown relation, a relation without target metadata, or an error **logs a warning and drops that filter** (`:712-745`).
+- An unknown relation or a property that is not a relation **throws** (`... is not a relation`); a Mongo lookup
+  error propagates. Nothing is dropped (Gamnoid #40).
 
 ## Sorting, pagination, projection
 
@@ -157,16 +182,14 @@ pagination of groups happen in memory** after every group has been loaded (`:106
 
 1. **`delete` is a native delete** (`:275`). MikroORM entity hooks, cascades and orphan removal do not run, and the
    result echoes the input ids even if nothing was deleted.
-2. **`findById` returns `null` for any error** (`:202`), including connection or SQL errors, not just a malformed id.
-   A broken database looks like a 404.
+2. **`findById` throws database errors** and answers `null` only for a missing row or an id that cannot be a key.
+   Callers that relied on `null` for a broken query now get the error (a 500 at the HTTP layer).
 3. **`coerceId` treats `bigint` as numeric** (`NUMERIC_TYPES` includes `bigint`, `:33`, used at `:128-137`).
    Large ids lose precision. `primaryKeyWhere` deliberately keeps bigint ids as strings (`primaryKey.ts:3, 25`).
    The two helpers disagree. Also `Number('')` is `0`, so an empty id string looks up pk 0.
-4. **SQL search uses `$like`, which compiles to plain `like ?` without `ESCAPE`** (`node_modules/@mikro-orm/sql/query/QueryBuilderHelper.js:484`).
-   Two consequences: (a) on **PostgreSQL** `LIKE` is case-sensitive, despite the "case-insensitive" comments (`:283`, `:1323`);
-   MikroORM has `$ilike`. (b) On **SQLite** backslash is not an escape character, so `escapeLike` (`:24`) makes
-   terms containing `%`, `_` or `\` match nothing. The adapter suite covers only SQLite and Mongo
-   (`test/MikroOrmAdapter.*.test.ts`).
+4. **Search on a relation path still uses MikroORM `$like`/`$ilike`** without `ESCAPE`: on SQLite a term with `%`
+   or `_` matches nothing there. Own columns use the `searchFragment` raw SQL. PostgreSQL and MySQL fragments are
+   checked as generated SQL only (`test/searchModes.test.ts`); no PostgreSQL/MySQL server runs in the tests.
 5. **The grouped SQL path hard-codes backtick identifiers** in `raw()` (`:1114-1161`), and `metric.name` and
    `grouping.by` are interpolated unescaped. Backticks look incompatible with PostgreSQL, and no Postgres test exists.
    Never build `grouping` from request data.
@@ -175,11 +198,10 @@ pagination of groups happen in memory** after every group has been loaded (`:106
    is not on UTC, the day boundaries shift.
 7. **Any `{from|to}` object becomes a _date_ range** (`:322-340`). A numeric range filter sent as `{from, to}`
    is converted to `Date`s. Use query-builder `between` with `dataType: 'number'` instead.
-8. **A relation filter on an unknown relation is dropped, not refused** (`:712-718`). The list then returns
-   _more_ rows than asked for. On Mongo, a relation filter loads every matching target id with no limit (`:738`).
-   Grouping on Mongo pre-loads every matching pk too (`:1204`).
-9. **An empty array filter means "no filter"** (`:343`), not "match nothing". So does `in` with `[]` in a
-   query-builder rule (`:545`).
+8. **A relation filter on an unknown relation throws.** On Mongo, a relation filter loads every matching target id
+   with no limit. Grouping on Mongo pre-loads every matching pk too.
+9. **An empty array filter matches nothing** (`$in: []`), and so does `in` with `[]` in a query-builder rule. The
+   panel drops a client's empty array before the hooks; a hook that wants "no filter" must delete the key.
 10. `aliasIds` (`:148`) adds `_id`/`id` to _every_ nested object that has one of them, JSON columns included.
 11. `pickKnownProps` silently drops unknown keys on create and update (`:170-180`). A typo in a field name is not an error.
 12. `isMongo()` is detected by `driver.constructor.name === 'MongoDriver'` (`:107`). `OrmManager.getDriverKind()` uses
@@ -192,6 +214,8 @@ pagination of groups happen in memory** after every group has been loaded (`:106
 
 ## Tests
 
+- `npx vitest run test/searchModes.test.ts` (fragments per dialect, modes on SQLite and Mongo, requireSearch,
+  globallySearchable), `test/failClosedFilters.test.ts`, `test/scopeChannel.test.ts`, `test/findManyErrors.test.ts`.
 - `test/adapterSuite.ts`: the shared suite (create, find, update, delete, list, filters, search, query builder,
   grouping, `buildFiltersQuery`, `listRelated`), run by
   `npx vitest run test/MikroOrmAdapter.sqlite.test.ts` and `npx vitest run test/MikroOrmAdapter.mongo.test.ts`.

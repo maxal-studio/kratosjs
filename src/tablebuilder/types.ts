@@ -134,6 +134,19 @@ export interface GroupingConfig {
 }
 
 /**
+ * How a searchable column matches the search text: `'contains'` (the default, a substring,
+ * case-insensitive), `'prefix'` (the value starts with each term) or `'exact'` (the value
+ * equals the whole search text: no partial matches, for identifiers).
+ */
+export type SearchMode = 'contains' | 'prefix' | 'exact';
+
+/** Options of `searchable({ ... })`. */
+export interface SearchableOptions {
+	/** How the search matches the column (default `'contains'`) */
+	mode?: SearchMode;
+}
+
+/**
  * Resolvable type - can be a static value, a function with no args, or a function with a 'get' parameter
  * The 'get' function allows accessing state for conditional logic
  */
@@ -152,6 +165,8 @@ export interface SerializedColumn {
 	sortColumn?: string;
 	searchable?: boolean;
 	searchColumns?: string[];
+	/** How the search matches this column (`searchable({ mode })`); absent means `'contains'` */
+	searchMode?: SearchMode;
 	toggleable?: boolean;
 	toggledHiddenByDefault?: boolean;
 	alignment?: string;
@@ -306,6 +321,8 @@ export interface SerializedTable {
 	paginate?: boolean;
 	/** Page without a count query (previous/next only): `TableBuilder.simplePagination()` */
 	simplePagination?: boolean;
+	/** The list reads no rows until a search is given: `TableBuilder.requireSearch()` */
+	requireSearch?: boolean;
 	recordsPerPage?: number;
 	recordsPerPageOptions?: number[];
 	striped?: boolean;
