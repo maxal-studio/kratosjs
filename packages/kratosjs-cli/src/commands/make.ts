@@ -53,6 +53,9 @@ export async function runMakeResource(rawName: string, options: MakeResourceOpti
 	if (!ID_KINDS.includes(id)) {
 		fail(`Unknown --id "${options.id}". Valid options: ${ID_KINDS.join('|')}`);
 	}
+	if (id === 'uuid' && driver.kind === 'mongo') {
+		fail('--id uuid is for SQL databases; MongoDB entities use ObjectId keys.');
+	}
 
 	const files = [`src/entities/${Name}.ts`, `src/resources/${Name}Resource.ts`];
 	const existing = files.filter(file => fs.existsSync(path.join(cwd, file)));

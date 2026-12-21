@@ -16,7 +16,7 @@ static widgets(): Widget[] {
 			.label('Low stock')
 			.icon('TriangleAlert')
 			.suffix('items')
-			.render(async (em, entity) => em.count(entity, { quantity: { $lte: 10 } } as any)),
+			.render(async (em, entity) => em.count(entity, { quantity: { $lte: 10 } })),
 
 		StatsWidget.make('shop.revenue')
 			.label('Revenue')

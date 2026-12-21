@@ -115,9 +115,16 @@ All paths are under the panel `basePath`.
       min(expiry, credential expiry). The cache holds `signedUrlCacheSize ?? 1000` entries with FIFO eviction; `0` disables it (`:257-288`).
     - S3 keys are `uploadPath/<path>/<file>`. Delete and signing refuse keys outside `uploadPath/` (`assertOwnKey`, `:207`).
     - The stored `ContentType` comes from the key's extension, never from the client. Active types get a `Content-Disposition` (`:171-176`).
-- **`@aws-sdk` is imported statically**: `S3MediaAdapter.ts:3-10` (`import { S3Client, … } from '@aws-sdk/client-s3'`
-  and `import { getSignedUrl } from '@aws-sdk/s3-request-presigner'`). It is re-exported by `src/index.ts:156`, so loading the package loads
-  the AWS SDK. `package.json` lists both packages in `dependencies` (`:116-117`) _and_ as optional peers (`:72-73, 84-89`).
+- **The AWS SDK is loaded lazily** (5.0, Gamnoid #26): `S3MediaAdapter.ts` has only `import type` from `@aws-sdk/*`; `loadS3Sdk()`
+  `await import()`s both packages once per process on the first upload, delete or signed URL (a public URL needs no SDK). Without
+  them it rejects with an error naming both packages (and retries on the next call). The client is created on first use too, so
+  `getClient()` is async. It is declared `getClient<TClient = S3ClientLike>(): Promise<TClient>` (the value is the SDK's
+  `S3Client`; `S3ClientLike` is a local structural interface, exported) so no `.d.ts` of core names an `@aws-sdk/*` module
+  and apps without the SDK type-check with `skipLibCheck: false`; internal code uses the private `sdkClient()`. Both packages are optional peers only (and devDependencies for the repo's own tests),
+  no longer `dependencies`. Never add a static value import of `@aws-sdk/*`: the core barrel re-exports the adapter
+  (`src/index.ts`) and must load without the SDK (`test/optionalPeers.test.ts`: the barrel with both packages mocked as missing, `dist/index.js` in a child Node with a
+  resolve hook that makes `@aws-sdk/*` unresolvable, and the emitted `.d.ts` naming no `@aws-sdk` module). Tests that stub
+  the client use `(await s3.getClient()).send = …`.
 
 ## Config
 
@@ -200,5 +207,6 @@ All paths are under the panel `basePath`.
 - `panelUploadMedia`
 - `fileUploadBucket`: `disk()` and `assertMediaBucketsExist`.
 - `s3KeyContainment`
+- `optionalPeers`: the core barrel loads with both `@aws-sdk/*` packages missing; the adapter rejects on use, naming them.
 - `perfS3SignedUrls`: the URL cache and table variants.
 - `perfStaticCaching` and the HTTP contract suite (`src/http/testing/contractSuite.ts:142`) cover static serving, `/uploads` included.

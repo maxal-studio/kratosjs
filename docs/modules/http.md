@@ -80,7 +80,7 @@ Startup (`Panel.start`, `Panel.ts:1606-1751`):
 5. Default assets and the Views assets mount (`immutable`) are added.
 6. `_routeTable = getRouteTable()` (`:1710`).
 7. `adapter.init(ctx)` (`:1712`), then `useStatic` for each mount, then `registerRoute` for each route.
-8. `AdminSpaService` is created (it throws in production when there is no `dist/admin-client` or `dist/admin` build, `adminSpa.ts:77-89`).
+8. `AdminSpaService` is created (it throws in production when there is no `dist/admin-client` or `dist/admin` build, or none in `panel.adminClient({ distDir })`'s folder, `adminSpa.ts` constructor).
 9. `serveAdminSpa`, then `listen`.
 
 Route table order (`Panel.ts:2876-2902`): every `panel.route()`/plugin route comes first, so custom routes beat `/:resource` patterns. The panel API from `buildPanelRouteTable` (`pipeline.ts:207-351`) follows. Every handler is wrapped in `withRequestLifecycle`.

@@ -81,7 +81,7 @@ export function productActionHandlers(resource: ActionResource): Record<string, 
 				id: undefined,
 				name: `${src.name} (copy)`,
 				quantity: 0,
-			} as any);
+			});
 			em!.persist(copy);
 			await em!.flush();
 			return { success: true, message: 'Duplicated.', refreshBadges: true };

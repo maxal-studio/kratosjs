@@ -63,6 +63,19 @@ replaces an existing `.env`.
 The admin client builds into `dist/admin-client/`, apart from the server code `tsc` writes
 to `dist/` (code in `src/admin/` included).
 
+## Build the admin client
+
+```bash
+npx @maxal_studio/kratosjs-cli build-admin              # uses the app's vite.config.*, if any
+npx @maxal_studio/kratosjs-cli build-admin --no-config  # the kratosAdminVite() defaults
+npx @maxal_studio/kratosjs-cli build-admin --out-dir build/admin
+```
+
+Builds the admin client for production with the app's KratosJs (its own `vite` and
+`@vitejs/plugin-react`), so the app needs no vite for it; installed plugin clients are bundled
+as in development. New apps run the same build as `build:admin` through core's
+`kratosjs-build-admin` bin. Serve a bundle built elsewhere with `panel.adminClient({ distDir })`.
+
 Build for production with `npm run build` (compiles the server, the admin bundle, and the
 views bundle) and run with `npm start`.
 

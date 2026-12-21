@@ -172,6 +172,7 @@ export type {
 	MediaFormatContext,
 	ResolvedMediaValue,
 	S3MediaAdapterConfig,
+	S3ClientLike,
 	LocalMediaAdapterConfig,
 } from './adapters/media';
 

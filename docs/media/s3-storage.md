@@ -4,7 +4,19 @@ title: S3 Storage
 
 # S3 Storage
 
-S3 storage adapter stores files on AWS S3.
+S3 storage adapter stores files on AWS S3 (and S3-compatible services: MinIO, DigitalOcean Spaces).
+
+## Installation
+
+The AWS SDK is an optional peer of KratosJs: install it in the app that uses S3 (since 5.0
+KratosJs no longer installs it for every app).
+
+```bash
+npm install @aws-sdk/client-s3 @aws-sdk/s3-request-presigner
+```
+
+The SDK loads on the adapter's first upload, delete or signed URL, so an app without S3 never
+loads it. Without the two packages that first use fails with an error naming them.
 
 ## Configuration
 
@@ -38,6 +50,22 @@ const adminPanel = Panel.make('admin').mediaAdapters([
 - **`signedUrlCacheSize`**: How many signed URLs to keep for reuse (default `1000`, `0` signs
   every time)
 - **`isDefault`**: Set as the default adapter
+
+## The S3 client
+
+`adapter.getClient()` returns the SDK's `S3Client` for operations KratosJs does not cover. It is
+async since 5.0, because the SDK is loaded on first use:
+
+```typescript
+import { ListObjectsV2Command, type S3Client } from '@aws-sdk/client-s3';
+
+const client = await s3Adapter.getClient<S3Client>();
+await client.send(new ListObjectsV2Command({ Bucket: s3Adapter.getBucket() }));
+```
+
+Without the type argument the client is typed as KratosJs's `S3ClientLike` (`send`, `config`,
+`destroy`, loosely typed). KratosJs's own type declarations do not import the SDK, so an app
+without it type-checks even with `skipLibCheck: false`.
 
 ## Signed URLs
 

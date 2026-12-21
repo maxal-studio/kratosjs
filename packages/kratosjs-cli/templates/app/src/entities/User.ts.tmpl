@@ -27,5 +27,5 @@ export const User = new EntitySchema<IUser>({
 		profileMediaImage: { type: 'json', nullable: true },
 		active: { type: 'boolean', default: true },
 		createdAt: { type: 'Date', onCreate: () => new Date() },
-	} as any,
+	},
 });

@@ -1,4 +1,5 @@
-import { defineConfig } from 'vite';
 import { kratosAdminVite } from '@maxal_studio/kratosjs/vite';
 
-export default defineConfig(kratosAdminVite());
+// No `vite` import: `kratosjs build-admin` and the dev server load this file with
+// KratosJs's own vite, so the app needs no vite for its admin client.
+export default kratosAdminVite();

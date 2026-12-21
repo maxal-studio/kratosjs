@@ -1,4 +1,4 @@
-import type { Plugin, UserConfig, UserConfigFn } from 'vite';
+import type { LogLevel, Plugin, UserConfig, UserConfigFn } from 'vite';
 
 export interface KratosClientPluginOptions {
 	/** Explicit plugin client specifiers for `virtual:kratos-client` (merged with auto-discovery). */
@@ -28,8 +28,30 @@ export interface KratosAdminViteOptions {
 	base?: string;
 	/** Options forwarded to the `virtual:kratos-client` plugin. */
 	client?: KratosClientPluginOptions;
-	/** Extra Vite config merged on top of the defaults */
+	/**
+	 * App root, where the `optimizeDeps.include` ids are resolved from (default: `vite.root`,
+	 * else `process.cwd()`). An id the app cannot resolve is named through the KratosJs package
+	 * that depends on it (`@maxal_studio/kratosjs-react > react-hook-form`).
+	 */
+	root?: string;
+	/** Extra Vite config merged on top of the defaults; `optimizeDeps.include` is added to KratosJs's. */
 	vite?: UserConfig;
+}
+
+export interface BuildAdminClientOptions {
+	/** App root, holding index.html (default `process.cwd()`) */
+	root?: string;
+	/** Output folder, relative to the root (default: the config's, `dist/admin-client`) */
+	outDir?: string;
+	/**
+	 * Vite config file, relative to the root; `false` builds with the `kratosAdminVite()`
+	 * defaults. Default: the root's `vite.config.*`, if any (it must not import `vite`).
+	 */
+	configFile?: string | false;
+	/** Vite mode (default 'production') */
+	mode?: string;
+	/** Vite log level */
+	logLevel?: LogLevel;
 }
 
 export interface KratosViewsViteOptions {
@@ -45,7 +67,9 @@ export interface KratosViewsViteOptions {
 	base?: string;
 	/** Options forwarded to the `virtual:kratos-client` / `virtual:kratos-views` plugin. */
 	client?: KratosClientPluginOptions;
-	/** Extra Vite config merged on top of the defaults */
+	/** App root, where the `optimizeDeps.include` ids are resolved from (default `process.cwd()`) */
+	root?: string;
+	/** Extra Vite config merged on top of the defaults; `optimizeDeps.include` is added to KratosJs's. */
 	vite?: UserConfig;
 }
 
@@ -67,3 +91,10 @@ export declare function kratosViewsVite(options?: KratosViewsViteOptions): UserC
  * (`pluginViews`: only `kratosjs.views` manifests, for the views entries).
  */
 export declare function kratosClientPlugin(options?: KratosClientPluginOptions): Plugin;
+
+/**
+ * Build the admin client for production with KratosJs's own vite and `@vitejs/plugin-react`
+ * (the app needs neither), composing installed plugin clients into `virtual:kratos-client`.
+ * What `kratosjs build-admin` and `npx kratosjs-build-admin` run.
+ */
+export declare function buildAdminClient(options?: BuildAdminClientOptions): Promise<{ outDir: string }>;

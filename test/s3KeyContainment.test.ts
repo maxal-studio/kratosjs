@@ -40,7 +40,7 @@ describe('S3MediaAdapter content type', () => {
 			accessKeyId: 'AKIATEST',
 			secretAccessKey: 'test-secret',
 		} as any);
-		(s3 as any).client.send = async (command: any) => sent.push(command.input);
+		(await s3.getClient()).send = async (command: any) => sent.push(command.input);
 		await s3.upload(Buffer.from('<script>alert(1)</script>'), {
 			filename: 'cat.png',
 			contentType: 'text/html',

@@ -66,6 +66,11 @@ export class AdminSpaService {
 			mode?: 'development' | 'production';
 			panelPath?: string;
 			spaEnabled?: boolean;
+			/**
+			 * Folder of the production bundle (`panel.adminClient({ distDir })`), absolute or
+			 * relative to `appRoot`. Default: `dist/admin-client`, else `dist/admin`.
+			 */
+			distDir?: string;
 		} = {},
 	) {
 		this.panel = panel;
@@ -77,12 +82,14 @@ export class AdminSpaService {
 		if (this.mode === 'production' && this.spaEnabled) {
 			// kratosAdminVite() builds into dist/admin-client; dist/admin holds builds made
 			// before 4.0 (and apps with that outDir).
-			const candidates = ADMIN_DIST_FOLDERS.map(folder => path.join(this.appRoot, 'dist', folder));
+			const candidates = options.distDir
+				? [path.resolve(this.appRoot, options.distDir)]
+				: ADMIN_DIST_FOLDERS.map(folder => path.join(this.appRoot, 'dist', folder));
 			const adminDist = candidates.find(dir => fs.existsSync(path.join(dir, 'index.html')));
 			if (!adminDist) {
 				throw new Error(
 					`[kratosjs] NODE_ENV=production but no admin build found at ${candidates.join(' or ')}.\n` +
-						'Run "vite build" (or "npm run build:admin") in your app to create the production admin bundle.',
+						'Run "npx kratosjs build-admin" (or "npm run build:admin") in your app to create the production admin bundle.',
 				);
 			}
 			this.adminDistDir = adminDist;

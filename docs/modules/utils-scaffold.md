@@ -70,7 +70,8 @@ is looked for.
 - `scaffoldAdminClient(appRoot)` (`adminClient.ts:76`) writes these files **only when they do not exist** (`:83`). It never overwrites,
   creates parent directories, and returns `{created, skipped}` relative paths:
     - `index.html`, which contains the `<!-- KRATOS_PANEL_FAVICON|TITLE|SETTINGS -->` placeholders and loads `/src/admin/main.tsx`.
-    - `vite.config.mts`, which is `defineConfig(kratosAdminVite())`.
+    - `vite.config.mts`, which is `export default kratosAdminVite()` with **no `vite` import** (5.0, Gamnoid #34), so the file
+      loads with KratosJs's own vite (`kratosjs build-admin`) in an app that has no vite.
     - `src/admin/main.tsx`, which calls `mountAdminPanel({ plugins: pluginClients })` from `virtual:kratos-client`.
     - `src/vite-env.d.ts`, the ambient types for `virtual:kratos-client` and `virtual:kratos-views`.
 
@@ -83,9 +84,9 @@ is looked for.
   when `!hasAdminClientEntry`. The created files are logged through `getLogger().info`. Vite is loaded with a dynamic
   `import('vite')` (`:155`) using `configFile` from `resolveAppViteConfig`, a forced `base` from the panel path, `appType: 'custom'`
   and `middlewareMode`.
-- **How the production bundle is found** (`adminSpa.ts:13-14, 72-89`): - The mode is `'production'` when `process.env.NODE_ENV === 'production'` (`:74`), unless the constructor gets `mode`. - `appRoot` is `options.appRoot ?? process.cwd()` (`:72`). The panel passes no `appRoot` (`Panel.ts:1742`), so it is always `process.cwd()`. - Candidates, in order: `<cwd>/dist/admin-client`, then `<cwd>/dist/admin` (the pre-4.0 location). The first one that contains
-  `index.html` wins (`:80-81`). - **If neither exists, the constructor throws** `[kratosjs] NODE_ENV=production but no admin build found at … or …
-Run "vite build" (or "npm run build:admin")` (`:82-86`). The panel builds `AdminSpaService` in `start()` (`Panel.ts:1741-1742`)
+- **How the production bundle is found** (`adminSpa.ts`, constructor): - The mode is `'production'` when `process.env.NODE_ENV === 'production'`, unless the constructor gets `mode`. - `appRoot` is `options.appRoot ?? process.cwd()`. The panel passes no `appRoot`, so it is always `process.cwd()`. - With `options.distDir` (from `panel.adminClient({ distDir })`, 5.0, Gamnoid #34) the only candidate is `path.resolve(appRoot, distDir)`. Otherwise, in order: `<cwd>/dist/admin-client`, then `<cwd>/dist/admin` (the pre-4.0 location). The first one that contains
+  `index.html` wins. - **If none exists, the constructor throws** `[kratosjs] NODE_ENV=production but no admin build found at … or …
+Run "npx kratosjs build-admin" (or "npm run build:admin")`. The panel builds `AdminSpaService` in `start()` (`Panel.ts:1741-1742`)
   whenever `_serveAdminClient` is true (the default, `Panel.ts:284`), so `start()` fails. `panel.adminClient(false)`
   (`Panel.ts:1014`) avoids this. - `getIndexHtml()` (`:105`) reads `index.html` once, rewrites ` src="./` and ` href="./` to the panel path, applies the panel
   transforms, and caches the result.
@@ -148,7 +149,7 @@ Run "vite build" (or "npm run build:admin")` (`:82-86`). The panel builds `Admin
 - `npx vitest run test/globalConfiguration.test.ts` covers `makeConfigurable` and `configureUsing`.
 - `npx vitest run test/mergeHooks.test.ts` and `test/formContract.test.ts` cover `collectFieldNames` and traversal. `test/formSchemaRelationships.test.ts` is also relevant.
 - `npx vitest run test/perfBatchFormatter.test.ts` covers batch and per-row column formatters.
-- `npx vitest run test/adminSpaDist.test.ts` covers `dist/admin-client` vs `dist/admin` and the missing-build error. Also see `test/adminSpaPanelPath.test.ts` and `test/adminSpaI18n.test.ts`.
+- `npx vitest run test/adminSpaDist.test.ts` covers `dist/admin-client` vs `dist/admin` and the missing-build error; `test/adminClientBuild.test.ts` covers `distDir` (service and `panel.adminClient({ distDir })`). Also see `test/adminSpaPanelPath.test.ts` and `test/adminSpaI18n.test.ts`.
 - `npx vitest run test/viewsStartup.test.ts` and `test/viewsProdBuild.test.ts` cover Views activation and production build checks.
 - In the CLI package: `cd packages/kratosjs-cli && npx vitest run test/adminClient.test.ts` checks that the templates match `scaffoldAdminClient`.
 - No direct unit test was found for `scaffoldViewsClient`, `hasAdminClientEntry`, `findFieldConfigByName` or the media helpers.

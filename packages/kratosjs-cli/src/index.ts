@@ -5,6 +5,7 @@ import { runNew } from './commands/new';
 import { runPlugin } from './commands/plugin';
 import { runInit } from './commands/init';
 import { runMakeResource } from './commands/make';
+import { runBuildAdmin } from './commands/buildAdmin';
 import { DRIVER_KEYS } from './drivers';
 import { ADAPTER_KEYS } from './adapters';
 import { ID_KINDS } from './ids';
@@ -44,6 +45,20 @@ program
 	.description('Scaffold the admin client entry into an existing app')
 	.action(async () => {
 		await runInit();
+	});
+
+program
+	.command('build-admin')
+	.description("Build the admin client for production with KratosJs's own vite (no vite needed in the app)")
+	.option(
+		'--out-dir <dir>',
+		'output folder (default: dist/admin-client); serve another with panel.adminClient({ distDir })',
+	)
+	.option('--config <file>', "vite config file (default: the app's vite.config.*, if any)")
+	.option('--no-config', "ignore the app's vite config and build with the kratosAdminVite() defaults")
+	.action(async options => {
+		// commander: `config` is the --config file, false for --no-config, true when neither is given
+		await runBuildAdmin({ outDir: options.outDir, config: options.config === true ? undefined : options.config });
 	});
 
 const make = program.command('make').description('Generate code in an existing app');

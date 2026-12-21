@@ -341,12 +341,16 @@ The server replaces the three `KRATOS_*` placeholders with the title, the favico
 client settings (API base path, panel path, languages). The pre-4.0 `VALAJS_*` names still work.
 
 ```typescript
-// vite.config.mts
-import { defineConfig } from 'vite';
+// vite.config.mts — no `vite` import: KratosJs's own vite loads this file
 import { kratosAdminVite } from '@maxal_studio/kratosjs/vite';
 
-export default defineConfig(kratosAdminVite());
+export default kratosAdminVite();
 ```
+
+The admin client builds with KratosJs's own `vite` and `@vitejs/plugin-react` (`kratosjs-build-admin`,
+a bin of `@maxal_studio/kratosjs`), so the app needs no vite of its own for it. Keep `defineConfig`
+out of this file: importing `vite` here needs vite installed in the app (with pnpm, which does not
+hoist, it is not reachable otherwise).
 
 To serve the admin UI under a sub-path, just set `panel.panelPath('/admin')` on the backend
 — no Vite config needed. `kratosAdminVite()` builds with a relative asset base and the
@@ -361,7 +365,7 @@ Add scripts to `package.json` (with server-rendered views, also add the `build:v
 		"dev": "tsx watch src/index.ts",
 		"build": "npm run build:server && npm run build:admin",
 		"build:server": "tsc",
-		"build:admin": "vite build",
+		"build:admin": "kratosjs-build-admin",
 		"start": "NODE_ENV=production node dist/index.js"
 	}
 }

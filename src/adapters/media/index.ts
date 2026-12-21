@@ -11,7 +11,7 @@ export type {
 } from './MediaAdapter';
 
 export { S3MediaAdapter } from './S3MediaAdapter';
-export type { S3MediaAdapterConfig } from './S3MediaAdapter';
+export type { S3MediaAdapterConfig, S3ClientLike } from './S3MediaAdapter';
 
 export { LocalMediaAdapter, LOCAL_PRIVATE_PREFIX } from './LocalMediaAdapter';
 export type { LocalMediaAdapterConfig } from './LocalMediaAdapter';

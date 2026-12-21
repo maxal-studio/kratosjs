@@ -1,5 +1,66 @@
+import fs from 'fs';
+import path from 'path';
 import react from '@vitejs/plugin-react';
 import { kratosClientPlugin, discoverClientPackages } from './kratosClient.mjs';
+
+export { buildAdminClient } from './buildAdmin.mjs';
+
+/**
+ * The installed directory of package `name` as Node would find it from `fromDir`: the first
+ * `node_modules/<name>` walking up (hoisted installs included). Reads no `exports` map, so it
+ * also finds packages that do not export their package.json.
+ *
+ * @param {string} fromDir
+ * @param {string} name
+ * @returns {string | undefined}
+ */
+function findPackageDir(fromDir, name) {
+	for (let dir = path.resolve(fromDir); ; dir = path.dirname(dir)) {
+		const candidate = path.join(dir, 'node_modules', name);
+		if (fs.existsSync(path.join(candidate, 'package.json'))) return fs.realpathSync(candidate);
+		if (path.dirname(dir) === dir) return undefined;
+	}
+}
+
+/** Bare package name of an id ('@scope/pkg/sub' → '@scope/pkg', 'pkg/sub' → 'pkg'). */
+function packageName(id) {
+	const parts = id.split('/');
+	return id.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
+}
+
+/** KratosJs packages whose own dependencies the admin and views bundles use. */
+const KRATOS_CARRIERS = ['@maxal_studio/kratosjs-react', '@maxal_studio/kratosjs'];
+
+/**
+ * `optimizeDeps.include`: KratosJs's defaults, each resolved for the app at `root`, then the
+ * app's own ids (Gamnoid #34). An id the app cannot resolve itself (pnpm installs
+ * `react-hook-form` under kratosjs-react only) is named through the KratosJs package that
+ * depends on it, with Vite's nested syntax (`@maxal_studio/kratosjs-react > react-hook-form`);
+ * an id nothing provides is left out, so Vite never warns "Failed to resolve dependency".
+ *
+ * @param {string} root App root.
+ * @param {string[]} defaults KratosJs's ids.
+ * @param {string[]} [extra] The app's `optimizeDeps.include`, kept as given.
+ * @returns {string[]}
+ */
+function optimizeDepsInclude(root, defaults, extra = []) {
+	const resolved = [];
+	for (const id of defaults) {
+		const name = packageName(id);
+		if (findPackageDir(root, name)) {
+			resolved.push(id);
+			continue;
+		}
+		for (const carrier of KRATOS_CARRIERS) {
+			const carrierDir = carrier !== name ? findPackageDir(root, carrier) : undefined;
+			if (carrierDir && findPackageDir(carrierDir, name)) {
+				resolved.push(`${carrier} > ${id}`);
+				break;
+			}
+		}
+	}
+	return [...new Set([...resolved, ...extra])];
+}
 
 /**
  * Vite `ssr` config shared by the admin and views configs.
@@ -57,15 +118,15 @@ function splitVendorChunks(id) {
  * factory in their vite.config:
  *
  * ```js
- * // vite.config.mjs
- * import { defineConfig } from 'vite';
+ * // vite.config.mts — no `vite` import, so the app needs no vite of its own
  * import { kratosAdminVite } from '@maxal_studio/kratosjs/vite';
  *
- * export default defineConfig(kratosAdminVite());
+ * export default kratosAdminVite();
  * ```
  *
- * In development the KratosJs server (vite-express) serves the entry with HMR.
- * For production run `vite build`, which outputs to `dist/admin-client`; the server
+ * In development the KratosJs server serves the entry with HMR (through KratosJs's vite).
+ * For production run `kratosjs build-admin` (or `npx kratosjs-build-admin`, or `vite build`
+ * when the app has its own vite), which outputs to `dist/admin-client`; the server
  * then serves the static bundle when NODE_ENV=production. The folder is the admin
  * client's own: Vite empties it on every build, so it must not be the folder where
  * `tsc` writes server code (`src/admin/*.ts` → `dist/admin/`).
@@ -77,11 +138,15 @@ function splitVendorChunks(id) {
  *   sets the dev base and rewrites the built index.html's asset URLs to match, so you
  *   normally do NOT set this. A relative base keeps JS chunks and CSS assets
  *   panel-path-independent. Only override for advanced/standalone-hosting scenarios.
- * @param {import('vite').UserConfig} [options.vite] Extra Vite config merged on top
+ * @param {string} [options.root] App root, where `optimizeDeps.include` ids are resolved
+ *   from (default: `vite.root`, else `process.cwd()`)
+ * @param {import('vite').UserConfig} [options.vite] Extra Vite config merged on top;
+ *   `optimizeDeps.include` is added to the defaults
  * @returns {import('vite').UserConfig}
  */
 export function kratosAdminVite(options = {}) {
 	const { outDir = 'dist/admin-client', base = './', vite = {} } = options;
+	const root = options.root ?? vite.root ?? process.cwd();
 
 	/** @type {import('vite').UserConfig} */
 	const config = {
@@ -112,16 +177,20 @@ export function kratosAdminVite(options = {}) {
 			...(vite.server ?? {}),
 		},
 		optimizeDeps: {
-			// Pre-bundle the (pure, server-free) validation engine so the dev
-			// server can serve its named exports as ESM.
-			include: [
-				'react',
-				'react-dom',
-				'react-hook-form',
-				'@maxal_studio/kratosjs/dist/validation',
-				'@maxal_studio/kratosjs/dist/i18n',
-			],
 			...(vite.optimizeDeps ?? {}),
+			// Pre-bundle the (pure, server-free) validation engine so the dev server can serve
+			// its named exports as ESM. The app's own ids are added, never replace these.
+			include: optimizeDepsInclude(
+				root,
+				[
+					'react',
+					'react-dom',
+					'react-hook-form',
+					'@maxal_studio/kratosjs/dist/validation',
+					'@maxal_studio/kratosjs/dist/i18n',
+				],
+				vite.optimizeDeps?.include,
+			),
 		},
 		build: {
 			outDir,
@@ -180,7 +249,9 @@ export function kratosAdminVite(options = {}) {
  * @param {string} [options.serverOutDir] SSR build output (default 'dist/views/server')
  * @param {string} [options.base] Public base for built assets (default '/views/')
  * @param {object} [options.client] Options forwarded to {@link kratosClientPlugin}
- * @param {import('vite').UserConfig} [options.vite] Extra Vite config merged on top
+ * @param {string} [options.root] App root, where `optimizeDeps.include` ids are resolved from
+ * @param {import('vite').UserConfig} [options.vite] Extra Vite config merged on top;
+ *   `optimizeDeps.include` is added to the defaults
  * @returns {import('vite').UserConfigFn}
  */
 export function kratosViewsVite(options = {}) {
@@ -218,8 +289,12 @@ export function kratosViewsVite(options = {}) {
 			},
 			ssr: ssrConfig(options, vite),
 			optimizeDeps: {
-				include: ['react', 'react-dom', 'react-hook-form'],
 				...(vite.optimizeDeps ?? {}),
+				include: optimizeDepsInclude(
+					options.root ?? vite.root ?? process.cwd(),
+					['react', 'react-dom', 'react-hook-form'],
+					vite.optimizeDeps?.include,
+				),
 			},
 			build: isSsrBuild
 				? {

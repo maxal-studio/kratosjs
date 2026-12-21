@@ -5,6 +5,8 @@ Entities are MikroORM `EntitySchema` definitions paired with a TypeScript interf
 ```ts
 // src/entities/Product.ts
 import { EntitySchema } from '@mikro-orm/core';
+import { Brand, type IBrand } from './Brand';
+import { Category, type ICategory } from './Category';
 
 export interface IProduct {
 	id: number;
@@ -12,9 +14,9 @@ export interface IProduct {
 	slug: string;
 	price: number;
 	quantity: number;
-	image?: { key: string; bucket: string; url: string } | null;
-	brand?: any;
-	category?: any;
+	image?: { key: string; bucket: string } | null;
+	brand?: IBrand | null;
+	category?: ICategory | null;
 	createdAt: Date;
 }
 
@@ -30,7 +32,53 @@ export const Product = new EntitySchema<IProduct>({
 		brand: { kind: 'm:1', entity: () => Brand, nullable: true },
 		category: { kind: 'm:1', entity: () => Category, nullable: true },
 		createdAt: { type: 'Date', onCreate: () => new Date() },
-	} as any, // `as any` on properties avoids TS friction with EntitySchema generics
+	},
+});
+```
+
+```ts
+// src/entities/Brand.ts
+import { EntitySchema } from '@mikro-orm/core';
+
+export interface IBrand {
+	id: number;
+	name: string;
+}
+
+export const Brand = new EntitySchema<IBrand>({
+	name: 'Brand',
+	properties: {
+		id: { type: 'number', primary: true, autoincrement: true },
+		name: { type: 'string' },
+	},
+});
+```
+
+**Type `EntitySchema<Row>` against the row interface, and never cast `properties` (`as any`):**
+MikroORM 7 checks every property against the interface, so a misspelt option (`nulable`) or
+a wrong `kind` is a compile error; a cast hides it until runtime.
+
+**A self-referencing entity** (a tree: `parent` points at the same entity) needs a type
+annotation on the constant, or TypeScript reports "implicitly has type 'any' because it is
+referenced directly or indirectly in its own initializer":
+
+```ts
+// src/entities/Category.ts
+import { EntitySchema } from '@mikro-orm/core';
+
+export interface ICategory {
+	id: number;
+	name: string;
+	parent?: ICategory | null;
+}
+
+export const Category: EntitySchema<ICategory> = new EntitySchema<ICategory>({
+	name: 'Category',
+	properties: {
+		id: { type: 'number', primary: true, autoincrement: true },
+		name: { type: 'string' },
+		parent: { kind: 'm:1', entity: () => Category, nullable: true },
+	},
 });
 ```
 
@@ -40,6 +88,18 @@ export const Product = new EntitySchema<IProduct>({
     ```ts
     id: { type: 'number', primary: true, autoincrement: true }
     ```
+- **SQL with UUID keys** (`kratosjs new --id uuid` / `make resource --id uuid`):
+    ```ts
+    id: { type: 'uuid', primary: true, defaultRaw: 'gen_random_uuid()', onCreate: () => randomUUID() } // postgresql
+    id: { type: 'uuid', primary: true, defaultRaw: '(UUID())', ignoreSchemaChanges: ['default'], onCreate: () => randomUUID() } // mysql, mariadb
+    id: { type: 'uuid', primary: true, onCreate: () => randomUUID() } // sqlite
+    ```
+    `onCreate` runs only on `em.create()` + `flush()` (every KratosJs write path uses it).
+    **`em.insert()`, `em.insertMany()` and raw SQL skip `onCreate`**: without a column default
+    the key is `NULL` (Postgres answers `23502`, not-null violation). The `defaultRaw` covers
+    them on PostgreSQL, MySQL and MariaDB; on SQLite pass `id: randomUUID()` yourself. On
+    MySQL/MariaDB keep `ignoreSchemaChanges: ['default']`: the database reports the default as
+    `'uuid()'`, which MikroORM never matches, so every `migration:create` would re-alter the column.
 - **MongoDB**:
     ```ts
     _id: { type: 'ObjectId', primary: true },
@@ -58,6 +118,8 @@ A **plugin** doesn't know the host's driver at import time, so build its entitie
 import { EntitySchema, idProps, type DriverKind } from '@maxal_studio/kratosjs';
 
 export function createPostEntity(driver: DriverKind, category: EntitySchema) {
+	// No `<Row>` generic here: the id keys come from idProps(driver) at runtime, so the row
+	// type is inferred from the properties instead (still no cast).
 	return new EntitySchema({
 		name: 'CmsPost',
 		tableName: 'cms_post',
@@ -66,7 +128,7 @@ export function createPostEntity(driver: DriverKind, category: EntitySchema) {
 			title: { type: 'string' },
 			slug: { type: 'string', unique: true },
 			category: { kind: 'm:1', entity: () => category, nullable: true }, // pass the built related entity
-		} as any,
+		},
 	});
 }
 
