@@ -4,8 +4,14 @@ import type { Panel } from '../../Panel';
 import { checkOperationAccess } from '../access';
 import type { RegisteredResource } from '../types';
 import { getLogger } from '../../http/logger';
+import { isHttpError } from '../../http/HttpError';
 import { TableValidator } from '../../validators/TableValidator';
 import { searchModesOf } from '../listQuery';
+
+/** An `onRead` refusal, kept apart from the errors that only leave a resource out. */
+class ReadRefused {
+	constructor(readonly error: unknown) {}
+}
 
 /** Shortest query searched. */
 const MIN_QUERY_LENGTH = 2;
@@ -109,8 +115,12 @@ export class SearchController {
 				visible = await this.panel.hooks.dataFilter(visible, slug, 'list', req.authUser);
 			}
 			// The rows were read for this user and are about to be sent (metering, audit); a
-			// refusal leaves this resource out of the results
-			await resourceInstance.runOnRead('search', visible);
+			// refusal answers the whole search with its error (a 429 stays a 429)
+			try {
+				await resourceInstance.runOnRead('search', visible);
+			} catch (error) {
+				throw new ReadRefused(error);
+			}
 			if (visible.length === 0) return null;
 
 			// Full rows for the title and featured image (one query)
@@ -147,6 +157,10 @@ export class SearchController {
 				results: transformedResults,
 			};
 		} catch (error: any) {
+			// A refusal keeps its status: an onRead refusal, or a list hook's refusal other than
+			// "not for you" (403/404: the resource is left out, as without read access)
+			if (error instanceof ReadRefused) throw error.error;
+			if (isHttpError(error) && error.status !== 403 && error.status !== 404) throw error;
 			// Log and continue with the other resources
 			getLogger().error(`Error searching resource ${slug}`, { error });
 			return null;

@@ -230,6 +230,14 @@ describe('the panel', () => {
 		expect(state.beforeList).toBe(0);
 	});
 
+	it('requireSearch still answers rows asked for by key (a relation select loading its value)', async () => {
+		const em = app.panel.getEm().fork();
+		const ann = await em.findOneOrFail(Member, { name: 'Ann' });
+		const body = await (await app.post('/members/list', { filters: { id: [ann.id] }, perPage: 1 })).json();
+		expect(body.data.map((r: any) => r.name)).toEqual(['Ann']);
+		expect(body.needsSearch).toBeUndefined();
+	});
+
 	it("the column's exact mode applies to the list search", async () => {
 		expect((await (await app.post('/members/list', { search: 'ann' })).json()).data).toEqual([]);
 		const body = await (await app.post('/members/list', { search: 'ann@x.io' })).json();
@@ -254,5 +262,63 @@ describe('the panel', () => {
 		const exact = await (await app.post('/global-search', { query: 'ann@x.io' })).json();
 		expect(exact.members.results.map((r: any) => r.record.name)).toEqual(['Ann']);
 		expect(exact['hidden-members']).toBeUndefined();
+	});
+});
+
+// A search through a relation (`owner.name`, a query-builder rule on `owner->name`) gets the
+// same ESCAPE fragment, on the joined table
+const Owner = new EntitySchema<any>({
+	name: 'Owner',
+	properties: {
+		id: { type: 'number', primary: true, autoincrement: true },
+		name: { type: 'string', fieldName: 'full_name' },
+	} as any,
+});
+const Pet = new EntitySchema<any>({
+	name: 'Pet',
+	properties: {
+		id: { type: 'number', primary: true, autoincrement: true },
+		label: { type: 'string' },
+		owner: { kind: 'm:1', entity: () => Owner, nullable: true },
+	} as any,
+});
+
+describe('search through a relation (SQLite)', () => {
+	let orm: MikroORM;
+	let adapter: MikroOrmAdapter;
+	beforeAll(async () => {
+		orm = await MikroORM.init({
+			driver: SqliteDriver,
+			dbName: ':memory:',
+			entities: [Owner, Pet],
+			allowGlobalContext: true,
+		});
+		await orm.schema.create();
+		const em = orm.em.fork();
+		const promo = em.create(Owner, { name: '50% Ann' });
+		const other = em.create(Owner, { name: '500 Bob' });
+		em.create(Pet, { label: 'Rex', owner: promo });
+		em.create(Pet, { label: 'Tom', owner: other });
+		await em.flush();
+		adapter = new MikroOrmAdapter(orm, Pet, ['label']);
+	});
+	afterAll(async () => {
+		await orm.close(true);
+	});
+	const labels = async (params: any) => (await adapter.list(params)).data.map((r: any) => r.label).sort();
+	const rule = (value: string) => ({
+		type: 'owner->name',
+		dataType: 'text',
+		data: { operator: 'contains', settings: { field: 'owner->name', value } },
+	});
+
+	it('a literal % in a relation search field matches only itself', async () => {
+		expect(await labels({ search: '50%', searchFields: ['owner.name'] })).toEqual(['Rex']);
+		expect(await labels({ search: 'ann', searchFields: ['label', 'owner.name'] })).toEqual(['Rex']);
+	});
+
+	it('a query-builder rule on a relation path escapes too', async () => {
+		expect(await labels({ queryBuilders: { f: [rule('50%')] } })).toEqual(['Rex']);
+		expect(await labels({ queryBuilders: { f: [rule('ANN')] } })).toEqual(['Rex']);
 	});
 });

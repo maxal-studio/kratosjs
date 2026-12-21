@@ -59,7 +59,7 @@ before they get here, in `src/panel/listQuery.ts` (`sanitizeListQuery`). See `co
 
 ## Read paths
 
-- `findById(id, options?)`: `findOne({ pk: coerceId(id) })` ANDed with `options.scope` (a hook's `ctx.scope`,
+- `findById(id, options?)`: `findOne({ pk: coerceId(id) })` ANDed with `options.scope` (the resource's `scope` hooks and a hook's `ctx.scope`,
   see `AdapterReadOptions` in `DataAdapter.ts`); `options.refresh` re-reads past the identity map. An id that
   cannot be a key (`NaN` for a numeric pk, not 24 hex characters for an ObjectId pk) answers `null`; **a database
   error throws** (Gamnoid #44).
@@ -111,8 +111,11 @@ each matches (Gamnoid #17):
   `?? like ? escape '!'` (SQLite, MySQL, MariaDB) or `?? ilike ? escape '!'` (PostgreSQL), with `!`, `%`, `_` in the
   term escaped by `!`. The column is `prop.fieldNames[0]`, bound as an identifier (`??`). `!` and not `\`: MySQL
   reads a backslash in a string literal as an escape itself. Dialect from `sqlDialect(platform)` (`src/orm/sqlSchema.ts`).
-- **SQL, relation path (`a->b`, `a.b`), formula or non-persisted property**: MikroORM `$like` (`$ilike` on
-  PostgreSQL) with backslash escaping (no ESCAPE clause there, so on SQLite such a term with `%`/`_` matches nothing).
+- **SQL, relation path (`a->b`, `a.b.c`)**: `columnOf(field)` walks the relations to the last property's column
+  and nests the same fragment under them (`{ owner: { [raw]: [] } }`); MikroORM joins the relations and passes
+  the join's alias to the fragment. A step that is not a relation, or an unknown property, falls back (below).
+- **SQL, formula or non-persisted property** (no column of its own): MikroORM `$like` (`$ilike` on PostgreSQL)
+  with backslash escaping (no ESCAPE clause there, so on SQLite such a term with `%`/`_` matches nothing).
 
 ### Query-builder rules (`buildInternalQueryBuilderQuery`, `:389`)
 
@@ -187,9 +190,11 @@ pagination of groups happen in memory** after every group has been loaded (`:106
 3. **`coerceId` treats `bigint` as numeric** (`NUMERIC_TYPES` includes `bigint`, `:33`, used at `:128-137`).
    Large ids lose precision. `primaryKeyWhere` deliberately keeps bigint ids as strings (`primaryKey.ts:3, 25`).
    The two helpers disagree. Also `Number('')` is `0`, so an empty id string looks up pk 0.
-4. **Search on a relation path still uses MikroORM `$like`/`$ilike`** without `ESCAPE`: on SQLite a term with `%`
-   or `_` matches nothing there. Own columns use the `searchFragment` raw SQL. PostgreSQL and MySQL fragments are
-   checked as generated SQL only (`test/searchModes.test.ts`); no PostgreSQL/MySQL server runs in the tests.
+4. **Search on a formula / non-persisted property still uses MikroORM `$like`/`$ilike`** without `ESCAPE`: on
+   SQLite a term with `%` or `_` matches nothing there. Columns (own or through relations) use `searchFragment`.
+   No PostgreSQL/MySQL server runs in the tests: the fragments are unit-tested (`test/searchModes.test.ts`); the 5.0
+   review ran the adapter's search against MySQL 9.6 (`%`, `_`, `!`, `\`, quotes, a relation path) and checked the
+   PostgreSQL 17 `ilike … escape '!'` semantics by hand.
 5. **The grouped SQL path hard-codes backtick identifiers** in `raw()` (`:1114-1161`), and `metric.name` and
    `grouping.by` are interpolated unescaped. Backticks look incompatible with PostgreSQL, and no Postgres test exists.
    Never build `grouping` from request data.

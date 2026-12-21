@@ -214,8 +214,12 @@ TableBuilder.make()
 	.requireSearch();
 ```
 
-The list answers `{ data: [], pagination: { total: 0, ... }, needsSearch: true }`. Keep
-such a resource out of the panel's global search with `static globallySearchable = false`.
+The list answers `{ data: [], pagination: { total: 0, ... }, needsSearch: true }`. Rows
+asked for by key (`filters: { id: [...] }`) are still answered: that is how a relation
+select shows the records already chosen. A relation select that lists this resource uses
+the same list, so it offers nothing until the user types, and an `exact` column needs the
+whole value there too. Keep such a resource out of the panel's global search with
+`static globallySearchable = false` (global search otherwise uses the columns' modes).
 
 ### Striped Rows
 

@@ -29,6 +29,43 @@ const Item = new EntitySchema<any>({
 	} as any,
 });
 
+/** A user-like entity: its secrets are `hidden` (never serialized) and `lazy` (not loaded). */
+const Member = new EntitySchema<any>({
+	name: 'Member',
+	properties: {
+		id: { type: 'number', primary: true, autoincrement: true },
+		email: { type: 'string' },
+		password: { type: 'string', hidden: true },
+		apiToken: { type: 'string', lazy: true, nullable: true },
+	} as any,
+});
+
+/** Everything the hooks of MemberResource were given, to look for secrets in. */
+const memberSeen: unknown[] = [];
+
+class MemberResource extends BaseResource {
+	static slug = 'members';
+	static entity = Member;
+	static globallySearchableAttributes = ['email'];
+	static form() {
+		return FormBuilder.make().schema([TextInput.make('email')]);
+	}
+	static table() {
+		return TableBuilder.make().columns([TextColumn.make('email').searchable()]);
+	}
+	static hooks(): ResourceHooks {
+		const keep = (ctx: any) => void memberSeen.push(ctx.output.records, ctx.output.previous);
+		return {
+			beforeCreate: [ctx => void (ctx.input.data![0] = { ...ctx.input.data![0], password: 'hash-NEW' })],
+			afterCreate: [keep],
+			afterUpdate: [keep],
+			afterFindById: [keep],
+			afterList: [keep],
+			onRead: [event => void memberSeen.push(event.records)],
+		};
+	}
+}
+
 const seen = {
 	afterFindById: [] as any[],
 	afterCreate: [] as any[],
@@ -102,15 +139,21 @@ let mine: number;
 let theirs: number;
 
 beforeAll(async () => {
-	app = await startSqlitePanel([Claim, Item], [ClaimResource, ItemResource, NoteClaimResource], panel => {
-		panel.registerDataFilterHook((records, slug, operation) => {
-			seen.dataFilter.push({ operation, records: records.map(r => ({ ...r })) });
-			return records;
-		});
-	});
+	app = await startSqlitePanel(
+		[Claim, Item, Member],
+		[ClaimResource, ItemResource, NoteClaimResource, MemberResource],
+		panel => {
+			panel.registerDataFilterHook((records, slug, operation) => {
+				if (slug === 'members') memberSeen.push(records);
+				seen.dataFilter.push({ operation, records: records.map(r => ({ ...r })) });
+				return records;
+			});
+		},
+	);
 	const em = app.panel.getEm().fork();
 	const a = em.create(Claim, { title: 'Mine', adminId: 'me', code: 'C-1', secret: 'x' });
 	const b = em.create(Claim, { title: 'Theirs', adminId: 'other', code: 'C-2', secret: 'y' });
+	em.create(Member, { email: 'ann@x.io', password: 'hash-ANN', apiToken: 'token-ANN' });
 	await em.flush();
 	mine = a.id;
 	theirs = b.id;
@@ -169,5 +212,24 @@ describe('hooks and dataFilter see the stored row', () => {
 		expect(res.status).toBe(201);
 		const stored = await app.panel.getEm().fork().findOne(Item, { name: 'Part' });
 		expect(stored?.claimCode).toBe('C-1');
+	});
+});
+
+describe('secret columns stay out of the rows hooks see (hidden / lazy properties)', () => {
+	it('no hook, dataFilter or onRead is given a hidden or lazy property', async () => {
+		const created = await app.post('/members', { email: 'bob@x.io' });
+		expect(created.status).toBe(201);
+		const id = (await created.json()).data.id;
+		expect((await app.post(`/members/update/${id}`, { email: 'bob@y.io' })).status).toBe(200);
+		expect((await app.get(`/members/${id}`)).status).toBe(200);
+		expect((await app.post('/members/list')).status).toBe(200);
+		expect((await app.post('/global-search', { query: 'ann' })).status).toBe(200);
+		const given = JSON.stringify(memberSeen);
+		expect(given).toContain('bob@y.io');
+		expect(given).toContain('ann@x.io');
+		expect(given).not.toMatch(/hash-|token-|"password"|"apiToken"/);
+		// The password was still stored
+		const stored = await app.panel.getEm().fork().findOne(Member, { id });
+		expect(stored?.password).toBe('hash-NEW');
 	});
 });

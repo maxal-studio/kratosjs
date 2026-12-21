@@ -254,6 +254,16 @@ export function searchModesOf(tableSchema: any): Record<string, SearchMode> | un
 }
 
 /**
+ * Whether a list query of a `requireSearch()` table may read: a search is given, or the rows
+ * are asked for by key (`filters: { id: [...] }`, how a relation select loads the records it
+ * shows), which is narrower than any search.
+ */
+export function searchGiven(query: { search?: string; filters?: Record<string, unknown> }): boolean {
+	if (typeof query.search === 'string' && query.search.trim() !== '') return true;
+	return [...KEY_FILTERS].some(key => query.filters?.[key] !== undefined);
+}
+
+/**
  * The answer of a list whose table requires a search (`requireSearch()`) while none is given:
  * no rows, nothing read.
  */

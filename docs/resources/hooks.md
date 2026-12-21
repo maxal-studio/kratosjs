@@ -63,6 +63,16 @@ the validated data:
 Values a `before*` hook adds or changes are saved as they are: they are not validated and
 not filtered by the form (only the entity's own properties are written).
 
+::: warning Changed in v5: hooks see the stored row
+`afterCreate`, `afterUpdate`, `afterFindById`, `afterList`, `onRead` and the panel's
+`dataFilter` get the record as stored, not cut down to the form or the table (the answer
+is cut afterwards). The row is serialized like MikroORM's `toObject()`: properties marked
+`hidden: true` are never in it and `lazy: true` ones are not loaded. Mark every secret column
+(password hashes, API keys, 2FA secrets) `hidden: true`, as the scaffolded `User` does for
+`password`: any other column now reaches your hooks, and a logging or audit hook that stores
+`ctx.output.records` stores it.
+:::
+
 ::: tip Changed in v4
 Before v4, `beforeCreate`/`beforeUpdate` ran **before** validation: they saw the raw body,
 their output was validated, and fields they added that were not in the form were dropped.
@@ -190,23 +200,43 @@ afterList: [
 ],
 ```
 
-### Scoping reads with `ctx.scope`
+### Scoping rows with the `scope` hook
 
-To limit what a user can read (a tenant, an owner), set `ctx.scope` to a where object in
-`beforeList` **and** `beforeFindById`. It is ANDed into every read of the request: the list
-and its count, a single record, the records a bulk action or bulk delete loads, relation
-lists, global search and exports. The client cannot set it, and an empty `{}` matches
-nothing:
+To limit which rows a user can reach (a tenant, an owner), return a where object from a
+`scope` hook. It is the one channel for row scoping: the panel ANDs it into **every** read
+of the resource (the list and its count, the record view, the records a bulk action, bulk
+delete or "export selected" loads, the export of the list, relation lists, global search,
+the relation select's options and the records it shows, the widgets' list query) and into
+the record loads of update and delete, so a row outside the scope is "not found" (404)
+everywhere. The client cannot address it.
 
 ```typescript
-const byTenant = (ctx: HookContext) => {
-	ctx.scope = { tenant: ctx.user?.tenantId };
-};
+import type { ResourceHooks, ScopeEvent } from '@maxal_studio/kratosjs';
 
 static hooks(): ResourceHooks {
-	return { beforeList: [byTenant], beforeFindById: [byTenant] };
+	return {
+		scope: [({ user }: ScopeEvent) => (user?.isAdmin ? undefined : { tenant: user?.tenantId })],
+	};
 }
 ```
+
+- Return `undefined` for no restriction. Several `scope` hooks (a plugin's and the
+  resource's) are ANDed. `event.operation` says which read it is for (`'list'`,
+  `'listRelated'`, `'findById'`, `'update'`, `'delete'`).
+- It fails closed: `{}` matches nothing, and a value `undefined` inside the object (the
+  example above for a user without `tenantId`) throws (500, logged) instead of dropping the
+  condition and matching every row.
+- Your own code that queries the entity manager directly (a widget's `render`, a
+  navigation badge, an action handler) is not scoped by it: build the where object with
+  `ctx.databaseAdapter.buildFiltersQuery(ctx.listParams)` (it includes the scope) or apply
+  it yourself.
+- Keep the scoped column out of the form, or set it in `beforeCreate`/`beforeUpdate`: the
+  scope guards which rows are read and touched, not the values a write stores.
+
+`ctx.scope` is the per-operation variant: a `beforeList` or `beforeFindById` hook may set it
+to a where object that is ANDed into that one operation's read (same rules: `{}` matches
+nothing, `undefined` values throw). Set in `beforeList` alone it does not reach the record
+view or the records of actions and bulk delete, so use the `scope` hook for access control.
 
 ::: warning Changed in v5: filters fail closed
 The panel drops a filter the client sent empty (`''`, `null`, `[]`, a range with no ends)
@@ -216,7 +246,7 @@ relation filter (`author->name`) on an unknown relation throws.
 :::
 
 When `dataFilter` (a panel hook) removes rows from a page, `pagination.total` still counts
-them and the answer has `totalIsApproximate: true`; `ctx.scope` gives exact totals.
+them and the answer has `totalIsApproximate: true`; the `scope` hook gives exact totals.
 
 List rows carry only the table's columns and `extraFields`; add a field an `afterList` or
 `onRead` hook needs to `TableBuilder.extraFields([...])`.
@@ -226,8 +256,8 @@ List rows carry only the table's columns and `extraFields`; add a field an `afte
 `onRead` runs once per read request, after the rows are read and after the panel's
 `dataFilter`, before they are formatted and sent. `operation` is `'list'`, `'view'`,
 `'search'`, `'export'` or `'relation'`. It does not run for widgets or for the records
-an action loads. Throw to refuse the request (an `HttpError` keeps its status); in global
-search a refusal leaves the resource out:
+an action loads. Throw to refuse the request: the answer is that error (an `HttpError` keeps
+its status, a 429 stays a 429), in global search too (the whole search answers with it):
 
 ```typescript
 import { TooManyRequestsError, type ReadEvent } from '@maxal_studio/kratosjs';

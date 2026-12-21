@@ -15,7 +15,7 @@ import { TableValidator } from '../../validators/TableValidator';
 import { getPanelResource } from './utils';
 import { applyUserFormSchema, authorizeRecordIds, filterRecordFor } from '../recordAccess';
 import { SchemaValidator } from '../../validators/SchemaValidator';
-import { listedFields, needsSearchAnswer, sanitizeListQuery, searchModesOf } from '../listQuery';
+import { listedFields, needsSearchAnswer, sanitizeListQuery, searchGiven, searchModesOf } from '../listQuery';
 import { t } from '../../i18n/serverT';
 import { getRequestContext } from '../../RequestContextStorage';
 import { getLogger } from '../../http/logger';
@@ -222,7 +222,7 @@ export class CrudController {
 			const params = this.buildListParams(req, tableSchema, filteredTableSchema);
 
 			// A table that requires a search reads nothing until one is given
-			if ((tableSchema.requireSearch || filteredTableSchema?.requireSearch) && !params.search) {
+			if ((tableSchema.requireSearch || filteredTableSchema?.requireSearch) && !searchGiven(params)) {
 				reply.json(needsSearchAnswer(params.perPage));
 				return;
 			}
@@ -461,7 +461,8 @@ export class CrudController {
 			// Fetch rows: selected ids, or all rows matching the current query (capped).
 			let rows: any[];
 			const recordIds = req.body.recordIds;
-			if (Array.isArray(recordIds) && recordIds.length > 0) {
+			const selected = Array.isArray(recordIds) && recordIds.length > 0;
+			if (selected) {
 				// Each id must be one the resource would show (its find hooks run, as for the
 				// record view: an app may scope records there); only the table's columns leave
 				// (one query without find hooks)
@@ -477,7 +478,7 @@ export class CrudController {
 				const listParams = this.buildListParams(req, tableSchema, visibleSchema);
 				const params = { ...listParams, page: 1, perPage: MAX_EXPORT_ROWS };
 				// A table that requires a search exports nothing without one
-				if ((tableSchema.requireSearch || visibleSchema?.requireSearch) && !listParams.search) {
+				if ((tableSchema.requireSearch || visibleSchema?.requireSearch) && !searchGiven(listParams)) {
 					rows = [];
 				} else {
 					const result = await resourceInstance.list(params);
@@ -485,11 +486,23 @@ export class CrudController {
 				}
 			}
 
-			// Apply the same post-processing the list endpoint uses.
+			// Apply the same post-processing the list endpoint uses. Selected rows the hook
+			// removes refuse the export (as for an action): the user asked for those rows
 			if (this.panel.hooks.dataFilter && rows.length > 0) {
-				rows = await this.panel.hooks.dataFilter(rows, registered.resourceClass.getSlug(), 'export', authUser, {
-					format,
-				});
+				const kept = await this.panel.hooks.dataFilter(
+					rows,
+					registered.resourceClass.getSlug(),
+					'export',
+					authUser,
+					{
+						format,
+					},
+				);
+				if (selected && kept.length < rows.length) {
+					sendError(reply, new ForbiddenError(t('core:export.no_permission')));
+					return;
+				}
+				rows = kept;
 			}
 			// The rows were read for this user and are about to be exported (metering, audit)
 			await resourceInstance.runOnRead('export', rows);

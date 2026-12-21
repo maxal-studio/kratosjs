@@ -97,11 +97,12 @@ describe('actions and exports are dataFilter operations of their own', () => {
 		expect(calls[0].format).toBe('csv');
 	});
 
-	it("an export of selected rows is checked as 'export'", async () => {
+	it("an export of selected rows is checked as 'export'; a refused row refuses the export", async () => {
 		state.refuse.add('export');
 		const res = await app.post('/orders/export', { format: 'csv', recordIds: [id] });
-		expect(res.status).toBe(200);
-		expect(state.exported).toBe(0);
+		// The user asked for these rows: one the hook removes is a 403, not a silently shorter file
+		expect(res.status).toBe(403);
+		expect(state.exported).toBe(-1);
 		expect(calls.map(c => c.operation)).toEqual(['export']);
 	});
 });

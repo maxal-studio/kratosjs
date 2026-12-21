@@ -98,7 +98,7 @@ A "resource" route answers 404 `resource_not_found` for an unknown slug (`pipeli
 
 `DataOperation` also contains `'create'` and `'read'` (`PanelHooks.ts`), but no controller passes either. `'action'` and `'export'` are new in 5.0 (Gamnoid #31, #12).
 
-**`requireSearch()` tables** (Gamnoid #17): list, relation list and export without a `search` answer `needsSearchAnswer(perPage)` (`listQuery.ts`: `{ data: [], pagination: { total: 0, … }, needsSearch: true }`) before any hook or read; export sends an empty file. `buildListParams`, the relation list and global search pass `searchModes` from `searchModesOf(tableSchema)`.
+**`requireSearch()` tables** (Gamnoid #17): list, relation list and export without a `search` (and without a key filter `filters.id`/`_id`, how a relation select loads the records it shows: `searchGiven()` in `listQuery.ts`) answer `needsSearchAnswer(perPage)` (`listQuery.ts`: `{ data: [], pagination: { total: 0, … }, needsSearch: true }`) before any hook or read; export sends an empty file. `buildListParams`, the relation list and global search pass `searchModes` from `searchModesOf(tableSchema)`.
 
 ## List query parsing (`listQuery.ts:104-179`)
 
@@ -121,13 +121,14 @@ A "resource" route answers 404 `resource_not_found` for an unknown slug (`pipeli
 - **Widgets** (`:271-333`): `body.names` narrows the set. Only the widgets left in the `tableSchemaFilter` output run. `prepareList` runs `beforeList` so that widgets can read `getRequestContext().listParams`. A widget that throws answers `null`.
 - **Schema** (`SchemaController.ts`): both endpoints add `hasHandler` to the actions. The form endpoint copies the table's row `actions` onto the form schema, runs `tableSchemaFilter` and then `formSchemaFilter`, and `enrichFormSchemaRelationships` fills a missing `relationship.resource` slug on `select` fields from MikroORM metadata (`enrichFormSchema.ts:30-78`). If there is no ORM or no metadata, the schema is returned unchanged. The reply is `{ resource, schema, canCreate, canEdit, canDelete, canView }`.
 - **Relations** (`RelationController.ts`): `resourceApiUrl` is built from `req.protocol://req.host + basePath` (`:92`). On relation create, the foreign key is set server-side with `create(..., { assign: { [foreignKey]: parentRecord[localKey || 'id'] ?? id } })` (`:235-238`).
-- **Search** (`SearchController.ts`): it looks at resources with `globallySearchableAttributes`, 4 at a time (`:11`), 5 results each (`:13`). Only attributes that are visible table columns are searched (`:88-91`). It searches through `resource.list()`, so `beforeList`/`afterList` run. Titles and featured images come from a second `findByIds` that loads the full rows. A resource whose search throws is logged and left out.
+- **Search** (`SearchController.ts`): it looks at resources with `globallySearchableAttributes`, 4 at a time (`:11`), 5 results each (`:13`). Only attributes that are visible table columns are searched (`:88-91`). It searches through `resource.list()`, so `beforeList`/`afterList` run. Titles and featured images come from a second `findByIds` that loads the full rows. A resource whose search throws is logged and left out, unless it is a refusal (see Gotchas).
 - **Pages** (`PageController.ts`): it builds a widget-name index across every resource's `widgets()` once per request, where the first resource wins (`:52-65`). It recurses into `tabs` blocks. A widget that is not found or that fails gives `null`.
 
 ## Gotchas
 
 - **List rows carry only columns plus `extraFields`.** `dataFilter`, `afterList` and `onRead` on a list see only those fields; an ownership check on `ownerId` needs it in `extraFields`. By-id reads carry every column.
-- **After `dataFilter` removes rows `total` is an upper bound** (`totalIsApproximate: true`). Scope with `ctx.scope` for exact counts.
+- **After `dataFilter` removes rows `total` is an upper bound** (`totalIsApproximate: true`). Scope with the `scope` hook for exact counts.
+- **Refusals keep their status.** An `onRead` refusal answers the request with its error, global search included (`SearchController` rethrows it, and a list hook's `HttpError` other than 403/404; a 403/404 or a non-HTTP error only leaves that resource out). "Export selected" answers 403 when `dataFilter('export')` removes a selected row (the export of the list just leaves rows out, like the list). Selected ids that are not found (or out of scope) are left out, as for actions.
 - **Widgets ignore `dataFilter`.** Widget aggregates include rows that `dataFilter` would hide (`CrudController.ts:309-327`, `PageController.ts:72-75`).
 - An action handler that returns `undefined` crashes at `result.success` with a TypeError, which gives a 500 (`CrudController.ts:757`). A handler result with `success: false` gives 400 with its message.
 - **Actions only need `canView`.** A resource with `canEdit = false` (or `readOnly`) can still run row and bulk actions. The only per-record check is `dataFilter('action')`.
@@ -144,6 +145,6 @@ Run one file with `npx vitest run test/<name>.test.ts`.
 - `listQuerySecurity.test.ts`: filters, operators, tabs, sort, the `perPage` cap, the global search hooks.
 - `relationSearchAccess.test.ts`: relation and search access, `capabilitiesFilter`, the export action check.
 - `writeAuthorization.test.ts`: update, delete and action scoping with `dataFilter`, `formSchemaFilter`, the relation foreign key.
-- 5.0: `dataOperations`, `onReadHook`, `scopeChannel`, `hooksSeeStoredRows`, `listTotalApproximate`, `readOnlyResource`, `searchModes`.
+- 5.0: `dataOperations`, `onReadHook`, `scopeChannel`, `scopeHook` (every read path + update/delete under the `scope` hook), `hooksSeeStoredRows` (incl. hidden/lazy secrets never reach hooks), `listTotalApproximate`, `readOnlyResource`, `searchModes`.
 - `exportVisibleColumns.test.ts`, `perfBatchRecords.test.ts`, `findManyIds.test.ts`, `perfTableWidgets.test.ts`, `perfSimplePagination.test.ts`, `perfRelationFilters.test.ts`, `perfListProjection.test.ts`, `perfResourceBuilds.test.ts`.
 - `formSchemaRelationships.test.ts` (enrich), `controllerErrors.test.ts`, `panelHttp.test.ts` (the route pipeline, custom-route precedence), `mediaController.test.ts`, `panelUploadMedia.test.ts` (media, see `media.md`).

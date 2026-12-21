@@ -243,6 +243,9 @@ export type {
 	ReadEvent,
 	ReadOperation,
 	ReadHookHandler,
+	ScopeEvent,
+	ScopeHandler,
+	ScopeOperation,
 	ResourceHandlers,
 	ResourceHandlerContext,
 } from './resource/types';

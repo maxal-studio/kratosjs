@@ -103,6 +103,26 @@ describe('a read-only resource', () => {
 		expect(row?.event).toBe('login');
 	});
 
+	it('refuses media uploads and deletes on its routes (the inline edit is the update route)', async () => {
+		const file = Buffer.from('x').toString('base64');
+		const upload = await app.post('/audit/media/upload', { file, filename: 'a.txt', fieldName: 'event' });
+		expect(upload.status).toBe(403);
+		expect((await app.post('/audit/media/delete', { key: 'a.txt' })).status).toBe(403);
+	});
+
+	it('refuses direct Resource writes, even with a handler', async () => {
+		const instance = app.panel.createResourceInstance(app.panel.getResource('audit')!);
+		(AuditResource as any).handlers = { create: () => ({ id: 1 }), delete: () => undefined };
+		try {
+			await expect(instance.create({ event: 'x' })).rejects.toMatchObject({ status: 403, code: 'read_only' });
+			await expect(instance.update(auditId, { event: 'x' })).rejects.toMatchObject({ status: 403 });
+			await expect(instance.delete([auditId])).rejects.toMatchObject({ status: 403 });
+		} finally {
+			delete (AuditResource as any).handlers;
+		}
+		expect((await app.panel.getEm().fork().findOne(Audit, { id: auditId }))?.event).toBe('login');
+	});
+
 	it('refuses a relation create into it', async () => {
 		expect((await app.post(`/subjects/${subjectId}/relations/audit`, { event: 'x' })).status).toBe(403);
 	});

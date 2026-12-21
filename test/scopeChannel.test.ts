@@ -27,7 +27,7 @@ const Doc = new EntitySchema<any>({
 	} as any,
 });
 
-const state = { tenant: 'a', touched: [] as string[], exported: [] as string[] };
+const state = { tenant: 'a' as string | undefined, touched: [] as string[], exported: [] as string[] };
 
 class DocResource extends BaseResource {
 	static slug = 'docs';
@@ -158,6 +158,12 @@ describe('ctx.scope is ANDed into every read', () => {
 		const selected = await app.post('/docs/export', { format: 'csv', recordIds: [ids['Alpha a'], ids['Alpha b']] });
 		expect(selected.status).toBe(200);
 		expect(state.exported).toEqual(['Alpha a']);
+	});
+
+	it('a ctx.scope with an undefined value refuses the read instead of widening it', async () => {
+		state.tenant = undefined;
+		expect((await app.post('/docs/list')).status).toBe(500);
+		expect((await app.get(`/docs/${ids['Alpha b']}`)).status).toBe(500);
 	});
 
 	it('the client cannot send a scope', async () => {

@@ -280,7 +280,8 @@ export class MikroOrmAdapter extends DataAdapter {
 		if (this.hasNumericPk()) return !Number.isNaN(Number(id));
 		const prop: any = this.meta.properties[this.pk];
 		const type = String(prop?.type ?? '').toLowerCase();
-		if (this.isMongo() && (type === 'objectid' || this.pk === '_id')) {
+		// Only an ObjectId key needs 24 hex characters: a string `_id` (a slug, a UUID) is any string
+		if (this.isMongo() && type === 'objectid') {
 			if (typeof id === 'string') return /^[0-9a-f]{24}$/i.test(id);
 			return typeof id === 'object'; // an ObjectId instance
 		}
@@ -353,8 +354,11 @@ export class MikroOrmAdapter extends DataAdapter {
 	 * A case-insensitive "contains" / "starts with" / "ends with" condition on a field, as a
 	 * where object. MongoDB: a RegExp with the term escaped. SQL: a raw `LIKE ? ESCAPE '!'`
 	 * (`ILIKE` on PostgreSQL) on the field's column, so `%` and `_` in the term match only
-	 * themselves on every dialect. A relation path (`a->b`, `a.b`) keeps MikroORM's
-	 * `$like`/`$ilike` (backslash-escaped), which has no ESCAPE clause.
+	 * themselves on every dialect. A relation path (`a->b`, `a.b`) nests the same fragment
+	 * under the relations (the ORM joins them and gives the fragment the join's alias). Only
+	 * a property without a column of its own (a formula, `persist: false`) keeps MikroORM's
+	 * `$like`/`$ilike`, backslash-escaped and without an ESCAPE clause (SQLite then matches a
+	 * `%` or `_` in the term literally only if the stored text holds the backslash).
 	 */
 	private likeWhere(field: string, mode: 'contains' | 'prefix' | 'suffix', term: string): any {
 		const value = String(term);
@@ -364,10 +368,8 @@ export class MikroOrmAdapter extends DataAdapter {
 			return { [this.mapField(field)]: new RegExp(source, 'i') };
 		}
 		const dialect = this.searchDialect();
-		const prop: any =
-			field.includes('->') || field.includes('.') ? undefined : this.meta.properties[this.mapField(field)];
-		const column = prop?.fieldNames?.[0];
-		if (!dialect || !column || prop.persist === false || prop.formula) {
+		const target = this.columnOf(field);
+		if (!dialect || !target) {
 			const escaped = escapeLike(value);
 			const pattern = mode === 'prefix' ? `${escaped}%` : mode === 'suffix' ? `%${escaped}` : `%${escaped}%`;
 			return {
@@ -377,7 +379,33 @@ export class MikroOrmAdapter extends DataAdapter {
 			};
 		}
 		const fragment = searchFragment(dialect, mode, value);
-		return { [raw((alias: string) => `${alias}.${fragment.sql}`, [column, fragment.pattern]) as any]: [] };
+		const condition = {
+			[raw((alias: string) => `${alias}.${fragment.sql}`, [target.column, fragment.pattern]) as any]: [],
+		};
+		return target.relations.reduceRight<any>((inner, relation) => ({ [relation]: inner }), condition);
+	}
+
+	/**
+	 * The column a field (or a relation path `a->b`, `a.b.c`) is stored in, with the relations
+	 * leading to it. Undefined when a part is unknown, a step is not a relation, or the last
+	 * property has no column of its own (a formula, `persist: false`).
+	 */
+	private columnOf(field: string): { relations: string[]; column: string } | undefined {
+		const parts = field.split(/->|\./).filter(Boolean);
+		if (parts.length === 0) return undefined;
+		let meta: EntityMetadata | undefined = this.meta;
+		const relations: string[] = [];
+		for (const part of parts.slice(0, -1)) {
+			const prop: any = meta?.properties[part];
+			if (!prop?.targetMeta || prop.kind === 'embedded') return undefined;
+			relations.push(part);
+			meta = prop.targetMeta;
+		}
+		if (!meta) return undefined;
+		const prop: any = meta.properties[this.mapField(parts[parts.length - 1], meta)];
+		const column = prop?.fieldNames?.[0];
+		if (!column || prop.persist === false || prop.formula) return undefined;
+		return { relations, column };
 	}
 
 	/**

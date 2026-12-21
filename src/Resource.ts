@@ -16,6 +16,8 @@ import {
 	ReadEvent,
 	ReadOperation,
 	ResourceHandlers,
+	ScopeEvent,
+	ScopeOperation,
 	ResourceHandlerContext,
 } from './resource/types';
 import type { BaseResource } from './BaseResource';
@@ -47,11 +49,55 @@ function writeError(error: unknown): unknown {
 	return new ForbiddenError(t('core:record.read_only'), { code: 'read_only', cause: error });
 }
 
-/** The query with a hook's `ctx.scope` ANDed into its `scope` (the client never sets it). */
-function withScope<T extends QueryParams>(params: T, scope: HookContext['scope']): T {
-	if (scope === undefined) return params;
-	return { ...params, scope: params.scope === undefined ? scope : { $and: [params.scope, scope] } };
+type Where = Record<string | symbol, any>;
+
+/**
+ * Refuse a scope that would widen the read: it must be a where object, and no value in it
+ * may be `undefined` (`{ tenant: user.tenantId }` for a user without one would otherwise
+ * drop the condition and match every row).
+ */
+function assertScope(scope: unknown, origin: string, path = '', depth = 0): void {
+	if (!isPlainObject(scope)) {
+		throw new Error(`[kratosjs] ${origin} must be a where object or undefined, not ${String(scope)}.`);
+	}
+	if (depth > 8) return;
+	for (const key of Reflect.ownKeys(scope)) {
+		const value = (scope as any)[key];
+		const at = path ? `${path}.${String(key)}` : String(key);
+		if (value === undefined) {
+			throw new Error(`[kratosjs] ${origin} has "${at}" undefined: it would match every row.`);
+		}
+		const nested = Array.isArray(value) ? value : [value];
+		for (const item of nested) if (isPlainObject(item)) assertScope(item, origin, at, depth + 1);
+	}
 }
+
+/** A plain object (not an array, a Date, an ObjectId or an entity). */
+function isPlainObject(value: unknown): value is Where {
+	if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+	const proto = Object.getPrototypeOf(value);
+	return proto === Object.prototype || proto === null;
+}
+
+/**
+ * Two scopes ANDed. An empty part (`{}`) matches nothing, so the result is `{}` then (inside
+ * an `$and` MikroORM would read it as "everything").
+ */
+function andScopes(a: Where | undefined, b: Where | undefined): Where | undefined {
+	if (a === undefined) return b;
+	if (b === undefined) return a;
+	if (Reflect.ownKeys(a).length === 0 || Reflect.ownKeys(b).length === 0) return {};
+	return { $and: [a, b] };
+}
+
+/** The query with a scope ANDed into its `scope` (the client never sets it). */
+function withScope<T extends QueryParams>(params: T, scope: Where | undefined): T {
+	if (scope === undefined) return params;
+	return { ...params, scope: andScopes(params.scope, scope) };
+}
+
+/** The read options carrying a scope, if any. */
+const scoped = (scope: Where | undefined) => (scope !== undefined ? { scope } : undefined);
 
 /** The fields of `after` whose value differs from `before` (compared as JSON). */
 function diffFormFields(before: Record<string, any>, after: Record<string, any>) {
@@ -134,7 +180,10 @@ export class Resource {
 	 * @param event - The hook event name
 	 * @param context - The hook context
 	 */
-	private async executeHooks(event: Exclude<keyof ResourceHooks, 'onRead'>, context: HookContext): Promise<void> {
+	private async executeHooks(
+		event: Exclude<keyof ResourceHooks, 'onRead' | 'scope'>,
+		context: HookContext,
+	): Promise<void> {
 		const handlers = this.hooks?.[event];
 		if (!handlers?.length) return;
 
@@ -235,6 +284,50 @@ export class Resource {
 		if (record === null || typeof record !== 'object') return record ?? undefined;
 		const pk = this.adapter.getPrimaryKeyName?.() ?? 'id';
 		return record[pk] ?? record.id ?? record._id;
+	}
+
+	/** Whether the resource has `scope` hooks. */
+	hasScope(): boolean {
+		return Boolean(this.hooks?.scope?.length);
+	}
+
+	/**
+	 * The resource's row scope for an operation: the `scope` hooks' where objects ANDed
+	 * (undefined without hooks, or when every hook answers undefined). A hook answering
+	 * something other than a where object, or one with an `undefined` value, throws.
+	 * @param operation - The read (or the write's record load) the scope is for
+	 */
+	async resolveScope(operation: ScopeOperation): Promise<Where | undefined> {
+		const handlers = this.hooks?.scope;
+		if (!handlers?.length) return undefined;
+		const requestContext = this.getContext();
+		const event: ScopeEvent = {
+			operation,
+			resourceClass: this.resourceClass,
+			user: requestContext?.user,
+			request: requestContext?.request,
+			ip: requestContext?.ip,
+			context: requestContext,
+		};
+		Object.defineProperty(event, 'em', {
+			enumerable: false,
+			configurable: true,
+			get: () => requestContext?.em ?? (this.adapter as any).getEm?.(),
+		});
+		let scope: Where | undefined;
+		for (const handler of handlers) {
+			const where = await handler(event);
+			if (where === undefined) continue;
+			assertScope(where, `The scope hook of "${this.resourceClass?.getSlug?.() ?? 'resource'}"`);
+			scope = andScopes(scope, where);
+		}
+		return scope;
+	}
+
+	/** The operation's scope: the `scope` hooks' and the hook-set `ctx.scope`, ANDed. */
+	private async operationScope(operation: ScopeOperation, ctx: HookContext): Promise<Where | undefined> {
+		if (ctx.scope !== undefined) assertScope(ctx.scope, 'ctx.scope');
+		return andScopes(await this.resolveScope(operation), ctx.scope);
 	}
 
 	/**
@@ -360,8 +453,12 @@ export class Resource {
 
 		return this.runOperation(context, async ctx => {
 			this.assertWritable();
-			// Fetch previous record for hooks
-			const previousRecord = await this.adapter.findById(id);
+			// Fetch previous record for hooks; with a resource scope, a record outside it is not found
+			const scope = await this.resolveScope('update');
+			const previousRecord = await this.adapter.findById(id, scoped(scope));
+			if (scope !== undefined && !previousRecord) {
+				throw new NotFoundError(t('core:record.not_found'), { code: 'record_not_found' });
+			}
 			ctx.output.previous = previousRecord ? [previousRecord] : [];
 
 			// Validate with form or table schema, wrapped in validate hooks
@@ -425,6 +522,11 @@ export class Resource {
 	 * @param user - Optional authenticated user
 	 */
 	async findById(id: any): Promise<any> {
+		return this.findOne(id, await this.resolveScope('findById'));
+	}
+
+	/** `findById` with the resource's scope already resolved (findManyById resolves it once). */
+	private async findOne(id: any, resourceScope: Where | undefined): Promise<any> {
 		const context = this.buildContext('findById', { ids: [String(id)] });
 
 		return this.runOperation(context, async ctx => {
@@ -434,10 +536,9 @@ export class Resource {
 			// Use potentially modified id
 			const recordId = ctx.input.ids?.[0] || id;
 
-			const result = await this.adapter.findById(
-				recordId,
-				ctx.scope !== undefined ? { scope: ctx.scope } : undefined,
-			);
+			// The resource's scope and the hook's ctx.scope
+			if (ctx.scope !== undefined) assertScope(ctx.scope, 'ctx.scope');
+			const result = await this.adapter.findById(recordId, scoped(andScopes(resourceScope, ctx.scope)));
 
 			if (!result) {
 				return null;
@@ -471,9 +572,10 @@ export class Resource {
 	async findManyById(ids: string[]): Promise<{ records: Map<string, any>; fullRecords?: Map<string, any> }> {
 		const records = new Map<string, any>();
 		if (ids.length === 0) return { records };
+		const resourceScope = await this.resolveScope('findById');
 
 		if (!this.hasFindHooks()) {
-			const rows = await this.adapter.findByIds(ids);
+			const rows = await this.adapter.findByIds(ids, scoped(resourceScope));
 			const fullRecords = new Map<string, any>();
 			const pk = this.adapter.getPrimaryKeyName?.() ?? 'id';
 			for (const row of rows) {
@@ -490,7 +592,7 @@ export class Resource {
 			// hook's refusal (a 403, a 429) or a failing database fails the whole load
 			const found = await Promise.all(
 				chunk.map(id =>
-					this.findById(id).catch(error => {
+					this.findOne(id, resourceScope).catch(error => {
 						if (isHttpError(error) && error.status === 404) return null;
 						throw error;
 					}),
@@ -516,8 +618,8 @@ export class Resource {
 			// beforeList - can modify input.params
 			await this.executeHooks('beforeList', ctx);
 
-			// Use potentially modified params, with the hooks' scope
-			const queryParams = withScope(ctx.input.params || params, ctx.scope);
+			// Use potentially modified params, with the resource's scope and the hooks' ctx.scope
+			const queryParams = withScope(ctx.input.params || params, await this.operationScope('list', ctx));
 
 			// Get data from adapter
 			const result = await this.adapter.list(queryParams);
@@ -553,7 +655,7 @@ export class Resource {
 
 		return this.runOperation(context, async ctx => {
 			await this.executeHooks('beforeList', ctx);
-			const queryParams = withScope(ctx.input.params || params, ctx.scope);
+			const queryParams = withScope(ctx.input.params || params, await this.operationScope('list', ctx));
 			const requestContext = getRequestContext();
 			if (requestContext) {
 				requestContext.databaseAdapter = this.adapter;
@@ -585,7 +687,7 @@ export class Resource {
 					parentId: params.parentId,
 					relation: params.relation,
 				},
-				ctx.scope,
+				await this.operationScope('listRelated', ctx),
 			);
 
 			const result = await this.adapter.listRelated(queryParams);
@@ -618,6 +720,16 @@ export class Resource {
 
 		return this.runOperation(context, async ctx => {
 			this.assertWritable();
+
+			// With a resource scope every record must be inside it (else none is deleted)
+			const scope = await this.resolveScope('delete');
+			if (scope !== undefined) {
+				const unique = [...new Set(ids.map(id => String(id)))];
+				const inScope = await this.adapter.findByIds(unique, { scope });
+				if (inScope.length < unique.length) {
+					throw new NotFoundError(t('core:record.not_found'), { code: 'record_not_found' });
+				}
+			}
 
 			// beforeDelete - can prevent deletion by throwing
 			await this.executeHooks('beforeDelete', ctx);

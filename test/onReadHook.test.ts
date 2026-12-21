@@ -164,4 +164,17 @@ describe('onRead', () => {
 		expect(res.status).toBe(429);
 		expect(JSON.stringify(await res.json())).not.toContain('"one"');
 	});
+
+	it('a refusal in global search answers the search with it (not a silent gap)', async () => {
+		state.refuse = true;
+		const res = await app.post('/global-search', { query: 'one' });
+		expect(res.status).toBe(429);
+		expect(JSON.stringify(await res.json())).not.toContain('"one"');
+	});
+
+	it('a refusal of the record view and of an export keeps its status', async () => {
+		state.refuse = true;
+		expect((await app.get(`/backups/${ids.one}`)).status).toBe(429);
+		expect((await app.post('/backups/export', { format: 'csv' })).status).toBe(429);
+	});
 });

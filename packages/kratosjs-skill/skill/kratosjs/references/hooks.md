@@ -27,11 +27,12 @@ static hooks(): ResourceHooks { return orderHooks; }
 
 Each is an **array of handlers** `(ctx: HookContext) => void | Promise<void>`:
 
-`beforeCreate` / `afterCreate`, `beforeUpdate` / `afterUpdate`, `beforeDelete` / `afterDelete`, `beforeList` / `afterList`, `beforeListRelated` / `afterListRelated`, `beforeFindById` / `afterFindById`, `beforeValidate` / `afterValidate`, `beforeAction` / `afterAction`, `onError`, and (v5) `onRead`.
+`beforeCreate` / `afterCreate`, `beforeUpdate` / `afterUpdate`, `beforeDelete` / `afterDelete`, `beforeList` / `afterList`, `beforeListRelated` / `afterListRelated`, `beforeFindById` / `afterFindById`, `beforeValidate` / `afterValidate`, `beforeAction` / `afterAction`, `onError`, and (v5) `onRead` and `scope`.
 
-- **Scope reads with `ctx.scope`** (v5): in `beforeList` **and** `beforeFindById` set `ctx.scope = { tenant: ctx.user.tenantId }`; it is ANDed into the list + count, single reads, bulk-action/bulk-delete loads, relation lists, global search and exports. `{}` matches nothing; the client cannot set it.
+- **Scope rows with the `scope` hook** (v5, the one channel for tenancy/ownership): `scope: [({ user }) => (user?.isAdmin ? undefined : { tenant: user?.tenantId })]` returns a where object ANDed into **every** read of the resource (list + count, view, action / bulk-delete / export-selected loads, export, relation lists and their parent, global search, relation select options, widgets' `listParams`) and into the record loads of update and delete (out of scope → 404). `undefined` = no restriction; `{}` matches nothing; an `undefined` value inside (`tenant: undefined`) throws instead of matching everything. The client cannot set it. App code querying `em` itself (widget `render`, badges, action handlers) must apply it: `buildFiltersQuery(ctx.listParams)` includes it.
+- `ctx.scope` (v5) is the per-operation variant: set in `beforeList`/`beforeFindById` it scopes only that read (a `beforeList` scope does not reach the view or action loads), so do not use it for access control.
 - **Filters fail closed** (v5): the client's empty filter values are dropped before hooks; a value a hook sets is applied exactly (`[]` = nothing, `null` = IS NULL); an unknown `a->b` relation filter throws.
-- **Hooks see stored rows** (v5): `afterCreate`/`afterUpdate`/`afterFindById`/`afterList` and `dataFilter` get every column (lists: columns + `extraFields`). `resource.create()/findById()/list()` return stored rows; cut with `resource.formFields(row)` / `resource.tableColumns(rows)` before sending them yourself.
+- **Hooks see stored rows** (v5): `afterCreate`/`afterUpdate`/`afterFindById`/`afterList` and `dataFilter` get every column (lists: columns + `extraFields`) except `hidden: true` properties (never serialized) and `lazy: true` ones (not loaded): mark password hashes, API keys and 2FA secrets `hidden: true`. `resource.create()/findById()/list()` return stored rows; cut with `resource.formFields(row)` / `resource.tableColumns(rows)` before sending them yourself.
 - **Relation lists run `beforeList`/`afterList`** too (then `beforeListRelated`/`afterListRelated`).
 - **`onRead({ operation, records, user })`** runs once per read request (`'list'|'view'|'search'|'export'|'relation'`) before the rows are sent; throw to refuse. Not for widgets or action loads.
 
@@ -44,7 +45,7 @@ Find hooks have a cost on bulk operations: bulk delete, actions and "export sele
 	resourceClass,           // the resource being operated on
 	adapter,                 // DataAdapter; adapter.getPrimaryKeyName() → 'id' | '_id' | the entity's key
 	operation,               // 'create' | 'update' | 'delete' | 'list' | 'listRelated' | 'findById' | 'action'
-	scope?,                  // v5: set in beforeList/beforeFindById, ANDed into every read
+	scope?,                  // v5: set in beforeList/beforeFindById, ANDed into that read only (use the scope hook for access control)
 	input: {
 		data?: any[],          // create/update payload (ALWAYS an array)
 		ids?: string[],        // update/delete/findById target ids (ALWAYS an array)

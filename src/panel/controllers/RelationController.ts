@@ -8,7 +8,7 @@ import { checkOperationAccess, getFilteredCapabilitiesBySlug } from '../access';
 import type { RegisteredResource } from '../types';
 import { getPanelResource } from './utils';
 import { applyUserFormSchema, filterRecordFor } from '../recordAccess';
-import { listedFields, needsSearchAnswer, sanitizeListQuery, searchModesOf } from '../listQuery';
+import { listedFields, needsSearchAnswer, sanitizeListQuery, searchGiven, searchModesOf } from '../listQuery';
 import { t } from '../../i18n/serverT';
 
 /**
@@ -142,7 +142,7 @@ export class RelationController {
 			const query = sanitizeListQuery(visibleSchema, req.body);
 
 			// A related table that requires a search reads nothing until one is given
-			if ((tableSchema.requireSearch || visibleSchema?.requireSearch) && !query.search) {
+			if ((tableSchema.requireSearch || visibleSchema?.requireSearch) && !searchGiven(query)) {
 				reply.json(needsSearchAnswer(query.perPage ?? 10));
 				return;
 			}
