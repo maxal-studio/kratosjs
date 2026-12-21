@@ -1,0 +1,114 @@
+# AGENTS.md — working on KratosJs
+
+Read this first. Then read [`docs/README.md`](docs/README.md) → "Module map", and only the
+module doc for what you change (`docs/modules/*.md`). Each module doc lists its files, public
+API, hooks, config, gotchas and tests, so you do not need to read the whole codebase.
+
+## What KratosJs is
+
+An admin-panel framework for Node.js, published as `@maxal_studio/kratosjs*` on npm (MIT).
+You describe resources (MikroORM entities + a form + a table + hooks + actions) on a `Panel`;
+the backend serves a JSON API, an auth router and a React admin SPA
+(`@maxal_studio/kratosjs-react`). Since 3.0 it also renders server-side React "views"
+(Inertia-style `panel.route()` + `reply.view()`). HTTP is pluggable: core defines a contract
+(`src/http`), adapters implement it for Express, Fastify, Hapi, Koa and NestJS.
+
+Current version: **4.0.0** (published 2026-12-19). All packages share one version
+(`scripts/version.mjs` bumps them in lockstep).
+
+## Package layout
+
+| Path                                                      | npm name                        | What                                                                                              |
+| --------------------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `src/` → `dist/`                                          | `@maxal_studio/kratosjs`        | core: Panel, Resource, auth, http contract, views, builders, ORM adapter, media, i18n, validation |
+| `vite/`                                                   | (core, `./vite` export)         | `kratosAdminVite()` / `kratosViewsVite()` vite plugins                                            |
+| `packages/kratosjs-react`                                 | `@maxal_studio/kratosjs-react`  | admin SPA, `/server` + `/views` subpaths, plugin client API                                       |
+| `packages/kratosjs-express`, `-fastify`, `-hapi`, `-koa`  | `@maxal_studio/kratosjs-<x>`    | HTTP adapters                                                                                     |
+| `packages/kratosjs-nestjs`                                | `@maxal_studio/kratosjs-nestjs` | `mountKratos()` into a Nest app                                                                   |
+| `packages/kratosjs-cli`                                   | `@maxal_studio/kratosjs-cli`    | `kratosjs new` scaffolder + generators                                                            |
+| `packages/kratosjs-skill`                                 | `@maxal_studio/kratosjs-skill`  | portable Agent Skill (markdown, no build)                                                         |
+| `examples/app`, `examples/sql-app`, `examples/nestjs-app` | —                               | runnable example panels (workspaces)                                                              |
+| `examples/docs`                                           | —                               | VitePress docs site; most folders **symlink** to `docs/*`                                         |
+| `test/`                                                   | —                               | core tests (vitest), `test/**/*.test.ts`                                                          |
+
+**Plugins are separate git repos**, siblings of this one: `~/Sites/kratosjs-plugin-2fa`,
+`-logging`, `-permissions` (also `-csv-export`, `-profile`; `-cms` is not git and not on npm).
+They peer-depend on `@maxal_studio/kratosjs@^4.0.0`. Their docs: `docs/modules/plugin-*.md`.
+
+## Commands
+
+Run from the repo root. Node 24 (CI), npm workspaces.
+
+```bash
+npm install                     # installs all workspaces (examples included)
+npm run build                   # clean + tsc (core → dist/) + build every package
+npx tsc --noEmit                # typecheck core only (fast)
+npm run lint                    # eslint ./src (core only)
+npm run format:check            # prettier over the whole repo
+npx vitest run                  # core tests only (test/**/*.test.ts)
+npm test                        # core tests + every workspace's tests
+npm run release                 # audit + build + npm publish ALL packages — owner only
+```
+
+One test file / one package:
+
+```bash
+npx vitest run test/authManager.test.ts              # one core test file
+npx vitest run test/authManager.test.ts -t "refresh"  # one test by name
+npm test -w @maxal_studio/kratosjs-fastify            # one package's tests
+cd packages/kratosjs-react && npx vitest run src/auth/authApiClient.test.ts
+cd ~/Sites/kratosjs-plugin-2fa && npx vitest run      # a plugin's tests
+```
+
+**Workspace tests import core from `dist/`** (CI builds before testing). After changing
+`src/`, run `npx tsc` (core only, fast) before running a package's or a plugin's tests,
+or they test the old build.
+
+## Rules that bite
+
+- **The pre-commit hook runs everything**: `.husky/pre-commit` → `npm run precommit` = lint +
+  format check + `npm audit` + all tests + full build. A commit takes minutes. The machine has
+  crashed from overload: before a commit, a full suite or a build, take the shared lock
+  (`mkdir /private/tmp/claude-501/s/785654544148/scratchpad/suite.lock`; if it exists, wait and
+  retry; never remove a lock you did not create), wait until `uptime` load < 20, then `rmdir`.
+- **Nothing is pushed, tagged or published without the owner's explicit OK.** Commit locally.
+- **No new dependency without asking the owner** (name, source, size). Pin exact versions.
+- **Breaking changes need a major version** and an entry under "Action needed" in
+  `CHANGELOG.md`, plus a migration guide in `examples/docs/migration-v<N>.md`. Packages are
+  public; users upgrade with the guide.
+- **Every fix gets a test that fails before it.** Say something works only when a test shows it.
+- **NodeNext ESM**: relative imports in `src/` end in `.js` (`import('./x.js')`), even for `.ts`.
+- **Builder concerns (mixins)** in `src/formbuilder/concerns` and `src/tablebuilder/concerns`
+  must declare `TBase & Constructor<NamedInterface>` as their return type; never add per-class
+  interface merges. Guarded by `test/builderMixinTypes.test.ts` (no `/*elided*/` in `.d.ts`).
+- **The core barrel stays light**: `src/index.ts` must not statically import optional peers or
+  heavy SDKs. Load them lazily with dynamic `import()`. (4.0.0 breaks this rule:
+  `src/adapters/media/S3MediaAdapter.ts:9` imports `@aws-sdk/*` statically; see the issues plan.)
+- **Auth is stateless JWT today** (see `docs/modules/auth.md`). A stateful refresh store was
+  built and removed in July 2026 because an in-memory store logged everyone out on restart; any
+  stateful token design needs a persistent (DB) store.
+- **`role` is not part of the core user.** Base apps are role-free; the permissions plugin adds
+  the `role` relation. Core only normalises a role when present (`src/auth/normalizeRole.ts`).
+- **kratosjs-react**: plugin CSS contract is the `.k-*` classes (plugins ship precompiled JS
+  Tailwind never scans); never template-build Tailwind class names; `vite.config.ts` builds only
+  `styles.css` (JS comes from `tsc`); vitest versions must match across workspaces.
+- **Docs**: user docs live in `docs/<topic>/` and are served by `examples/docs` through
+  symlinks; `examples/docs/plugins/`, `index.md` and the migration guides live only there.
+  Agent docs live in `docs/modules/`. Keep the module doc current in the same change as the code.
+- The skill (`packages/kratosjs-skill/skill/kratosjs/references/*.md`) is what AI users read:
+  update it when public API or a recommended pattern changes.
+- `.claude/`: only `.claude/skills/kratosjs` (a symlink to the skill package) is tracked. Agent
+  worktrees go in `.claude/worktrees/` (excluded in `.git/info/exclude`); keep local notes untracked.
+
+## Release (owner only)
+
+1. `node scripts/version.mjs <x.y.z>` (all packages in lockstep, internal peer ranges synced).
+2. CHANGELOG entry, migration guide if breaking.
+3. `npm run release` (audit, build, publish all nine packages), then each plugin repo:
+   `npm run build && npm publish --access public`. Tag `v<x.y.z>` in each repo.
+   A past release script is kept locally at `.claude/release-4.0.0.sh`.
+
+## Commit messages
+
+Short imperative subject; body says why. End with the attribution line your environment asks
+for (for Claude: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`).

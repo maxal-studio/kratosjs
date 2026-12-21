@@ -1,0 +1,160 @@
+# `@maxal_studio/kratosjs-react` (packages/kratosjs-react)
+
+## Purpose
+
+The browser side of KratosJs. It ships:
+
+- the admin SPA: `mountAdminPanel` and `<AdminPanel>`, which render the JSON schemas the core serves;
+- the plugin client contract: `definePluginClient` / `mergePluginClients`, UI primitives and the `.k-*` CSS classes;
+- the Views runtime (Inertia-style SSR public pages) under `/views` (browser) and `/server` (SSR render).
+
+Core never imports React. The only point of contact is the HTML the server injects (window globals)
+plus the HTTP API.
+
+## Location & layout
+
+| Path                            | Role                                                                                                                                                                                                                                   |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/index.ts`                  | Main barrel (`.`): renderers, registries, UI primitives, auth, i18n, slots, widgets. It also re-exports all of `lucide-react` (`:123`).                                                                                                |
+| `src/app.tsx`                   | `mountAdminPanel` (`:151`), `resolveRegistries` (`:84`), `resolveApiBaseUrl` (`:110`), `resolveInjectedI18n` (`:121`), `applyAccentColor` (`:98`). Also exported as the `./app` subpath.                                               |
+| `src/plugin.ts`                 | `KratosPluginClient` (`:28`), `definePluginClient` (`:79`), `mergePluginClients` (`:97`). Also exported as the `./plugin` subpath.                                                                                                     |
+| `src/components/AdminPanel.tsx` | Root component. `<BrowserRouter basename={getRouterBasename()}>` (`:265`).                                                                                                                                                             |
+| `src/auth/`                     | `authApiClient.ts` (REST client plus refresh single-flight), `AuthContext.tsx` (user state, proactive refresh timer, OAuth challenge from the URL hash), `LoginPage.tsx`, `ProtectedRoute.tsx`, `loginRedirect.ts` (safe `?redirect=`) |
+| `src/api/`                      | `authenticatedFetch.ts` (401 → refresh → retry), `http.ts` (`apiFetch`/`ApiError`), `tableApi.ts`, `resourceApi.ts`, `actionsApi.ts`, `exportApi.ts`, `schemaCache.ts`, `urls.ts`                                                      |
+| `src/contexts/`                 | Registry contexts built on `createRegistryContext.tsx` (`{...defaults, ...custom}`, `:19`): Field, Column, Widget, Block, AuthChallenge, Slot. Also PanelMetadata, ResourceModal, TableRefresh.                                        |
+| `src/slots/`                    | Slot names (`types.ts:94` `SLOT_NAMES`), `<Slot>`, `<SlotCluster>`, `mergeSlots.ts` (append + sort)                                                                                                                                    |
+| `src/i18n/`                     | `I18nProvider`, `useTranslation`, `buildClientI18n.ts` (`ClientI18nConfig` `:23`), built-in `locales/`                                                                                                                                 |
+| `src/views/`                    | Views client: `hydrate.tsx` (`hydrateViewsApp` `:38`), `router.ts`, `Link.tsx`, `head.tsx`, `useForm.ts`, `pageResolver.ts` (`buildPageResolver` `:80`), `protocol.ts` (header and cookie names)                                       |
+| `src/server/index.tsx`          | `createServerRenderer` (`:40`). It is the only module that imports `react-dom/server`.                                                                                                                                                 |
+| `src/runtime/`                  | Condition AST evaluation and serialized-function execution (the client half of the builder DSL)                                                                                                                                        |
+| `src/styles.css`                | Tailwind v4 entry: design tokens (`--kratos-*`), `@source inline()` safelists (`:6-30`), the `.k-*` contract (`:193-246`)                                                                                                              |
+| `scripts/esm-extensions.mjs`    | Post-`tsc` pass that rewrites extensionless relative specifiers in `dist` to `./x.js` / `./x/index.js`                                                                                                                                 |
+| `scripts/check-node-import.mjs` | Smoke test: `dist/views/index.js` and `dist/server/index.js` must load in plain Node                                                                                                                                                   |
+| `vite.config.ts`                | Builds **only** `styles.css` (rollup input is the CSS file, `emptyOutDir: false`)                                                                                                                                                      |
+| `vitest.config.ts`              | jsdom, `src/test/setup.ts`, `src/**/*.test.{ts,tsx}`                                                                                                                                                                                   |
+
+Core-side files this package depends on (they live in the repo root, not in this package):
+
+- `vite/index.mjs`: `kratosAdminVite` (`:83`), `kratosViewsVite` (`:186`), `ssrConfig` (`:22`);
+- `vite/kratosClient.mjs`: the `virtual:kratos-client` / `virtual:kratos-views` plugin (`:127`);
+- `src/http/adminSpa.ts`: HTML injection (`transformAdminIndexHtml` `:250`);
+- `src/scaffold/adminClient.ts`: the default `index.html` / `main.tsx`.
+
+## Public API (package.json `exports`)
+
+- `.` → `dist/index.js`. Everything in `src/index.ts`: `FormRenderer`, `FieldRenderer`, `TableRenderer`, `AdminPanel`, `mountAdminPanel`, `definePluginClient`, `mergePluginClients`, the registry providers and hooks, `apiFetch`/`apiGet`/`apiPost`/`ApiError`, `authenticatedFetch`, `TableApiClient`, `resourceApi`, `executeAction`/`executeBulkAction`, UI primitives (`Button`, `Input`, `Card`, `useToast`, `useConfirm`, …), the built-in field and column components, `AuthProvider`/`useAuth`/`LoginPage`/`AuthApiClient`, i18n hooks, `Slot`/`SLOT_NAMES`/`useSlot`, `StatsWidget`/`ChartWidget`, `SafeHtml`/`sanitizeHtml`, and `Icon` plus all Lucide icons.
+- `./app` → `mountAdminPanel`, `resolveRegistries`. `./plugin` → the plugin manifest helpers.
+- `./views` → `hydrateViewsApp`, `router`, `Link`, `Head`, `usePage`, `useViewProps`, `useForm`, `buildPageResolver`, `normalizePageKey`, `ViewApp`, `ViewRoot`, `DefaultLayout`, `resolveLayout` (`src/views/index.ts`).
+- `./server` → `createServerRenderer({ pages, plugins, layout })` → `(page) => { html, headTags }`.
+- `./styles.css` → `dist/styles.css`.
+
+## Extension points & hooks
+
+- **Plugin client manifest** (`plugin.ts:28`): `fields`, `columns`, `widgets`, `blocks`, `authChallenges` (keyed by challenge type, e.g. `'2fa-totp'`), `rules` (`RuleDefinition`, registered into `ValidationEngine` at mount, `app.tsx:161`), `slots`, `pages`.
+    - Merge order: plugins in array order, then the app's own `fields`/`columns`/… as a final `'app'` manifest. The app wins (`app.tsx:84-96`). Later plugins override earlier ones for 1:1 registries.
+    - Slots stack rather than override (`plugin.ts:115-119`).
+    - Custom registry entries override the built-ins (`createRegistryContext.tsx:19`).
+- **Plugin discovery**: in `vite/kratosClient.mjs:41-69`, any direct dependency or devDependency of the app whose `package.json` has `"kratosjs": { "client": "<specifier>" }` (or `"views"`) is imported into `virtual:kratos-client` → `pluginClients` (or `virtual:kratos-views` → `pluginViews`). The scaffolded `main.tsx` passes `pluginClients` to `mountAdminPanel` (`src/scaffold/adminClient.ts:35`).
+- **Slots**: built-in names are listed in `slots/types.ts:94-119` (`header.right`, `table.toolbar`, `login.belowForm`, …).
+- **Styling contract**: plugins ship precompiled JS that Tailwind never scans.
+    - Use the `.k-*` classes (`.k-surface`, `.k-muted`, `.k-text`, `.k-text-secondary`, `.k-text-muted`, `.k-border`, `.k-accent`, `.k-input`; `styles.css:193-246`), the exported UI primitives, or the safelisted spacing utilities (`styles.css:20-30`).
+    - Never build Tailwind class names dynamically.
+    - Re-theme by overriding the `--kratos-*` variables or with `mountAdminPanel({ accentColor })`.
+- **Views pages**: app pages come from `import.meta.glob`, with keys normalized by `normalizePageKey` (`pageResolver.ts:22`). Plugin pages are namespaced `'{plugin.name}::Key'` (`:92`).
+
+## How settings reach the SPA
+
+The core replaces three placeholders in the app's `index.html` (`src/http/adminSpa.ts:250-292`):
+
+- `<!-- KRATOS_PANEL_TITLE -->` becomes the `<title>`;
+- `<!-- KRATOS_PANEL_FAVICON -->` becomes the favicon link;
+- `<!-- KRATOS_PANEL_SETTINGS -->` becomes an inline `<script>` that sets three globals:
+    - `window.__KRATOS_API_BASE_PATH__` (`panel.getBasePath()`);
+    - `window.__KRATOS_PANEL_PATH__` (`panel.getPanelPath()`);
+    - `window.__KRATOS_I18N__` (`panel.getClientI18nConfig()` as JSON, with `<` escaped as `\u003c`, `:281`).
+
+The older `VALAJS_*` placeholders are also accepted (`:232-240`).
+
+In development the HTML goes through Vite's `transformIndexHtml` first (`:169-173`). In production the
+built `index.html` is read once, its `./` asset URLs are rewritten to the panel path, and the result is
+cached (`:105-129`).
+
+The client reads these globals as follows:
+
+- API base: `resolveApiBaseUrl` (`app.tsx:110-114`) → `${location.origin}${__KRATOS_API_BASE_PATH__ || __VALAJS_API_BASE_PATH__ || '/api'}`.
+- Router basename: `getPanelBasePath` / `getRouterBasename` (`utils/panelPath.ts:13-22`).
+- i18n: `resolveInjectedI18n` (`app.tsx:121`). `options.i18n` is shallow-spread over it (`:169`). The server sends `resources`; mount-time overrides go in `translations`.
+
+## Auth client & token refresh
+
+Tokens live only in HTTP-only cookies. Every request is sent with `credentials: 'include'`, and
+`getAuthHeaders()` returns `{}` (`authApiClient.ts:139`).
+
+- **Single-flight refresh**: `inFlightRefresh` is a module-level `Map<apiBaseUrl, Promise>` (`authApiClient.ts:11`). `refreshToken()` (`:99-125`) returns the pending promise if one exists, otherwise it POSTs `${apiBaseUrl}/auth/refresh` with `{}`.
+    - The map entry is deleted in `finally`, so a refresh is shared only while it is in flight.
+    - The server answers `{ tokens: { expiresIn } }` (`src/auth/AuthManager.ts:829`).
+- **Reactive refresh**: `authenticatedFetch` (`api/authenticatedFetch.ts:11-40`) works like this:
+    - Every request carries `Content-Type: application/json` and `X-KratosJs-Locale`.
+    - On a 401 it calls `new AuthApiClient(apiBaseUrl).refreshToken()`, then retries once if tokens came back. Otherwise it returns the original 401.
+    - On an OK response with the `X-KratosJs-Refresh-Badges` header it dispatches `kratosjs-refresh-badges`.
+    - `apiFetch` (`api/http.ts:33`) wraps it and throws `ApiError(status, details)`.
+- **Proactive refresh**: `AuthContext.scheduleTokenRefresh` (`AuthContext.tsx:55-75`) fires at `max((expiresIn - 60) s, 60 s)`. On failure it sets the user to `null`.
+    - `fetchUser` (`:82-104`) tries `/auth/me`; on a 401 it refreshes once and tries `/auth/me` again.
+- **Login challenges**: `login()` returns `authenticated` or `challenge` (`:118-130`). The challenge is answered via `verifyChallenge` → `POST /auth/challenge`, whose error carries `code` (`authApiClient.ts:57-74`). An OAuth challenge arrives in the URL hash (`takeChallengeFromHash`, `AuthContext.tsx:28`).
+- `login()` and `logout()` clear the schema cache because schemas carry per-user capability flags (`authApiClient.ts:37,128`).
+
+## Config (options + defaults)
+
+`MountAdminPanelOptions` (`app.tsx:15-75`):
+
+| Option                                                                             | Default                                                                     |
+| ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `plugins`                                                                          | —                                                                           |
+| `fields` / `columns` / `widgets` / `blocks` / `authChallenges` / `rules` / `slots` | —                                                                           |
+| `apiBaseUrl`                                                                       | the injected base path (`:165`)                                             |
+| `i18n`                                                                             | —                                                                           |
+| `panelId`                                                                          | —                                                                           |
+| `rootElementId`                                                                    | `'root'` (`:152`)                                                           |
+| `accentColor`                                                                      | — (when set, writes `--kratos-accent`, `-hover`, `-soft`, `-fg`; `:98-108`) |
+
+`kratosAdminVite(options)` (`vite/index.mjs:83-156`):
+
+- `outDir`: `'dist/admin-client'`. `base`: `'./'`, which the server rewrites; `vite.base` wins over it.
+- Plugins: `@vitejs/plugin-react` and `kratosClientPlugin(options.client)`.
+- `resolve.dedupe`: `react`, `react-dom`, `react-hook-form`. `ssr.noExternal`: kratosjs-react plus every discovered plugin package (`:22-33`).
+- `server`: `allowedHosts: true`, `fs.strict: false`.
+- **`optimizeDeps.include` is resolved here** (`:114-125`): `react`, `react-dom`, `react-hook-form`, `@maxal_studio/kratosjs/dist/validation`, `@maxal_studio/kratosjs/dist/i18n`.
+- `build`: `chunkSizeWarningLimit: 2000`. `commonjsOptions.include` adds `dist/validation` and `dist/i18n` (`:140`). `manualChunks` puts React and friends in `react-vendor` (`:45-51`).
+
+`kratosViewsVite` (`:186-246`) returns a config **function**:
+
+- Client build: `views.html` → `dist/views/client` with a manifest, `base: '/views/'`.
+- SSR build: `src/views/entry-server.tsx` → `dist/views/server`. It is detected via `env.isSsrBuild` or `--ssr` in argv (`:200`).
+- Its `optimizeDeps.include` is only the three React packages (`:221`).
+
+## Gotchas
+
+- **`options.vite` merges are shallow.** `optimizeDeps: { include: [...] }`, `resolve`, `server` and `ssr` passed in `options.vite` _replace_ the defaults rather than extending them (`vite/index.mjs:102,112,124`; `ssr` `:31`). An app that adds one `optimizeDeps.include` entry loses the validation and i18n pre-bundle, and the dev SPA then fails on named exports. Copy the defaults when overriding.
+- **Core is a hard runtime dependency.** It is declared an _optional_ peer (`package.json` `peerDependenciesMeta`), but `app.tsx:11` imports `ValidationEngine` at runtime from the deep path `@maxal_studio/kratosjs/dist/validation`. That is why `optimizeDeps` and `commonjsOptions` name core's `dist/` (core is CommonJS).
+- **Tests resolve core through the workspace symlink** to the repo root `dist/` (`node_modules/@maxal_studio/kratosjs -> ../..`). Changes to core `src/validation` or `src/i18n` are invisible to this package's tests until core is rebuilt.
+- **`authenticatedFetch` drops `Headers` instances.** It spreads `options.headers` into `new Headers({...})` (`authenticatedFetch.ts:16-20`). A `Headers` object (or an array of tuples) passed by a caller is silently lost; only plain objects work. It also always sets `Content-Type: application/json`. Uploads therefore send base64 JSON (`FileUploadField.tsx:353`), never `FormData`.
+- **Single-flight is per API base URL string and only lasts while the refresh is in flight** (`authApiClient.ts:120-124`). A late 401 from a request sent with the old cookie triggers a second refresh. That is harmless because refresh is stateless (no server rotation store).
+- **A failed reactive refresh does not log the user out.** `authenticatedFetch` just returns the 401 (`:30-31`). Each caller handles it (e.g. `PageRenderer.tsx:46`, `usePanelMetadata.ts:61`). Only the proactive timer and `fetchUser` clear `user`.
+- **Large `expiresIn` values misfire.** `scheduleTokenRefresh` passes `(expiresIn-60)*1000` straight to `setTimeout` (`AuthContext.tsx:61-63`). With an access-token lifetime over about 24.8 days the delay overflows 2^31-1 ms and the timer fires immediately, which causes a refresh loop.
+- **`AuthProvider` ignores `apiBaseUrl` changes.** It keeps `useRef(new AuthApiClient(apiBaseUrl))` (`AuthContext.tsx:52`), so a changed prop has no effect.
+- **A missing settings placeholder is silent.** If `index.html` lacks `<!-- KRATOS_PANEL_SETTINGS -->`, nothing is injected and the client falls back to `/api` and panel path `/` without an error (`app.tsx:112`, `panelPath.ts:15`).
+- **Injected values are not escaped.** The panel title and favicon are interpolated into HTML unescaped (`adminSpa.ts:253,270`). `basePath` and `panelPath` go into single-quoted JS strings unescaped (`:285-286`). They are developer config, but a quote in them breaks the page. The panel path injected here is `panel.getPanelPath()` raw, while `AdminSpaService` uses the normalized form (`:73` vs `:278`).
+- **The protocol constants are duplicated.** `src/views/protocol.ts` copies core `src/views/protocol.ts` by convention (client uses `X-Kratos-View`, server uses lowercase; HTTP headers are case-insensitive). Change both together.
+- **Unnamed plugins can override app pages.** A plugin manifest without `name` registers its pages unprefixed and can overwrite app pages of the same key, because plugins are inserted after app pages (`pageResolver.ts:86-96`). `mergePluginClients` does not merge `pages` at all. Pages go only through `buildPageResolver` (views and server).
+- **Plugin discovery only scans direct dependencies.** It reads the app's own `dependencies` and `devDependencies` (`kratosClient.mjs:53`); a plugin pulled in transitively is not discovered. `ssr.noExternal` discovery uses `process.cwd()` (`vite/index.mjs:26`), but the virtual module uses Vite's `config.root` (`kratosClient.mjs:134`).
+- **`vite.config.ts` must stay CSS-only.** JS comes from `tsc` plus `esm-extensions.mjs`. Vitest must not load that config, hence the separate `vitest.config.ts`. `tsconfig.json` has `strict: false` and excludes tests from the build.
+- **Server-side entries must load in plain Node.** Keep relative imports resolvable by `esm-extensions.mjs` and keep `react-dom/server` out of `/views`, or `check-node-import.mjs` fails the build.
+
+## Build / test commands
+
+From `packages/kratosjs-react/` (`package.json` scripts):
+
+- `npm run build`: `clean && tsc && node scripts/esm-extensions.mjs && vite build && node scripts/check-node-import.mjs`. From the repo root: `npm run build:react`.
+- `npm test` (`vitest run`), `npm run test:watch`, `npm run lint` (`eslint ./src`), `npm run dev` (`tsc --watch`).
+- One test file: `cd packages/kratosjs-react && npx vitest run src/auth/authApiClient.test.ts`. Other useful files are `src/auth/authFlow.test.tsx`, `src/views/router.test.tsx` and `src/app.test.tsx`.
+- Vite factory tests live in core: `npx vitest run test/adminSpaDist.test.ts` from the repo root.
