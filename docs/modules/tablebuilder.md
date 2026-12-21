@@ -80,7 +80,7 @@ Search text is split on whitespace; **every term must match at least one searcha
 
 ## Gotchas
 
-1. **`exportable()` does nothing**: `_exportable` is never serialized (not in `toJSON`, `TableBuilder.ts:490-521`) and `isExportable()` has no caller in `src/` or `packages/kratosjs-react/src`.
+1. **`exportable()` is read by plugins, not by core**: `_exportable` is not serialized (`TableBuilder.ts:490-521`) and nothing in `src/` calls `isExportable()`; the csv-export plugin checks it in its `TableBuilder.configureUsing` callback (`kratosjs-plugin-csv-export/src/CsvExportPlugin.ts:26`), which runs after the resource's `table()` (`src/panel/applyGlobalConfiguration.ts:31`). An exporter registered without that check ignores it.
 2. **`striped` is always `true`**: `striped: this._striped || true` (`TableBuilder.ts:503`).
 3. `populate()` appends relation paths to `_extraFields` (`TableBuilder.ts:321-329`); a later `extraFields([...])` replaces the array and drops them (`:303-306`). Call `extraFields` first.
 4. **Adapter search fields are fixed at registration**: `createAdapter` calls `ResourceClass.getSearchableFields()` → `this.table()` outside any request (`src/Panel.ts:1989-1993`). A column made searchable conditionally per request is not picked up (only `tableSchemaFilter` hiding narrows it, `CrudController.ts:362`). A `table()` that needs request context will throw here.
