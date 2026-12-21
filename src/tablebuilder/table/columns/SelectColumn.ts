@@ -49,6 +49,8 @@ class BaseSelectColumn extends Column {
 			if (searchColumns) {
 				json.searchColumns = searchColumns;
 			}
+			const searchMode = (this as any).getSearchMode?.();
+			if (searchMode && searchMode !== 'contains') json.searchMode = searchMode;
 		}
 
 		// Add placeholder

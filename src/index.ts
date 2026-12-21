@@ -13,6 +13,7 @@ export type { KratosJsRequest, KratosJsResponse, KratosJsRequestHandler } from '
 
 // Database Adapters
 export { DataAdapter } from './adapters/database/DataAdapter';
+export type { AdapterReadOptions } from './adapters/database/DataAdapter';
 export { MikroOrmAdapter } from './adapters/database/MikroOrmAdapter';
 
 // HTTP contract (v2 pluggable HTTP framework support)
@@ -228,6 +229,7 @@ export type {
 export type {
 	ResourceConfig,
 	QueryParams,
+	SearchMode,
 	QueryResult,
 	QueryBuilderRule,
 	CreateResult,
@@ -239,6 +241,14 @@ export type {
 	HookContext,
 	HookHandler,
 	ResourceHooks,
+	ReadEvent,
+	ReadOperation,
+	ReadHookHandler,
+	ScopeEvent,
+	ScopeHandler,
+	ScopeOperation,
+	ResourceHandlers,
+	ResourceHandlerContext,
 } from './resource/types';
 export { ValidationError } from './resource/types';
 export {
@@ -382,6 +392,7 @@ export type {
 	IconColor,
 	FormatterFn,
 	BatchFormatterFn,
+	SearchableOptions,
 } from './tablebuilder';
 
 // Widgets
@@ -429,6 +440,7 @@ export type {
 	MediaHooks,
 	MediaHookHandler,
 	DataOperation,
+	DataFilterDetails,
 	ResourceCapabilities,
 } from './panel/PanelHooks';
 export { makeConfigurable } from './utils/configurable';

@@ -17,6 +17,7 @@ const sq = {
 	'record.access_denied_view': 'Qasja për të parë këtë regjistrim u refuzua',
 	'record.access_denied_update': 'Nuk keni leje të përditësoni këtë regjistrim',
 	'record.access_denied_delete': 'Nuk keni leje të fshini një nga këto regjistrime',
+	'record.read_only': 'Këto regjistrime janë vetëm për lexim',
 	'record.created': 'Regjistrimi u krijua me sukses',
 	'record.updated': 'Regjistrimi u përditësua me sukses',
 	'record.deleted': 'Regjistrimi u fshi me sukses',

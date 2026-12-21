@@ -44,4 +44,18 @@ describe('useTableData', () => {
 		unmount();
 		expect(signals[0]?.aborted).toBe(true);
 	});
+
+	// Gamnoid #17: a table with requireSearch() answers needsSearch until a search is given
+	it('reports needsSearch from the answer, and clears it on the next answer', async () => {
+		const answers: QueryResult[] = [{ ...EMPTY, needsSearch: true } as QueryResult, EMPTY];
+		const client = {
+			fetchData: async () => answers.shift() ?? EMPTY,
+		} as unknown as TableApiClient;
+		const { rerender, result } = renderHook(({ q }) => useTableData({ apiClient: client, queryParams: q }), {
+			initialProps: { q: {} as QueryParams },
+		});
+		await waitFor(() => expect(result.current.needsSearch).toBe(true));
+		rerender({ q: { search: 'ann@x.io' } });
+		await waitFor(() => expect(result.current.needsSearch).toBe(false));
+	});
 });

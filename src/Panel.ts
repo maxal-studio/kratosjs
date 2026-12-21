@@ -2593,11 +2593,12 @@ export class Panel {
 		const merged = mergeHooks(existing, hooks);
 		this._resourceHooks.set(ResourceClass, merged);
 
-		// If resource is already registered, update its hooks
+		// If resource is already registered, add this set once (its hooks already hold the
+		// sets registered before)
 		const slug = ResourceClass.getSlug();
 		const registered = this._resources.get(slug);
-		if (registered) {
-			registered.hooks = mergeHooks(registered.hooks || {}, merged);
+		if (registered && registered.resourceClass === ResourceClass) {
+			registered.hooks = mergeHooks(registered.hooks || {}, hooks);
 		}
 
 		return this;

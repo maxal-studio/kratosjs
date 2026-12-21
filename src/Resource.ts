@@ -13,15 +13,91 @@ import {
 	DeleteResult,
 	ResourceHooks,
 	HookContext,
+	ReadEvent,
+	ReadOperation,
+	ResourceHandlers,
+	ScopeEvent,
+	ScopeOperation,
+	ResourceHandlerContext,
 } from './resource/types';
 import type { BaseResource } from './BaseResource';
 import type { RequestContext } from './RequestContext';
 import { getRequestContext } from './RequestContextStorage';
 import { t } from './i18n/serverT';
 import { getLogger } from './http/logger';
+import { ForbiddenError, NotFoundError, isHttpError } from './http/HttpError';
+import type { EntityManager } from '@mikro-orm/core';
 
 /** How many records `findManyById` loads at once through the find hooks. */
 const FIND_CONCURRENCY = 20;
+
+/**
+ * A database permission error: PostgreSQL `42501` (insufficient_privilege, also raised by a
+ * trigger that guards an append-only table), MySQL/MariaDB `1142` (ER_TABLEACCESS_DENIED).
+ */
+function isPermissionError(error: unknown, depth = 0): boolean {
+	if (!error || typeof error !== 'object' || depth > 3) return false;
+	const e = error as Record<string, unknown>;
+	if (e.code === '42501' || e.sqlState === '42501') return true;
+	if (e.errno === 1142 || e.code === 'ER_TABLEACCESS_DENIED_ERROR') return true;
+	return isPermissionError(e.cause, depth + 1) || isPermissionError(e.previous, depth + 1);
+}
+
+/** A write's error as the client gets it: a database permission error is a 403 `read_only`. */
+function writeError(error: unknown): unknown {
+	if (isHttpError(error) || !isPermissionError(error)) return error;
+	return new ForbiddenError(t('core:record.read_only'), { code: 'read_only', cause: error });
+}
+
+type Where = Record<string | symbol, any>;
+
+/**
+ * Refuse a scope that would widen the read: it must be a where object, and no value in it
+ * may be `undefined` (`{ tenant: user.tenantId }` for a user without one would otherwise
+ * drop the condition and match every row).
+ */
+function assertScope(scope: unknown, origin: string, path = '', depth = 0): void {
+	if (!isPlainObject(scope)) {
+		throw new Error(`[kratosjs] ${origin} must be a where object or undefined, not ${String(scope)}.`);
+	}
+	if (depth > 8) return;
+	for (const key of Reflect.ownKeys(scope)) {
+		const value = (scope as any)[key];
+		const at = path ? `${path}.${String(key)}` : String(key);
+		if (value === undefined) {
+			throw new Error(`[kratosjs] ${origin} has "${at}" undefined: it would match every row.`);
+		}
+		const nested = Array.isArray(value) ? value : [value];
+		for (const item of nested) if (isPlainObject(item)) assertScope(item, origin, at, depth + 1);
+	}
+}
+
+/** A plain object (not an array, a Date, an ObjectId or an entity). */
+function isPlainObject(value: unknown): value is Where {
+	if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+	const proto = Object.getPrototypeOf(value);
+	return proto === Object.prototype || proto === null;
+}
+
+/**
+ * Two scopes ANDed. An empty part (`{}`) matches nothing, so the result is `{}` then (inside
+ * an `$and` MikroORM would read it as "everything").
+ */
+function andScopes(a: Where | undefined, b: Where | undefined): Where | undefined {
+	if (a === undefined) return b;
+	if (b === undefined) return a;
+	if (Reflect.ownKeys(a).length === 0 || Reflect.ownKeys(b).length === 0) return {};
+	return { $and: [a, b] };
+}
+
+/** The query with a scope ANDed into its `scope` (the client never sets it). */
+function withScope<T extends QueryParams>(params: T, scope: Where | undefined): T {
+	if (scope === undefined) return params;
+	return { ...params, scope: andScopes(params.scope, scope) };
+}
+
+/** The read options carrying a scope, if any. */
+const scoped = (scope: Where | undefined) => (scope !== undefined ? { scope } : undefined);
 
 /** The fields of `after` whose value differs from `before` (compared as JSON). */
 function diffFormFields(before: Record<string, any>, after: Record<string, any>) {
@@ -104,7 +180,10 @@ export class Resource {
 	 * @param event - The hook event name
 	 * @param context - The hook context
 	 */
-	private async executeHooks(event: keyof ResourceHooks, context: HookContext): Promise<void> {
+	private async executeHooks(
+		event: Exclude<keyof ResourceHooks, 'onRead' | 'scope'>,
+		context: HookContext,
+	): Promise<void> {
 		const handlers = this.hooks?.[event];
 		if (!handlers?.length) return;
 
@@ -162,6 +241,125 @@ export class Resource {
 		return context;
 	}
 
+	/** The resource's own write handlers (`static handlers`), if any. */
+	private get handlers(): ResourceHandlers | undefined {
+		return (this.resourceClass as { handlers?: ResourceHandlers } | undefined)?.handlers;
+	}
+
+	/** Refuse a write on a read-only resource (`static readOnly = true`), even when called directly. */
+	private assertWritable(): void {
+		if ((this.resourceClass as { readOnly?: boolean } | undefined)?.readOnly === true) {
+			throw new ForbiddenError(t('core:record.read_only'), { code: 'read_only' });
+		}
+	}
+
+	/**
+	 * Run an app write handler inside `em.transactional()`: its writes commit together when it
+	 * returns and roll back when it throws.
+	 */
+	private async runHandler<A extends object, T>(
+		handler: (args: ResourceHandlerContext & A) => T | Promise<T>,
+		args: A,
+	): Promise<T> {
+		const requestContext = this.getContext();
+		const em = (requestContext?.em ?? (this.adapter as any).getEm?.()) as EntityManager | undefined;
+		if (!em || typeof em.transactional !== 'function') {
+			throw new Error('[kratosjs] Resource handlers need a MikroORM entity manager (the panel ORM).');
+		}
+		return em.transactional(
+			async tx =>
+				await handler({
+					...args,
+					em: tx,
+					user: requestContext?.user,
+					request: requestContext?.request,
+					context: requestContext,
+					resourceClass: this.resourceClass,
+				}),
+		);
+	}
+
+	/** The key of a record a create handler returned (an entity or a plain object). */
+	private keyOf(record: any): unknown {
+		if (record === null || typeof record !== 'object') return record ?? undefined;
+		const pk = this.adapter.getPrimaryKeyName?.() ?? 'id';
+		return record[pk] ?? record.id ?? record._id;
+	}
+
+	/** Whether the resource has `scope` hooks. */
+	hasScope(): boolean {
+		return Boolean(this.hooks?.scope?.length);
+	}
+
+	/**
+	 * The resource's row scope for an operation: the `scope` hooks' where objects ANDed
+	 * (undefined without hooks, or when every hook answers undefined). A hook answering
+	 * something other than a where object, or one with an `undefined` value, throws.
+	 * @param operation - The read (or the write's record load) the scope is for
+	 */
+	async resolveScope(operation: ScopeOperation): Promise<Where | undefined> {
+		const handlers = this.hooks?.scope;
+		if (!handlers?.length) return undefined;
+		const requestContext = this.getContext();
+		const event: ScopeEvent = {
+			operation,
+			resourceClass: this.resourceClass,
+			user: requestContext?.user,
+			request: requestContext?.request,
+			ip: requestContext?.ip,
+			context: requestContext,
+		};
+		Object.defineProperty(event, 'em', {
+			enumerable: false,
+			configurable: true,
+			get: () => requestContext?.em ?? (this.adapter as any).getEm?.(),
+		});
+		let scope: Where | undefined;
+		for (const handler of handlers) {
+			const where = await handler(event);
+			if (where === undefined) continue;
+			assertScope(where, `The scope hook of "${this.resourceClass?.getSlug?.() ?? 'resource'}"`);
+			scope = andScopes(scope, where);
+		}
+		return scope;
+	}
+
+	/** The operation's scope: the `scope` hooks' and the hook-set `ctx.scope`, ANDed. */
+	private async operationScope(operation: ScopeOperation, ctx: HookContext): Promise<Where | undefined> {
+		if (ctx.scope !== undefined) assertScope(ctx.scope, 'ctx.scope');
+		return andScopes(await this.resolveScope(operation), ctx.scope);
+	}
+
+	/**
+	 * Run the `onRead` hooks: rows of this resource were read for a client and are about to
+	 * be sent. The controllers call it once per request, after the panel's `dataFilter`. An
+	 * error (a refusal) propagates and the request answers with it.
+	 * @param operation - Which read: list, view, search, export or relation
+	 * @param records - The rows that are sent
+	 */
+	async runOnRead(operation: ReadOperation, records: any[]): Promise<void> {
+		const handlers = this.hooks?.onRead;
+		if (!handlers?.length) return;
+		const requestContext = this.getContext();
+		const event: ReadEvent = {
+			operation,
+			records,
+			resourceClass: this.resourceClass,
+			user: requestContext?.user,
+			request: requestContext?.request,
+			ip: requestContext?.ip,
+			context: requestContext,
+		};
+		Object.defineProperty(event, 'em', {
+			enumerable: false,
+			configurable: true,
+			get: () => requestContext?.em ?? (this.adapter as any).getEm?.(),
+		});
+		for (const handler of handlers) {
+			await handler(event);
+		}
+	}
+
 	/**
 	 * Execute onError hooks
 	 * @param context - The hook context with error
@@ -195,6 +393,7 @@ export class Resource {
 		const context = this.buildContext('create', { data: [data] });
 
 		return this.runOperation(context, async ctx => {
+			this.assertWritable();
 			// Validate with form schema if available, wrapped in validate hooks
 			if (this.formSchema) {
 				await this.executeHooks('beforeValidate', ctx);
@@ -208,15 +407,28 @@ export class Resource {
 			// beforeCreate - sees validated data, can modify input.data
 			await this.executeHooks('beforeCreate', ctx);
 
-			// Create record using adapter
-			let result = await this.adapter.create(ctx.input.data?.[0] ?? data);
-
-			// Filter fields if form schema is available
-			if (this.formSchema) {
-				result = SchemaValidator.filterFields(this.formSchema, result, ['id', '_id']);
+			// Save: the app's handler (in a transaction) or the adapter
+			const toSave = ctx.input.data?.[0] ?? data;
+			let result: any;
+			try {
+				if (this.handlers?.create) {
+					const created = await this.runHandler(this.handlers.create, { data: toSave });
+					const key = this.keyOf(created);
+					if (key === undefined || key === null) {
+						throw new Error(
+							'[kratosjs] handlers.create must return the created record (with its primary key).',
+						);
+					}
+					result = (await this.adapter.findById(key, { refresh: true })) ?? created;
+				} else {
+					result = await this.adapter.create(toSave);
+				}
+			} catch (error) {
+				throw writeError(error);
 			}
 
-			// afterCreate - populate output.records
+			// afterCreate sees the stored row (every property); the answer is cut down to the
+			// form's fields by the caller (formFields), after the panel's dataFilter
 			ctx.output.records = [result];
 			await this.executeHooks('afterCreate', ctx);
 
@@ -240,8 +452,13 @@ export class Resource {
 		const context = this.buildContext('update', { data: [data], ids: [String(id)] });
 
 		return this.runOperation(context, async ctx => {
-			// Fetch previous record for hooks
-			const previousRecord = await this.adapter.findById(id);
+			this.assertWritable();
+			// Fetch previous record for hooks; with a resource scope, a record outside it is not found
+			const scope = await this.resolveScope('update');
+			const previousRecord = await this.adapter.findById(id, scoped(scope));
+			if (scope !== undefined && !previousRecord) {
+				throw new NotFoundError(t('core:record.not_found'), { code: 'record_not_found' });
+			}
 			ctx.output.previous = previousRecord ? [previousRecord] : [];
 
 			// Validate with form or table schema, wrapped in validate hooks
@@ -263,20 +480,31 @@ export class Resource {
 			// beforeUpdate - sees validated data, can modify input.data
 			await this.executeHooks('beforeUpdate', ctx);
 
-			// Update record using adapter
-			let result = await this.adapter.update(id, ctx.input.data?.[0] ?? data);
-
-			// Filter fields if form schema is available
-			if (this.formSchema) {
-				result = SchemaValidator.filterFields(this.formSchema, result, ['id', '_id']);
+			// Save: the app's handler (in a transaction, then the stored row read again) or the adapter
+			const toSave = ctx.input.data?.[0] ?? data;
+			let result: any;
+			try {
+				if (this.handlers?.update) {
+					await this.runHandler(this.handlers.update, {
+						id: String(id),
+						data: toSave,
+						previous: previousRecord,
+					});
+					result = await this.adapter.findById(id, { refresh: true });
+					if (!result) throw new NotFoundError(t('core:record.not_found'), { code: 'record_not_found' });
+				} else {
+					result = await this.adapter.update(id, toSave);
+				}
+			} catch (error) {
+				throw writeError(error);
 			}
 
-			// afterUpdate - populate output.records and the changed form fields
+			// afterUpdate sees the stored row and the changed form fields
 			ctx.output.records = [result];
 			if (this.formSchema && previousRecord) {
 				ctx.output.changes = diffFormFields(
 					SchemaValidator.filterFields(this.formSchema, previousRecord),
-					result,
+					SchemaValidator.filterFields(this.formSchema, result),
 				);
 			}
 			await this.executeHooks('afterUpdate', ctx);
@@ -294,6 +522,11 @@ export class Resource {
 	 * @param user - Optional authenticated user
 	 */
 	async findById(id: any): Promise<any> {
+		return this.findOne(id, await this.resolveScope('findById'));
+	}
+
+	/** `findById` with the resource's scope already resolved (findManyById resolves it once). */
+	private async findOne(id: any, resourceScope: Where | undefined): Promise<any> {
 		const context = this.buildContext('findById', { ids: [String(id)] });
 
 		return this.runOperation(context, async ctx => {
@@ -303,20 +536,17 @@ export class Resource {
 			// Use potentially modified id
 			const recordId = ctx.input.ids?.[0] || id;
 
-			const result = await this.adapter.findById(recordId);
+			// The resource's scope and the hook's ctx.scope
+			if (ctx.scope !== undefined) assertScope(ctx.scope, 'ctx.scope');
+			const result = await this.adapter.findById(recordId, scoped(andScopes(resourceScope, ctx.scope)));
 
 			if (!result) {
 				return null;
 			}
 
-			// Filter fields if form schema is available
-			let filteredResult = result;
-			if (this.formSchema) {
-				filteredResult = SchemaValidator.filterFields(this.formSchema, result, ['id', '_id']);
-			}
-
-			// afterFindById - populate output.records
-			ctx.output.records = [filteredResult];
+			// afterFindById sees the stored row (every property); the answer is cut down to
+			// the form's fields by the caller (formFields), after the panel's dataFilter
+			ctx.output.records = [result];
 			await this.executeHooks('afterFindById', ctx);
 
 			return ctx.output.records[0];
@@ -335,39 +565,38 @@ export class Resource {
 	 * Load records the way `findById` loads one, for many ids at once. Without find hooks
 	 * it is one query (`adapter.findByIds`); with them each id goes through `findById`
 	 * (a few at a time), since those hooks are written for one record.
-	 * @returns `records` in the order of `ids` (missing ids left out), the form's fields as
-	 *   `findById` answers them, and `fullRecords`: the stored rows by id when they came
-	 *   from the one query (callers that need whole rows then skip a second load)
+	 * @returns `records` in the order of `ids` (missing ids left out), as `findById` answers
+	 *   them (the stored rows after the find hooks), and `fullRecords`: the stored rows by id
+	 *   when they came from the one query (callers that need whole rows then skip a second load)
 	 */
 	async findManyById(ids: string[]): Promise<{ records: Map<string, any>; fullRecords?: Map<string, any> }> {
 		const records = new Map<string, any>();
 		if (ids.length === 0) return { records };
+		const resourceScope = await this.resolveScope('findById');
 
 		if (!this.hasFindHooks()) {
-			const rows = await this.adapter.findByIds(ids);
+			const rows = await this.adapter.findByIds(ids, scoped(resourceScope));
 			const fullRecords = new Map<string, any>();
 			const pk = this.adapter.getPrimaryKeyName?.() ?? 'id';
 			for (const row of rows) {
 				const id = String(row?.[pk] ?? row?.id ?? row?._id);
 				fullRecords.set(id, row);
-				records.set(
-					id,
-					this.formSchema ? SchemaValidator.filterFields(this.formSchema, row, ['id', '_id']) : row,
-				);
+				records.set(id, row);
 			}
 			return { records, fullRecords };
 		}
 
 		for (let i = 0; i < ids.length; i += FIND_CONCURRENCY) {
 			const chunk = ids.slice(i, i + FIND_CONCURRENCY);
+			// Only a missing record (null, a hook hiding it, or a 404 from a hook) is left out: a
+			// hook's refusal (a 403, a 429) or a failing database fails the whole load
 			const found = await Promise.all(
-				chunk.map(async id => {
-					try {
-						return await this.findById(id);
-					} catch {
-						return null;
-					}
-				}),
+				chunk.map(id =>
+					this.findOne(id, resourceScope).catch(error => {
+						if (isHttpError(error) && error.status === 404) return null;
+						throw error;
+					}),
+				),
 			);
 			found.forEach((record, index) => {
 				if (record) records.set(chunk[index], record);
@@ -389,8 +618,8 @@ export class Resource {
 			// beforeList - can modify input.params
 			await this.executeHooks('beforeList', ctx);
 
-			// Use potentially modified params
-			const queryParams = ctx.input.params || params;
+			// Use potentially modified params, with the resource's scope and the hooks' ctx.scope
+			const queryParams = withScope(ctx.input.params || params, await this.operationScope('list', ctx));
 
 			// Get data from adapter
 			const result = await this.adapter.list(queryParams);
@@ -402,12 +631,8 @@ export class Resource {
 				requestContext.listParams = queryParams;
 			}
 
-			// Filter columns if table schema is available
-			if (this.tableSchema && result.data.length > 0) {
-				result.data = TableValidator.filterColumns(this.tableSchema, result.data);
-			}
-
-			// afterList - populate output.records
+			// afterList sees the rows as loaded; the answer is cut down to the table's columns by
+			// the caller (tableColumns), after the panel's dataFilter
 			ctx.output.records = result.data;
 			await this.executeHooks('afterList', ctx);
 
@@ -430,7 +655,7 @@ export class Resource {
 
 		return this.runOperation(context, async ctx => {
 			await this.executeHooks('beforeList', ctx);
-			const queryParams = ctx.input.params || params;
+			const queryParams = withScope(ctx.input.params || params, await this.operationScope('list', ctx));
 			const requestContext = getRequestContext();
 			if (requestContext) {
 				requestContext.databaseAdapter = this.adapter;
@@ -441,8 +666,10 @@ export class Resource {
 	}
 
 	/**
-	 * List related records (for hasMany relations)
-	 * Same flow as list(): hooks run, listParams/databaseAdapter set on context
+	 * List related records (for hasMany relations). The related resource's list hooks run
+	 * too (an app scopes and meters its rows there), with `ctx.operation = 'listRelated'`:
+	 * `beforeList` → `beforeListRelated` → adapter → `afterList` → `afterListRelated`. A
+	 * hook's `ctx.scope` is ANDed in; the relation's parent cannot be removed by a hook.
 	 * @param params - Relation query parameters (parentId, relation, page, perPage, filters, etc.)
 	 * @returns Paginated related records
 	 */
@@ -450,9 +677,18 @@ export class Resource {
 		const context = this.buildContext('listRelated', { params });
 
 		return this.runOperation(context, async ctx => {
+			await this.executeHooks('beforeList', ctx);
 			await this.executeHooks('beforeListRelated', ctx);
 
-			const queryParams = (ctx.input.params || params) as RelationQueryParams;
+			// The parent and the relation are the server's: a hook replacing the query keeps them
+			const queryParams = withScope(
+				{
+					...((ctx.input.params || params) as RelationQueryParams),
+					parentId: params.parentId,
+					relation: params.relation,
+				},
+				await this.operationScope('listRelated', ctx),
+			);
 
 			const result = await this.adapter.listRelated(queryParams);
 
@@ -463,11 +699,8 @@ export class Resource {
 				requestContext.listParams = queryParams;
 			}
 
-			if (this.tableSchema && result.data.length > 0) {
-				result.data = TableValidator.filterColumns(this.tableSchema, result.data);
-			}
-
 			ctx.output.records = result.data;
+			await this.executeHooks('afterList', ctx);
 			await this.executeHooks('afterListRelated', ctx);
 
 			return {
@@ -486,11 +719,33 @@ export class Resource {
 		const context = this.buildContext('delete', { ids: ids.map(id => String(id)) });
 
 		return this.runOperation(context, async ctx => {
+			this.assertWritable();
+
+			// With a resource scope every record must be inside it (else none is deleted)
+			const scope = await this.resolveScope('delete');
+			if (scope !== undefined) {
+				const unique = [...new Set(ids.map(id => String(id)))];
+				const inScope = await this.adapter.findByIds(unique, { scope });
+				if (inScope.length < unique.length) {
+					throw new NotFoundError(t('core:record.not_found'), { code: 'record_not_found' });
+				}
+			}
+
 			// beforeDelete - can prevent deletion by throwing
 			await this.executeHooks('beforeDelete', ctx);
 
-			// Delete records using adapter
-			const result = await this.adapter.delete(ids);
+			// Delete: the app's handler (in a transaction) or the adapter
+			let result: { deleted: any[] };
+			try {
+				if (this.handlers?.delete) {
+					const answer: any = await this.runHandler(this.handlers.delete, { ids: ctx.input.ids ?? [] });
+					result = Array.isArray(answer?.deleted) ? answer : { deleted: ctx.input.ids ?? [] };
+				} else {
+					result = await this.adapter.delete(ids);
+				}
+			} catch (error) {
+				throw writeError(error);
+			}
 
 			// afterDelete - populate output.records with deleted records
 			ctx.output.records = result.deleted;
@@ -542,6 +797,25 @@ export class Resource {
 
 			return result;
 		});
+	}
+
+	/**
+	 * A record as the form shows it: the form's fields plus `id`/`_id` (every property when
+	 * there is no form schema). The operations return stored rows (hooks and the panel's
+	 * `dataFilter` see every property); answers are cut down with this just before they leave.
+	 */
+	formFields<T = any>(record: T): T {
+		if (record == null || !this.formSchema) return record;
+		return SchemaValidator.filterFields(this.formSchema, record, ['id', '_id']);
+	}
+
+	/**
+	 * Rows as the table shows them: its columns, `extraFields` and `id`/`_id`. The list
+	 * operations return rows as loaded; answers are cut down with this just before they leave.
+	 */
+	tableColumns(rows: any[]): any[] {
+		if (!this.tableSchema || rows.length === 0) return rows;
+		return TableValidator.filterColumns(this.tableSchema, rows);
 	}
 
 	/**

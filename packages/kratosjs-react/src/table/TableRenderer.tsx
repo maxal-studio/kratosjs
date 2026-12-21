@@ -203,6 +203,7 @@ export function TableRenderer({
 		visibleActions,
 		data: table.data,
 		isLoading: table.isLoading,
+		needsSearch: table.needsSearch,
 		error: table.error,
 		setError: table.setError,
 		selectedRows: actions.selectedRows,
@@ -315,6 +316,7 @@ export function TableRenderer({
 							onResetRow={editable.handleResetRow}
 							onToggleActions={id => setOpenActionsRowId(openActionsRowId === id ? null : id)}
 							isLoading={table.isLoading}
+							needsSearch={table.needsSearch}
 							error={table.error}
 							visibleActions={visibleActions}
 							embedded

@@ -152,7 +152,8 @@ beforeAll(async () => {
 		)
 		.resources([TicketResource, ProjectResource]);
 	panel.registerDataFilterHook((records, _slug, operation) =>
-		operation === 'update' || operation === 'delete'
+		// 5.0 (Gamnoid #31): action records are their own operation, 'action'
+		operation === 'update' || operation === 'delete' || operation === 'action'
 			? records.filter(r => !state.lockedTitles.has(r?.title))
 			: records,
 	);
@@ -322,7 +323,7 @@ describe('actions', () => {
 		expect(state.lastAction.records.map((r: any) => r.title)).toEqual(['A2']);
 	});
 
-	it('runs only on records the user can open and may update', async () => {
+	it('runs only on records the user can open and may run actions on', async () => {
 		const theirs = await createTicket({ title: 'B other', tenant: 'b' });
 		expect(
 			(await post(`${api}/tickets/actions`, { action: 'archive', data: { recordIds: [theirs] } })).status,

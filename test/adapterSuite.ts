@@ -176,6 +176,20 @@ export function runAdapterSuite(getCtx: () => SuiteContext): void {
 			const record = await authorAdapter.findById('definitely-not-an-id');
 			expect(record).toBeNull();
 		});
+
+		// Gamnoid #44: a broken database is an error, not "not found"
+		it('throws when the query fails', async () => {
+			const em = orm.em;
+			const spy = vi.spyOn(em, 'findOne').mockRejectedValueOnce(new Error('connection lost'));
+			await expect(authorAdapter.findById(String(idOf(alice)))).rejects.toThrow('connection lost');
+			spy.mockRestore();
+		});
+
+		// Gamnoid #40: ctx.scope reaches the reads by id
+		it('applies a scope', async () => {
+			expect(await authorAdapter.findById(String(idOf(alice)), { scope: { active: true } })).not.toBeNull();
+			expect(await authorAdapter.findById(String(idOf(bob)), { scope: { active: true } })).toBeNull();
+		});
 	});
 
 	describe('findByIds', () => {
@@ -184,6 +198,13 @@ export function runAdapterSuite(getCtx: () => SuiteContext): void {
 			expect(records).toHaveLength(2);
 			expect(records[0].name).toBe('Carol Reef');
 			expect(records[1].name).toBe('Alice Wonder');
+		});
+
+		it('applies a scope', async () => {
+			const records = await authorAdapter.findByIds([String(idOf(alice)), String(idOf(bob))], {
+				scope: { active: true },
+			});
+			expect(records.map((r: any) => r.name)).toEqual(['Alice Wonder']);
 		});
 
 		it('skips missing ids', async () => {
@@ -290,9 +311,65 @@ export function runAdapterSuite(getCtx: () => SuiteContext): void {
 			expect(result.data[0].name).toBe('Bob Stone');
 		});
 
-		it('ignores empty filter values', async () => {
-			const result = await authorAdapter.list({ filters: { name: '', age: null, active: undefined } });
+		// Gamnoid #40: the adapter applies every value it is given (the client's empty values
+		// are removed before the hooks); only `undefined` means "no filter"
+		it('skips only undefined filter values', async () => {
+			const result = await authorAdapter.list({ filters: { active: undefined } });
 			expect(result.data).toHaveLength(3);
+		});
+
+		it('an empty list matches nothing, in the rows and the count', async () => {
+			const result = await authorAdapter.list({ filters: { name: [] } });
+			expect(result.data).toHaveLength(0);
+			expect(result.pagination.total).toBe(0);
+		});
+
+		it('null is IS NULL and an empty string an equality', async () => {
+			const nullBody = await postAdapter.list({ filters: { body: null } });
+			expect(nullBody.data.map((r: any) => r.title).sort()).toEqual(['Advanced Patterns', 'Draft Notes']);
+			const emptyName = await authorAdapter.list({ filters: { name: '' } });
+			expect(emptyName.data).toHaveLength(0);
+		});
+
+		it('a range with neither end throws; one end applies', async () => {
+			await expect(authorAdapter.list({ filters: { createdAt: { from: '', to: null } } })).rejects.toThrow(
+				/range/,
+			);
+			const from = await authorAdapter.list({ filters: { createdAt: { from: '2024-03-01', to: '' } } });
+			expect(from.data.map((r: any) => r.name)).toEqual(['Carol Reef']);
+		});
+
+		it('an `in` rule with an empty list matches nothing', async () => {
+			const result = await authorAdapter.list({ queryBuilders: { f: [rule('name', 'in', [])] } });
+			expect(result.data).toHaveLength(0);
+		});
+
+		it('a query-builder part that comes out empty matches nothing', async () => {
+			const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+			const result = await authorAdapter.list({ queryBuilders: { f: [rule('name', 'noSuchOperator', 'x')] } });
+			warn.mockRestore();
+			expect(result.data).toHaveLength(0);
+		});
+
+		it('a filter on an unknown relation throws instead of widening the list', async () => {
+			await expect(postAdapter.list({ filters: { 'editor->name': 'Alice Wonder' } })).rejects.toThrow(/editor/);
+			await expect(postAdapter.list({ filters: { 'title->name': 'x' } })).rejects.toThrow(/not a relation/);
+		});
+
+		it('ANDs params.scope into the rows and the count', async () => {
+			const result = await authorAdapter.list({
+				scope: { active: true },
+				filters: { name: ['Alice Wonder', 'Bob Stone'] },
+			});
+			expect(result.data.map((r: any) => r.name)).toEqual(['Alice Wonder']);
+			expect(result.pagination.total).toBe(1);
+			const relationScope = await postAdapter.list({ scope: { 'author->name': 'Bob Stone' } as any });
+			expect(relationScope.data.map((r: any) => r.title)).toEqual(['Mongo Basics']);
+		});
+
+		it('an empty scope matches nothing', async () => {
+			const result = await authorAdapter.list({ scope: {} });
+			expect(result.data).toHaveLength(0);
 		});
 
 		it('searches case-insensitively across searchable fields', async () => {

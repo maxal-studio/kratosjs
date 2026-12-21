@@ -2,7 +2,7 @@ import type { Panel } from '../Panel';
 import type { Resource } from '../Resource';
 import type { RegisteredResource } from './types';
 import type { AuthUser } from '../auth/types';
-import type { DataOperation } from './PanelHooks';
+import type { DataFilterDetails, DataOperation } from './PanelHooks';
 
 /**
  * Give the resource instance the form the user is allowed to see: the panel's
@@ -54,7 +54,7 @@ export interface AuthorizedIds {
 }
 
 /**
- * Check, for an operation that changes records (update, delete, an action, an export),
+ * Check, for an operation on chosen records (update, delete, an action),
  * which of the requested ids the user may act on. The ids load like `findById` loads
  * them (a resource's `beforeFindById`/`afterFindById` hooks, where an app scopes records,
  * see each id, so an id the user cannot open counts as missing; without such hooks all
@@ -67,6 +67,7 @@ export async function authorizeRecordIds(
 	ids: unknown[],
 	operation: DataOperation,
 	user: AuthUser | undefined,
+	details?: DataFilterDetails,
 ): Promise<AuthorizedIds> {
 	const unique = [...new Set(ids.filter(id => id !== null && id !== undefined && id !== '').map(id => String(id)))];
 	const { records, fullRecords } = await instance.findManyById(unique);
@@ -82,6 +83,7 @@ export async function authorizeRecordIds(
 		registered.resourceClass.getSlug(),
 		operation,
 		user,
+		details,
 	);
 	// The hook may return new objects (fields removed): any record it drops refuses the
 	// whole operation, rather than guessing which one it was.

@@ -26,6 +26,7 @@ const en = {
 	'record.access_denied_view': 'Access denied to view this record',
 	'record.access_denied_update': 'Access denied to update this record',
 	'record.access_denied_delete': 'Access denied to delete one of these records',
+	'record.read_only': 'These records are read-only',
 	'record.created': 'Record created successfully',
 	'record.updated': 'Record updated successfully',
 	'record.deleted': 'Record deleted successfully',

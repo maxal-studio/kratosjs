@@ -12,6 +12,8 @@ export interface TableDataApi {
 	totalRecords: number;
 	/** Whether the server says a next page exists (the only page signal of simple pagination) */
 	hasNext: boolean;
+	/** The table requires a search (`requireSearch()`) and none is given yet: show a prompt, not "no records" */
+	needsSearch: boolean;
 	/** Re-fetch with the current params */
 	reload: () => Promise<void>;
 	/** How many times reload() ran (data may have changed: widgets refetch on it) */
@@ -38,6 +40,7 @@ export function useTableData({ apiClient, queryParams, refreshKey, onLoaded }: U
 	const [error, setError] = useState<string | null>(null);
 	const [totalRecords, setTotalRecords] = useState(0);
 	const [hasNext, setHasNext] = useState(false);
+	const [needsSearch, setNeedsSearch] = useState(false);
 	// Bumped by reload() so imperative refreshes re-run the effect
 	const [reloadCounter, setReloadCounter] = useState(0);
 
@@ -56,6 +59,7 @@ export function useTableData({ apiClient, queryParams, refreshKey, onLoaded }: U
 				setData(result.data);
 				setTotalRecords(result.pagination.total);
 				setHasNext(Boolean(result.pagination.hasNext));
+				setNeedsSearch(result.needsSearch === true);
 				setError(null);
 				onLoadedRef.current?.(result.data);
 			} catch (err) {
@@ -89,6 +93,7 @@ export function useTableData({ apiClient, queryParams, refreshKey, onLoaded }: U
 		setError,
 		totalRecords,
 		hasNext,
+		needsSearch,
 		reload,
 		reloadCount: reloadCounter,
 	};

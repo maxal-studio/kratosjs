@@ -46,21 +46,24 @@ Register it on the panel: `.resources([ProductResource])`.
 
 ## Static config members
 
-| Member                                            | Type                           | Purpose                                                                         |
-| ------------------------------------------------- | ------------------------------ | ------------------------------------------------------------------------------- |
-| `slug`                                            | `string`                       | **Required.** Unique URL/API segment.                                           |
-| `entity`                                          | `EntitySchema`                 | **Required.** The MikroORM entity.                                              |
-| `label` / `pluralLabel`                           | `string`                       | Display names.                                                                  |
-| `icon`                                            | `string`                       | Lucide icon name (e.g. `'Package'`, `'Users'`).                                 |
-| `navigationGroup`                                 | `string`                       | Sidebar group heading.                                                          |
-| `navigationSort`                                  | `number`                       | Order within the group.                                                         |
-| `recordTitleAttribute`                            | `string \| (record) => string` | Title in edit/view modals. Rendered as text (v4: HTML shows as tags).           |
-| `recordFeaturedImageAttribute`                    | `string`                       | Media field used as the record thumbnail.                                       |
-| `globallySearchableAttributes`                    | `string[]`                     | Fields included in global search.                                               |
-| `hidden`                                          | `boolean`                      | Hide from the sidebar (still routable — used for join/child resources).         |
-| `excluded`                                        | `boolean`                      | Exclude the resource entirely.                                                  |
-| `canCreate` / `canEdit` / `canDelete` / `canView` | `boolean`                      | Toggle the built-in standard actions (all default `true`).                      |
-| `navigationBadgeTtl`                              | `number` (seconds)             | Cache `getNavigationBadge()` per user+locale; a write to the resource drops it. |
+| Member                                            | Type                           | Purpose                                                                                                                            |
+| ------------------------------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `slug`                                            | `string`                       | **Required.** Unique URL/API segment.                                                                                              |
+| `entity`                                          | `EntitySchema`                 | **Required.** The MikroORM entity.                                                                                                 |
+| `label` / `pluralLabel`                           | `string`                       | Display names.                                                                                                                     |
+| `icon`                                            | `string`                       | Lucide icon name (e.g. `'Package'`, `'Users'`).                                                                                    |
+| `navigationGroup`                                 | `string`                       | Sidebar group heading.                                                                                                             |
+| `navigationSort`                                  | `number`                       | Order within the group.                                                                                                            |
+| `recordTitleAttribute`                            | `string \| (record) => string` | Title in edit/view modals. Rendered as text (v4: HTML shows as tags).                                                              |
+| `recordFeaturedImageAttribute`                    | `string`                       | Media field used as the record thumbnail.                                                                                          |
+| `globallySearchableAttributes`                    | `string[]`                     | Fields included in global search.                                                                                                  |
+| `hidden`                                          | `boolean`                      | Hide from the sidebar (still routable — used for join/child resources).                                                            |
+| `excluded`                                        | `boolean`                      | Exclude the resource entirely.                                                                                                     |
+| `canCreate` / `canEdit` / `canDelete` / `canView` | `boolean`                      | Toggle the built-in standard actions (all default `true`).                                                                         |
+| `readOnly`                                        | `boolean`                      | v5: list/view/export/actions only; writes answer 403 `read_only`, whatever plugins grant.                                          |
+| `handlers`                                        | `ResourceHandlers`             | v5: `{ create?, update?, delete? }` replace the save, inside `em.transactional`; hooks still run. `create` must return the record. |
+| `globallySearchable`                              | `boolean`                      | v5: `false` keeps the resource out of global search.                                                                               |
+| `navigationBadgeTtl`                              | `number` (seconds)             | Cache `getNavigationBadge()` per user+locale; a write to the resource drops it.                                                    |
 
 After writes outside the panel (jobs, your own routes) drop cached badges with `panel.invalidateNavigationBadges(slug?)` (no slug = all). Pages take `navigationBadgeTtl` too.
 

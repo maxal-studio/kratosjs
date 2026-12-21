@@ -27,6 +27,7 @@ export function TableView({ query, embedded = false }: TableViewProps) {
 		visibleActions,
 		data,
 		isLoading,
+		needsSearch,
 		error,
 		setError,
 		selectedRows,
@@ -78,10 +79,17 @@ export function TableView({ query, embedded = false }: TableViewProps) {
 						) : data.length === 0 ? (
 							<tr>
 								<td colSpan={colSpan}>
-									<EmptyState
-										title={translate('core:table.no_records')}
-										description={translate('core:table.no_records_hint')}
-									/>
+									{needsSearch ? (
+										<EmptyState
+											title={translate('core:table.needs_search')}
+											description={translate('core:table.needs_search_hint')}
+										/>
+									) : (
+										<EmptyState
+											title={translate('core:table.no_records')}
+											description={translate('core:table.no_records_hint')}
+										/>
+									)}
 								</td>
 							</tr>
 						) : (

@@ -23,6 +23,7 @@ export class TableBuilder {
 	protected _defaultSort?: { column: string; direction: 'asc' | 'desc' };
 	protected _paginate: boolean | number = 10;
 	protected _simplePagination: boolean = false;
+	protected _requireSearch: boolean = false;
 	protected _recordsPerPageOptions: number[] = [10, 25, 50, 100];
 	protected _striped: boolean = false;
 	protected _searchable: boolean = false;
@@ -168,6 +169,19 @@ export class TableBuilder {
 	 */
 	simplePagination(condition: boolean = true): this {
 		this._simplePagination = condition;
+		return this;
+	}
+
+	/**
+	 * The list answers no rows until a search is given (Gamnoid #17): without one it reads
+	 * nothing (its hooks do not run either) and answers `{ data: [], needsSearch: true }`,
+	 * and the admin asks for a search. For lookups that must never show a table of every
+	 * record; pair it with an `exact` searchable column and keep the resource out of global
+	 * search (`static globallySearchable = false`). Relation lists and exports of the table
+	 * need a search too.
+	 */
+	requireSearch(condition: boolean = true): this {
+		this._requireSearch = condition;
 		return this;
 	}
 
@@ -500,6 +514,7 @@ export class TableBuilder {
 			recordsPerPage: typeof this._paginate === 'number' ? this._paginate : 10,
 			recordsPerPageOptions: this._recordsPerPageOptions,
 			...(this._simplePagination ? { simplePagination: true } : {}),
+			...(this._requireSearch ? { requireSearch: true } : {}),
 			striped: this._striped || true,
 			searchable: this._searchable,
 			poll: this._poll,
