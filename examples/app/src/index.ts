@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import path from 'path';
-import { Panel, LocalMediaAdapter, entityUsers } from '@maxal_studio/kratosjs';
+import { Panel, LocalMediaAdapter, entityUsers, oauth, password } from '@maxal_studio/kratosjs';
 import { ExpressAdapter } from '@maxal_studio/kratosjs-express';
 import { MongoDriver } from '@mikro-orm/mongodb';
 import { Migrator } from '@mikro-orm/migrations-mongodb';
@@ -64,6 +64,16 @@ adminPanel.auth({
 			// extendUser: (user) => ({ department: user.department }),
 		}),
 	},
+	// GitHub sign-in, off unless GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET are set. Register the
+	// callback http://localhost:3001/kratosjs/api/auth/oauth/github/callback with your GitHub
+	// OAuth app. A GitHub account signs in only once linked to a user (from the user's own
+	// session: POST /auth/identities/github/link); onNewIdentity could create users instead.
+	methods: [
+		password(),
+		...(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET
+			? [oauth.github({ clientId: process.env.GITHUB_CLIENT_ID, clientSecret: process.env.GITHUB_CLIENT_SECRET })]
+			: []),
+	],
 });
 
 adminPanel.useStatic('/assets', assetsPath);

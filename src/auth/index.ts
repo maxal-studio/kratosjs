@@ -53,6 +53,24 @@ export { defineSignInMethod, isSignInMethod, SignInRefusal } from './methods';
 export type { SignInMethod, SignInMethodDefinition, SignInMethodContext } from './methods';
 export { password, MAX_PASSWORD_BYTES } from './signin/password';
 export type { PasswordOptions } from './signin/password';
+export type { FactorBudget } from './methods';
+export { emailCode } from './signin/emailCode';
+export type { EmailCodeOptions, EmailCodeMessage } from './signin/emailCode';
+export { passwordReset } from './signin/passwordReset';
+export type { PasswordResetOptions, PasswordResetMessage } from './signin/passwordReset';
+export { oauth, OAuthError } from './signin/oauth/index';
+export type { OAuthProfile, OAuthNotice, GitHubOAuthOptions, GoogleOAuthOptions } from './signin/oauth/index';
+export type { CodeLimits } from './codes';
+
+// Step-up (fresh authentication)
+export { requireFreshAuth, DEFAULT_FRESH_AUTH_ACTIONS } from './freshAuth';
+export type {
+	FreshAuthOptions,
+	FreshAuthAction,
+	FreshAuthConfig,
+	ConfirmMethod,
+	ConfirmMethodContext,
+} from './freshAuth';
 
 // Events
 export { isEnrolmentChallenge } from './events';

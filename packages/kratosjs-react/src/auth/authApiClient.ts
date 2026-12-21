@@ -1,4 +1,4 @@
-import { AuthUser, AuthProvider, LoginCredentials, LoginResult } from './types';
+import { AuthUser, AuthProvider, ConfirmMethodInfo, LoginCredentials, LoginResult } from './types';
 import { clearSchemaCache } from '../api/schemaCache';
 import { CSRF_HEADER, clearCsrfToken, fetchCsrfToken, getCsrfToken, rememberCsrfToken } from '../api/csrf';
 
@@ -147,6 +147,100 @@ export class AuthApiClient {
 		} finally {
 			clearCsrfToken(this.apiBaseUrl);
 		}
+	}
+
+	/**
+	 * POST with the pre-session token (login CSRF: `GET /auth/csrf` first); a 419 fetches it
+	 * again and retries once. Rejects with the server's message and `code`.
+	 */
+	private async postSignedOut<T>(path: string, body: unknown, fallback: string): Promise<T> {
+		let response = await this.post(path, body, await fetchCsrfToken(this.apiBaseUrl));
+		if (response.status === 419) response = await this.post(path, body, await fetchCsrfToken(this.apiBaseUrl));
+		const data = await readJson(response);
+		if (!response.ok) throw authError(data, response.status, fallback);
+		return data as T;
+	}
+
+	/** POST with the session's CSRF token; a 419 fetches it again and retries once. */
+	private async postSignedIn<T>(path: string, body: unknown, fallback: string): Promise<T> {
+		let response = await this.post(
+			path,
+			body,
+			getCsrfToken(this.apiBaseUrl) ?? (await fetchCsrfToken(this.apiBaseUrl)),
+		);
+		if (response.status === 419) response = await this.post(path, body, await fetchCsrfToken(this.apiBaseUrl));
+		const data = await readJson(response);
+		if (!response.ok) throw authError(data, response.status, fallback);
+		rememberCsrfToken(this.apiBaseUrl, data);
+		return data as T;
+	}
+
+	/** Mail a sign-in code (`POST /auth/email-code`). Answers the same for unknown addresses. */
+	async requestEmailCode(email: string): Promise<void> {
+		await this.postSignedOut('email-code', { email }, 'Could not send a code');
+	}
+
+	/** Mail a password reset link (`POST /auth/password-reset`). Answers the same for unknown addresses. */
+	async requestPasswordReset(email: string): Promise<void> {
+		await this.postSignedOut('password-reset', { email }, 'Could not send a reset link');
+	}
+
+	/** Set a new password with the mailed token (`POST /auth/password-reset/confirm`). Signs nobody in. */
+	async confirmPasswordReset(input: { email: string; token: string; password: string }): Promise<void> {
+		await this.postSignedOut('password-reset/confirm', input, 'Could not reset the password');
+	}
+
+	/**
+	 * Start an OAuth sign-in (`POST /auth/oauth/:provider/start`): the URL to send the browser
+	 * to. `redirect` is where it comes back after the provider (a path of this site).
+	 */
+	async startOAuth(provider: string, redirect: string): Promise<string> {
+		const data = await this.postSignedOut<{ url: string }>(
+			`oauth/${encodeURIComponent(provider)}/start`,
+			{ redirect },
+			'Could not start the sign-in',
+		);
+		return data.url;
+	}
+
+	/**
+	 * This browser's half-done sign-in (after an OAuth redirect, or a reload during a
+	 * challenge): its step type and CSRF token from `GET /auth/csrf`, or null.
+	 */
+	async getPendingChallenge(): Promise<{ type: string; csrfToken: string } | null> {
+		try {
+			const response = await fetch(`${this.apiBaseUrl}/auth/csrf`, { credentials: 'include' });
+			if (!response.ok) return null;
+			const data = await readJson(response);
+			rememberCsrfToken(this.apiBaseUrl, data);
+			if (typeof data?.pendingCsrfToken !== 'string' || typeof data?.pendingChallenge?.type !== 'string')
+				return null;
+			return { type: data.pendingChallenge.type, csrfToken: data.pendingCsrfToken };
+		} catch {
+			return null;
+		}
+	}
+
+	/** The ways the signed-in user can confirm who they are (`GET /auth/confirm`). */
+	async getConfirmMethods(): Promise<ConfirmMethodInfo[]> {
+		const response = await fetch(`${this.apiBaseUrl}/auth/confirm`, { credentials: 'include' });
+		const data = await readJson(response);
+		if (!response.ok) throw authError(data, response.status, 'Could not load the confirmation methods');
+		return Array.isArray(data?.methods) ? data.methods : [];
+	}
+
+	/** A confirm method's first step (`POST /auth/confirm/start`): an email code is mailed. */
+	async startConfirm(method: string): Promise<unknown> {
+		return this.postSignedIn('confirm/start', { method }, 'Could not start the confirmation');
+	}
+
+	/**
+	 * Confirm who you are (`POST /auth/confirm { method, payload }`): the session counts as
+	 * fresh and gets a new id (its new CSRF token is kept). Rejects with `code`
+	 * `verification_failed` (401), `too_many_attempts` (429), `confirm_method_unavailable` (400).
+	 */
+	async confirm(method: string, payload: unknown): Promise<void> {
+		await this.postSignedIn('confirm', { method, payload }, 'Confirmation failed');
 	}
 
 	/**

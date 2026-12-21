@@ -32,8 +32,11 @@ export interface AuthProvider {
 	label: string;
 	/** Icon name (Lucide) */
 	icon?: string;
-	/** Provider type */
-	type: 'credentials' | 'oauth';
+	/**
+	 * Provider type: `credentials` (a form of `fields`), `oauth` (a redirect to the provider),
+	 * `email_code` (an email, then the mailed code), `password_reset` ("forgot your password").
+	 */
+	type: 'credentials' | 'oauth' | 'email_code' | 'password_reset';
 	/** Button styling */
 	buttonStyle?: {
 		backgroundColor?: string;
@@ -100,3 +103,23 @@ export interface AuthChallengeProps {
 
 /** A React component that renders a challenge step. */
 export type AuthChallengeComponent = ComponentType<AuthChallengeProps>;
+
+/** A way the signed-in user can confirm who they are (`GET /auth/confirm`, a 403 `fresh_auth_required`). */
+export interface ConfirmMethodInfo {
+	/** `password`, `emailCode`, `totp`, ... */
+	name: string;
+	/**
+	 * The sign-in challenge type of the same factor (`2fa-totp`): the confirm dialog renders the
+	 * challenge component registered for it (`AuthChallengeProps`).
+	 */
+	challengeType?: string;
+}
+
+/** What a 403 `fresh_auth_required` asks for. */
+export interface FreshAuthRequest {
+	methods: ConfirmMethodInfo[];
+	/** Seconds the confirmation counts for. */
+	within?: number;
+	/** The panel API that asked. */
+	apiBaseUrl: string;
+}

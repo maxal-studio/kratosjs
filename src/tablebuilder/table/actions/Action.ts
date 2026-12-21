@@ -2,6 +2,8 @@ import { SerializedAction } from '../../types';
 import { FormBuilder, SerializedForm } from '../../../formbuilder';
 import { makeConfigurable } from '../../../utils/configurable';
 import type { AuthUser } from '../../../auth/types';
+import { assertFreshAuthOptions, type FreshAuthOptions } from '../../../auth/freshAuth.js';
+import { parseDuration } from '../../../auth/duration.js';
 
 /** What an action's `visible` / `disabled` condition receives. */
 export interface ActionConditionContext {
@@ -42,6 +44,7 @@ export class Action {
 	protected _visible?: ActionCondition;
 	protected _disabled?: ActionCondition;
 	protected _writes: boolean = false;
+	protected _freshAuth?: FreshAuthOptions;
 
 	constructor(name: string) {
 		this._name = name;
@@ -149,6 +152,22 @@ export class Action {
 
 	isWriting(): boolean {
 		return this._writes;
+	}
+
+	/**
+	 * Running the action needs a recent sign-in or confirmation (`POST /auth/confirm`): 403
+	 * `fresh_auth_required` otherwise, and the admin asks the user to confirm, then retries.
+	 * @example Action.make('wipe').requireFreshAuth({ within: '5m' })
+	 */
+	requireFreshAuth(options: FreshAuthOptions = {}): this {
+		assertFreshAuthOptions(options);
+		this._freshAuth = { ...options, ...(options.methods ? { methods: [...options.methods] } : {}) };
+		return this;
+	}
+
+	/** The action's fresh-auth requirement, if any. */
+	getFreshAuth(): FreshAuthOptions | undefined {
+		return this._freshAuth;
 	}
 
 	/** True when the action has a `visible` or `disabled` condition. */
@@ -270,6 +289,16 @@ export class Action {
 			form: this._form,
 			...(this._export ? { export: this._export } : {}),
 			...(this._writes ? { writes: true } : {}),
+			...(this._freshAuth
+				? {
+						freshAuth: {
+							...(this._freshAuth.within !== undefined
+								? { within: parseDuration(this._freshAuth.within) }
+								: {}),
+							...(this._freshAuth.methods ? { methods: this._freshAuth.methods } : {}),
+						},
+					}
+				: {}),
 		};
 	}
 

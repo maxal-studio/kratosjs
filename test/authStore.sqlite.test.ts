@@ -60,6 +60,48 @@ describe.each(databases)('MikroOrmAuthStore on $name', ({ options }) => {
 		{ describe, it, expect },
 	);
 
+	it('deleteUser is one transaction: a failure part way leaves every row (no token outlives the sessions)', async () => {
+		await empty(orm);
+		const store = new MikroOrmAuthStore(orm);
+		const now = new Date();
+		const later = new Date(now.getTime() + 3600_000);
+		await store.sessions.create({
+			idHash: 'atomic-session',
+			guard: 'admin',
+			userSource: 'admins',
+			userId: '5',
+			stage: 'active',
+			createdAt: now,
+			lastSeenAt: now,
+			expiresAt: later,
+			absoluteExpiresAt: later,
+			confirmations: {},
+			data: {},
+		});
+		await store.tokens.create({
+			id: 'atomic-token',
+			guard: 'api',
+			userSource: 'admins',
+			userId: '5',
+			name: 't',
+			secretHash: 'h',
+			abilities: [],
+			createdAt: now,
+			lastUsedAt: null,
+			expiresAt: later,
+		});
+		// The third delete fails (the identities table is gone for a moment)
+		await orm.em.getConnection().execute('alter table kratos_identities rename to kratos_identities_away');
+		try {
+			await expect(store.deleteUser('admins', '5')).rejects.toThrow();
+		} finally {
+			await orm.em.getConnection().execute('alter table kratos_identities_away rename to kratos_identities');
+		}
+		expect(await store.sessions.find('atomic-session')).not.toBeNull();
+		expect(await store.tokens.find('atomic-token')).not.toBeNull();
+		expect(await store.deleteUser('admins', '5')).toEqual({ sessions: 1, tokens: 1, identities: 0 });
+	});
+
 	it('prunes in batches', async () => {
 		await empty(orm);
 		const store = new MikroOrmAuthStore(() => orm, { pruneBatchSize: 2 });

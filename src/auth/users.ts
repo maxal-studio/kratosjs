@@ -44,8 +44,12 @@ export interface BoundUserSource {
 	findForSignIn?(email: string): Promise<unknown | null>;
 	/** The stored password hash of a user `findForSignIn` returned. */
 	passwordHashOf?(user: unknown): string | null | undefined;
-	/** Store a new hash (sign-in rehashes a hash of a lower bcrypt cost). */
+	/** Store a new hash (sign-in rehashes a hash of a lower bcrypt cost; a password reset sets one). */
 	setPasswordHash?(user: unknown, hash: string): Promise<void>;
+	/** Store a new email (a confirmed email change: `passwordReset()`). */
+	setEmail?(user: unknown, email: string): Promise<void>;
+	/** `false`: `password()` never rehashes this source's hashes (test users keep cheap hashes). */
+	readonly rehash?: boolean;
 	/** A custom password check (not bcrypt): no rehashing then. */
 	verifyPassword?: (plain: string, hash: string | undefined | null) => Promise<boolean>;
 	/** Whether the user may sign in now (checked on sign-in and on every request). */
@@ -202,6 +206,12 @@ export function entityUsers(options: EntityUsersOptions): UserSource {
 								await em.nativeUpdate(entity, whereId(em, id), { [fields.password]: hash });
 								(user as any)[fields.password] = hash;
 							},
+							setEmail: async (user: unknown, email: string) => {
+								const em = ctx.getEm().fork();
+								const id = bound.idOf(user);
+								await em.nativeUpdate(entity, whereId(em, id), { [fields.email]: email });
+								(user as any)[fields.email] = email;
+							},
 						}
 					: {}),
 				...(options.verifyPassword ? { verifyPassword: options.verifyPassword } : {}),
@@ -286,8 +296,17 @@ export function memoryUsers(initial: MemoryUser[] = [], options: MemoryUsersOpti
 					const wanted = email.trim().toLowerCase();
 					return copy([...rows.values()].find(user => String(user.email).toLowerCase() === wanted));
 				},
-				// No setPasswordHash: test users keep their cheap hash (password() never rehashes them)
+				// password() never rehashes them: test users keep their cheap hash
+				rehash: false,
 				passwordHashOf: user => (user as MemoryUser).passwordHash,
+				setPasswordHash: async (user, hash) => {
+					const current = rows.get(String((user as MemoryUser).id));
+					if (current) current.passwordHash = hash;
+				},
+				setEmail: async (user, email) => {
+					const current = rows.get(String((user as MemoryUser).id));
+					if (current) current.email = email;
+				},
 				canSignIn: async user => (options.canSignIn ? !!(await options.canSignIn(user as MemoryUser)) : true),
 				serialize: async user => {
 					if (options.serializeUser)

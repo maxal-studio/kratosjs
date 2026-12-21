@@ -40,7 +40,8 @@ accept the session, and the admin client handles the rest.
   `panel.auth(...)`, because its admin API would be open to anyone. Call `panel.auth(false)`
   when the panel has no sign-in on purpose (behind a VPN, say).
 - **Upgrading from 4.x**: a 4.x config (`jwt`, `userEntity`, `providers`) still works and logs a
-  one-time warning per option; `GitHubAuthProvider` and `userFields.sessionVersion` throw. Pass
+  one-time warning per option; `GitHubAuthProvider` (use [`oauth.github()`](/authentication/oauth))
+  and `userFields.sessionVersion` throw. Pass
   your old `JWT_SECRET` value as `secret`: every user signs in once after the upgrade
   (sessions are new), but keys derived from the secret, such as the 2FA plugin's encryption
   key, stay the same.
@@ -198,6 +199,14 @@ Under the panel's base path (`/kratosjs/api` by default):
 | `GET /auth/me`         | `{ user, csrfToken }`, or `401` (with a pre-session `csrfToken` in `details`)                                        |
 | `POST /auth/logout`    | `{ everywhere?, guard? }`                                                                                            |
 
+Sign-in methods add their own routes: `POST /auth/email-code` ([email codes](/authentication/email-codes)),
+`POST /auth/password-reset` and `/password-reset/confirm`, `POST /auth/email-change` and
+`/email-change/confirm`, `POST /auth/oauth/:provider/start` and `GET …/callback`
+([OAuth](/authentication/oauth)), `GET /auth/identities` and `POST /auth/identities/:provider/link|unlink`.
+`GET /auth/confirm`, `POST /auth/confirm/start` and `POST /auth/confirm` are the
+[step-up](/authentication/step-up) routes. `GET /auth/csrf` also answers `pendingCsrfToken` and
+`pendingChallenge: { type }` while a sign-in waits for a challenge (after OAuth, or a reload).
+
 `guard` defaults to the panel guard. Every write needs the CSRF token, `/auth/login` included
 (the pre-session token from `/auth/csrf`), so another site can't sign a browser into an
 account of its choosing. Before sign-in, `GET /meta` returns only the panel's branding for the
@@ -244,8 +253,10 @@ panel.route('post', '/api/scores', { guard: 'api', abilities: ['scores:write'] }
   `revokeSessions` revokes them all.
 - `abilities` default to none; `'*'` grants everything, and only when you pass it. A session
   holds every ability. `req.auth.can('scores:write')` checks one in a handler.
-- A token created by a request that is itself authenticated by a token can grant only what
-  that token has. Creating is limited to 10 tokens an hour per user.
+- Creating a token from a request (`tokens.create({ req })`) needs a
+  [recent confirmation](/authentication/step-up) (`tokens.create`), so a token can't mint
+  another one by default. A token created by a request that is itself authenticated by a token
+  (with `tokens.create` turned off) can grant only what that token has. Creating is limited to 10 tokens an hour per user.
 - A request with an `Authorization: Bearer` header is checked against token guards only: an
   invalid token is `401`, never a fallback to the cookie. Other schemes (the `Basic` header of a
   password-protected staging proxy) are ignored.
@@ -293,7 +304,9 @@ panel
 
 Events: `signed_in`, `sign_in_failed` (`reason`: `invalid_credentials`, `account_disabled`,
 `rate_limited`, …), `signed_out`, `challenge_passed`, `challenge_failed`, `session_revoked`,
-`token_created`, `token_revoked`. Listeners are awaited in order; one that throws is logged and
+`token_created`, `token_revoked`, `identity_linked`, `identity_unlinked`, `fresh_auth_passed`,
+`fresh_auth_failed`, `password_reset_requested`, `password_reset_failed`,
+`password_reset_completed`, `email_change_requested`, `email_changed`. Listeners are awaited in order; one that throws is logged and
 never fails the request. `on()` returns a function that removes the listener.
 
 ## Multi-step login
@@ -337,4 +350,6 @@ times or the token's name and abilities. See
 
 - [Email & Password](/authentication/email-auth) - the `password()` method, field names, hashing
 - [Extending the Login Flow](/authentication/extending-login) - hooks, custom sign-in methods, challenges
-- [OAuth](/authentication/oauth) - the state of OAuth sign-in in 5.0
+- [OAuth](/authentication/oauth) - GitHub and Google sign-in, linked identities
+- [Email codes and password reset](/authentication/email-codes) - `emailCode()`, `passwordReset()`, email change
+- [Step-up](/authentication/step-up) - `requireFreshAuth`, `POST /auth/confirm`

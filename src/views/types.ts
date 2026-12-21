@@ -3,6 +3,7 @@ import type { RouteRateLimit } from '../http/routeRateLimit';
 import type { HttpMethod, KratosReply, KratosRequest } from '../http/types';
 import type { RouteBodyType } from '../http/bodies';
 import type { RouteSecurityHeaders } from '../http/securityHeaders';
+import type { FreshAuthOptions } from '../auth/freshAuth.js';
 
 /**
  * The reply handed to a route handler registered via `panel.route(...)`. Adds
@@ -198,6 +199,12 @@ export interface RouteOptions<S extends RouteSchema = RouteSchema> {
 	 * holds every ability. Implies `auth: 'required'` unless `auth: 'optional'` is given.
 	 */
 	abilities?: string[];
+	/**
+	 * Require a recent sign-in or confirmation (`POST /auth/confirm`): `{ within: '5m',
+	 * methods: ['totp'] }`, or the name of an operation of the fresh-auth list. 403
+	 * `fresh_auth_required` otherwise (a token never passes). Implies `auth: 'required'`.
+	 */
+	freshAuth?: FreshAuthOptions | string;
 	/**
 	 * JSON body size limit for this route (e.g. '10mb' or '4kb'). Unset = the panel
 	 * default from `panel.http({ bodyLimit })` ('1mb'). A larger body gets a JSON 413.

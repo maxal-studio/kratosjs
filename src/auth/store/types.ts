@@ -100,5 +100,11 @@ export interface AuthStore {
 		consume(purpose: string, keyHash: string, codeHash: string, now: Date): Promise<CodeResult>; // atomic
 	};
 	counters: RateLimitStore; // database-backed: auth-critical limits survive restarts and instances
+	/**
+	 * Delete everything of a user (sessions of every stage, tokens, identities) in one call:
+	 * one transaction on SQL, sessions first on MongoDB (no transactions), so a failure never
+	 * leaves a token or an identity of a user whose sessions are gone half done (G2).
+	 */
+	deleteUser(userSource: string, userId: string): Promise<{ sessions: number; tokens: number; identities: number }>;
 	prune(now: Date): Promise<{ sessions: number; tokens: number; codes: number }>;
 }

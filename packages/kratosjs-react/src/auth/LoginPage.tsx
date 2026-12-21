@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { AuthProvider, LoginCredentials, PendingChallenge } from './types';
+import { AuthProvider, PendingChallenge } from './types';
 import { AuthApiClient } from './authApiClient';
 import { useAuth } from './AuthContext';
 import { useAuthChallengeRegistry } from '../contexts/AuthChallengeRegistryContext';
@@ -145,28 +145,93 @@ function ChallengeStep({ challenge }: { challenge: PendingChallenge }) {
 	);
 }
 
+/** The OAuth error codes the callback puts in `?kratos_auth_error=`, as translation keys. */
+const OAUTH_ERRORS: Record<string, string> = {
+	access_denied: 'core:auth.oauth_access_denied',
+	identity_not_linked: 'core:auth.oauth_identity_not_linked',
+	email_not_verified: 'core:auth.oauth_email_not_verified',
+	link_refused: 'core:auth.oauth_link_refused',
+	identity_in_use: 'core:auth.oauth_identity_in_use',
+	invalid_state: 'core:auth.oauth_expired',
+	link_session_mismatch: 'core:auth.oauth_expired',
+};
+
+/** Read and drop `?kratos_auth_error=` from the address: the OAuth callback's failure. */
+function takeOAuthError(): string | null {
+	if (typeof window === 'undefined') return null;
+	const url = new URL(window.location.href);
+	const code = url.searchParams.get('kratos_auth_error');
+	if (!code) return null;
+	url.searchParams.delete('kratos_auth_error');
+	window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+	return code;
+}
+
+/** A password reset link (`?reset_token=…&email=…`), if the page was opened from one. */
+function resetLinkOf(): { token: string; email: string } | null {
+	if (typeof window === 'undefined') return null;
+	const params = new URLSearchParams(window.location.search);
+	const token = params.get('reset_token');
+	const email = params.get('email');
+	return token && email ? { token, email } : null;
+}
+
+const FIELD_INPUT: Record<string, { type: string; autoComplete: string; labelKey: string; placeholderKey?: string }> = {
+	email: {
+		type: 'email',
+		autoComplete: 'email',
+		labelKey: 'core:auth.email',
+		placeholderKey: 'core:auth.email_placeholder',
+	},
+	password: {
+		type: 'password',
+		autoComplete: 'current-password',
+		labelKey: 'core:auth.password',
+		placeholderKey: 'core:auth.password_placeholder',
+	},
+	code: { type: 'text', autoComplete: 'one-time-code', labelKey: 'core:auth.code' },
+};
+
 /**
- * LoginPage - Displays authentication providers and handles login
+ * LoginPage - Displays authentication providers and handles login: credentials forms (the
+ * method's `fields`), email codes, OAuth buttons and "forgot your password".
  */
 export function LoginPage({ apiBaseUrl, onSuccess }: LoginPageProps) {
 	const { t } = useTranslation();
 	const { login, pendingChallenge } = useAuth();
-	const [providers, setProviders] = useState<AuthProvider[]>([]);
+	const [allProviders, setProviders] = useState<AuthProvider[]>([]);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
+	const [notice, setNotice] = useState<string | null>(null);
 	const [selectedProvider, setSelectedProvider] = useState<AuthProvider | null>(null);
-	const [credentials, setCredentials] = useState<LoginCredentials>({ email: '', password: '' });
+	const [values, setValues] = useState<Record<string, string>>({});
+	const [codeSentTo, setCodeSentTo] = useState<string | null>(null);
+	const [view, setView] = useState<'signin' | 'forgot' | 'reset'>(() => (resetLinkOf() ? 'reset' : 'signin'));
 	const [submitting, setSubmitting] = useState(false);
 	const [panelBranding, setPanelBranding] = useState<PanelBranding>({});
 	const [darkMode, setDarkMode] = useDarkMode();
 
 	const apiClient = useMemo(() => new AuthApiClient(apiBaseUrl), [apiBaseUrl]);
 
+	// "Forgot your password?" is a link under the form, not a sign-in button
+	const providers = useMemo(() => allProviders.filter(p => p.type !== 'password_reset'), [allProviders]);
+	const resetProvider = allProviders.find(p => p.type === 'password_reset') ?? null;
+
 	const showProviderPicker = providers.length > 1 && !selectedProvider;
 	const activeProvider = selectedProvider ?? (providers.length === 1 ? providers[0] : null);
 	const showCredentialsForm = activeProvider?.type === 'credentials';
+	const showEmailCodeForm = activeProvider?.type === 'email_code';
 	const showOAuthPrompt = activeProvider?.type === 'oauth' && !showProviderPicker;
-	const showBackLink = providers.length > 1 && selectedProvider?.type === 'credentials';
+	const showBackLink =
+		providers.length > 1 && (selectedProvider?.type === 'credentials' || selectedProvider?.type === 'email_code');
+	const fields = activeProvider?.fields?.length ? activeProvider.fields : ['email', 'password'];
+	const setValue = (name: string, value: string) => setValues(current => ({ ...current, [name]: value }));
+
+	// Back from an OAuth provider with an error: say what happened
+	useEffect(() => {
+		const code = takeOAuthError();
+		if (code) setError(t(OAUTH_ERRORS[code] ?? 'core:auth.oauth_failed'));
+	}, []);
 
 	const subtitle = useMemo(() => t(getSubtitleKey(providers, selectedProvider)), [providers, selectedProvider, t]);
 
@@ -209,35 +274,99 @@ export function LoginPage({ apiBaseUrl, onSuccess }: LoginPageProps) {
 		fetchProviders();
 	}, [apiClient]);
 
-	const handleProviderSelect = (provider: AuthProvider) => {
+	const handleProviderSelect = async (provider: AuthProvider) => {
 		if (provider.type === 'oauth') {
-			// A path on this site (the server refuses other origins unless allowed); the query
-			// keeps `?redirect=` so the user lands where they were going
-			const redirectUri = encodeURIComponent(window.location.pathname + window.location.search);
-			const authUrl = `${apiBaseUrl}/auth/oauth/${provider.name}?redirect_uri=${redirectUri}`;
-			window.location.href = authUrl;
+			// The server keeps PKCE, state and nonce in a flow row and answers the provider's
+			// URL; it brings the browser back to this path (the query keeps `?redirect=`)
+			setError(null);
+			try {
+				const url = await apiClient.startOAuth(
+					provider.name,
+					window.location.pathname + window.location.search,
+				);
+				window.location.assign(url);
+			} catch (err: any) {
+				setError(err?.message || t('core:auth.oauth_failed'));
+			}
 			return;
 		}
 
 		setSelectedProvider(provider);
 		setError(null);
+		setNotice(null);
+		setCodeSentTo(null);
+	};
+
+	/** Run a request with the form's submitting/error state. */
+	const run = async (task: () => Promise<void>, fallbackKey: string) => {
+		setSubmitting(true);
+		setError(null);
+		try {
+			await task();
+		} catch (err: any) {
+			setError(err?.message || t(fallbackKey));
+		} finally {
+			setSubmitting(false);
+		}
 	};
 
 	const handleSubmit = async (e: React.FormEvent) => {
 		e.preventDefault();
 		if (!activeProvider) return;
-
-		setSubmitting(true);
-		setError(null);
-
-		try {
+		await run(async () => {
+			const credentials = Object.fromEntries(fields.map(field => [field, values[field] ?? '']));
 			await login(activeProvider.name, credentials);
 			onSuccess?.();
-		} catch (err: any) {
-			setError(err.message || t('core:auth.login_failed'));
-		} finally {
-			setSubmitting(false);
+		}, 'core:auth.login_failed');
+	};
+
+	const handleEmailCode = async (e: React.FormEvent) => {
+		e.preventDefault();
+		if (!activeProvider) return;
+		const email = (values.email ?? '').trim();
+		if (!codeSentTo) {
+			await run(async () => {
+				await apiClient.requestEmailCode(email);
+				setCodeSentTo(email);
+				setNotice(t('core:auth.code_sent', { email }));
+			}, 'core:auth.code_send_failed');
+			return;
 		}
+		await run(async () => {
+			await login(activeProvider.name, { email: codeSentTo, code: (values.code ?? '').trim() });
+			onSuccess?.();
+		}, 'core:auth.login_failed');
+	};
+
+	const handleForgot = async (e: React.FormEvent) => {
+		e.preventDefault();
+		await run(async () => {
+			await apiClient.requestPasswordReset((values.email ?? '').trim());
+			setNotice(t('core:auth.reset_sent'));
+		}, 'core:auth.reset_failed');
+	};
+
+	const handleReset = async (e: React.FormEvent) => {
+		e.preventDefault();
+		const link = resetLinkOf();
+		if (!link) return;
+		await run(async () => {
+			await apiClient.confirmPasswordReset({ ...link, password: values.newPassword ?? '' });
+			// The link is used: drop it from the address, then sign in with the new password
+			const url = new URL(window.location.href);
+			url.searchParams.delete('reset_token');
+			url.searchParams.delete('email');
+			window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+			setValues({ email: link.email });
+			setView('signin');
+			setNotice(t('core:auth.reset_done'));
+		}, 'core:auth.reset_failed');
+	};
+
+	const backToSignIn = () => {
+		setView('signin');
+		setError(null);
+		setNotice(null);
 	};
 
 	if (loading) {
@@ -294,7 +423,7 @@ export function LoginPage({ apiBaseUrl, onSuccess }: LoginPageProps) {
 						<ErrorAlert message={error} onDismiss={() => setError(null)} className="mb-6" />
 					)}
 
-					{!pendingChallenge && showProviderPicker && (
+					{!pendingChallenge && view === 'signin' && showProviderPicker && (
 						<div className="space-y-3">
 							{providers.map(provider => (
 								<ProviderButton
@@ -306,7 +435,7 @@ export function LoginPage({ apiBaseUrl, onSuccess }: LoginPageProps) {
 						</div>
 					)}
 
-					{!pendingChallenge && showOAuthPrompt && activeProvider && (
+					{!pendingChallenge && view === 'signin' && showOAuthPrompt && activeProvider && (
 						<div className="space-y-4">
 							<ProviderButton provider={activeProvider} onSelect={handleProviderSelect} />
 							<p className="text-center text-xs text-fg-muted">
@@ -315,7 +444,136 @@ export function LoginPage({ apiBaseUrl, onSuccess }: LoginPageProps) {
 						</div>
 					)}
 
-					{!pendingChallenge && showCredentialsForm && (
+					{!pendingChallenge && notice && (
+						<p role="status" className="mb-6 rounded-md bg-accent-soft px-3 py-2 text-sm text-fg">
+							{notice}
+						</p>
+					)}
+
+					{!pendingChallenge && view === 'forgot' && (
+						<form onSubmit={handleForgot} className="space-y-5">
+							<div className="space-y-2">
+								<Label htmlFor="reset-email" required>
+									{t('core:auth.email')}
+								</Label>
+								<Input
+									id="reset-email"
+									type="email"
+									required
+									autoFocus
+									autoComplete="email"
+									value={values.email ?? ''}
+									onChange={e => setValue('email', e.target.value)}
+									placeholder={t('core:auth.email_placeholder')}
+								/>
+							</div>
+							<Button type="submit" loading={submitting} className="w-full h-11">
+								{t('core:auth.send_reset_link')}
+							</Button>
+							<Button type="button" variant="ghost" size="sm" className="w-full" onClick={backToSignIn}>
+								{t('core:auth.back_to_signin')}
+							</Button>
+						</form>
+					)}
+
+					{!pendingChallenge && view === 'reset' && (
+						<form onSubmit={handleReset} className="space-y-5">
+							<div className="space-y-2">
+								<Label htmlFor="new-password" required>
+									{t('core:auth.new_password')}
+								</Label>
+								<Input
+									id="new-password"
+									type="password"
+									required
+									minLength={8}
+									autoFocus
+									autoComplete="new-password"
+									value={values.newPassword ?? ''}
+									onChange={e => setValue('newPassword', e.target.value)}
+								/>
+							</div>
+							<Button type="submit" loading={submitting} className="w-full h-11">
+								{t('core:auth.set_new_password')}
+							</Button>
+							<Button type="button" variant="ghost" size="sm" className="w-full" onClick={backToSignIn}>
+								{t('core:auth.back_to_signin')}
+							</Button>
+						</form>
+					)}
+
+					{!pendingChallenge && view === 'signin' && showEmailCodeForm && (
+						<form onSubmit={handleEmailCode} className="space-y-5">
+							{showBackLink && (
+								<Button
+									type="button"
+									variant="ghost"
+									size="sm"
+									className="-ml-2 h-8 px-2 text-fg-secondary"
+									icon={<ArrowLeft className="h-4 w-4" />}
+									onClick={() => {
+										setSelectedProvider(null);
+										setError(null);
+										setNotice(null);
+										setCodeSentTo(null);
+									}}>
+									{t('core:auth.back_to_options')}
+								</Button>
+							)}
+							{!codeSentTo ? (
+								<div className="space-y-2">
+									<Label htmlFor="email" required>
+										{t('core:auth.email')}
+									</Label>
+									<Input
+										id="email"
+										type="email"
+										required
+										autoFocus
+										autoComplete="email"
+										value={values.email ?? ''}
+										onChange={e => setValue('email', e.target.value)}
+										placeholder={t('core:auth.email_placeholder')}
+									/>
+								</div>
+							) : (
+								<div className="space-y-2">
+									<Label htmlFor="code" required>
+										{t('core:auth.code')}
+									</Label>
+									<Input
+										id="code"
+										type="text"
+										inputMode="numeric"
+										required
+										autoFocus
+										autoComplete="one-time-code"
+										value={values.code ?? ''}
+										onChange={e => setValue('code', e.target.value)}
+									/>
+								</div>
+							)}
+							<Button type="submit" loading={submitting} className="w-full h-11">
+								{codeSentTo ? t('core:auth.sign_in') : t('core:auth.send_code')}
+							</Button>
+							{codeSentTo && (
+								<Button
+									type="button"
+									variant="ghost"
+									size="sm"
+									className="w-full"
+									onClick={() => {
+										setCodeSentTo(null);
+										setNotice(null);
+										setValue('code', '');
+									}}>
+									{t('core:auth.use_another_email')}
+								</Button>
+							)}
+						</form>
+					)}
+
+					{!pendingChallenge && view === 'signin' && showCredentialsForm && (
 						<form onSubmit={handleSubmit} className="space-y-5">
 							{showBackLink && (
 								<Button
@@ -327,52 +585,63 @@ export function LoginPage({ apiBaseUrl, onSuccess }: LoginPageProps) {
 									onClick={() => {
 										setSelectedProvider(null);
 										setError(null);
-										setCredentials({ email: '', password: '' });
+										setValues({});
 									}}>
 									{t('core:auth.back_to_options')}
 								</Button>
 							)}
 
-							<div className="space-y-2">
-								<Label htmlFor="email" required>
-									{t('core:auth.email')}
-								</Label>
-								<Input
-									id="email"
-									type="email"
-									required
-									value={credentials.email}
-									onChange={e => setCredentials({ ...credentials, email: e.target.value })}
-									placeholder={t('core:auth.email_placeholder')}
-									autoComplete="email"
-									autoFocus
-								/>
-							</div>
-
-							<div className="space-y-2">
-								<Label htmlFor="password" required>
-									{t('core:auth.password')}
-								</Label>
-								<Input
-									id="password"
-									type="password"
-									required
-									value={credentials.password}
-									onChange={e => setCredentials({ ...credentials, password: e.target.value })}
-									placeholder={t('core:auth.password_placeholder')}
-									autoComplete="current-password"
-								/>
-							</div>
+							{/* The method's fields (a custom method's `button.fields`), email and password by default */}
+							{fields.map((field, index) => {
+								const input = FIELD_INPUT[field] ?? { type: 'text', autoComplete: 'off', labelKey: '' };
+								return (
+									<div key={field} className="space-y-2">
+										<Label htmlFor={field} required>
+											{input.labelKey ? t(input.labelKey) : field}
+										</Label>
+										<Input
+											id={field}
+											type={input.type}
+											required
+											value={values[field] ?? ''}
+											onChange={e => setValue(field, e.target.value)}
+											placeholder={input.placeholderKey ? t(input.placeholderKey) : undefined}
+											autoComplete={input.autoComplete}
+											autoFocus={index === 0}
+										/>
+									</div>
+								);
+							})}
 
 							<Button type="submit" loading={submitting} className="w-full h-11">
 								{t('core:auth.sign_in')}
 							</Button>
+
+							{resetProvider && fields.includes('password') && (
+								<Button
+									type="button"
+									variant="ghost"
+									size="sm"
+									className="w-full text-fg-secondary"
+									onClick={() => {
+										setView('forgot');
+										setError(null);
+										setNotice(null);
+									}}>
+									{t('core:auth.forgot_password')}
+								</Button>
+							)}
 						</form>
 					)}
 
-					{!pendingChallenge && !showProviderPicker && !showOAuthPrompt && !showCredentialsForm && (
-						<p className="text-center text-sm text-fg-secondary">{t('core:auth.no_providers')}</p>
-					)}
+					{!pendingChallenge &&
+						view === 'signin' &&
+						!showProviderPicker &&
+						!showOAuthPrompt &&
+						!showCredentialsForm &&
+						!showEmailCodeForm && (
+							<p className="text-center text-sm text-fg-secondary">{t('core:auth.no_providers')}</p>
+						)}
 				</div>
 
 				<Slot name="login.belowForm" as="div" className="mt-6 space-y-4 empty:hidden" />

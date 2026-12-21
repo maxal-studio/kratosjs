@@ -132,15 +132,18 @@ panel.auth({
 
 - The client posts `{ provider: 'pin', email, pin }` to `POST /auth/login`. Everything but
   `provider` (or `method`) and `guard` reaches `authenticate` as `credentials`.
-- `authenticate` gets `{ credentials, req, guard, users, counters, now }`: `users` is the guard's
-  user source (`findById`, `findForSignIn`, `idOf`, …), `counters` the auth store's
-  database-backed counters.
+- `authenticate` gets `{ credentials, req, guard, users, counters, store, keys, factors, now }`:
+  `users` is the guard's user source (`findById`, `findForSignIn`, `idOf`, …), `counters` the
+  auth store's database-backed counters, `store` the auth store (`codes` for one-time codes),
+  `keys` the panel's MAC keys, and `factors` the per-user, per-factor attempt budget
+  (`blocked`, `failed`, `succeeded`) shared with [step-up](/authentication/step-up).
 - Return the raw user as the source returns it, or `null`. Throw a `SignInRefusal` (status,
   message, `{ code, reason, userId?, retryAfter? }`) to refuse with a reason that the
   `sign_in_failed` event reports, or any `HttpError`.
-- `button` is what `GET /auth/providers` lists. The admin login page shows an email and
-  password form for a `credentials` method; a method with other fields needs a login page of
-  your own.
+- `button` is what `GET /auth/providers` lists. The admin login page shows a form with the
+  `credentials` method's `fields` (email and password by default; `email`, `password` and `code`
+  get their own labels, other fields show their name). `email_code` and `oauth` buttons have
+  their own screens, and a `password_reset` method is a "Forgot your password?" link.
 - `guards: ['admin']` limits a method to some session guards (default: all of them).
 
 ## Challenge providers

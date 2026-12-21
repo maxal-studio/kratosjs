@@ -818,6 +818,13 @@ export class CrudController {
 			const builder = actionBuilderFor(table, definition);
 			const sameName = actionsNamed(table, action);
 
+			// An action that asks for fresh authentication (any of its kinds of that name)
+			const fresh = sameName.map(a => a.getFreshAuth()).find(Boolean);
+			if (fresh) {
+				const auth = this.panel.getAuthService();
+				if (auth) await auth.assertFreshAuth(req, fresh);
+			}
+
 			// An action that declares .writes() changes records: it needs canEdit too
 			if (definition.writes === true || sameName.some(a => a.isWriting())) {
 				const editAccess = await checkOperationAccess(this.panel, registered, 'update', req.authUser);

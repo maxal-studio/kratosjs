@@ -6,8 +6,7 @@ title: Migrating to v5
 
 ::: warning Draft
 This guide is written while 5.0 is being built. The sections below describe what is on the
-5.0 branch today, except [Authentication](#authentication-guards-replace-jwt), which is still
-being built and says only what is planned. The guide is finished before 5.0.0 is published.
+5.0 branch today. The guide is finished before 5.0.0 is published.
 :::
 
 v5 makes KratosJs **fail closed**. Row scoping gets one channel that every read honours,
@@ -40,7 +39,7 @@ npx @maxal_studio/kratosjs-skill@latest --force
 
 | You…                                                                                      | Do this                                                                                                                              |
 | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| sign users in (every app with `auth()`)                                                   | see [Authentication](#authentication-guards-replace-jwt) (planned, not built yet)                                                    |
+| sign users in (every app with `auth()`)                                                   | see [Authentication](#authentication-guards-replace-jwt)                                                                             |
 | frame the admin or views pages from your own site                                         | `panel.http({ securityHeaders: { frameOptions: 'SAMEORIGIN' } })`: the default is now `DENY`                                         |
 | load scripts, fonts, styles or images on views pages from another origin (CDN, analytics) | extend the document policy with `securityHeaders: { adminCsp: base => … }` or a route's `securityHeaders`                            |
 | set `securityHeaders: { contentSecurityPolicy }` in 4.x                                   | it now applies to JSON, files and errors only; HTML documents take `adminCsp`                                                        |
@@ -66,40 +65,49 @@ npx @maxal_studio/kratosjs-skill@latest --force
 
 ## Authentication (guards replace JWT)
 
-::: danger TODO: planned, not built yet
-This section is filled in when the auth themes **G1b** (guards, password sign-in, CSRF) and
-**G2** (sign-in methods, step-up) land. Until then, nothing below is in the 5.0 branch except
-the auth store (last list). It summarises what the 5.0 plan says apps will have to do; names
-and details may still change.
-:::
+Sign-in moves from JWT access and refresh tokens to **guards**: an opaque, database-backed
+session in an HttpOnly cookie (`sessionGuard`, the admin panel's own guard by default) and
+personal access tokens for API clients (`tokenGuard`, `kjs_…` bearer tokens). Sessions and
+tokens can be revoked at once; refresh tokens and `/auth/refresh` are gone. See
+[Authentication](/authentication/overview).
 
-**Planned**: sign-in moves from JWT access and refresh tokens to **guards**: an opaque,
-database-backed session in an HttpOnly cookie (`sessionGuard`, the admin panel's own guard by
-default) and personal access tokens for API clients (`tokenGuard`, `kjs_…` bearer tokens). Sessions
-and tokens can be revoked at once; refresh tokens and `/auth/refresh` go away.
+What apps do:
 
-What apps are planned to do:
-
-- **Create the auth tables**: run KratosJs's auth migration, or start with `updateSchema`.
+- **Create the auth tables** (below): run KratosJs's auth migration, or start with `updateSchema`.
 - **Expect one sign-in**: every user signs in once after the upgrade (old JWT cookies are
   ignored and cleared).
-- **Keep `auth({ jwt, userEntity, … })` for now**: a compatibility shim maps a 4.x config onto
-  the new one. `jwt.secret` becomes `secret` (with a warning); token expiries are ignored (with a
-  warning); `userEntity`, `userFields`, `canSignIn`, `serializeUser`, `extendUser`, `getUserById`
-  (→ `findById`) and `verifyPassword` become the default user source; `EmailAuthProvider`
-  becomes `password()`; `loginAttempts`, `challengeAttempts` and `oauthRedirectOrigins` keep
-  their names.
+- **Keep `auth({ jwt, userEntity, … })` for now, or move to the new shape**: a compatibility
+  shim maps a 4.x config onto `auth({ secret, users, guards, methods })`. `jwt.secret` becomes
+  `secret` (with a warning; keep the same value so derived keys stay the same); token expiries
+  are ignored (with a warning); `userEntity`, `userFields`, `canSignIn`, `serializeUser`,
+  `extendUser`, `getUserById` (→ `findById`) and `verifyPassword` become the default user
+  source; `EmailAuthProvider` becomes `password()`; `loginAttempts`, `challengeAttempts` and
+  `oauthRedirectOrigins` keep their names.
 - **Remove `userFields.sessionVersion`**: it throws (revoking deletes sessions instead); drop
   the column when ready.
-- **Move GitHub sign-in to `oauth.github({ link, onNewIdentity })`**: `new GitHubAuthProvider()`
-  throws, because sign-in now finds users by the provider's account id, never by email. A
-  documented SQL snippet will turn the GitHub ids your app stores into identities.
+- **Move GitHub sign-in to `oauth.github()`**: `new GitHubAuthProvider()` throws, because sign-in
+  now finds users by the provider's account id, never by email. Copy the GitHub ids your users
+  table keeps into `kratos_identities` once
+  ([the SQL](/authentication/oauth#moving-from-4-x-githubauthprovider)), and pass `onNewIdentity`
+  if new GitHub accounts may sign up. Google is new: `oauth.google({ link: 'verifiedEmail' })`.
 - **Set the 2FA plugin's `encryptionKey`** in production (the key derived from the 4.x secret
   keeps decrypting as a previous key; `reencryptAll()` re-wraps the secrets).
 - **Custom clients** drop refresh handling, send the `X-Kratos-CSRF` header (sign-in and
-  `/auth/me` answer a `csrfToken`), and read sign-in answers without `tokens`.
+  `/auth/me` answer a `csrfToken`), read sign-in answers without `tokens`, and handle
+  `403 fresh_auth_required` (confirm at `POST /auth/confirm`, then retry). The admin client does
+  all of it.
 - **API and mobile clients** that sent the access JWT as a bearer switch to personal access
   tokens. The panel API accepts only the admin session.
+- **Minting tokens from a request needs a recent confirmation**: `tokens.create({ req })` answers
+  `403 fresh_auth_required` unless the session signed in or confirmed in the last 5 minutes, and
+  always for a request authenticated by a token. A script that signs in and mints a token at once
+  still works (the sign-in is fresh); to let a token mint tokens, set
+  `auth({ freshAuth: { require: { 'tokens.create': false } } })`. See [Step-up](/authentication/step-up).
+- **A custom `AuthStore`** implements `deleteUser(userSource, userId)` (sessions, tokens and
+  identities of a deleted user, in one transaction where it can). `MikroOrmAuthStore` and
+  `MemoryAuthStore` have it.
+- **Tests of fresh-auth routes** sign in with `client.login()`: an `actingAs()` session is
+  never fresh.
 - **Code that used JWT helpers** rewrites against the `panel.auth()` API: `AuthManager`,
   `panel.getAuthManager()`, `authMiddleware` / `optionalAuthMiddleware` (→ `requireAuth` /
   `optionalAuth` with a guard), `generateAccessToken`, `verifyAccessToken`, the refresh and
@@ -107,15 +115,23 @@ What apps are planned to do:
   views CSRF helpers (`mintCsrfToken`, `verifyCsrfToken`, `csrfCookieName`, `getCsrfSecret`) are
   removed or changed.
 - **Production without `auth()`**: `start()` refuses it unless you call `panel.auth(false)`.
-- **Custom HTTP adapters** rerun the contract suite (it gains an auth section).
+- **Custom HTTP adapters** rerun the contract suite (it has an auth section, step-up and OAuth
+  included).
 - **Tests**: the test client's `login()` returns the session; `actingAs(user)` and
   `withToken(token)` are new.
 
-**Built so far (theme G1a): the auth store.** KratosJs will keep five tables in your database:
-`kratos_sessions`, `kratos_access_tokens`, `kratos_identities`, `kratos_auth_codes`,
-`kratos_auth_counters` (on MongoDB, collections of those names with unique and TTL indexes).
-The store, its entities and migrations exist; the panel starts using them when the guards
-land. Then:
+New, no action needed: [email codes](/authentication/email-codes) (`emailCode()`), password reset
+and email change (`passwordReset()`), [step-up](/authentication/step-up) (`requireFreshAuth`,
+`Action.requireFreshAuth()`, `panel.route(…, { freshAuth })`, `registerConfirmMethod`), and auth
+events for each (`identity_linked`, `fresh_auth_failed`, `password_reset_completed`, …). Wrong
+answers now count per user and per factor across password sign-in, confirmations and 2FA
+challenges (10 in 15 minutes; `auth({ factorAttempts })`).
+
+**The auth tables.** KratosJs keeps five tables in your database: `kratos_sessions` (sessions,
+pending sign-ins and 10-minute OAuth flows), `kratos_access_tokens`, `kratos_identities`
+(linked OAuth accounts), `kratos_auth_codes` (email codes, reset tokens) and
+`kratos_auth_counters` (attempt limits); on MongoDB, collections of those names with unique and
+TTL indexes:
 
 - With `panel.orm({ … })`, KratosJs adds the entities and runs its migration
   (`Migration20261221000000KratosAuthStore`, before plugin migrations). That needs

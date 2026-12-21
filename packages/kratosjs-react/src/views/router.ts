@@ -178,23 +178,34 @@ export class Router {
 			if (this.state?.page.component) headers[VIEW_COMPONENT_HEADER] = this.state.page.component;
 			if (options.only?.length) headers[VIEW_ONLY_HEADER] = options.only.join(',');
 			if (options.except?.length) headers[VIEW_EXCEPT_HEADER] = options.except.join(',');
-			if (!isGet) {
-				headers['Content-Type'] = 'application/json';
-				// The session-bound token the server shares with every page (`csrfToken` prop):
-				// it rotates with the session, so always the one of the page on screen
-				const csrf = this.state?.page.props?.csrfToken;
-				if (typeof csrf === 'string' && csrf !== '') headers[CSRF_HEADER] = csrf;
-			}
+			if (!isGet) headers['Content-Type'] = 'application/json';
+			const send = (csrf: unknown) =>
+				fetch(url, {
+					method,
+					credentials: 'include',
+					// The session-bound token the server shares with every page (`csrfToken`
+					// prop): it rotates with the session, so always the one of the page on screen
+					headers:
+						!isGet && typeof csrf === 'string' && csrf !== ''
+							? { ...headers, [CSRF_HEADER]: csrf }
+							: headers,
+					body: isGet ? undefined : JSON.stringify(options.data ?? {}),
+					signal,
+				});
 
-			const res = await fetch(url, {
-				method,
-				credentials: 'include',
-				headers,
-				body: isGet ? undefined : JSON.stringify(options.data ?? {}),
-				signal,
-			});
+			let res = await send(this.state?.page.props?.csrfToken);
 			// Superseded by a newer visit while waiting (a late answer can still arrive).
 			if (signal.aborted) return;
+			// 419: the token rotated (a sign-in, a confirmation in another tab): fetch the page's
+			// current token once (a partial reload of `csrfToken`) and send the write again
+			if (!isGet && res.status === 419) {
+				const fresh = await this.freshCsrfToken(signal);
+				if (signal.aborted) return;
+				if (fresh) {
+					res = await send(fresh);
+					if (signal.aborted) return;
+				}
+			}
 
 			// A page answer is rendered whatever its status: an error page (`reply.status(404)
 			// .view(...)`, `panel.errorView()`) or a form re-rendered with a 422.
@@ -236,6 +247,33 @@ export class Router {
 			throw error;
 		} finally {
 			if (this.activeVisit === visit) this.activeVisit = undefined;
+		}
+	}
+
+	/** The current `csrfToken` prop of the page on screen (a partial reload), kept in the page state. */
+	private async freshCsrfToken(signal: AbortSignal): Promise<string | null> {
+		const page = this.state?.page;
+		const url = page?.url ?? (typeof window !== 'undefined' ? locationKey() : '/');
+		try {
+			const res = await fetch(url, {
+				method: 'GET',
+				credentials: 'include',
+				headers: {
+					[VIEW_HEADER]: 'true',
+					Accept: 'application/json',
+					[VIEW_ONLY_HEADER]: 'csrfToken',
+					...(page?.component ? { [VIEW_COMPONENT_HEADER]: page.component } : {}),
+				},
+				signal,
+			});
+			if (res.headers.get(VIEW_HEADER) !== 'true') return null;
+			const fresh = ((await res.json()) as ViewPage).props?.csrfToken;
+			if (typeof fresh !== 'string' || fresh === '') return null;
+			if (this.state)
+				this.state.page = { ...this.state.page, props: { ...this.state.page.props, csrfToken: fresh } };
+			return fresh;
+		} catch {
+			return null;
 		}
 	}
 

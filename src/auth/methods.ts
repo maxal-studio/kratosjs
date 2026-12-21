@@ -11,6 +11,8 @@ import { HttpError } from '../http/HttpError.js';
 import type { AuthButtonConfig } from './types.js';
 import type { BoundUserSource } from './users.js';
 import type { SignInFailureReason } from './events.js';
+import type { AuthStore } from './store/types.js';
+import type { AuthKeys } from './keys.js';
 
 /** What a sign-in method gets for one attempt. */
 export interface SignInMethodContext {
@@ -28,6 +30,25 @@ export interface SignInMethodContext {
 	counters: RateLimitStore;
 	/** The current time (epoch ms), from the auth clock. */
 	now: number;
+	/** The auth store (one-time codes in `store.codes`). */
+	store: AuthStore;
+	/** The keys derived from the app secret (`keys.mac(purpose, data)` for keyed hashes). */
+	keys: AuthKeys;
+	/**
+	 * The attempt budget of a factor for a user (`factor:<method>:<source>:<id>`), shared with
+	 * `POST /auth/confirm` and plugins: `blocked` answers the seconds to wait, or null.
+	 */
+	factors: FactorBudget;
+}
+
+/** One attempt budget per user per factor (password, totp, emailCode, ...) on `store.counters`. */
+export interface FactorBudget {
+	/** Seconds until the user may try the factor again, or null when not blocked. */
+	blocked(method: string, userSource: string, userId: string): Promise<number | null>;
+	/** Count a failure; answers the seconds to wait when this one went over the budget, else null. */
+	failed(method: string, userSource: string, userId: string): Promise<number | null>;
+	/** A success clears the budget. */
+	succeeded(method: string, userSource: string, userId: string): Promise<void>;
 }
 
 export interface SignInMethodDefinition {

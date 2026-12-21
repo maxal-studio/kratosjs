@@ -417,6 +417,28 @@ export function runAuthStoreContract(
 			});
 		});
 
+		describe('deleteUser', () => {
+			it("removes a user's sessions, tokens and identities in one call, and nobody else's", async store => {
+				const mine = session({ userId: '5' });
+				const minePending = session({ userId: '5', stage: 'pending' });
+				const theirs = session({ userId: '6' });
+				const otherSource = session({ userSource: 'players', userId: '5' });
+				for (const s of [mine, minePending, theirs, otherSource]) await store.sessions.create(s);
+				await store.tokens.create(token({ userSource: 'admins', userId: '5' }));
+				await store.tokens.create(token({ userSource: 'admins', userId: '6' }));
+				await store.identities.create(identity({ userId: '5' }));
+				await store.identities.create(identity({ userId: '6' }));
+				expect(await store.deleteUser('admins', '5')).toEqual({ sessions: 2, tokens: 1, identities: 1 });
+				expect(await store.sessions.listForUser('admins', '5')).toEqual([]);
+				expect(await store.tokens.listForUser('admins', '5')).toEqual([]);
+				expect(await store.identities.listForUser('admins', '5')).toEqual([]);
+				expect(await store.sessions.find(theirs.idHash)).not.toBeNull();
+				expect(await store.sessions.find(otherSource.idHash)).not.toBeNull();
+				expect(await store.tokens.listForUser('admins', '6')).toHaveLength(1);
+				expect(await store.identities.listForUser('admins', '6')).toHaveLength(1);
+			});
+		});
+
 		describe('codes', () => {
 			const code = (overrides: Partial<Parameters<AuthStore['codes']['put']>[0]> = {}) => ({
 				purpose: 'email-code',

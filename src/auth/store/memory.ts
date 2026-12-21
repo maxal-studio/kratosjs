@@ -100,10 +100,10 @@ class MemoryCounters implements RateLimitStore {
 
 /** An {@link AuthStore} in memory. Tests and local development only. */
 export class MemoryAuthStore implements AuthStore {
-	private readonly sessionRows = new Map<string, StoredSession>();
+	private readonly sessionMap = new Map<string, StoredSession>();
 	private readonly tokenRows = new Map<string, StoredToken>();
 	private readonly identityRows = new Map<string, StoredIdentity>();
-	private readonly codeRows = new Map<string, StoredCode>();
+	private readonly codeMap = new Map<string, StoredCode>();
 	private readonly counterStore = new MemoryCounters();
 
 	/** The stored counter keys (long keys appear hashed). For tests. */
@@ -111,37 +111,69 @@ export class MemoryAuthStore implements AuthStore {
 		return [...this.counterStore.keys.keys()];
 	}
 
+	/** Every session row (every stage), copied. For tests. */
+	sessionRows(): StoredSession[] {
+		return [...this.sessionMap.values()].map(copySession);
+	}
+
+	/** Every one-time code row (only hashes are stored), copied. For tests. */
+	codeRows(): Array<{ purpose: string; keyHash: string; codeHash: string; expiresAt: Date; failures: number }> {
+		return [...this.codeMap.values()].map(row => ({ ...row, expiresAt: new Date(row.expiresAt) }));
+	}
+
+	/** Forget every one-time code (as if they had expired). For tests. */
+	clearCodes(): void {
+		this.codeMap.clear();
+	}
+
+	/**
+	 * Delete a user's sessions, tokens and identities at once (synchronously: nothing runs in
+	 * between).
+	 */
+	async deleteUser(
+		userSource: string,
+		userId: string,
+	): Promise<{ sessions: number; tokens: number; identities: number }> {
+		const counts = { sessions: 0, tokens: 0, identities: 0 };
+		const mine = (row: { userSource: string; userId: string | null }) =>
+			row.userSource === userSource && row.userId === userId;
+		for (const [key, row] of this.sessionMap) if (mine(row) && this.sessionMap.delete(key)) counts.sessions++;
+		for (const [key, row] of this.tokenRows) if (mine(row) && this.tokenRows.delete(key)) counts.tokens++;
+		for (const [key, row] of this.identityRows) if (mine(row) && this.identityRows.delete(key)) counts.identities++;
+		return counts;
+	}
+
 	readonly sessions: AuthStore['sessions'] = {
 		create: async s => {
-			if (this.sessionRows.has(s.idHash)) throw new Error('[kratosjs] A session with this id already exists.');
+			if (this.sessionMap.has(s.idHash)) throw new Error('[kratosjs] A session with this id already exists.');
 			const row = copySession(s);
 			delete row.rotatedAt;
-			this.sessionRows.set(s.idHash, row);
+			this.sessionMap.set(s.idHash, row);
 		},
 		find: async idHash => {
-			const row = this.sessionRows.get(idHash);
+			const row = this.sessionMap.get(idHash);
 			return row ? copySession(row) : null;
 		},
 		touch: async (idHash, now, expiresAt) => {
-			const row = this.sessionRows.get(idHash);
+			const row = this.sessionMap.get(idHash);
 			if (!row || row.rotatedAt) return;
 			if (row.lastSeenAt.getTime() >= now.getTime() - MINUTE) return;
 			row.lastSeenAt = new Date(now);
 			row.expiresAt = new Date(expiresAt);
 		},
 		update: async (idHash, patch) => {
-			const row = this.sessionRows.get(idHash);
+			const row = this.sessionMap.get(idHash);
 			if (!row) return;
 			const next = copySession({ ...row, ...patch, idHash: row.idHash, rotatedAt: row.rotatedAt });
-			this.sessionRows.set(idHash, next);
+			this.sessionMap.set(idHash, next);
 		},
 		rotate: async (oldIdHash, next, graceMs) => {
 			// Synchronous from here on: one rotation of a session claims it, the others see it claimed
-			const old = this.sessionRows.get(oldIdHash);
+			const old = this.sessionMap.get(oldIdHash);
 			if (!old || old.rotatedAt) {
 				throw new Error('[kratosjs] The session to rotate does not exist or was already rotated.');
 			}
-			if (this.sessionRows.has(next.idHash)) throw new Error('[kratosjs] A session with this id already exists.');
+			if (this.sessionMap.has(next.idHash)) throw new Error('[kratosjs] A session with this id already exists.');
 			const confirmations = { ...old.confirmations };
 			for (const [method, at] of Object.entries(next.confirmations ?? {})) {
 				confirmations[method] = Math.max(confirmations[method] ?? 0, at);
@@ -150,29 +182,29 @@ export class MemoryAuthStore implements AuthStore {
 			delete successor.rotatedAt;
 			const now = Date.now();
 			if (graceMs <= 0) {
-				this.sessionRows.delete(oldIdHash);
+				this.sessionMap.delete(oldIdHash);
 			} else {
 				old.rotatedAt = new Date(now);
 				old.expiresAt = new Date(Math.min(old.expiresAt.getTime(), now + graceMs));
 			}
-			this.sessionRows.set(successor.idHash, successor);
+			this.sessionMap.set(successor.idHash, successor);
 		},
 		delete: async idHash => {
-			this.sessionRows.delete(idHash);
+			this.sessionMap.delete(idHash);
 		},
 		deleteForUser: async (userSource, userId, opts = {}) => {
 			let removed = 0;
-			for (const [key, row] of this.sessionRows) {
+			for (const [key, row] of this.sessionMap) {
 				if (row.userSource !== userSource || row.userId !== userId) continue;
 				if (opts.guard !== undefined && row.guard !== opts.guard) continue;
 				if (opts.exceptIdHash !== undefined && key === opts.exceptIdHash) continue;
-				this.sessionRows.delete(key);
+				this.sessionMap.delete(key);
 				removed++;
 			}
 			return removed;
 		},
 		listForUser: async (userSource, userId) =>
-			[...this.sessionRows.values()]
+			[...this.sessionMap.values()]
 				.filter(row => row.userSource === userSource && row.userId === userId)
 				.map(copySession),
 	};
@@ -245,19 +277,19 @@ export class MemoryAuthStore implements AuthStore {
 	readonly codes: AuthStore['codes'] = {
 		put: async c => {
 			const key = JSON.stringify([c.purpose, c.keyHash]);
-			const existing = this.codeRows.get(key);
+			const existing = this.codeMap.get(key);
 			// A new code buys no new guesses while the one it replaces has not expired
 			const failures = existing && existing.expiresAt.getTime() > Date.now() ? existing.failures : 0;
-			this.codeRows.set(key, { ...c, expiresAt: new Date(c.expiresAt), failures });
+			this.codeMap.set(key, { ...c, expiresAt: new Date(c.expiresAt), failures });
 		},
 		consume: async (purpose, keyHash, codeHash, now): Promise<CodeResult> => {
 			const key = JSON.stringify([purpose, keyHash]);
-			const row = this.codeRows.get(key);
+			const row = this.codeMap.get(key);
 			if (!row) return 'missing';
 			if (row.failures >= row.maxAttempts) return 'locked';
 			if (row.expiresAt.getTime() <= now.getTime()) return 'expired';
 			if (row.codeHash === codeHash) {
-				this.codeRows.delete(key);
+				this.codeMap.delete(key);
 				return 'ok';
 			}
 			row.failures += 1;
@@ -272,9 +304,9 @@ export class MemoryAuthStore implements AuthStore {
 	async prune(now: Date): Promise<{ sessions: number; tokens: number; codes: number; counters: number }> {
 		const at = now.getTime();
 		let sessions = 0;
-		for (const [key, row] of this.sessionRows) {
+		for (const [key, row] of this.sessionMap) {
 			if (row.expiresAt.getTime() <= at || row.absoluteExpiresAt.getTime() <= at) {
-				this.sessionRows.delete(key);
+				this.sessionMap.delete(key);
 				sessions++;
 			}
 		}
@@ -286,9 +318,9 @@ export class MemoryAuthStore implements AuthStore {
 			}
 		}
 		let codes = 0;
-		for (const [key, row] of this.codeRows) {
+		for (const [key, row] of this.codeMap) {
 			if (row.expiresAt.getTime() <= at) {
-				this.codeRows.delete(key);
+				this.codeMap.delete(key);
 				codes++;
 			}
 		}

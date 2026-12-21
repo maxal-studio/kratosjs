@@ -105,6 +105,8 @@ const sidebar: DefaultTheme.Sidebar = [
 			{ text: 'Overview', link: '/authentication/overview' },
 			{ text: 'Email Auth', link: '/authentication/email-auth' },
 			{ text: 'OAuth', link: '/authentication/oauth' },
+			{ text: 'Email Codes & Reset', link: '/authentication/email-codes' },
+			{ text: 'Step-up', link: '/authentication/step-up' },
 			{ text: 'Extending Login', link: '/authentication/extending-login' },
 		],
 	},

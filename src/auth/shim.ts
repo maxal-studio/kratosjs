@@ -15,6 +15,7 @@ import { getLogger } from '../http/logger.js';
 import type { LoginAttemptLimits } from '../http/rateLimit.js';
 import type { ChallengeAttemptLimits } from './ChallengeAttemptLimiter.js';
 import type { AuthStore } from './store/types.js';
+import type { FreshAuthConfig } from './freshAuth.js';
 import type { AuthUser, ExtendUser, JWTConfig, SerializeUser, UserFieldMap } from './types.js';
 import { entityUsers, isUserSource, type UserSource } from './users.js';
 import { sessionGuard, type GuardDefinition } from './guards.js';
@@ -50,8 +51,20 @@ export interface AuthConfig {
 	challengeAttempts?: ChallengeAttemptLimits;
 	/** Failed password sign-ins allowed: per email (10) and per IP (100) in 15 minutes, or false. */
 	loginAttempts?: LoginAttemptLimits | false;
-	/** Origins an OAuth redirect may point to besides same-origin paths (G2). */
+	/**
+	 * Origins an OAuth flow may send the browser back to besides same-origin paths
+	 * (`['https://app.example']`): the `redirect` of `POST /auth/oauth/:provider/start`.
+	 */
 	oauthRedirectOrigins?: string[];
+	/**
+	 * Step-up (`requireFreshAuth`): the default `within` (`'5m'`) and the operations of the
+	 * fresh-auth list, each on by default (`tokens.create`, `identities.link`,
+	 * `identities.unlink`, `password.change`, `email.change`, `2fa.setup`, `2fa.disable`,
+	 * `2fa.regenerate`, `2fa.reset`, `permissions.save`): `false` turns one off, options tune it.
+	 */
+	freshAuth?: FreshAuthConfig;
+	/** Wrong answers per user per factor (password, totp, email code): default `{ max: 10, windowSeconds: 900 }`. */
+	factorAttempts?: { max?: number; windowSeconds?: number };
 
 	// ---- 4.x (deprecated, mapped by the shim) ----
 	/** @deprecated 5.0: use `secret`. Expiries are ignored (sessions are idle 2h / absolute 12h). */
@@ -85,6 +98,8 @@ export interface ResolvedAuthConfig {
 	cacheMs: number;
 	challengeAttempts?: ChallengeAttemptLimits;
 	oauthRedirectOrigins?: string[];
+	freshAuth?: FreshAuthConfig;
+	factorAttempts?: { max?: number; windowSeconds?: number };
 }
 
 const warned = new Set<string>();
@@ -256,8 +271,32 @@ export function resolveAuthConfig(config: AuthConfig): ResolvedAuthConfig {
 		...(config.store ? { store: config.store } : {}),
 		cacheMs,
 		...(config.challengeAttempts ? { challengeAttempts: config.challengeAttempts } : {}),
-		...(config.oauthRedirectOrigins ? { oauthRedirectOrigins: config.oauthRedirectOrigins } : {}),
+		...(config.oauthRedirectOrigins
+			? { oauthRedirectOrigins: checkRedirectOrigins(config.oauthRedirectOrigins) }
+			: {}),
+		...(config.freshAuth ? { freshAuth: config.freshAuth } : {}),
+		...(config.factorAttempts ? { factorAttempts: config.factorAttempts } : {}),
 	};
+}
+
+/** `oauthRedirectOrigins` must be origins (`https://app.example`), no paths. */
+function checkRedirectOrigins(origins: string[]): string[] {
+	if (!Array.isArray(origins))
+		throw new Error('[kratosjs] auth({ oauthRedirectOrigins }) must be a list of origins.');
+	return origins.map(origin => {
+		let parsed: URL;
+		try {
+			parsed = new URL(origin);
+		} catch {
+			throw new Error(`[kratosjs] auth({ oauthRedirectOrigins }): "${origin}" is not an origin.`);
+		}
+		if (!/^https?:$/.test(parsed.protocol) || parsed.origin !== origin.replace(/\/$/, '')) {
+			throw new Error(
+				`[kratosjs] auth({ oauthRedirectOrigins }): "${origin}" must be an origin such as https://app.example.`,
+			);
+		}
+		return parsed.origin;
+	});
 }
 
 /** A 4.x provider as a 5.0 sign-in method. */

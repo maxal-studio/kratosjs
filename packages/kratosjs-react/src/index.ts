@@ -27,7 +27,8 @@ export type { QueryParams, QueryResult, PaginationMeta, WidgetsResult } from './
 export { executeAction, executeBulkAction } from './api/actionsApi';
 export type { ActionResult } from './api/actionsApi';
 export * as resourceApi from './api/resourceApi';
-export { authenticatedFetch } from './api/authenticatedFetch';
+export { authenticatedFetch, setFreshAuthHandler } from './api/authenticatedFetch';
+export type { FreshAuthHandler } from './api/authenticatedFetch';
 export { deriveApiBaseUrl, resourceSlugFromUrl } from './api/urls';
 
 // Condition / serialized-function runtime
@@ -194,6 +195,7 @@ export { AuthProvider, useAuth } from './auth/AuthContext';
 export { LoginPage } from './auth/LoginPage';
 export { ProtectedRoute } from './auth/ProtectedRoute';
 export { AuthApiClient } from './auth/authApiClient';
+export { FreshAuthProvider, FreshAuthDialog } from './auth/FreshAuthDialog';
 export type {
 	AuthUser,
 	AuthProvider as AuthProviderType,
@@ -202,6 +204,8 @@ export type {
 	PendingChallenge,
 	AuthChallengeProps,
 	AuthChallengeComponent,
+	ConfirmMethodInfo,
+	FreshAuthRequest,
 } from './auth/types';
 export {
 	AuthChallengeRegistryProvider,

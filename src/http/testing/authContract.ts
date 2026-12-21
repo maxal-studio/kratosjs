@@ -5,13 +5,17 @@
  * logout; revocation on the next request; rotation on sign-in; CSRF on cookie writes (header,
  * and `_csrf` on a form route) and the Origin check; bearer tokens with abilities (403, 401
  * revoked/expired, no cookie fallback); two session guards over two user sources; the challenge
- * flow; the JSON-only API (415).
+ * flow; the JSON-only API (415); step-up (`requireFreshAuth`, `POST /auth/confirm` rotating the
+ * session) and an OAuth round trip (start, the SameSite=Lax flow cookie, the callback's 302) on
+ * a stub provider (no network).
  *
  * Like the rest of the suite it must NOT import vitest: the caller injects the test tools.
  */
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { Panel } from '../../Panel';
 import { sessionGuard, tokenGuard } from '../../auth/guards';
+import { password } from '../../auth/signin/password';
+import { oauth } from '../../auth/signin/oauth/index';
 import { memoryUsers } from '../../auth/users';
 import { MemoryAuthStore } from '../../auth/store/memory';
 import type { KratosHttpAdapter } from '../KratosHttpAdapter';
@@ -19,6 +23,44 @@ import { createTestClient } from './testClient';
 import type { ContractSuiteTestTools } from './contractSuite';
 
 const SECRET = 'contract-suite-auth-secret-0123456789abcdef';
+
+/** A GitHub-like provider answering through `fetch` (no network): code → token → user. */
+function stubGitHub() {
+	const challenges = new Map<string, string>(); // code -> PKCE challenge
+	const base = 'https://oauth-stub.invalid';
+	const json = (body: unknown, status = 200) =>
+		new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+	return {
+		endpoints: {
+			authorize: `${base}/authorize`,
+			token: `${base}/token`,
+			user: `${base}/user`,
+			emails: `${base}/emails`,
+		},
+		approve(url: string): { code: string; state: string } {
+			const params = new URL(url).searchParams;
+			const code = `code-${challenges.size + 1}`;
+			challenges.set(code, params.get('code_challenge') ?? '');
+			return { code, state: params.get('state') ?? '' };
+		},
+		fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+			const url = String(input instanceof Request ? input.url : input);
+			if (url === `${base}/token`) {
+				const form = Object.fromEntries(new URLSearchParams(String(init?.body ?? '')));
+				const challenge = challenges.get(form.code);
+				challenges.delete(form.code);
+				const hash = createHash('sha256')
+					.update(form.code_verifier ?? '')
+					.digest('base64url');
+				if (!challenge || hash !== challenge) return json({ error: 'invalid_grant' }, 400);
+				return json({ access_token: 'stub-access-token', token_type: 'bearer' });
+			}
+			if (url === `${base}/user`) return json({ id: 4242, login: 'octo' });
+			if (url === `${base}/emails`) return json([{ email: 'admin@example.com', primary: true, verified: true }]);
+			return json({ error: 'not_found' }, 404);
+		}) as typeof fetch,
+	};
+}
 
 export function runAuthContractSection(
 	name: string,
@@ -45,6 +87,7 @@ export function runAuthContractSection(
 			},
 		);
 		let challengeOn = false;
+		const github = stubGitHub();
 
 		beforeAll(async () => {
 			store = new MemoryAuthStore();
@@ -60,6 +103,16 @@ export function runAuthContractSection(
 					web: sessionGuard({ users: 'players' }),
 					api: tokenGuard({ users: 'admins' }),
 				},
+				methods: [
+					password(),
+					oauth.github({
+						clientId: 'contract-client',
+						clientSecret: 'contract-secret',
+						endpoints: github.endpoints,
+						fetch: github.fetch,
+						guards: ['admin'],
+					}),
+				],
 				store,
 			});
 			panel.registerAuthChallenge({
@@ -82,6 +135,9 @@ export function runAuthContractSection(
 			);
 			panel.route('get', '/either', { guard: ['admin', 'api'] }, (req, reply) =>
 				reply.json({ guard: req.auth!.guard }),
+			);
+			panel.route('post', '/fresh', { auth: 'required', freshAuth: { within: '5m' } }, (_req, reply) =>
+				reply.json({ ok: true }),
 			);
 			await panel.start(0);
 			baseUrl = `http://127.0.0.1:${adapter.getPort()}`;
@@ -316,6 +372,58 @@ export function runAuthContractSection(
 			});
 			expect(res.status).toBe(415);
 			expect((await res.json()).code).toBe('unsupported_media_type');
+		});
+
+		it('step-up: requireFreshAuth answers 403 until POST /auth/confirm, which rotates the session', async () => {
+			const client = createTestClient(panel);
+			await client.actingAs({ id: 1 });
+			const stale = await client.post<{ code: string }>('/fresh', {}, { root: true });
+			expect(stale.status).toBe(403);
+			expect(stale.body.code).toBe('fresh_auth_required');
+			const before = client.cookie('kratos_admin_session');
+			const wrong = await client.post('/auth/confirm', { method: 'password', payload: { password: 'nope' } });
+			expect(wrong.status).toBe(401);
+			const confirm = await client.post<{ status: string }>('/auth/confirm', {
+				method: 'password',
+				payload: { password: 'admin-password' },
+			});
+			expect(confirm.status).toBe(200);
+			expect(confirm.body.status).toBe('confirmed');
+			expect(client.cookie('kratos_admin_session')).not.toBe(before);
+			expect((await client.post('/fresh', {}, { root: true })).status).toBe(200);
+		});
+
+		it('OAuth: start sets a SameSite=Lax flow cookie, the callback signs in with a 302', async () => {
+			await store.identities.create({
+				userSource: 'admins',
+				provider: 'github',
+				subject: '4242',
+				userId: '1',
+				emailAtLink: null,
+				createdAt: new Date(),
+			});
+			try {
+				const client = createTestClient(panel);
+				await client.csrfToken();
+				const started = await client.post<{ url: string }>('/auth/oauth/github/start', { redirect: '/after' });
+				expect(started.status).toBe(200);
+				const flowCookie = started.headers.getSetCookie().find(line => line.startsWith('kratos_oauth_flow='));
+				expect(flowCookie).toMatch(/HttpOnly/i);
+				expect(flowCookie).toMatch(/SameSite=Lax/i);
+				const { code, state } = github.approve(started.body.url);
+				// Another browser's callback: no flow, an error redirect, no session
+				const stranger = createTestClient(panel);
+				const refused = await stranger.get('/auth/oauth/github/callback', { query: { code, state } });
+				expect(refused.status).toBe(302);
+				expect(refused.headers.get('location')).toContain('kratos_auth_error=invalid_state');
+				const res = await client.get('/auth/oauth/github/callback', { query: { code, state } });
+				expect(res.status).toBe(302);
+				expect(res.headers.get('location')).toBe('/after');
+				const me = await client.get<{ user: { id: string } }>('/auth/me');
+				expect(me.body.user.id).toBe('1');
+			} finally {
+				await store.identities.deleteForUser('admins', '1');
+			}
 		});
 	});
 }

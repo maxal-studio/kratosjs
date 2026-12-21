@@ -10,6 +10,24 @@
  * | GET    | `/me`        | `{ user, csrfToken }`, or 401 with a pre-session `csrfToken`             |
  * | POST   | `/logout`    | `{ everywhere?, guard? }`                                                |
  *
+ * With G2 (sign-in methods and step-up):
+ *
+ * | Method | Path                              | What                                                    |
+ * | ------ | --------------------------------- | ------------------------------------------------------- |
+ * | POST   | `/email-code`                     | `{ email, guard? }` → `{ status: 'sent' }` (login CSRF)  |
+ * | POST   | `/password-reset`                 | `{ email, guard? }` → `{ status: 'sent' }` (login CSRF)  |
+ * | POST   | `/password-reset/confirm`         | `{ email, token, password }` → `{ status: 'reset' }`     |
+ * | POST   | `/email-change`                   | `{ email }` (session, fresh auth) → `{ status: 'sent' }` |
+ * | POST   | `/email-change/confirm`           | `{ email, token }` (session) → `{ status: 'changed' }`   |
+ * | GET    | `/confirm`                        | `{ methods }` the session's user can confirm with        |
+ * | POST   | `/confirm/start`                  | `{ method }`: a method's first step (send a code)        |
+ * | POST   | `/confirm`                        | `{ method, payload }` → `{ status: 'confirmed' }`        |
+ * | POST   | `/oauth/:provider/start`          | `{ guard?, redirect? }` → `{ url }` (login CSRF)         |
+ * | GET    | `/oauth/:provider/callback`       | the provider's redirect back: answers with a redirect   |
+ * | GET    | `/identities`                     | the session user's linked identities                    |
+ * | POST   | `/identities/:provider/link`      | `{ redirect? }` (session, fresh auth) → `{ url }`        |
+ * | POST   | `/identities/:provider/unlink`    | (session, fresh auth) → `{ status: 'unlinked' }`         |
+ *
  * Every write runs the Origin check (a request with neither `Origin` nor `Sec-Fetch-Site` is
  * refused) and needs a CSRF token in `X-Kratos-CSRF`: `/login` the pre-session token (login
  * CSRF), `/challenge` the pending sign-in's, `/logout` the session's. `guard` defaults to the
@@ -21,8 +39,11 @@ import { sendError } from '../http/errors.js';
 import { codeForStatus } from '../http/errorFormat.js';
 import { t } from '../i18n/serverT.js';
 import { getLogger } from '../http/logger.js';
-import type { AuthService } from './AuthService.js';
+import { sessionHandleOf, type AuthService } from './AuthService.js';
 import type { AuthButtonConfig } from './types.js';
+import { emailCodeInternals } from './signin/emailCode.js';
+import { passwordResetInternals } from './signin/passwordReset.js';
+import { OAuthFlows } from './oauthFlows.js';
 
 /**
  * Answer a failed auth request. Typed errors (core's, or an `HttpError` a hook or method
@@ -89,7 +110,12 @@ export function authRouteDefinitions(
 					const csrfToken = await auth.csrfTokenFor(req, reply, [guard]);
 					// A challenge page that lost its token (reload, OAuth redirect) gets the pending one
 					const pending = auth.isSessionGuard(guard) ? await auth.pendingCsrfToken(req, guard) : null;
-					reply.json(pending ? { csrfToken, pendingCsrfToken: pending } : { csrfToken });
+					const type = pending ? await auth.pendingChallengeType(req, guard) : null;
+					reply.json(
+						pending
+							? { csrfToken, pendingCsrfToken: pending, ...(type ? { pendingChallenge: { type } } : {}) }
+							: { csrfToken },
+					);
 				} catch (error) {
 					sendAuthError(reply, req, error, 500, 'core:auth.request_failed');
 				}
@@ -163,6 +189,215 @@ export function authRouteDefinitions(
 					sendAuthError(reply, req, error, 500, 'core:auth.request_failed');
 				}
 			},
+		},
+		...g2Routes(auth, guardOf),
+	];
+}
+
+type RouteDef = { method: HttpMethod; path: string; handler: KratosHandler };
+
+/** Wrap a handler: typed errors keep their status, others are logged and answered generically. */
+const handle =
+	(fn: (req: KratosRequest, reply: KratosReply) => Promise<void>, status = 400): KratosHandler =>
+	async (req, reply) => {
+		try {
+			await fn(req, reply);
+		} catch (error) {
+			sendAuthError(reply, req, error, status, 'core:auth.request_failed');
+		}
+	};
+
+const notFound = () => new HttpError(404, t('core:auth.route_not_available'), { code: 'not_found' });
+
+/** The email-code, password-reset, step-up and OAuth routes (G2). */
+function g2Routes(auth: AuthService, guardOf: (req: KratosRequest) => string): RouteDef[] {
+	const oauth = new OAuthFlows(auth);
+	const usersOf = (guard: string) => auth.getUserSource((auth.getGuard(guard) as { users: string }).users)!;
+	/** The session of the guard (CSRF on writes); answers the refusal itself. */
+	const session = (req: KratosRequest, reply: KratosReply, guard: string) =>
+		auth.authenticateRequest(req, reply, { guards: [guard], mode: 'required' });
+	const resetMethod = (guard: string) => {
+		for (const method of auth.methodsFor(guard)) {
+			const internals = passwordResetInternals(method);
+			if (internals) return internals;
+		}
+		throw notFound();
+	};
+	const providerOf = (req: KratosRequest) => String(req.params.provider ?? '');
+
+	return [
+		{
+			method: 'POST',
+			path: '/email-code',
+			handler: handle(async (req, reply) => {
+				const guard = guardOf(req);
+				const method = auth.methodsFor(guard).find(m => emailCodeInternals(m));
+				if (!method) throw notFound();
+				if (!(await auth.verifyCsrf(req, reply, [guard]))) return;
+				await emailCodeInternals(method)!.request(
+					auth.codeRuntime(),
+					req,
+					guard,
+					usersOf(guard),
+					bodyOf(req).email,
+				);
+				reply.json({ status: 'sent' });
+			}),
+		},
+		{
+			method: 'POST',
+			path: '/password-reset',
+			handler: handle(async (req, reply) => {
+				const guard = guardOf(req);
+				const reset = resetMethod(guard);
+				if (!(await auth.verifyCsrf(req, reply, [guard]))) return;
+				await reset.request(auth.codeRuntime(), req, guard, usersOf(guard), bodyOf(req).email);
+				reply.json({ status: 'sent' });
+			}),
+		},
+		{
+			method: 'POST',
+			path: '/password-reset/confirm',
+			handler: handle(async (req, reply) => {
+				const guard = guardOf(req);
+				const reset = resetMethod(guard);
+				if (!(await auth.verifyCsrf(req, reply, [guard]))) return;
+				await reset.confirm(auth.codeRuntime(), req, guard, usersOf(guard), bodyOf(req));
+				reply.json({ status: 'reset' });
+			}),
+		},
+		{
+			method: 'POST',
+			path: '/email-change',
+			handler: handle(async (req, reply) => {
+				const guard = guardOf(req);
+				const reset = resetMethod(guard);
+				if (!reset.emailChange) throw notFound();
+				if (!(await session(req, reply, guard))) return;
+				await auth.assertFreshAuth(req, 'email.change');
+				const userId = String(req.auth!.user.id);
+				await reset.requestEmailChange(
+					auth.codeRuntime(),
+					req,
+					guard,
+					usersOf(guard),
+					userId,
+					bodyOf(req).email,
+				);
+				reply.json({ status: 'sent' });
+			}),
+		},
+		{
+			method: 'POST',
+			path: '/email-change/confirm',
+			handler: handle(async (req, reply) => {
+				const guard = guardOf(req);
+				const reset = resetMethod(guard);
+				if (!reset.emailChange) throw notFound();
+				if (!(await session(req, reply, guard))) return;
+				const userId = String(req.auth!.user.id);
+				await reset.confirmEmailChange(auth.codeRuntime(), req, guard, usersOf(guard), userId, bodyOf(req));
+				// A changed sign-in identifier is a privilege change: a new session id
+				const csrfToken = await auth.rotateSession(req, reply);
+				reply.json({ status: 'changed', ...(csrfToken ? { csrfToken } : {}) });
+			}),
+		},
+		{
+			method: 'GET',
+			path: '/confirm',
+			handler: handle(async (req, reply) => {
+				const guard = guardOf(req);
+				if (!(await session(req, reply, guard))) return;
+				reply.json({ methods: await auth.listConfirmMethods(req) });
+			}),
+		},
+		{
+			method: 'POST',
+			path: '/confirm/start',
+			handler: handle(async (req, reply) => {
+				const guard = guardOf(req);
+				if (!(await session(req, reply, guard))) return;
+				reply.json(await auth.startConfirm(req, bodyOf(req).method));
+			}),
+		},
+		{
+			method: 'POST',
+			path: '/confirm',
+			handler: handle(async (req, reply) => {
+				const guard = guardOf(req);
+				if (!(await session(req, reply, guard))) return;
+				const { method, payload } = bodyOf(req);
+				reply.json(await auth.confirm(req, reply, method, payload));
+			}),
+		},
+		{
+			method: 'POST',
+			path: '/oauth/:provider/start',
+			handler: handle(async (req, reply) => {
+				const guard = guardOf(req);
+				const found = oauth.methodNamed(providerOf(req), guard);
+				if (!found) throw notFound();
+				if (!(await auth.verifyCsrf(req, reply, [guard]))) return;
+				const redirect = oauth.checkRedirect(bodyOf(req).redirect);
+				reply.json({ url: await oauth.start(req, reply, guard, found.oauth, 'signin', redirect) });
+			}),
+		},
+		{
+			method: 'GET',
+			path: '/oauth/:provider/callback',
+			handler: handle(async (req, reply) => {
+				await oauth.callback(req, reply, providerOf(req));
+			}, 500),
+		},
+		{
+			method: 'GET',
+			path: '/identities',
+			handler: handle(async (req, reply) => {
+				const guard = guardOf(req);
+				if (!(await session(req, reply, guard))) return;
+				const rows = await auth
+					.getStore()
+					.identities.listForUser(req.auth!.userSource, String(req.auth!.user.id));
+				reply.json({
+					identities: rows.map(row => ({
+						provider: row.provider,
+						emailAtLink: row.emailAtLink,
+						createdAt: row.createdAt,
+					})),
+				});
+			}),
+		},
+		{
+			method: 'POST',
+			path: '/identities/:provider/link',
+			handler: handle(async (req, reply) => {
+				const guard = guardOf(req);
+				const found = oauth.methodNamed(providerOf(req), guard);
+				if (!found) throw notFound();
+				if (!(await session(req, reply, guard))) return;
+				await auth.assertFreshAuth(req, 'identities.link');
+				const redirect = oauth.checkRedirect(bodyOf(req).redirect);
+				const handle = sessionHandleOf(req)!;
+				const url = await oauth.start(req, reply, guard, found.oauth, 'link', redirect, {
+					idHash: handle.idHash,
+					userSource: req.auth!.userSource,
+					userId: String(req.auth!.user.id),
+				});
+				reply.json({ url });
+			}),
+		},
+		{
+			method: 'POST',
+			path: '/identities/:provider/unlink',
+			handler: handle(async (req, reply) => {
+				const guard = guardOf(req);
+				const found = oauth.methodNamed(providerOf(req), guard);
+				if (!found) throw notFound();
+				if (!(await session(req, reply, guard))) return;
+				await auth.assertFreshAuth(req, 'identities.unlink');
+				await oauth.unlink(req, found.oauth);
+				reply.json({ status: 'unlinked' });
+			}),
 		},
 	];
 }

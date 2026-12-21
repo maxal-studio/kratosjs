@@ -62,6 +62,7 @@ import { AdapterClass, RegisteredResource, PanelMetadata } from './panel/types';
 import { DataAdapter } from './adapters/database/DataAdapter';
 import { MikroOrmAdapter } from './adapters/database/MikroOrmAdapter';
 import type { AuthUser, AuthHooks, AuthChallengeProvider } from './auth/types';
+import { assertFreshAuthOptions, requireFreshAuth, type ConfirmMethod } from './auth/freshAuth.js';
 import { AuthService } from './auth/AuthService.js';
 import { resolveAuthConfig, type AuthConfig } from './auth/shim.js';
 import { AuthKeys } from './auth/keys.js';
@@ -700,7 +701,9 @@ export class Panel {
 			auth: route.admin
 				? route.admin.auth
 				: (route.options?.auth ??
-					(route.options?.guard !== undefined || route.options?.abilities !== undefined
+					(route.options?.guard !== undefined ||
+					route.options?.abilities !== undefined ||
+					route.options?.freshAuth !== undefined
 						? 'required'
 						: undefined)),
 			guards: this.openApiGuards(route.options?.guard),
@@ -1347,13 +1350,19 @@ export class Panel {
 			.map((rule, index) => ({ rule, index }))
 			.filter(({ rule }) => (rule.by ?? 'ip') !== 'ip')
 			.map(({ rule, index }) => routeRateLimitStep(rule, counter(index)));
+		if (options?.freshAuth !== undefined) {
+			assertFreshAuthOptions(options.freshAuth);
+			afterAuth.unshift(requireFreshAuth(this, options.freshAuth));
+		}
 		if (options?.schema && (options.schema.params || options.schema.query || options.schema.body)) {
 			afterAuth.push(validateRequestStep(options.schema));
 		}
-		// `guard` or `abilities` alone mean a signed-in user is required
+		// `guard`, `abilities` or `freshAuth` alone mean a signed-in user is required
 		const authMode =
 			options?.auth ??
-			(options?.guard !== undefined || options?.abilities !== undefined ? 'required' : undefined);
+			(options?.guard !== undefined || options?.abilities !== undefined || options?.freshAuth !== undefined
+				? 'required'
+				: undefined);
 		const authOptions = {
 			...(options?.guard !== undefined ? { guard: options.guard } : {}),
 			...(options?.abilities !== undefined ? { abilities: options.abilities } : {}),
@@ -2355,8 +2364,11 @@ export class Panel {
 			cacheMs: resolved.cacheMs,
 			...(resolved.challengeAttempts ? { challengeAttempts: resolved.challengeAttempts } : {}),
 			...(resolved.oauthRedirectOrigins ? { oauthRedirectOrigins: resolved.oauthRedirectOrigins } : {}),
+			...(resolved.freshAuth ? { freshAuth: resolved.freshAuth } : {}),
+			...(resolved.factorAttempts ? { factorAttempts: resolved.factorAttempts } : {}),
 			getEm: () => this.getEm(),
 			getBasePath: () => this.getBasePath(),
+			getPanelPath: () => this.getPanelPath(),
 			getTrustedOrigins: () => this.getTrustedOrigins(),
 		});
 		this._authKeys = keys;
@@ -2437,6 +2449,19 @@ export class Panel {
 	registerAuthChallenge(challenge: AuthChallengeProvider): this {
 		if (!this._auth) throw new Error('Call panel.auth(...) before registering auth challenges.');
 		this._auth.registerChallenge(challenge);
+		return this;
+	}
+
+	/**
+	 * Register a way to confirm who you are for step-up (`POST /auth/confirm`, routes and
+	 * actions with `requireFreshAuth`). Core has `password` and, with `emailCode()`, `emailCode`;
+	 * the 2FA plugin registers `totp`. `challengeTypes` names the sign-in challenges of the same
+	 * factor: passing one at sign-in counts as fresh, and both share one attempt budget per user.
+	 * Must be called after `panel.auth(...)`.
+	 */
+	registerConfirmMethod(method: ConfirmMethod): this {
+		if (!this._auth) throw new Error('Call panel.auth(...) before registering confirm methods.');
+		this._auth.registerConfirmMethod(method);
 		return this;
 	}
 
@@ -2950,7 +2975,10 @@ export class Panel {
 			const options = route.options;
 			const optionsRequire =
 				options?.auth === 'required' ||
-				(options?.auth === undefined && (options?.guard !== undefined || options?.abilities !== undefined));
+				(options?.auth === undefined &&
+					(options?.guard !== undefined ||
+						options?.abilities !== undefined ||
+						options?.freshAuth !== undefined));
 			const authRequired =
 				(!route.admin && optionsRequire) ||
 				(route.admin?.auth === 'required' && (this._auth !== undefined || route.admin.failClosed));

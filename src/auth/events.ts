@@ -59,6 +59,21 @@ export interface AuthEventMap {
 	session_revoked: { userSource: string; userId: string; sessions: number; tokens: number };
 	token_created: Who & { userId: string; tokenId: string; name: string; abilities: string[] };
 	token_revoked: Who & { userId: string; tokenId: string };
+	/** An OAuth identity was linked to the user (the link flow, a verified-email link or `onNewIdentity`). */
+	identity_linked: Who & Where & { userId: string; provider: string };
+	identity_unlinked: Who & Where & { userId: string; provider: string };
+	/** `POST /auth/confirm` passed: the session is fresh for `method`. */
+	fresh_auth_passed: Who & Where & { userId: string; method: string };
+	fresh_auth_failed: Who &
+		Where & { userId: string; method: string; reason: 'verification_failed' | 'rate_limited' | 'unavailable' };
+	/** A reset link was mailed (known addresses only; the answer is the same for unknown ones). */
+	password_reset_requested: Who & Where & { userId: string };
+	/** A wrong, used or expired reset token (no user id: the token names nobody). */
+	password_reset_failed: Who & Where & { reason: string };
+	/** The password was reset: every session and token of the user was revoked. */
+	password_reset_completed: Who & Where & { userId: string };
+	email_change_requested: Who & Where & { userId: string };
+	email_changed: Who & Where & { userId: string };
 }
 
 export type AuthEventName = keyof AuthEventMap;

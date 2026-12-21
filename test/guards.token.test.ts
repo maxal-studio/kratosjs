@@ -19,6 +19,8 @@ beforeAll(async () => {
 				admin: sessionGuard({ users: 'admins' }),
 				api: tokenGuard({ users: 'admins', maxPerUser: 3, maxLifetime: '30d' }),
 			},
+			// A token minting a token: off the default fresh-auth list here (tokens are never fresh)
+			freshAuth: { require: { 'tokens.create': false } },
 		},
 		configure: panel => {
 			panel.route('post', '/api/scores', { guard: 'api', abilities: ['scores:write'] }, (req, reply) =>

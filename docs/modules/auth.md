@@ -25,7 +25,22 @@ design is section 3 of `docs/plans/2026-12-21-issues-plan.md`.
 - `signin/password.ts` — `password()`: bcrypt cost 12, rehash of lower-cost hashes, > 72 bytes
   refused, dummy hash for unknown emails, lazy password populate, case-insensitive email, login
   counters before the check.
-- `methods.ts` — `defineSignInMethod()`, `SignInRefusal` (the seam OAuth uses in a later theme).
+- `methods.ts` — `defineSignInMethod()`, `SignInRefusal`, `SignInMethodContext` (`store`, `keys`,
+  `factors`: the `FactorBudget`).
+- `signin/emailCode.ts` — `emailCode()` (#1): code request, sign-in, and the `emailCode` confirm
+  method. Internals behind `Symbol.for('kratosjs.emailCodeMethod')` (`emailCodeInternals()`).
+- `signin/passwordReset.ts` — `passwordReset()`: reset request/confirm, email change
+  request/confirm (`passwordResetInternals()`); not a sign-in method (`authenticate` refuses).
+- `signin/oauth/` (#3, #16) — `index.ts` `oauth.github()`/`oauth.google()` (`oauthInternals()`,
+  `OAUTH_USER` symbol the callback signs in with), `providers.ts` (`githubSpec`, `googleSpec`,
+  `OAuthProfile`), `jwks.ts` (`JwksCache`, `verifyIdToken`: RS256 pinned, kid required, refetch an
+  unknown kid at most once a minute), `pkce.ts` (`createPkce`, `sameValue`, `OAuthError`).
+- `oauthFlows.ts` — `OAuthFlows`: flow rows, `kratos_oauth_flow` cookie, callback (signin + link),
+  redirect checks (`oauthRedirectOrigins`), unlink.
+- `codes.ts` — `CodeCounters` (send/failure limits per address and IP), `codeKeys` (keyed HMACs of
+  address and code), `normalizeAddress`, `afterResponse` (mail after the answer).
+- `freshAuth.ts` (#8, #38) — `requireFreshAuth()`, `ConfirmMethod`, `FreshAuthConfig`,
+  `DEFAULT_FRESH_AUTH_ACTIONS`, `NOT_A_CONFIRMATION` (`acting_as`).
 - `routes.ts` — the `/auth/*` routes; `sendAuthError`.
 - `csrf.ts` — header/field names, `FlowCsrf` (pre-session token bound to the HttpOnly
   `kratos_flow` cookie), `isSecureRequest`.
@@ -58,6 +73,9 @@ panel.auth({
 	cacheMs: 0, // cache a valid session for this long (default 0: every request reads the store)
 	loginAttempts: { perIdentifier, perIp, windowSeconds } | false, // password() limits
 	challengeAttempts: { perChallenge, perUser, windowSeconds },
+	factorAttempts: { max: 10, windowSeconds: 900 }, // per user per factor: password, confirm, challenge
+	freshAuth: { within: '5m', require: { 'tokens.create': false } }, // the default fresh-auth list
+	oauthRedirectOrigins: ['https://app.example.com'], // OAuth redirects outside this site
 });
 panel.auth(false); // no sign-in on purpose (production start() otherwise refuses an open admin API)
 const auth = panel.auth(); // the AuthService
@@ -111,17 +129,24 @@ secret)`; abilities default to none, `'*'` only when given; creation limited to 
 
 ## Routes (under `${basePath}/auth`, JSON only)
 
-| Route                                            | Answer                                                                                                                                              |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /providers`                                 | `{ providers: AuthButtonConfig[] }` (methods of the guard)                                                                                          |
-| `GET /csrf`                                      | `{ csrfToken, pendingCsrfToken? }` (session or flow token; the pending sign-in's token when one exists)                                             |
-| `POST /login` `{ provider \| method, ...creds }` | needs the pre-session token; `{ status: 'authenticated', user, csrfToken }` or `{ status: 'challenge', challenge: { type, data? }, csrfToken }`     |
-| `POST /challenge` `{ type, payload }`            | needs the pending token; next challenge or authenticated; 401 `verification_failed`/`challenge_expired`, 429 `challenge_locked`/`too_many_attempts` |
-| `GET /me`                                        | `{ user, csrfToken }`, or 401 with `details.csrfToken`                                                                                              |
-| `POST /logout` `{ everywhere? }`                 | deletes the session (every session of the user with `everywhere`)                                                                                   |
+| Route                                                                                      | Answer                                                                                                                                              |
+| ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /providers`                                                                           | `{ providers: AuthButtonConfig[] }` (methods of the guard)                                                                                          |
+| `GET /csrf`                                                                                | `{ csrfToken, pendingCsrfToken? }` (session or flow token; the pending sign-in's token when one exists)                                             |
+| `POST /login` `{ provider \| method, ...creds }`                                           | needs the pre-session token; `{ status: 'authenticated', user, csrfToken }` or `{ status: 'challenge', challenge: { type, data? }, csrfToken }`     |
+| `POST /challenge` `{ type, payload }`                                                      | needs the pending token; next challenge or authenticated; 401 `verification_failed`/`challenge_expired`, 429 `challenge_locked`/`too_many_attempts` |
+| `GET /me`                                                                                  | `{ user, csrfToken }`, or 401 with `details.csrfToken`                                                                                              |
+| `POST /logout` `{ everywhere? }`                                                           | deletes the session (every session of the user with `everywhere`)                                                                                   |
+| `POST /email-code` `{ email }`                                                             | login CSRF; `{ status: 'sent' }` always (with `emailCode()`)                                                                                        |
+| `POST /password-reset` `{ email }`, `/password-reset/confirm` `{ email, token, password }` | login CSRF; `sent` always / `reset` (revokes every session and token of the user)                                                                   |
+| `POST /email-change` `{ email }`, `/email-change/confirm` `{ email, token }`               | session + fresh `email.change` / session; confirm rotates the session                                                                               |
+| `GET /confirm`, `POST /confirm/start` `{ method }`, `POST /confirm` `{ method, payload }`  | step-up; `{ status: 'confirmed', method, csrfToken }` (rotates the session)                                                                         |
+| `POST /oauth/:provider/start` `{ redirect }`                                               | login CSRF; `{ url }`, sets the flow cookie                                                                                                         |
+| `GET /oauth/:provider/callback`                                                            | always a 302: `redirect`, `?kratos_auth=challenge\|linked` or `?kratos_auth_error=<code>`                                                           |
+| `GET /identities`, `POST /identities/:provider/link` `{ redirect }`, `/unlink`             | session; link and unlink need fresh `identities.link`/`identities.unlink`                                                                           |
 
 `?guard=` (or `guard` in the body) picks a session guard (default: the panel guard). There is no
-`/refresh`; OAuth routes come back with `oauth.github()` (theme G2).
+`/refresh`. `GET /csrf` also answers `pendingChallenge: { type }` with `pendingCsrfToken`.
 
 ## Sign-in pipeline and extension points
 
@@ -141,30 +166,63 @@ secret)`; abilities default to none, `'*'` only when given; creation limited to 
   `sign_in_failed { reason, step, method, userId?, challengeType? }`, `signed_out`,
   `challenge_passed`/`challenge_failed { type, userId, enrolment }` (`enrolment` from
   `isEnrolmentChallenge`: types ending in enrol/enroll/setup, Gamnoid #49), `session_revoked`,
-  `token_created`, `token_revoked`.
+  `token_created`, `token_revoked`; G2: `identity_linked`/`identity_unlinked { provider }`,
+  `fresh_auth_passed`/`fresh_auth_failed { method, reason }`, `password_reset_requested`,
+  `password_reset_failed { reason }`, `password_reset_completed`, `email_change_requested`,
+  `email_changed` (snake_case like the G1b events, not the plan's dotted names).
 - **Service API:** `revokeSessions({ users, id }, { tokens })`, `forgetUser(user)` (also called
   when a resource deletes an entity of an `entityUsers` source), `rotateSession(req, reply)`,
   `listSessions(user)`, `tokens.create({ guard, user, name, abilities, expiresIn })` /
   `tokens.list(user)` / `tokens.revoke(id, user?)`, `deriveKey(purpose)` / `deriveKeys(purpose)`,
-  `getStore()`, `createSessionFor(guard, userId)` (test client `actingAs`).
+  `getStore()`, `createSessionFor(guard, userId)` (test client `actingAs`), `assertFreshAuth(req,
+options | name)`, `isFresh`, `registerConfirmMethod`, `listConfirmMethods`, `startConfirm`,
+  `confirm`. `forgetUser` is one `store.deleteUser()` (one transaction on SQL).
+- **Fresh auth (#8, #38).** `session.confirmations` maps a method name to when it was last
+  proved: sign-in stamps the method and every confirm method whose `challengeTypes` include a
+  passed challenge; `POST /auth/confirm` stamps one and rotates the session. `acting_as` never
+  counts; a token request is never fresh (403 `fresh_auth_required`, `details.reason: 'token'`).
+  Required by `panel.route(…, { freshAuth })`, `requireFreshAuth(panel, opts)`,
+  `Action.requireFreshAuth()` (checked in `CrudController.handleAction`), `tokens.create({ req })`
+  and the names in `DEFAULT_FRESH_AUTH_ACTIONS` (plugins call `assertFreshAuth(req, '2fa.disable')`).
+  Confirm methods: `password` (guard has `password()`), `emailCode`, then registered ones.
+- **Factor budget.** `factor:<method>:<source>:<id>` on `store.counters`, max 10 per 900 s:
+  `blocked` (count ≥ max → 429) before the check, `failed` increments, `succeeded` resets. Shared
+  by password sign-in (only when `loginAttempts` is on), `/auth/confirm`, and sign-in challenges
+  of a confirm method's `challengeTypes`.
+- **OAuth.** Flow row (stage `flow`, 10 min, data `{ provider, state, nonce, verifier, intent,
+redirect, redirectUri, initiator? }`), raw id in the HttpOnly Lax `kratos_oauth_flow` cookie,
+  deleted on the callback (single use; one flow per browser). Sign-in: identity by
+  `(source, provider, subject)`; else `link: 'verifiedEmail'` (Google, OIDC, verified, not the
+  panel guard, not privileged) or `onNewIdentity`; then `signIn()` with `OAUTH_USER` credentials
+  (hooks, `canSignIn`, challenges). Link: the initiator session must still be the browser's.
 - **Keys.** `deriveKey(purpose) = HMAC-SHA256(secret, "kratosjs:key:<purpose>")`, byte-identical
   to 4.x. Purposes used by core: `auth:sessions`, `auth:tokens`, `auth:csrf`; media signers derive
   from every secret and verify with previous ones.
 - **Counters** (`store.counters`): `login:id:<sha256(source\0email)>`, `login:ip:<ip>`,
-  `token:create:<source>:<id>`, challenge keys.
+  `token:create:<source>:<id>`, challenge keys, `factor:<method>:<source>:<id>`, and the code
+  limits `<prefix>:send|fail:addr:<hash>` and `…:ip:<ip>` (prefixes `email-code`, `password-reset`,
+  `email-change`). Codes live in `store.codes` as keyed HMACs (`keys.mac('auth:codes', …)`).
 
 ## Gotchas
 
 - `MemoryAuthStore` is refused when `NODE_ENV` is unset: tests must set `test`/`development`.
 - `cacheMs > 0` delays revocation and `canSignIn` by up to that long on other instances.
 - A route that accepts only a token guard answers 401 to a browser that has only a cookie.
-- `memoryUsers()` never rehashes (no `setPasswordHash`), so cheap test hashes stay cheap.
+- `memoryUsers()` never rehashes (`rehash: false`), so cheap test hashes stay cheap; it has
+  `setPasswordHash`/`setEmail` for reset and email-change tests.
+- Mail (`send`) runs after the answer (`afterResponse`): tests wait a tick (`setImmediate`).
+- Tests never hit the network: OAuth tests pass `fetch` stubs (`test/oauthStub.ts`).
+- Not built: an OAuth confirm method (Google `prompt=login&max_age=0` reauth), so an OAuth-only
+  user without `emailCode()` gets `enrolment_required`; unlinking the last way to sign in is not
+  refused.
 - Views without `panel.auth()` still get a CSRF token (flow cookie, a random per-process key).
 - The 4.x shared view prop `csrf` is `csrfToken`; the profile plugin's
   `getAuthManager().revokeSessions/renewSession` must move to `panel.auth()` (theme E).
 
 ## Tests
 
+- Core (G2): `emailCode`, `passwordReset`, `freshAuth`, `oauthGoogle`, `oauthGithub`,
+  `identityLinking`; `memoryAuthStore`/`authStore.sqlite` (`deleteUser`).
 - Core: `guards.session`, `guards.token`, `passwordSignIn` (#28, lazy password, resource delete),
   `challengesPending` (#49), `csrfSession`, `signInRules` (limits, hooks, errors, steps, roles,
   rate limits by user), `authShim` (every 4.x row, secret rotation, start rules), `challengeAttemptStore`,
@@ -172,4 +230,6 @@ secret)`; abilities default to none, `'*'` only when given; creation limited to 
   `formBlockSubmit`, `panelHttp`, `routeSchema` (OpenAPI guard schemes).
 - Every adapter: the contract suite's auth section (`src/http/testing/authContract.ts`), run by
   `test/httpContract.inMemory.test.ts` and each `packages/kratosjs-*` contract test.
-- React: `packages/kratosjs-react/src/auth/*.test.ts(x)`, `src/api/authenticatedFetch.test.ts`.
+- React: `packages/kratosjs-react/src/auth/*.test.ts(x)` (`signInScreens.test.tsx`: fields, email
+  code, OAuth start, reset, step-up dialog), `src/api/authenticatedFetch.test.ts`,
+  `src/views/router.csrf.test.tsx` (419 retry).

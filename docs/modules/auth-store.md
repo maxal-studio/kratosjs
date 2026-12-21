@@ -150,7 +150,20 @@ and rotated_at is null`; `graceMs <= 0`: `delete … where … rotated_at is nul
 codes, counters }`. Sessions are selected on `absolute_expires_at` too, which has no index: a
   scan per batch, once a day.
 - `identities.create` on a duplicate `(userSource, provider, subject)` throws MikroORM's
-  `UniqueConstraintViolationException` (SQL and MongoDB).
+  `UniqueConstraintViolationException` (SQL and MongoDB). `OAuthFlows.linkIdentity` maps it to
+  `identity_in_use`.
+- `deleteUser(userSource, userId)` (G2) deletes the user's sessions, tokens and identities and
+  returns the counts `{ sessions, tokens, identities }`. SQL: one transaction; MongoDB (no
+  transactions): sessions first, so a half-done delete never leaves the user signed in.
+  `AuthService.forgetUser` (a resource delete of an `entityUsers` user) is this one call.
+- **OAuth flow rows (G2)** are `sessions` rows with `stage: 'flow'`, a 10-minute
+  `expiresAt`/`absoluteExpiresAt`, `userId` null (the initiator's id for a link flow) and `data` = `{ provider, state, nonce, verifier,
+intent, redirect, redirectUri, initiator? }` (PKCE verifier and nonce are secrets: the row is
+  found only by the hash of the cookie's raw id, like a session). The callback deletes the row
+  before it exchanges the code (single use); `prune()` removes the abandoned ones.
+- **Code purposes (G2)**: `email-code:<source>` (key = the address), `email-code:confirm:<source>`
+  (key = the user id), `password-reset:<source>`, `email-change:<source>:<userId>`; `keyHash` and
+  `codeHash` are `keys.mac('auth:codes', …)` (`src/auth/codes.ts`).
 - **Two panels in one process (Gamnoid #48)**: `OrmManager.initialize()` calls
   `relinkStaleRelations()`, which points a relation of a long-lived schema (an app's `User`) at
   this panel's schema of the same class name **and table** when it still targets a schema a

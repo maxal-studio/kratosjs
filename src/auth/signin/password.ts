@@ -78,7 +78,7 @@ export function password(options: PasswordOptions = {}): SignInMethod {
 		aliases: options.name === 'email' ? ['password'] : ['email'],
 		...(options.guards ? { guards: options.guards } : {}),
 		button: { label: 'Sign in with Email', icon: 'Mail', type: 'credentials', fields: ['email', 'password'] },
-		async authenticate({ credentials, req, users, counters }) {
+		async authenticate({ credentials, req, users, counters, factors }) {
 			const { email, password: plain } = credentials as { email?: unknown; password?: unknown };
 			if (typeof email !== 'string' || email.trim() === '' || typeof plain !== 'string' || plain === '') {
 				throw new SignInRefusal(400, t('core:auth.credentials_required'), {
@@ -126,9 +126,25 @@ export function password(options: PasswordOptions = {}): SignInMethod {
 				ok = !!user;
 			} else {
 				user = await users.findForSignIn!(email);
+				// The password's budget is the user's, shared with POST /auth/confirm (Gamnoid #38);
+				// `loginAttempts: false` turns it off for sign-in too
+				const budget = limits ? factors : undefined;
+				const blocked = user && budget ? await budget.blocked('password', users.name, users.idOf(user)) : null;
+				if (blocked !== null) {
+					throw new SignInRefusal(429, t('core:auth.too_many_attempts'), {
+						code: 'too_many_attempts',
+						reason: 'rate_limited',
+						userId: users.idOf(user),
+						retryAfter: blocked,
+					});
+				}
 				hash = user ? (users.passwordHashOf!(user) ?? undefined) : undefined;
 				const check = users.verifyPassword ?? verifyPassword;
 				ok = hash ? await check(plain, hash) : (await verifyPassword(plain, await dummyHash(cost)), false);
+				if (user && budget) {
+					if (ok) await budget.succeeded('password', users.name, users.idOf(user));
+					else await budget.failed('password', users.name, users.idOf(user));
+				}
 			}
 			if (!user || !ok) {
 				throw new SignInRefusal(401, t('core:auth.invalid_credentials'), {
@@ -145,7 +161,7 @@ export function password(options: PasswordOptions = {}): SignInMethod {
 
 			// A hash of a lower cost is replaced (bcrypt hashes only: a custom check keeps its own)
 			const rounds = hash && !users.verifyPassword && !options.validateCredentials ? roundsOf(hash) : undefined;
-			if (rounds !== undefined && rounds < cost && users.setPasswordHash) {
+			if (rounds !== undefined && rounds < cost && users.setPasswordHash && users.rehash !== false) {
 				try {
 					await users.setPasswordHash(user, await hashPassword(plain, cost));
 				} catch (error) {

@@ -225,8 +225,11 @@ export interface AuthButtonConfig {
 	label: string;
 	/** Icon name */
 	icon?: string;
-	/** Provider type */
-	type: 'credentials' | 'oauth';
+	/**
+	 * Provider type: `credentials` (a form of `fields`), `oauth` (a redirect to the provider),
+	 * `email_code` (email, then a mailed code), `password_reset` (a "forgot password" link).
+	 */
+	type: 'credentials' | 'oauth' | 'email_code' | 'password_reset';
 	/** Button styling */
 	buttonStyle?: {
 		backgroundColor?: string;

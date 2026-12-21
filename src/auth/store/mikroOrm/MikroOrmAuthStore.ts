@@ -370,6 +370,27 @@ export class MikroOrmAuthStore implements AuthStore {
 		},
 	};
 
+	// ---------------------------------------------------------------- a user's rows at once
+
+	/**
+	 * Delete a user's sessions, tokens and identities. SQL: one transaction (all or nothing).
+	 * MongoDB (no transactions without a replica set): sessions first, then tokens, then
+	 * identities, so a failure part way never leaves a live session behind.
+	 */
+	async deleteUser(
+		userSource: string,
+		userId: string,
+	): Promise<{ sessions: number; tokens: number; identities: number }> {
+		const where = { userSource, userId };
+		const run = async (em: EntityManager) => ({
+			sessions: await em.nativeDelete(this.entity('KratosSession'), where),
+			tokens: await em.nativeDelete(this.entity('KratosAccessToken'), where),
+			identities: await em.nativeDelete(this.entity('KratosIdentity'), where),
+		});
+		if (this.context().mongo) return run(this.em());
+		return this.em().transactional(em => run(em));
+	}
+
 	// ---------------------------------------------------------------- one-time codes
 
 	readonly codes: AuthStore['codes'] = {

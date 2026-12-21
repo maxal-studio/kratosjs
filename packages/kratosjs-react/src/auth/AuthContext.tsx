@@ -9,7 +9,8 @@ interface AuthContextValue {
 	loading: boolean;
 	/** A challenge (e.g. 2FA) awaiting the user's response, or null. */
 	pendingChallenge: PendingChallenge | null;
-	login: (provider: string, credentials: LoginCredentials) => Promise<void>;
+	/** Sign in with a method: `{ email, password }`, `{ email, code }` (email code), or the method's fields. */
+	login: (provider: string, credentials: LoginCredentials | Record<string, string>) => Promise<void>;
 	/** Submit a response to the active `pendingChallenge`. */
 	verifyChallenge: (payload: unknown) => Promise<void>;
 	/** Abandon the active challenge and return to the login form. */
@@ -48,6 +49,15 @@ export function takeChallengeFromHash(): PendingChallenge | null {
 		// not a challenge
 	}
 	return null;
+}
+
+/** Remove `?kratos_auth=` (an OAuth outcome the server added) from the address. */
+function dropAuthOutcomeParam(): void {
+	if (typeof window === 'undefined') return;
+	const url = new URL(window.location.href);
+	if (!url.searchParams.has('kratos_auth')) return;
+	url.searchParams.delete('kratos_auth');
+	window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
 }
 
 interface AuthProviderProps {
@@ -90,7 +100,7 @@ export function AuthProvider({ children, apiBaseUrl }: AuthProviderProps) {
 	}, []);
 
 	const login = useCallback(
-		async (provider: string, credentials: LoginCredentials) => {
+		async (provider: string, credentials: LoginCredentials | Record<string, string>) => {
 			applyResult(await apiClient.current.login(provider, credentials));
 		},
 		[applyResult],
@@ -145,7 +155,14 @@ export function AuthProvider({ children, apiBaseUrl }: AuthProviderProps) {
 			// challenge in the URL fragment: continue it here, and drop it from the address
 			const challenge = takeChallengeFromHash();
 			if (challenge) setPendingChallenge(challenge);
-			await fetchUser();
+			const current = await fetchUser();
+			// Signed out with a half-done sign-in (back from an OAuth provider with
+			// ?kratos_auth=challenge, or a reload during a challenge): continue its step
+			if (!current && !challenge) {
+				const pending = await apiClient.current.getPendingChallenge();
+				if (pending) setPendingChallenge({ type: pending.type, csrfToken: pending.csrfToken });
+			}
+			dropAuthOutcomeParam();
 			setLoading(false);
 		};
 
