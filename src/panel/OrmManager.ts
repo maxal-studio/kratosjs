@@ -1,4 +1,4 @@
-import { MikroORM, RequestContext as OrmRequestContext, EntityManager } from '@mikro-orm/core';
+import { MikroORM, RequestContext as OrmRequestContext, EntityManager, EntitySchema } from '@mikro-orm/core';
 import type { KratosMiddleware } from '../http/types';
 import { getLogger } from '../http/logger';
 
@@ -8,6 +8,84 @@ export interface OrmOptions {
 }
 
 export type DriverKind = 'mongo' | 'sql';
+
+/** A migration class (MikroORM's `migrationsList` entry class). */
+export type MigrationClass = new (...args: any[]) => any;
+
+/** What {@link OrmSchemaContribution} hooks are told about the ORM being set up. */
+export interface OrmSetupInfo {
+	kind: DriverKind;
+	/** `panel.orm(existingOrm)`: KratosJs cannot add entities or migrations to it. */
+	existingOrm: boolean;
+	options: OrmOptions;
+	/** Whether `@mikro-orm/migrations` resolves (SQL only; false on MongoDB). */
+	migrationsAvailable: boolean;
+}
+
+/**
+ * Tables core itself needs in the app's database (the auth store), registered like a plugin's
+ * entities and migrations but with checks of their own: see `registerAuthStore()`.
+ */
+export interface OrmSchemaContribution {
+	/** Unique name; a second contribution with the same name is ignored. */
+	name: string;
+	entities(kind: DriverKind): any[];
+	/** SQL migrations, registered only when `@mikro-orm/migrations` resolves and `migrate` is not false. */
+	migrations?(): MigrationClass[];
+	/** Before the ORM is built (not called with `panel.orm(existingOrm)`): throw to refuse the setup. */
+	beforeInitialize?(info: OrmSetupInfo & { migrationsRegistered: boolean }): void;
+	/** After the ORM is ready (migrations run, schema updated): check, ensure indexes. */
+	afterInitialize?(orm: MikroORM, info: OrmSetupInfo & { migrationsRegistered: boolean }): Promise<void>;
+}
+
+/** Whether `@mikro-orm/migrations` can be loaded (replaceable in tests). */
+export async function migrationsPackageAvailable(): Promise<boolean> {
+	try {
+		await import('@mikro-orm/migrations');
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** The schema a relation property points at (`entity: () => X`, or `entity: X`). */
+function relationTarget(prop: any): unknown {
+	const target = prop?.entity;
+	if (typeof target === 'function' && !target.prototype) {
+		try {
+			return target();
+		} catch {
+			return undefined;
+		}
+	}
+	return target;
+}
+
+/**
+ * Gamnoid #48: entity schemas that live for the whole process (an app's module-level `User`)
+ * can point a relation at an EntitySchema a plugin built for an earlier panel (the permissions
+ * plugin patches `User.role` once per process, and builds a fresh `AdminPermissions` schema at
+ * every register). MikroORM then discovers the stale target next to this panel's own schema for
+ * the same table, and fails with "Duplicate table names are not allowed". Point such relations
+ * at this panel's schema of that name. MikroORM copies a schema's metadata at discovery, so an
+ * ORM that is already running keeps what it discovered.
+ */
+export function relinkStaleRelations(entities: any[]): void {
+	const byName = new Map<string, EntitySchema<any>>();
+	for (const entity of entities) {
+		if (EntitySchema.is(entity)) byName.set(entity.meta.className, entity);
+	}
+	for (const entity of entities) {
+		if (!EntitySchema.is(entity)) continue;
+		for (const prop of Object.values(entity.meta.properties ?? {}) as any[]) {
+			if (!prop || !prop.kind || prop.kind === 'scalar' || prop.kind === 'embedded') continue;
+			const target = relationTarget(prop);
+			if (!EntitySchema.is(target)) continue;
+			const current = byName.get(target.meta.className);
+			if (current && current !== target) prop.entity = () => current;
+		}
+	}
+}
 
 /**
  * MikroORM's request context keeps one fork per EntityManager name in a Map and reads
@@ -64,6 +142,9 @@ export class OrmManager {
 	private _options: OrmOptions = {};
 	private _pluginEntities: any[] = [];
 	private _pluginMigrations: Array<new (...args: any[]) => any> = [];
+	private _contributions: OrmSchemaContribution[] = [];
+	/** Checks `migrationsPackageAvailable()` by default; tests replace it. */
+	migrationsAvailable: () => Promise<boolean> = migrationsPackageAvailable;
 
 	/**
 	 * Store the ORM configuration (initialized later) or an already-initialized instance.
@@ -160,6 +241,23 @@ export class OrmManager {
 	}
 
 	/**
+	 * Register tables core itself needs (the auth store). Unlike plugin entities, this works with
+	 * `panel.orm(existingOrm)` too: the contribution then checks the ORM has its entities.
+	 */
+	registerSchema(contribution: OrmSchemaContribution): void {
+		if (this._contributions.some(c => c.name === contribution.name)) return;
+		if (this._orm && this._config) {
+			throw new Error(`Cannot register ${contribution.name} after the ORM has been initialized`);
+		}
+		this._contributions.push(contribution);
+	}
+
+	/** Names of the registered core schema contributions. */
+	getSchemaContributions(): string[] {
+		return this._contributions.map(c => c.name);
+	}
+
+	/**
 	 * Pipeline step that creates a request-scoped MikroORM context. The request's
 	 * EntityManager fork is made the first time the request uses it (most requests
 	 * that answer from memory, such as `/meta` or a refused one, never fork), and the
@@ -185,19 +283,44 @@ export class OrmManager {
 	 * @param resourceEntities - Entities collected from registered resources
 	 */
 	async initialize(resourceEntities: any[]): Promise<void> {
-		if (!this._orm) {
-			if (!this._config) {
-				throw new Error(
-					'Panel requires a database configuration. Call panel.orm({ driver, dbName, ... }) before start().',
-				);
-			}
+		if (!this._orm && !this._config) {
+			throw new Error(
+				'Panel requires a database configuration. Call panel.orm({ driver, dbName, ... }) before start().',
+			);
+		}
+		const existingOrm = !!this._orm;
+		const kind = this.getDriverKind();
+		const migrationsAvailable =
+			kind === 'sql' && this._contributions.some(c => c.migrations) ? await this.migrationsAvailable() : false;
+		const registerContributionMigrations =
+			!existingOrm && kind === 'sql' && migrationsAvailable && this._options.migrate !== false;
+		const setup = {
+			kind,
+			existingOrm,
+			options: this._options,
+			migrationsAvailable,
+		};
+		const setupFor = (c: OrmSchemaContribution) => ({
+			...setup,
+			migrationsRegistered: registerContributionMigrations && !!c.migrations,
+		});
+		if (!existingOrm) {
+			for (const contribution of this._contributions) contribution.beforeInitialize?.(setupFor(contribution));
+		}
+		const contributionMigrations = registerContributionMigrations
+			? this._contributions.flatMap(c => c.migrations?.() ?? [])
+			: [];
+		const allMigrations = [...contributionMigrations, ...this._pluginMigrations];
 
+		if (!this._orm && this._config) {
 			// Collect entities: explicit config + resource entities + plugin entities
 			const entities = new Set<any>([
 				...(this._config.entities || []),
 				...resourceEntities,
 				...this._pluginEntities,
+				...this._contributions.flatMap(c => c.entities(kind)),
 			]);
+			relinkStaleRelations([...entities]);
 
 			const config: Record<string, any> = {
 				...this._config,
@@ -206,24 +329,24 @@ export class OrmManager {
 
 			// Standalone MongoDB (no replica set) does not support transactions,
 			// which @mikro-orm/migrations-mongodb uses by default.
-			if (this.getDriverKind() === 'mongo' && config.migrations?.transactional === undefined) {
+			if (kind === 'mongo' && config.migrations?.transactional === undefined) {
 				config.migrations = {
 					...config.migrations,
 					transactional: false,
 				};
 			}
 
-			// Merge plugin migrations into the migrations list. An app may list a plugin's
-			// migrations itself (for migration scripts that run without the panel): each name
-			// runs once, in the app's position.
-			if (this._pluginMigrations.length > 0) {
+			// Merge core's own migrations (the auth store, first) and plugin migrations into the
+			// migrations list. An app may list them itself (for migration scripts that run
+			// without the panel): each name runs once, in the app's position.
+			if (allMigrations.length > 0) {
 				const existingList: Array<{ name: string }> = config.migrations?.migrationsList || [];
 				const listed = new Set(existingList.map(m => m.name));
 				config.migrations = {
 					...config.migrations,
 					migrationsList: [
 						...existingList,
-						...this._pluginMigrations
+						...allMigrations
 							.filter(MigrationClass => {
 								if (listed.has(MigrationClass.name)) return false;
 								listed.add(MigrationClass.name);
@@ -237,12 +360,13 @@ export class OrmManager {
 			this._orm = await MikroORM.init(config as any);
 		}
 
+		const orm = this._orm!;
+
 		// Run pending migrations when migrations are configured
-		const hasMigrations =
-			this._pluginMigrations.length > 0 || !!this._orm.config.get('migrations')?.migrationsList?.length;
+		const hasMigrations = allMigrations.length > 0 || !!orm.config.get('migrations')?.migrationsList?.length;
 		if (this._options.migrate !== false && hasMigrations) {
 			try {
-				const migrator = this._orm.migrator;
+				const migrator = orm.migrator;
 				await migrator.up();
 			} catch (error) {
 				getLogger().error('Error running migrations', { error });
@@ -254,20 +378,24 @@ export class OrmManager {
 		// safe: true only creates missing tables/columns and never drops anything,
 		// so it can coexist with migration-managed tables
 		if (this._options.updateSchema) {
-			const generator: any = this._orm.schema;
+			const generator: any = orm.schema;
 			// v7 renamed SchemaGenerator.updateSchema() -> update()
 			const updateSchema = generator.update ?? generator.updateSchema;
 			if (typeof updateSchema === 'function') {
 				await updateSchema.call(generator, { safe: true });
 			}
 			// MongoDB: ensure indexes exist (not supported by SQL drivers)
-			if (this._orm.config.getDriver().constructor.name === 'MongoDriver') {
+			if (orm.config.getDriver().constructor.name === 'MongoDriver') {
 				try {
 					await generator.ensureIndexes();
 				} catch (error) {
 					getLogger().warn('Failed to ensure indexes', { error });
 				}
 			}
+		}
+
+		for (const contribution of this._contributions) {
+			await contribution.afterInitialize?.(orm, setupFor(contribution));
 		}
 	}
 }

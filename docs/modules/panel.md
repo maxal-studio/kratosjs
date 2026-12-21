@@ -7,7 +7,7 @@
 ## Files
 
 - `src/Panel.ts` → the `Panel` class (builder, lifecycle, route table, auth wiring, media facade, hook registration).
-- `src/panel/OrmManager.ts` → MikroORM config/instance, plugin entities + migrations, `initialize()`, lazy per-request EM fork (`contextStep`).
+- `src/panel/OrmManager.ts` → MikroORM config/instance, plugin entities + migrations, core schema contributions (`registerSchema`, the auth store: [auth-store](./auth-store.md)), `relinkStaleRelations` (Gamnoid #48), `initialize()`, lazy per-request EM fork (`contextStep`).
 - `src/panel/PanelHooks.ts` → hook type definitions + `PanelHooks` registry (single-slot permission/filter hooks); `MediaHooks`/`MediaHookContext` types.
 - `src/panel/applyGlobalConfiguration.ts` → applies `configureUsing` callbacks (FormBuilder/Field/TableBuilder/Column/Action) to a resource's builders.
 - `src/panel/metadata.ts` → `buildPanelMetadata` (`GET {base}/meta`) and `buildPanelBadges` (`GET {base}/meta/badges`).
@@ -94,7 +94,7 @@ Per request, outermost first:
 | `cors`                          | `false`                                                                    | Panel.ts:1717                                |
 | rate-limit store                | `MemoryRateLimitStore` (custom store wrapped in memory fallback)           | Panel.ts:257, :920-929                       |
 | request id header               | `x-request-id` only when `trustProxy` set                                  | Panel.ts:715-721                             |
-| `orm()` options                 | `migrate` on when migrations detected; `updateSchema` off                  | OrmManager.ts:241-256                        |
+| `orm()` options                 | `migrate` on when migrations detected; `updateSchema` off                  | OrmManager.ts:366-380                        |
 | data adapter                    | `MikroOrmAdapter`                                                          | Panel.ts:1986                                |
 | searchable fields               | resource's, else `searchableFields()`                                      | Panel.ts:1989-1992                           |
 | i18n                            | `defaultLocale 'en'`, fallback = default, locales discovered from catalogs | Panel.ts:510-518                             |
@@ -112,8 +112,10 @@ Per request, outermost first:
 - **Panel routes are open without `auth()`**: `auth: 'required'` pushes no step when no AuthManager exists (src/http/pipeline.ts:157); only a production warning (Panel.ts:1651). In contrast `adminRoute()`/`{ auth: 'required' }`/`requireAuth` fail closed with 401 `auth_not_configured` (views/pipeline.ts:231-238, routeMiddleware.ts:64-67).
 - **`panel.middleware()` and `use()` run before auth** — `req.authUser` is not set there (pipeline.ts:153 vs :156). `middleware()` replaces previous calls and does **not** apply to `route()` routes (only `use()` scope `all|routes` does, Panel.ts:628).
 - **Custom routes win over panel routes**: a `route()` or `adminRoute` path like `/meta` or `/:x/list` under the base path shadows the framework endpoint (Panel.ts:2897).
-- **`orm(existingMikroORM)` breaks plugins**: `configure()` sets `_orm` immediately (OrmManager.ts:72-73), so `registerEntities`/`registerMigrations` throw "after the ORM has been initialized" (:144, :156), and plugin migrations can never be merged (merge only in `if (!this._orm)`, :188-238).
-- **Migrations**: auto-run requires `migrationsList` or plugin migrations (OrmManager.ts:241-243) — a path/glob-only migrations config is not run by `start()`. And once any plugin registers a migration, `migrationsList` is set (:222-234), which makes MikroORM ignore `path`/`glob` discovery (node_modules/@mikro-orm/core/utils/AbstractMigrator.js:410). Calling `orm()` again resets options (`this._options = options || {}`, :77).
+- **`orm(existingMikroORM)` breaks plugins**: `configure()` sets `_orm` immediately (OrmManager.ts:152-154), so `registerEntities`/`registerMigrations` throw "after the ORM has been initialized" (:226, :238), and plugin migrations can never be merged (merge only in `if (!this._orm && this._config)`, :315). Core schema contributions (`registerSchema`) still register: the auth store then checks the ORM's metadata has `authEntities()` and fails with what to add.
+- **Core's migrations run first**: contribution migrations (the auth store's, only when `@mikro-orm/migrations` resolves and `migrate !== false`) are merged before plugin migrations (:347). Contributions' `beforeInitialize` runs before `MikroORM.init` (it may refuse the setup without connecting), `afterInitialize` after migrations and `updateSchema`.
+- **Two panels in one process** (Gamnoid #48): `initialize()` re-points relations of long-lived EntitySchemas (an app's `User`) that still target a schema a plugin built for an earlier panel to this panel's schema of that name (`relinkStaleRelations`), else MikroORM discovers both and throws "Duplicate table names are not allowed". Test: `test/secondPanelEntities.test.ts`.
+- **Migrations**: auto-run requires `migrationsList` or plugin migrations (OrmManager.ts:366) — a path/glob-only migrations config is not run by `start()`. And once any plugin (or the auth store) registers a migration, `migrationsList` is set (:340-356), which makes MikroORM ignore `path`/`glob` discovery (node_modules/@mikro-orm/core/utils/AbstractMigrator.js:410). Calling `orm()` again resets options (`this._options = options || {}`, :158).
 - **Global side effects**: `logger()` calls the process-wide `setLogger` (Panel.ts:705); `buildServerI18n` registers the global `t()` (:522); `registerValidationRule` writes the static `ValidationEngine` (:1539); `ResourceClass.setPanel(this)` is static, so a class in two panels points to the last (:2478).
 - **`start()` is not re-entrant**: plugins are re-instantiated and pushed again (:1615-1618), the OpenAPI route is appended again (:1642), and entity/migration registration throws once the ORM exists.
 - **Plugin `boot()` failures don't stop start()** — logged only (Panel.ts:1916-1920), unlike `register()` which fails closed.
@@ -134,5 +136,6 @@ Run one with `npx vitest run test/<name>.test.ts`.
 - `routeLayer.test.ts`, `routeSchema.test.ts` — `route()` auth option, `requireAuth`/`optionalAuth`, schemas, rate limits.
 - `panelHttpOptions.test.ts`, `bodyLimitTable.test.ts` — `http()` options, body limits.
 - `panelWithoutOrm.test.ts`, `startWarnings.test.ts`, `pluginRegisterFailure.test.ts`, `pluginMigrationsMerge.test.ts` — start() branches.
+- `secondPanelEntities.test.ts` — two panels in one process (Gamnoid #48); `authStoreRegistration.test.ts` — core schema contributions.
 - `perfLazyEntityManager.test.ts` (lazy EM fork), `perfResourceBuilds.test.ts` (per-request builds), `perfNavigationBadges.test.ts` (BadgeCache), `globalConfiguration.test.ts` (`configureUsing`).
 - `panelNotFound.test.ts`, `viewsStartup.test.ts`, `adminSpaPanelPath.test.ts`, `serverI18n.test.ts`, `deriveKey.test.ts`, `httpContract.inMemory.test.ts`.

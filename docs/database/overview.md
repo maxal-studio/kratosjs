@@ -195,6 +195,52 @@ Plugins register their own migrations the same way; see
 [Entities & Migrations](/plugins/migrations). MongoDB has no schema to migrate: keep
 `updateSchema: true` for its indexes.
 
+## Tables KratosJs keeps in your database (5.0)
+
+The 5.0 sign-in state lives in your database, next to your tables, so a restart or a second
+instance signs nobody out: `kratos_sessions`, `kratos_access_tokens`, `kratos_identities`,
+`kratos_auth_codes` and `kratos_auth_counters` (MongoDB: collections of the same names, with
+unique and TTL indexes). How they get there depends on who owns the schema:
+
+- **`panel.orm({ ... })`** (KratosJs builds the ORM): it adds the entities and runs their
+  migration at start, before plugin migrations. That needs `@mikro-orm/migrations`; without it,
+  start fails and asks for `{ updateSchema: true }`.
+- **`panel.orm(existingOrm)`**: KratosJs cannot add entities to your ORM. List them yourself:
+
+    ```typescript
+    import { MikroORM } from '@mikro-orm/core';
+    import { authEntities } from '@maxal_studio/kratosjs';
+
+    const orm = await MikroORM.init({ ...config, entities: [...appEntities, ...authEntities('sql')] });
+    panel.orm(orm);
+    ```
+
+    Start fails with that hint when they are missing, and checks the tables exist.
+
+- **You run the migrations** (for example under a separate database owner, with
+  `{ migrate: false, updateSchema: false }`): add the auth migration to your list. Start checks
+  that every table and column exists and runs **no** DDL:
+
+    ```typescript
+    import { authMigrations } from '@maxal_studio/kratosjs';
+
+    migrations: {
+    	migrationsList: [
+    		...authMigrations('postgresql').map(c => ({ name: c.name, class: c })), // or 'mysql', 'mariadb', 'sqlite'
+    		...yourMigrations,
+    	],
+    }
+    ```
+
+    The migration (`Migration20261221000000KratosAuthStore`) creates tables and indexes only
+    when missing, so it can run over tables an earlier `updateSchema` made.
+
+- If `npm run migration:create` diffs your entities against the database, list
+  `...authEntities('sql')` in `mikro-orm.config.ts` too, or the generated migration may drop the
+  `kratos_*` tables.
+
+Expired rows are pruned at start and every 24 hours.
+
 ## Linking Resources to Entities
 
 Resources reference entities via the static `entity` property (not `model`):

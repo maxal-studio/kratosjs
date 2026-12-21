@@ -430,6 +430,31 @@ export type { SerializedTabsBlock, SerializedTab } from './blocks/TabsBlock';
 
 // Auth
 export * from './auth';
+// Auth store (5.0 guards): the store contract, the MikroORM store, its tables, pruning
+export type {
+	AuthStore,
+	CodeResult,
+	SessionStage,
+	StoredIdentity,
+	StoredSession,
+	StoredToken,
+	AuthStorePruneResult,
+	MikroOrmAuthStoreOptions,
+	AuthMigrationClass,
+	AuthMigrationDialect,
+	AuthStorePruneOptions,
+	AuthStorePruneSchedule,
+	AuthStoreContractTestTools,
+	AuthStoreContractOptions,
+} from './auth/store/index.js';
+export {
+	MikroOrmAuthStore,
+	authEntities,
+	authMigrations,
+	AUTH_MIGRATION_NAME,
+	scheduleAuthStorePrune,
+	runAuthStoreContract,
+} from './auth/store/index.js';
 export { primaryKeyWhere } from './orm/primaryKey';
 export { mergeHooks } from './utils/panelHelpers';
 
