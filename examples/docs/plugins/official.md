@@ -4,17 +4,17 @@ These plugins are maintained with KratosJs and published on npm under `@maxal_st
 ([search npm for `kratosjs`](https://www.npmjs.com/search?q=kratosjs)). Each one is a
 regular [plugin](/plugins/overview): install it, add it to `panel.plugins([...])`, restart.
 
-| Plugin                                                  | What it adds                                               | Client UI | Needs  |
-| ------------------------------------------------------- | ---------------------------------------------------------- | --------- | ------ |
-| [Permissions](#permissions)                             | Roles, and per-role access to resources, pages and actions | yes       | an ORM |
-| [Two-factor authentication](#two-factor-authentication) | TOTP codes (authenticator apps) at sign-in                 | yes       | an ORM |
-| [Profile](#profile)                                     | A page where users edit their details and password         | yes       | an ORM |
-| [Logging](#logging)                                     | An audit log of every operation and media change           | no        | an ORM |
-| [CSV export](#csv-export)                               | An **Export CSV** button on every table                    | no        | —      |
+| Plugin                                                  | What it adds                                                 | Client UI | Needs  |
+| ------------------------------------------------------- | ------------------------------------------------------------ | --------- | ------ |
+| [Permissions](#permissions)                             | Roles, and per-role access to resources, pages and actions   | yes       | an ORM |
+| [Two-factor authentication](#two-factor-authentication) | TOTP codes (authenticator apps) at sign-in and to confirm    | yes       | an ORM |
+| [Profile](#profile)                                     | Details, password, sessions and tokens of the signed-in user | yes       | an ORM |
+| [Logging](#logging)                                     | An audit log of operations, media changes and sign-ins       | no        | an ORM |
+| [CSV export](#csv-export)                               | An **Export CSV** button on every table                      | no        | —      |
 
-**Versions.** A plugin's major version follows KratosJs: plugin `4.x` needs
-`@maxal_studio/kratosjs` `^4.0.0`; for KratosJs 3 install the plugin's `3.x`
-(`npm install @maxal_studio/kratosjs-plugin-<name>@3`).
+**Versions.** A plugin's major version follows KratosJs: plugin `5.x` needs
+`@maxal_studio/kratosjs` `^5.0.0`; for KratosJs 4 install the plugin's `4.x`
+(`npm install @maxal_studio/kratosjs-plugin-<name>@4`).
 
 **Client parts load themselves.** A plugin with a client UI declares it in its
 `package.json` (`"kratosjs": { "client": "…/client" }`), and the admin entry's
@@ -61,8 +61,8 @@ panel
   itself anything.
 - A role's slug never changes after create, a role users still have cannot be deleted, and
   `{ fixedRoles: true }` stops roles being created, deleted or renamed at all. The editor's save
-  runs the `admin-roles` resource hooks, and `{ requireFreshAuth: true }` makes it ask for a
-  fresh sign-in confirmation.
+  runs the `admin-roles` resource hooks and needs a recent sign-in or confirmation (core's
+  fresh-auth action `'permissions.save'`; `{ requireFreshAuth: false }` turns it off).
 - Apps that run their own migrations import `entities`, `migrations` and
   `roleColumnMigration({ table: 'user' })` (the `role_id` column on your user table).
 
@@ -73,9 +73,10 @@ Full guide: the plugin's
 
 `@maxal_studio/kratosjs-plugin-2fa` — adds a 6-digit code step to sign-in for users who turned
 it on, and a **Security › Two-factor authentication** page where each user enables, checks or disables
-their authenticator app. Built on [auth challenges](/plugins/auth-plugins), so the attempt
-limits of `panel.auth({ challengeAttempts })` apply. Each code is accepted once, and enabling or
-disabling allows 5 wrong codes per user in 15 minutes.
+their authenticator app. Built on [auth challenges](/plugins/auth-plugins) and a confirm method:
+a user with 2FA confirms who they are with a code (`requireFreshAuth(panel, { methods: ['totp'] })`).
+Each code is accepted once, and every wrong code, at sign-in, in the confirm dialog or on the
+settings page, counts on one budget per user (`auth({ factorAttempts })`, 10 per 15 minutes).
 
 ```bash
 npm install @maxal_studio/kratosjs-plugin-2fa
@@ -98,19 +99,23 @@ panel
 ```
 
 - `issuer` (default `'KratosJs'`) is the account label in authenticator apps.
-- `encryptionKey` encrypts TOTP secrets at rest (AES-256-GCM). Without it the key is derived
-  from the app secret (`auth({ secret })`), so changing the secret makes the stored secrets
-  unreadable: set your own key in production. Upgrading from 4.x keeps them readable when the
-  app passes its old secret value as `secret`. To change it, pass the old key in `previousEncryptionKeys`: secrets
-  saved with it still work and are saved again with the new key when used.
+- `encryptionKey` encrypts TOTP secrets at rest (AES-256-GCM). It is **required** unless
+  `NODE_ENV` is `development` or `test` (`start()` fails without it). Secrets saved by 4.x (under
+  a key derived from the app secret) still open: `previousEncryptionKeys` defaults to that key.
+  Run `plugin.reencryptAll()` once, then set `previousEncryptionKeys: []`. To change the key
+  later, pass the old one in `previousEncryptionKeys`.
 - `required` (`true` or `(user) => boolean`) makes users set up 2FA at sign-in, right after
   the password: a set-up step (QR code, key, confirm with a code), then a step that shows
   the recovery codes until the user confirms they saved them. Both steps last 30 minutes.
 - Enabling gives one-time recovery codes (`recoveryCodes`, default 10), stored hashed. One
-  works in place of a code at sign-in or to turn 2FA off; `plugin.reset(userId)` turns a
-  user's 2FA off for support.
-- Turning 2FA off needs a current code or a recovery code, and an active setup cannot be
-  replaced until it is turned off, so a stolen session cannot swap in its own authenticator.
+  works in place of a code at sign-in or to turn 2FA off, never to confirm (step-up).
+- Setting up, turning off and replacing recovery codes need a recent sign-in or confirmation;
+  turning off needs a current code or a recovery code, and an active setup cannot be replaced
+  until it is turned off, so a stolen session cannot swap in its own authenticator.
+- `plugin.resetAction({ authorize })` is an admin action that turns a user's 2FA off with a
+  reason and a fresh confirmation, and ends that user's sessions and tokens.
+- The settings routes and the reset emit `two_factor_*` [auth events](/authentication/overview#auth-events) (ids
+  only); the logging plugin stores them.
 
 Full guide: [Auth Challenge Plugins](/plugins/auth-plugins) and the plugin's
 [README](https://www.npmjs.com/package/@maxal_studio/kratosjs-plugin-2fa).
@@ -118,9 +123,13 @@ Full guide: [Auth Challenge Plugins](/plugins/auth-plugins) and the plugin's
 ## Profile
 
 `@maxal_studio/kratosjs-plugin-profile` — a **Profile** page where the signed-in user edits
-their name, email, phone and avatar, and changes their password (the current password is
-required to change the password or the email). The page reads and writes only those fields; the password hash never leaves the
-server.
+their name, email, phone and avatar, and changes their password (the current password, or a
+recent sign-in or confirmation, is required to change the password or the email). The page
+reads and writes only those fields; the password hash never leaves the server. A password
+change gives this session a new id and ends every other session and personal access token of
+the user. The **Security** tab lists where the user is signed in (with **Sign out other
+sessions**), their tokens (with **Revoke**) and, when the panel offers OAuth sign-in, the
+linked accounts.
 
 ```bash
 npm install @maxal_studio/kratosjs-plugin-profile
@@ -143,12 +152,15 @@ Full guide: the plugin's
 
 ## Logging
 
-`@maxal_studio/kratosjs-plugin-logging` — records every create, update, delete, list, view,
-custom action and error, plus every media upload and delete (`media.upload`, `media.delete`,
-`media.error`), with the user, and shows them in a **Logs** section. Server-only. Sensitive
-fields (passwords, hashes, secrets, tokens, API keys, auth headers and cookies, 2FA codes,
-card and identity numbers) are stored as `[redacted]`, and secrets in error messages are
-scrubbed.
+`@maxal_studio/kratosjs-plugin-logging` — records every create, update, delete, custom action
+and error (and, if asked, lists and views), every media upload and delete (`media.upload`,
+`media.delete`, `media.error`), and the auth events (sign-ins, refused sign-ins with a keyed
+hash of the address, sign-outs, 2FA, confirmations, revoked sessions and tokens), with the
+user, and shows them in a **Logs** section. Server-only. Sensitive fields (passwords, hashes,
+secrets, tokens, API keys, auth headers and cookies, 2FA codes, card and identity numbers) are
+stored as `[redacted]`, list searches are redacted, secrets in error messages are scrubbed, and
+`redact`, `hashFields`, `logErrors` and `retentionDays` control what is kept and for how long.
+Rows hold IP addresses: they are personal data.
 
 ```bash
 npm install @maxal_studio/kratosjs-plugin-logging
@@ -157,7 +169,7 @@ npm install @maxal_studio/kratosjs-plugin-logging
 ```ts
 import { LoggingPlugin } from '@maxal_studio/kratosjs-plugin-logging';
 
-panel.resources([UserResource /* , ... */]).plugins([new LoggingPlugin()]);
+panel.resources([UserResource /* , ... */]).plugins([new LoggingPlugin({ retentionDays: 180 })]);
 ```
 
 Full guide: the plugin's

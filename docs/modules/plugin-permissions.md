@@ -100,13 +100,13 @@ Form: hidden `role` (+ visible on view), `name` (required, 2–100), `descriptio
 | Route                          | Handler (`src/permissionsController.ts`)                                                              |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------- |
 | `GET /permissions/data?role=`  | `getPermissions` `:91-118` — by slug; default role `"editor"`; arrays → `{name:true}` maps for the UI |
-| `POST /permissions/save?role=` | `savePermissions` `:166-226` (+ the fresh-auth step when configured)                                  |
+| `POST /permissions/save?role=` | `savePermissions` `:166-226` (+ the fresh-auth step, on by default)                                   |
 | `GET /permissions/roles`       | `getAllRoles` `:228-252` — all rows except super admin roles (`isSuperAdminRole`)                     |
 | `GET /permissions/structure`   | `getStructure` → `getPanelStructureData`                                                              |
 
 `savePermissions`: body `{ role, resources, pages }`; 400 `role_required`; without `?role=` it answers a redirect to `editorUrl(role)`; body role ≠ query role → 400 `role_mismatch`; unknown slug → 404 `role_not_found` (it no longer creates roles); super admin role → 400 `super_admin_role`. Then `panel.createResourceInstance(admin-roles).update(id, { [EDITOR_PERMISSIONS]: normalized })`, so every `admin-roles` hook runs (the app's, the logging plugin's), with `ctx.user` from the request context.
 
-Fresh auth: `requireFreshAuth: true | { within?, methods? }` puts `requireFreshAuth(panel, opts)` from core before the save handler (`freshAuthMiddleware`, `:563-576`); `register()` throws when core has no `requireFreshAuth`. **TODO(G2):** the call matches G2's `requireFreshAuth(panel, { within, methods })` (core worktree `theme-g2-signin`, not on main yet); no test goes through it (test `test/editorSave.test.ts` "requireFreshAuth …" checks only the refusal and returns early once core has it): add one when G2 lands.
+Fresh auth (on by default, E2): `freshAuthMiddleware` (`:563-567`) puts core's `requireFreshAuth(panel, 'permissions.save')` before the save handler, so the app's `auth({ freshAuth: { require: { 'permissions.save': … } } })` applies (`false` there turns it off). The option takes `true` (default, the action name), `false` (no step) or `{ within?: string | number, methods? }` (options passed instead of the name; the app's `'permissions.save'` setting then does not apply). Tested through real core in `test/editorSave.test.ts` ("fresh auth for the save (on by default)": 403 `fresh_auth_required` for an `actingAs` client, 200 after `POST /auth/confirm`, 200 right after a sign-in, `false` turns it off). `test/panel.ts` turns `'permissions.save'` off in the app config by default (`freshAuth` start option) so other tests can save as `actingAs`.
 
 ## Config (`PermissionsPluginOptions`, `src/PermissionsPlugin.ts:143-169`)
 
@@ -115,7 +115,7 @@ Fresh auth: `requireFreshAuth: true | { within?, methods? }` puts `requireFreshA
 | `superAdminRoleIds` | none; slug `admin` is always super admin |
 | `userEntityName`    | `'User'`                                 |
 | `fixedRoles`        | `false`                                  |
-| `requireFreshAuth`  | off                                      |
+| `requireFreshAuth`  | `true` (core's `'permissions.save'`)     |
 
 ## Migrations for apps that run their own
 
@@ -134,7 +134,7 @@ Fresh auth: `requireFreshAuth: true | { within?, methods? }` puts `requireFreshA
 ## Dependency on core
 
 Peers: `@maxal_studio/kratosjs ^5.0.0`, `@maxal_studio/kratosjs-react ^5.0.0`, `@mikro-orm/core ^7.0.0`, `@mikro-orm/migrations ^7.0.0` (optional), `react ^19`, `react-hook-form ^7`.
-Uses core 5: `DataOperation`/`DataFilterDetails`, `panel.auth()` (`getGuardNames`, `getGuard`, `getUserSource`), `getRequestContext`, `panel.resourceTable`, `createResourceInstance(...).update`, `ConflictError`/`NotFoundError`/`BadRequestError`/`ForbiddenError` with `{ code }`, `sqlDialect`, `Plugin.boot()`, and (optional, G2) `requireFreshAuth`.
+Uses core 5: `DataOperation`/`DataFilterDetails`, `panel.auth()` (`getGuardNames`, `getGuard`, `getUserSource`), `getRequestContext`, `panel.resourceTable`, `createResourceInstance(...).update`, `ConflictError`/`NotFoundError`/`BadRequestError`/`ForbiddenError` with `{ code }`, `sqlDialect`, `Plugin.boot()`, and `requireFreshAuth`.
 Tests use the installed copy in `node_modules/@maxal_studio/kratosjs`: install core's packed build (`npm pack` in core, then `npm install --no-save <tgz>` in the plugin), never `file:`.
 
 ## Build / test

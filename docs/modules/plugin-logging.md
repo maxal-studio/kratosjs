@@ -1,106 +1,119 @@
 # plugin-logging — `@maxal_studio/kratosjs-plugin-logging`
 
-Repo: `/Users/dajanvulaj/Sites/kratosjs-plugin-logging` (its own git repo, a sibling of this one). Version 4.0.0. Paths are relative to that repo unless prefixed "core".
+Repo: `/Users/dajanvulaj/Sites/kratosjs-plugin-logging` (its own git repo, a sibling of this one). Version 5.0.0 (branch `v5`). Paths are relative to that repo unless prefixed "core".
 
 ## Purpose
 
-Audit log of panel operations written to a `Log` table/collection, plus a read-only `logs` resource to browse it. Server-only: no client bundle (`package.json` has no `kratosjs.client` field and no `./client` export, `package.json:8-14`). Works on MongoDB and SQL (`src/LoggingPlugin.ts:145-149`).
+Audit log of panel operations and auth events written to a `Log` table/collection, plus a read-only `logs` resource to browse it. Server-only: no client bundle (`package.json` has no `kratosjs.client` field and no `./client` export). Works on MongoDB and SQL.
 
 ## Location & layout
 
-| Path                                                          | Role                                                                                                |
-| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `src/index.ts`                                                | Barrel                                                                                              |
-| `src/LoggingPlugin.ts`                                        | Plugin, options, hook wiring, redaction (`redact`, `isSensitiveField`, `scrubSecrets`), row writers |
-| `src/entities/Log.ts`                                         | `createLogEntity(driver)` → `EntitySchema` `Log`                                                    |
-| `src/LoggerResource.ts`                                       | Resource slug `logs` (read-only form/table, tabs per operation)                                     |
-| `src/migrations/sql/Migration20250103000001CreateLogTable.ts` | Creates `log` + 2 indexes (PG / SQLite / MySQL)                                                     |
-| `src/migrations/sql/Migration20261215000001AddLogIp.ts`       | Adds `ip` (re-runnable: `hasColumn` check)                                                          |
-| `src/lang/en.ts`, `src/lang/sq.ts`                            | Namespace `logging`                                                                                 |
+| Path                                                                | Role                                                                                                           |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `src/index.ts`                                                      | Barrel                                                                                                         |
+| `src/LoggingPlugin.ts`                                              | Plugin, options, hook wiring, auth-event subscription, retention, redaction/hashing, row writers               |
+| `src/schema.ts`                                                     | `entities(driver)` and `migrations` (the ordered SQL migration list) for apps that run their own migrations    |
+| `src/entities/Log.ts`                                               | `createLogEntity(driver)` → `EntitySchema` `Log` (with its indexes)                                            |
+| `src/LoggerResource.ts`                                             | Resource slug `logs` (`static readOnly = true`, tabs per operation, a **Sign-in** tab for `resource = 'auth'`) |
+| `src/migrations/sql/Migration20250103000001CreateLogTable.ts`       | Creates `log` + 2 indexes (PG / SQLite / MySQL)                                                                |
+| `src/migrations/sql/Migration20261215000001AddLogIp.ts`             | Adds `ip` (re-runnable: `hasColumn` check)                                                                     |
+| `src/migrations/sql/Migration20261221000001AddLogTimestampIndex.ts` | `log_timestamp_index` on `timestamp` (`create index if not exists`; MySQL checks `information_schema` first)   |
+| `src/lang/en.ts`, `src/lang/sq.ts`                                  | Namespace `logging`                                                                                            |
+| `test/panel.ts`, `test/logging5.test.ts`                            | A real core `Panel` (SQLite memory, session + token guards) and the 5.0 tests                                  |
 
 ## Public API (`src/index.ts`)
 
-`LoggingPlugin`, `LoggingPluginOptions`, `LoggedOperation`, `redact`, `isSensitiveField`, `scrubSecrets`, `LoggerResource`, `createLogEntity`, `ILog`.
-The migration classes are **not** exported from the barrel; they are registered internally on SQL drivers only (`src/LoggingPlugin.ts:175-177`).
+`LoggingPlugin`, `LoggingPluginOptions`, `LoggedOperation`, `LoggedError`, `RedactErrorContext`, `AUTH_EVENTS`, `redact`, `isSensitiveField`, `scrubSecrets`, `LoggerResource`, `createLogEntity`, `ILog`, `entities(driver = 'sql')`, `migrations`, and the three migration classes. The plugin still registers its migrations itself on SQL drivers (a class listed twice runs once, by name).
 
-## What it hooks (`register()`, `src/LoggingPlugin.ts:166-197`)
+Instance methods: `prune({ olderThan?, batchSize? }): Promise<number>` (`src/LoggingPlugin.ts:346`), `stop()` (`:337`, clears the daily prune timer), `boot(em, panel)` (`:323`, called by core).
 
-- **Resource hooks** — for every resource already in `panel.getResources()` except `LoggerResource` (`:182-186`), via `panel.registerResourceHooks` (core merges with existing hooks, core `src/Panel.ts:2577-2590`). Mapping (`createLoggingHooks`, `:199-214`), each only if its operation is enabled:
-    - `create`→`afterCreate`, `update`→`afterUpdate`, `delete`→`afterDelete`, `list`→`afterList`, `listRelated`→`afterListRelated`, `findById`→`afterFindById`, `action`→`afterAction`, `error`→`onError`.
-- **Media hooks** — only when `'media'` is enabled: `afterMediaUpload`, `afterMediaDelete`, `onMediaError` via `panel.registerMediaHooks` (`:190-196`). Rows get operation `media.upload` / `media.delete` / `media.error`.
-- **Auth hooks: none.** Logins, 2FA and logouts are not logged. Core 5.0 emits auth events (`panel.auth().on('signed_in' | 'sign_in_failed' | 'challenge_failed' | …)`, ids only; see `auth.md`) for the plugin to subscribe to (theme E).
+## What it hooks
+
+- **Resource hooks** (`hookResources` `:367`) — every resource in `panel.getResources()` except `LoggerResource`, once each (a `hooked` set): at `register()` and again at `boot()`, so resources that plugins listed **after** this one register are logged too. Mapping (`createLoggingHooks` `:563`), each only if its operation is enabled: `create`→`afterCreate`, `update`→`afterUpdate`, `delete`→`afterDelete`, `list`→`afterList`, `listRelated`→`afterListRelated`, `findById`→`afterFindById`, `action`→`afterAction`, `error`→`onError`.
+- **Media hooks** — only when `'media'` is enabled: `afterMediaUpload`, `afterMediaDelete`, `onMediaError` (`panel.registerMediaHooks`). Operations `media.upload` / `media.delete` / `media.error`.
+- **Auth events** (Gamnoid #11; `subscribeAuthEvents` `:377`) — when `'auth'` is enabled (default), `panel.getAuthService().on(name, …)` for each of `options.authEvents ?? AUTH_EVENTS` (`:142`: core's `signed_in`, `sign_in_failed`, `signed_out`, `challenge_passed/failed`, `session_revoked`, `token_created/revoked`, `identity_linked/unlinked`, `fresh_auth_passed/failed`, `password_reset_*`, `email_change_requested`, `email_changed`, and the 2FA plugin's `two_factor_*`). Row (`logAuthEvent` `:392`): `resource: 'auth'`, `operation: 'auth.<event>'`, `userId` = `actorId ?? userId`, `recordId` = the subject user (or the token id), `ip`, `data` = the payload minus `ip`/`userId`/`actorId`, through `redactValue`, `tokenId` kept as is, plus `subjectId`/`actorId` when they differ. `sign_in_failed` adds `identifier`: HMAC-SHA256 (32 hex) of the trimmed, lower-cased `email`/`username`/`identifier` of the request body (`getRequestContext().request.body`; core's auth routes run inside the request context), key `panel.deriveKey('logging:identifier')` (`identifierHash` `:424`).
 
 ## Row contents
 
-`write()` (`:220-224`) uses a **fork** of `panel.getEm()` and its own `flush`, so it never flushes the request's pending changes. Every writer catches and sends failures to `getLogger().error` (`:266-268` etc.) — logging never fails the request.
+`write()` (`:584`) uses a **fork** of `panel.getEm()` and its own `flush`. Every writer catches and sends failures to `getLogger().error` — logging never fails the request.
 
-Common columns (`common()`, `:234-243`): `resource` (slug), `recordId` (first id), `userId` (string), `ip` (only if it parses as IPv4/IPv6 and ≤ 64 chars, `storableIp` `:111-113`), `timestamp`.
+Common columns (`common()`, `:598`): `resource` (slug), `recordId` (first id), `userId` (string), `ip` (only if it parses as IPv4/IPv6 and ≤ 64 chars, `storableIp`), `timestamp`.
 
-| Operation          | `data` (default)                        | Extra with `logRecordData: true` |
-| ------------------ | --------------------------------------- | -------------------------------- |
-| create / findById  | `{ ids }`                               | `records` (redacted)             |
-| update             | `{ ids, fields: Object.keys(changes) }` | `changes` (redacted from/to)     |
-| delete             | `{ ids }`                               | — (never records)                |
-| list / listRelated | `{ count, params: redact(params) }`     | `records` (redacted)             |
-| action             | `{ action, ids }`                       | `formData`, `result` (redacted)  |
+| Operation          | `data` (default)                                | Extra with `logRecordData: true`                                                                              |
+| ------------------ | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| create / findById  | `{ ids }`                                       | `records`                                                                                                     |
+| update             | `{ ids, fields: Object.keys(changes) }`         | `changes` (from/to)                                                                                           |
+| delete             | `{ ids }`                                       | — (never records)                                                                                             |
+| list / listRelated | `{ count, params: listParams(params) }`         | `records`                                                                                                     |
+| action             | `{ action, ids }`                               | `formData`, `result` (`actionResult` `:508`: `download` → `{ filename, contentType, bytes }`, never the body) |
+| error              | `{ operation, action? }` (the failed operation) | `input` (else `{ ids }`)                                                                                      |
 
-`logError` (`:290-306`): `operation: ctx.operation` (the failed operation, e.g. `create` — **not** `'error'`), `error: { name, message: scrubSecrets(message), stack: scrubSecrets(stack) }`, `input: logRecordData ? redact(ctx.input) : { ids }`.
-Media rows (`:308-352`): `recordId` = storage key; `data` = `{ filename, path, contentType, bucket, key, url, fieldName }`; media errors add `error` like above.
+Values in `records`, `changes`, `formData`, `result`, `input` go through `redactValue` (`:451`) and `capped` (> 64 KB JSON → `'[truncated]'`, `MAX_VALUE_BYTES` `:242`).
+`listParams` (`:481`): keeps `page`, `perPage`, `sort`, `sortDirection`, `searchFields`, `searchModes`, `skipCount`; `search` → `'[redacted]'`; `filters`/`queryBuilders` keep their names with `'[redacted]'` values; `scope` dropped. `redact: { params: false }` stores `redactValue(params)` instead.
 
-## Redaction
+`logError` (`:657`, Gamnoid #47): `operation: 'error'`, `error` = `errorDetails()` (`:532`): `{ name, code?, status? }`, plus `message`/`stack` (through `scrubSecrets`) when `logErrors` is `'full'` (default); `redactError(error, { resource, operation, userId })` replaces it (null → no details; a throw → code only); string values go through `scrubSecrets`. Media errors use the same.
+Media rows: `recordId` = storage key; `data` = `{ filename, path, contentType, bucket, key, url, fieldName }`; no `ip`.
 
-- `isSensitiveField(name)` (`:72-79`): lower-cased, `-`/`_` stripped; sensitive if exactly `pass|hash|salt`, ends with `otp|pin|cvv|cvc|ssn|iban|jwt`, or contains any of `SENSITIVE_PARTS` (`password`, `secret`, `token`, `apikey`, `cookie`, `authorization`, `totp`, `recoverycode`, `cardnumber`, … `:16-45`).
-- `redact(value)` (`:86-98`): deep copy with sensitive keys → `'[redacted]'`; calls `toJSON()` first; `Date` kept; deeper than 8 levels → `'[truncated]'` (`MAX_REDACT_DEPTH`, `:50`).
-- `scrubSecrets(text)` (`:67-70`): regexes `SECRET_PATTERNS` (`:53-64`) for JWTs, `Bearer/Basic` creds, URL passwords, `key=value` and JSON `"password": "…"` pairs, and the duplicate value in Mongo/MySQL/PostgreSQL unique-constraint messages.
+## Redaction and hashing
+
+- `isSensitiveField(name)`: lower-cased, `-`/`_` stripped; sensitive if exactly `pass|hash|salt`, ends with `otp|pin|cvv|cvc|ssn|iban|jwt`, or contains any of `SENSITIVE_PARTS` (`password`, `secret`, `token`, `apikey`, `cookie`, `authorization`, `totp`, `recoverycode`, `cardnumber`, …).
+- `redact(value)` (exported): deep copy, sensitive keys → `'[redacted]'`, `toJSON()` first, `Date` kept, > 8 levels → `'[truncated]'`. The plugin's own `redactValue` adds `redact.fields` (→ `'[redacted]'`) and `hashFields` (→ `hmac:<16 hex>`, HMAC-SHA256 with `deriveKey('logging:hash-fields')`, strings trimmed and lower-cased; an update's `{ from, to }` hashes both; without an auth secret → `'[redacted]'`). Names are compared without case, `-` and `_`.
+- `scrubSecrets(text)`: JWTs, `Bearer/Basic` creds, URL passwords, `kjs_…` personal access tokens, `key=value` pairs (`password|passwd|pwd|secret|token|api_key|access_token|refresh_token|code|payload`), the same JSON keys with a string, object, array or scalar value, and the duplicate value in Mongo/MySQL/PostgreSQL unique-constraint messages.
+
+## Retention (Gamnoid #21)
+
+`retentionDays` (positive number; validated in the constructor): `boot()` runs `prune()` once (not awaited; failures logged) and `setInterval(prune, 24h).unref()`. `prune()` deletes rows with `timestamp < now - days` in batches (`find` ids ordered by `timestamp`, `nativeDelete` by id; 1000 per batch). No option → nothing is pruned. The timer is per process: with several instances each prunes (idempotent).
 
 ## Log entity & migrations
 
-Entity (`src/entities/Log.ts:20-36`): `idProps(driver)`, `resource` string, `operation` string, `recordId?`, `userId?`, `ip?` strings, `timestamp` Date (`onCreate`), `data`, `error`, `input` json nullable. **No indexes declared on the entity.**
-SQL table (`Migration20250103000001CreateLogTable.ts`): `operation varchar(50)`, json/jsonb columns, indexes `log_resource_timestamp_index (resource, timestamp)` and `log_operation_timestamp_index (operation, timestamp)` (`:25-26`, `:43-44`, `:58-59`). `ip` is `varchar(64)` / `text` on SQLite (`Migration20261215000001AddLogIp.ts:14-16`).
+Entity (`src/entities/Log.ts`): `idProps(driver)`, `resource`, `operation`, `recordId?`, `userId?`, `ip?`, `timestamp` Date (`onCreate`), `data`, `error`, `input` json nullable; **indexes** `log_timestamp_index (timestamp)`, `log_resource_timestamp_index (resource, timestamp)`, `log_operation_timestamp_index (operation, timestamp)` (Gamnoid #46), the same names as the migrations, so `updateSchema` and MongoDB get them and the schema diff after the migrations has no index change (tested in `migrations.test.ts`).
+SQL table (`Migration20250103000001CreateLogTable.ts`): `operation varchar(50)`, json/jsonb columns, the two composite indexes. `ip` is `varchar(64)` / `text` on SQLite.
 
 ## The `logs` resource (`src/LoggerResource.ts`)
 
-Slug `logs`, `canCreate = canEdit = canDelete = false` (`:20-22`) → read-only. Form fields are all `.readOnly()` (`:36-47`; `input` is not shown). Table: resource, operation, status badge (Error when `error` non-null), error message, recordId, userId, ip, timestamp; `DateFilter('timestamp')`; default sort `timestamp desc`; tabs `error` (`isNotNullRule('error')`), `findById`, `list`, `listRelated`, `action`, `create`, `update`, `delete`, `media.upload`, `media.delete` (`:77-138`). `LoggerResource.entity` is a **static** assigned in `register()` (`src/LoggingPlugin.ts:179`).
+Slug `logs`, `static readOnly = true` plus `canCreate = canEdit = canDelete = false`. Form fields all `.readOnly()`. Table: resource, operation, status badge (Error when `error` non-null), error message, recordId, userId, ip, timestamp; `DateFilter('timestamp')`; default sort `timestamp desc`; tabs `auth` (Sign-in, `resource = 'auth'`), `error` (`isNotNullRule('error')`), `findById`, `list`, `listRelated`, `action`, `create`, `update`, `delete`, `media.upload`, `media.delete`. `LoggerResource.entity` is a **static** assigned in `register()`.
 
-## Config (`LoggingPluginOptions`, `src/LoggingPlugin.ts:127-143`)
+## Config (`LoggingPluginOptions`, `src/LoggingPlugin.ts:189`)
 
-| Option          | Default                                                                                | Notes                                                                     |
-| --------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `operations`    | `['create','update','delete','action','error','media']` (`DEFAULT_OPERATIONS`, `:143`) | Reads (`list`, `listRelated`, `findById`) are opt-in: one row per request |
-| `logRecordData` | `false` (`:159`, strict `=== true`)                                                    | Stores values (redacted). Everyone who can open Logs reads them           |
-
-**Retention: none.** There is no pruning, TTL or cleanup code in the plugin; old rows stay until the app deletes them.
+| Option          | Default                                                                                       | Notes                                                                           |
+| --------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `operations`    | `['create','update','delete','action','error','media','auth']` (`DEFAULT_OPERATIONS`, `:236`) | Reads (`list`, `listRelated`, `findById`) are opt-in: one row per request       |
+| `logRecordData` | `false` (strict `=== true`)                                                                   | Stores values (redacted, hashed, capped). Everyone who can open Logs reads them |
+| `retentionDays` | none (keep everything)                                                                        | See Retention                                                                   |
+| `redact`        | `{ fields: [], params: true }`                                                                | `fields`: always `'[redacted]'`; `params`: list search/filter values redacted   |
+| `hashFields`    | `[]`                                                                                          | `hmac:<16 hex>`                                                                 |
+| `logErrors`     | `'full'`                                                                                      | `'code-only'`: name, code, status                                               |
+| `redactError`   | none                                                                                          | `(error, ctx) => LoggedError \| null`                                           |
+| `authEvents`    | `AUTH_EVENTS`                                                                                 | Which auth events to log when `'auth'` is on                                    |
 
 ## Extension points
 
-- Use `redact` / `scrubSecrets` / `isSensitiveField` in your own hooks to keep secrets out of other logs.
+- Use `redact` / `scrubSecrets` / `isSensitiveField` in your own hooks.
 - Restrict who sees `logs` with the permissions plugin (resource slug `logs`); the plugin itself does no access control.
+- Other plugins' events: add their names to `authEvents` (any name core's emitter accepts).
 
 ## Gotchas
 
-- **Only resources registered before the plugin are hooked** (`:182` iterates at `register()` time). Core calls plugins' `register()` in `panel.plugins([...])` order during `start()` (core `src/Panel.ts:1615-1634`): app resources are covered, but resources added by plugins listed **after** LoggingPlugin (e.g. PermissionsPlugin's `admin-roles`) are not logged. Put LoggingPlugin last.
-- Error rows carry the failed operation name (`:295`), so a failed create appears both in the `error` tab and the `create` tab (badge "Error"). There is no `media.error` tab, but those rows show under `error`.
-- Media rows have no `ip` (`logMedia` / `logMediaError` don't call `common()`, `:310-347`).
-- Media errors are logged only when `'media'` is enabled, regardless of `'error'` (`:190`).
-- No auth events are logged; the permissions plugin's `/permissions/save` writes directly with the EM (no resource hooks), so permission changes are not logged either.
-- Entity declares no indexes and `ip` as a plain string: with `updateSchema`/schema generator (no migrations) or on MongoDB you get no indexes, and `ip` becomes `varchar(255)`.
-- `LoggerResource.entity` is a module-level static (`:179`): two panels in one process with different drivers would share the last one.
-- `storableIp` drops an over-long or non-IP value (client-controlled with `trustProxy`) instead of failing the insert (`:106-113`).
+- Rows are personal data (user ids, IPs, user agents in media metadata, record values with `logRecordData`): the README says so; set `retentionDays`.
+- The identifier hash reads the request body of the current request context: a `sign_in_failed` emitted outside a request (none in core today) has no `identifier`.
+- `hashFields` and the identifier hash use keys derived from the auth secret: rotating the secret changes new hashes (old rows keep the old ones).
+- Media rows have no `ip`; media errors are logged only when `'media'` is enabled.
+- `LoggerResource.entity` is a module-level static: two panels in one process with different drivers would share the last one.
+- `storableIp` drops an over-long or non-IP value (client-controlled with `trustProxy`) instead of failing the insert.
+- No plugin stop hook in core: `stop()` must be called by the app (tests) to clear the prune timer; it is `unref`'d, so it never keeps the process alive.
 
 ## Dependency on core
 
-Peers (`package.json:30-39`): `@maxal_studio/kratosjs ^4.0.0`, `@mikro-orm/core ^7.0.0`, `@mikro-orm/migrations ^7.0.0` (optional). No runtime deps.
-Core imports: `Plugin, Panel, ResourceClass, HookContext, MediaHookContext, getLogger, BaseResource, FormBuilder, TextInput, Textarea, TableBuilder, TextColumn, BadgeColumn, DateFilter, equalsRule, isNotNullRule, t, idProps, DriverKind, sqlDialect, sqlSchema`. Panel methods: `getDriverKind, registerTranslations, registerEntities, registerMigrations, registerResource, getResources, registerResourceHooks, registerMediaHooks, getEm`. Relies on `HookContext.ip` (core `src/resource/types.ts:262-263`, from `req.ip` honouring `trustProxy`).
-Tests use the installed copy in `node_modules/@maxal_studio/kratosjs` (4.0.0), not this repo's `src/`.
+Peers: `@maxal_studio/kratosjs ^5.0.0`, `@mikro-orm/core ^7.0.0`, `@mikro-orm/migrations ^7.0.0` (optional). No runtime deps.
+Core imports: `Plugin, Panel, ResourceClass, HookContext, MediaHookContext, getLogger, getRequestContext, BaseResource, FormBuilder, TextInput, Textarea, TableBuilder, TextColumn, BadgeColumn, DateFilter, equalsRule, isNotNullRule, t, idProps, DriverKind, sqlDialect, sqlSchema`. Panel methods: `getDriverKind, registerTranslations, registerEntities, registerMigrations, registerResource, getResources, registerResourceHooks, registerMediaHooks, getEm, getAuthService, deriveKey`. Relies on `HookContext.ip` (from `req.ip` honouring `trustProxy`).
+Tests use the installed core in `node_modules/@maxal_studio/kratosjs`, not this repo's `src/`: install core's packed tarball with `npm install --no-save <core.tgz>` (never `file:`).
 
 ## Build / test
-
-From `package.json:19-23`:
 
 ```sh
 cd /Users/dajanvulaj/Sites/kratosjs-plugin-logging
 npm run build    # rm -rf dist && tsc -p tsconfig.server.json
-npm test         # vitest run (src/**/*.test.ts)
-npx vitest run src/LoggingPlugin.test.ts
+npm test         # vitest run (src/**/*.test.ts and test/**/*.test.ts)
+npx vitest run test/logging5.test.ts                  # real Panel: auth events, retention, redaction, errors, exports
 npx vitest run src/migrations/sql/migrations.test.ts   # SQLite; TEST_POSTGRES_URL / TEST_MYSQL_URL for others
 ```

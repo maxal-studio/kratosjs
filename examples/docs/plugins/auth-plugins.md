@@ -77,6 +77,12 @@ Key rules:
 - Changing or removing an active factor needs proof of that factor (a current code), not just
   a signed-in session: refuse a new setup while one is active, and require a code to turn it
   off. Otherwise a stolen session can replace the user's authenticator.
+- Setting a factor up, turning it off and replacing its backup codes also need a recent sign-in
+  or confirmation: call `panel.auth().assertFreshAuth(req, '2fa.setup')` (or `'2fa.disable'`,
+  `'2fa.regenerate'`) before checking the code, so a refused request does not use the code up.
+- Count wrong codes on core's budget, one per user per factor, shared with sign-in and
+  `POST /auth/confirm`: `panel.auth().factors.blocked(...)`, then `failed(...)` or
+  `succeeded(...)` (`'totp'`, the user source, the user id).
 - Store challenge state on a side entity keyed by user id — the same convention the
   permissions plugin uses for its role relation. Do not patch the host `User` entity.
 
@@ -150,6 +156,25 @@ Don't disable the submit button until the answer looks complete, and don't set `
 on a code field: a pasted `123 456` gets cut. Check the answer on submit and say what is
 missing at the field.
 
+## Confirming with the factor (step-up)
+
+Register the factor as a confirm method too, so `POST /auth/confirm` and
+`requireFreshAuth(panel, { methods: ['totp'] })` can use it:
+
+```ts
+panel.registerConfirmMethod({
+	name: 'totp',
+	challengeTypes: ['2fa-totp'], // that sign-in step counts as a confirmation and shares the budget
+	isAvailable: async user => !!(await findSecret(panel.getEm().fork(), user.id))?.enabled,
+	verify: async (user, payload) => checkTotpOnly(user.id, (payload as { code?: string })?.code),
+});
+```
+
+The admin panel's confirm dialog renders the challenge's client component (the one for
+`'2fa-totp'`) **without `data`**: show backup or recovery options only when the sign-in step
+sends them in its data (the 2FA plugin sends `{ recovery: true }`), and refuse them in
+`verify`: a one-time recovery code is a way back in, not proof for step-up.
+
 ## Wiring it into an app
 
 ```ts
@@ -159,7 +184,7 @@ panel
 	.auth({
 		/* ... */
 	})
-	.plugins([new TwoFactorPlugin({ issuer: 'My App' })]);
+	.plugins([new TwoFactorPlugin({ issuer: 'My App', encryptionKey: process.env.TWO_FACTOR_KEY })]);
 ```
 
 ```ts

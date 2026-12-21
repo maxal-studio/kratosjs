@@ -651,6 +651,54 @@ also ends the current browser's session; call `panel.auth().rotateSession(req, r
 instead when only the current session needs a new id (it returns the new CSRF token). To add a
 step to sign-in (two-factor), see [Auth Challenge Plugins](./auth-plugins.md).
 
+### Asking for a recent confirmation
+
+A route that changes how the user signs in (a password, a second factor, a token, a role's
+powers) should need a recent sign-in or confirmation, not just a session. Name the operation
+and let core decide: `assertFreshAuth(req, name)` throws `403 fresh_auth_required` (the admin
+panel then shows its confirm dialog and sends the request again), and the app tunes each name
+in `auth({ freshAuth: { require: { [name]: false | true | { within, methods } } } })`.
+
+```ts
+import { requireFreshAuth } from '@maxal_studio/kratosjs';
+
+// As a route step
+panel.route(
+	'post',
+	'/my-plugin/rotate-key',
+	adminRoute(panel),
+	requireFreshAuth(panel, 'my-plugin.rotate-key'),
+	handler,
+);
+
+// Inside a handler, before anything is used up (a one-time code, say)
+await panel.auth().assertFreshAuth(req, '2fa.disable');
+```
+
+Core's list names `tokens.create`, `identities.link`, `identities.unlink`, `password.change`,
+`email.change`, `2fa.setup`, `2fa.disable`, `2fa.regenerate`, `2fa.reset` and
+`permissions.save`; other names are allowed. A plugin with its own second factor registers a
+confirm method (`panel.registerConfirmMethod`, see [Auth Challenge Plugins](./auth-plugins.md#confirming-with-the-factor-step-up)).
+Count wrong answers on core's budget, one per user per factor:
+`panel.auth().factors.blocked / failed / succeeded(method, userSource, userId)`.
+
+### Your own auth events
+
+Emit through core's emitter so the logging plugin and the app see them, with ids only:
+
+```ts
+declare module '@maxal_studio/kratosjs' {
+	interface AuthEventMap {
+		my_plugin_key_rotated: { userSource: string; userId: string; actorId?: string; ip?: string };
+	}
+}
+
+await panel.auth().events.emit('my_plugin_key_rotated', { userSource: 'default', userId, actorId, ip: req.ip });
+```
+
+The logging plugin logs the names in its `authEvents` option (core's events and the 2FA
+plugin's by default); add yours there.
+
 ## Async Plugin Registration
 
 Plugins can perform async operations during registration:

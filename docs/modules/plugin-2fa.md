@@ -1,63 +1,73 @@
 # plugin-2fa — `@maxal_studio/kratosjs-plugin-2fa`
 
-Repo: `/Users/dajanvulaj/Sites/kratosjs-plugin-2fa` (its own git repo, a sibling of this one). Version 4.0.0. All paths below are relative to that repo unless they start with `src/` of core (`nodejs-kratosjs/src/...`).
+Repo: `/Users/dajanvulaj/Sites/kratosjs-plugin-2fa` (its own git repo, a sibling of this one). Version 5.0.0 (branch `v5`). All paths below are relative to that repo unless they start with `src/` of core (`nodejs-kratosjs/src/...`).
 
 ## Purpose
 
-TOTP (Google Authenticator) two-factor auth for a KratosJs panel, built only on core's public auth-extension surface: it registers three `AuthChallengeProvider`s, a self-service settings page, and five authenticated JSON routes. Core knows nothing about 2FA. The host `User` entity is not modified. Secrets live on a side entity keyed by `userId` (`src/TwoFactorPlugin.ts:82-89`).
+TOTP (Google Authenticator) two-factor auth for a KratosJs panel, built only on core's public auth-extension surface: it registers three `AuthChallengeProvider`s, the `totp` confirm method (step-up), a self-service settings page, five authenticated JSON routes and an optional admin reset action. Core knows nothing about 2FA. The host `User` entity is not modified. Secrets live on a side entity keyed by `userId` (`src/TwoFactorPlugin.ts:162-169`).
 
 ## Location & layout
 
-| Path                                                  | Role                                                                                                                       |
-| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `src/index.ts`                                        | Server barrel (exports listed below)                                                                                       |
-| `src/TwoFactorPlugin.ts`                              | The plugin: options, challenge registration, routes, crypto/key handling, `reset()`                                        |
-| `src/entities/UserTwoFactor.ts`                       | `createUserTwoFactorEntity(driver)` → `EntitySchema` `UserTwoFactor`                                                       |
-| `src/migrations/sql/*.ts`                             | Three SQL migrations (create table, `last_used_step`, recovery-code columns)                                               |
-| `src/secretBox.ts`                                    | AES-256-GCM `encryptSecret` / `decryptSecret` / `toKey` (`enc1:` format, AAD = `2fa:<userId>`)                             |
-| `src/totp.ts`                                         | otplib/qrcode wrappers: `generateSecret`, `verifyToken`, `matchStep`, `generateToken`, `buildOtpAuthUrl`, `buildQrDataUrl` |
-| `src/recoveryCodes.ts`                                | 80-bit Crockford-base32 recovery codes; SHA-256 hashes only are stored                                                     |
-| `src/TwoFactorPage.ts` / `src/TwoFactorSetupBlock.ts` | Page `2fa` (nav group "Security", sort 100) with one `two-factor-setup` block                                              |
-| `src/client/index.ts`                                 | `definePluginClient` manifest: `authChallenges` `2fa-totp`, `2fa-enroll`, `2fa-recovery-codes`; block `two-factor-setup`   |
-| `src/client/*.tsx`                                    | React components for the challenges and the settings block                                                                 |
-| `src/lang/en.ts`, `src/lang/sq.ts`                    | Translations, namespace `2fa`                                                                                              |
+| Path                                                  | Role                                                                                                                                       |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/index.ts`                                        | Server barrel (exports listed below)                                                                                                       |
+| `src/TwoFactorPlugin.ts`                              | The plugin: options, challenges, confirm method, routes, keys, `reset()`, `resetAction()`, `reencryptAll()`, events                        |
+| `src/entities/UserTwoFactor.ts`                       | `createUserTwoFactorEntity(driver)` → `EntitySchema` `UserTwoFactor`                                                                       |
+| `src/migrations/sql/*.ts`                             | Three SQL migrations (create table, `last_used_step`, recovery-code columns)                                                               |
+| `src/secretBox.ts`                                    | AES-256-GCM `encryptSecret` / `decryptSecret` / `toKey` (`enc1:` format, AAD = `2fa:<userId>`)                                             |
+| `src/totp.ts`                                         | otplib/qrcode wrappers: `generateSecret`, `verifyToken`, `matchStep`, `generateToken`, `buildOtpAuthUrl`, `buildQrDataUrl`                 |
+| `src/recoveryCodes.ts`                                | 80-bit Crockford-base32 recovery codes; SHA-256 hashes only are stored                                                                     |
+| `src/TwoFactorPage.ts` / `src/TwoFactorSetupBlock.ts` | Page `2fa` (nav group "Security", sort 100) with one `two-factor-setup` block                                                              |
+| `src/client/index.ts`                                 | `definePluginClient` manifest: `authChallenges` `2fa-totp`, `2fa-enroll`, `2fa-recovery-codes`; block `two-factor-setup`                   |
+| `src/client/*.tsx`                                    | React components for the challenges and the settings block                                                                                 |
+| `src/lang/en.ts`, `src/lang/sq.ts`                    | Translations, namespace `2fa`                                                                                                              |
+| `test/panel.ts`, `test/realFlow.test.ts`              | A real core `Panel` (SQLite memory, `MemoryAuthStore`) and the end-to-end tests; `test/fakeAuth.ts` is the unit tests' fake `panel.auth()` |
 
 `package.json:23-25` declares `"kratosjs": { "client": "@maxal_studio/kratosjs-plugin-2fa/client" }` so `virtual:kratos-client` bundles the client automatically.
 
 ## Public API (`src/index.ts`)
 
-- `TwoFactorPlugin` (class), `TwoFactorPluginOptions` (type)
-- `TWO_FACTOR_CHALLENGE_TYPE = "2fa-totp"` (`src/TwoFactorPlugin.ts:51`), `TWO_FACTOR_ENROLL_CHALLENGE_TYPE = "2fa-enroll"` (`:53`). `TWO_FACTOR_RECOVERY_CODES_CHALLENGE_TYPE = "2fa-recovery-codes"` (`:55`) is **not** re-exported from the barrel.
+- `TwoFactorPlugin` (class); types `TwoFactorPluginOptions`, `TwoFactorResetActionOptions`, `ReencryptResult`, `TwoFactorEventBase`, `TwoFactorOperation`
+- `TWO_FACTOR_CHALLENGE_TYPE = "2fa-totp"`, `TWO_FACTOR_ENROLL_CHALLENGE_TYPE = "2fa-enroll"`, `TWO_FACTOR_RECOVERY_CODES_CHALLENGE_TYPE = "2fa-recovery-codes"`, `TWO_FACTOR_FACTOR = "totp"` (the confirm method and factor-budget name) (`src/TwoFactorPlugin.ts:52-61`)
+- A `declare module "@maxal_studio/kratosjs"` augmentation of core's `AuthEventMap` with the `two_factor_*` events (`:82-102`)
 - `TwoFactorPage`, `TwoFactorSetupBlock`
 - `createUserTwoFactorEntity`, `IUserTwoFactor`
 - Migrations: `Migration20260101000000CreateUserTwoFactor`, `Migration20261215000000AddLastUsedStep`, `Migration20261218000000AddRecoveryCodes`
 - TOTP helpers from `src/totp.ts`
-- Public instance method: `reset(userId, em = panel.getEm()): Promise<boolean>` (`src/TwoFactorPlugin.ts:263-266`) — `nativeDelete` of the user's row; true when a row was removed. For support when the user lost both authenticator and recovery codes.
-- **There is no public `verify(userId, code)` method.** Code checking is private (`useCode`, `:423-447`) and reachable only through the login challenge or the HTTP routes.
+- `reset(userId, em = panel.getEm()): Promise<boolean>` (`:380`) — `nativeDelete` of the user's row; true when a row was removed. No sessions end, no event (use `resetAction` for that).
+- `resetAction({ authorize, reason = true, name = 'reset-2fa', userSource? }): Action` (`:404`) — an admin row action: `visible` and the handler both call `authorize(actor, record)` (403 `not_allowed`), the handler calls `panel.auth().assertFreshAuth(req, '2fa.reset')`, needs a non-empty `formData.reason` (400 `reason_required`), then per record `reset()`, `panel.auth().revokeSessions({ users, id })` and emits `two_factor_reset`. **Core runs only handlers returned by the resource's static `actions()`** (an `Action`'s own `.action()` handler goes to an unused `ActionRegistry`): apps wire it as `static actions() { return { [a.getName()]: a.getHandler()! } }`.
+- `reencryptAll(em = panel.getEm().fork(), { batchSize = 200 }): Promise<{ checked, secrets, recoveryCodes, failed }>` (`:468`) — batched by `id`; re-wraps every secret and `pendingRecoveryCodes` that opened with a non-current key (or plaintext) through a conditional `nativeUpdate` on the old values. No CLI: an app runs it from a script after `panel.start(0)`.
+- **There is no public `verify(userId, code)` method.** Code checking is private (`useCode`, `:746`); outside sign-in it is reached through `POST /auth/confirm` (method `totp`) and the settings routes.
 
 ## Challenges registered with core (`register()`, `src/TwoFactorPlugin.ts:114-256`)
 
 Registration order is the order core evaluates them at login (core `AuthService.signIn` loops the challenges and stores the whole `pending` list **once**, at password time, on the pending session row; 5.0).
 
-1. `2fa-totp` (`:130-153`): required when a row exists with `enabled === true`. `verify` accepts `{ code }`: a 6-digit TOTP, or a recovery code (`useCode(..., { recovery: true })`). `getChallengeData` returns `{}`.
-2. `2fa-enroll` (`:158-199`, `ttlSeconds` 30 min, `:57`): required when `options.required` says so and the user is not enabled. `getChallengeData` creates/keeps a pending secret and returns `{ secret, otpauthUrl, qrDataUrl }`. `verify` accepts `{ code }` (TOTP only), then sets `enabled`, stores recovery-code hashes and an encrypted copy in `pendingRecoveryCodes` via a conditional `nativeUpdate` on `enabled: false`.
-3. `2fa-recovery-codes` (`:203-227`, 30 min): required when `pendingRecoveryCodes` is set, or when the user is about to enrol. Data `{ recoveryCodes }`; `verify` needs `{ acknowledged: true }` and clears `pendingRecoveryCodes`.
+1. `2fa-totp` (`:216`): required when a row exists with `enabled === true`. `verify` accepts `{ code }`: a 6-digit TOTP, or a recovery code (`useCode(..., { recovery: true })`; emits `two_factor_recovery_code_used`). `getChallengeData` returns `{ recovery: true }`: the client shows the recovery toggle only then (core's step-up dialog renders the same component without `data`).
+2. `2fa-enroll` (`:274`, `ttlSeconds` 30 min): required when `options.required` says so and the user is not enabled. `getChallengeData` creates/keeps a pending secret and returns `{ secret, otpauthUrl, qrDataUrl }`. `verify` accepts `{ code }` (TOTP only), then sets `enabled`, stores recovery-code hashes and an encrypted copy in `pendingRecoveryCodes` via a conditional `nativeUpdate` on `enabled: false`.
+3. `2fa-recovery-codes` (`:320`, 30 min): required when `pendingRecoveryCodes` is set, or when the user is about to enrol. Data `{ recoveryCodes }`; `verify` needs `{ acknowledged: true }` and clears `pendingRecoveryCodes`.
 
-**Rate limiting of login codes** is core's: `AuthService` builds a `ChallengeAttemptLimiter(options.challengeAttempts, () => store.counters)` and reserves before / records success after each `verify` (per pending row and per user). Core defaults: 5 failures per challenge token, 10 per user per 15 min (core `src/auth/ChallengeAttemptLimiter.ts:62-64`).
+**Confirm method** (`:254`): `panel.registerConfirmMethod({ name: 'totp', challengeTypes: ['2fa-totp'], isAvailable, verify })`. `isAvailable` = an enabled row; `verify` = `useCode(..., { recovery: false })` — **recovery codes are refused for step-up**. Because `challengeTypes` lists `2fa-totp`, core counts that sign-in step on the same factor budget and stamps the session fresh for `totp` when it passes (a recovery code at sign-in stamps it too: core's behaviour).
 
-## Routes (all `adminRoute(panel)` = base path + ORM context + auth; `src/TwoFactorPlugin.ts:238-255`)
+**Attempt budget** (Gamnoid #38): one per user per factor, core's `panel.auth().factors` (`factor:totp:<source>:<id>` on `store.counters`, `auth({ factorAttempts })`, default 10 / 15 min), shared by the `2fa-totp` sign-in step, `POST /auth/confirm` and the settings routes (`checkManageCode` `:778`: `blocked` → `useCode` → `failed` / `succeeded`, same order as core's confirm). The sign-in step also keeps core's per-challenge limit (`challengeAttempts`).
 
-| Route                           | Handler                          | Behaviour                                                                                          |
-| ------------------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `GET /auth/2fa/status`          | `handleStatus` `:400-416`        | `{ enabled, required, recoveryCodesLeft? }`                                                        |
-| `POST /auth/2fa/setup`          | `handleSetup` `:512-538`         | 409 `already_enabled` while enabled; else new pending secret → `{ secret, otpauthUrl, qrDataUrl }` |
-| `POST /auth/2fa/enable`         | `handleEnable` `:544-582`        | `{ code }` TOTP only; → `{ enabled: true, recoveryCodes }` (plaintext codes shown once)            |
-| `POST /auth/2fa/disable`        | `handleDisable` `:587-618`       | `{ code }` TOTP **or** recovery code; removes the row → `{ disabled: true }`                       |
-| `POST /auth/2fa/recovery-codes` | `handleRecoveryCodes` `:624-650` | `{ code }` TOTP only; regenerates codes, clears pending ones                                       |
+## Routes (all `adminRoute(panel)` = base path + ORM context + auth; `src/TwoFactorPlugin.ts:355-377`)
 
-Errors use `sendError(new HttpError(status, message, { code }))` with `legacyErrorField: true` (`:43-48`), i.e. `{ message, code, requestId, error }`. Codes: `auth_required`, `code_required`, `run_setup`, `already_enabled`, `not_enabled`, `invalid_code`, `invalid_recovery_code`, `too_many_attempts` (429 with `retryAfter`, `:466-475`).
+| Route                           | Handler                      | Behaviour                                                                                                             |
+| ------------------------------- | ---------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `GET /auth/2fa/status`          | `handleStatus` `:723`        | `{ enabled, required, recoveryCodesLeft? }`                                                                           |
+| `POST /auth/2fa/setup`          | `handleSetup` `:839`         | 409 `already_enabled` while enabled; fresh auth `2fa.setup`; new pending secret → `{ secret, otpauthUrl, qrDataUrl }` |
+| `POST /auth/2fa/enable`         | `handleEnable` `:875`        | `{ code }` TOTP only; → `{ enabled: true, recoveryCodes }` (no fresh check: setup gates it)                           |
+| `POST /auth/2fa/disable`        | `handleDisable` `:919`       | fresh auth `2fa.disable`; `{ code }` TOTP **or** recovery code; removes the row → `{ disabled: true }`                |
+| `POST /auth/2fa/recovery-codes` | `handleRecoveryCodes` `:961` | fresh auth `2fa.regenerate`; `{ code }` TOTP only; regenerates codes, clears pending ones                             |
 
-Enable/disable/recovery-codes go through `checkManageCode` (`:453-489`) using the plugin's own `ChallengeAttemptLimiter({ perUser: 5, windowSeconds: 900 }, () => panel.getRateLimitStore(), "2fa-manage")` (`:99-103`). Every attempt gets a random UUID token, so only the per-user limit matters; a success resets the user's count (core `ChallengeAttemptLimiter.ts:107-114`). Counts live in the panel's rate-limit store, so instances sharing `panel.http({ rateLimitStore })` share the limit.
+Fresh auth is checked (`fresh()` `:549`, `assertFreshAuth(req, '<action>')`) **before** the code, so a refused request does not use up the code. JSON bodies only (core's 415 rule); the client sends `Content-Type: application/json` and core's `authenticatedFetch` shows the confirm dialog on `403 fresh_auth_required`.
+
+Errors use `sendError(new HttpError(status, message, { code }))` with `legacyErrorField: true`, i.e. `{ message, code, requestId, error }`. Codes: `auth_required`, `code_required`, `run_setup`, `already_enabled`, `not_enabled`, `invalid_code`, `invalid_recovery_code`, `too_many_attempts` (429 with `retryAfter`), `fresh_auth_required` (core's).
+
+## Auth events (Gamnoid #49)
+
+Emitted through `panel.getAuthService().events.emit` (`emit()` helper; `who()` `:522` builds `{ guard, userSource, userId, actorId, factor: 'totp', ip }`): `two_factor_setup_started`, `two_factor_enabled` (`via: 'settings' | 'sign_in'`), `two_factor_disabled` (`with`), `two_factor_recovery_regenerated`, `two_factor_recovery_code_used` (`left`), `two_factor_failed` (`operation`, `reason: invalid_code | invalid_recovery_code | rate_limited`), `two_factor_reset` (`reason`, `sessionsRevoked`, `tokensRevoked`). Never a secret or a code. The logging plugin stores them (resource `auth`).
 
 ## Entity & migrations
 
@@ -67,39 +77,42 @@ Migrations are registered only when `panel.getDriverKind() === "sql"` (`src/TwoF
 
 ## Config (`TwoFactorPluginOptions`, `src/TwoFactorPlugin.ts:59-80`)
 
-| Option                                                               | Default                                                                                                                         | Where resolved                                                                                  |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `issuer`                                                             | `'KratosJs'`                                                                                                                    | `:491-493`                                                                                      |
-| `encryptionKey` (Buffer of 32 bytes, or string ≥ 32 chars → SHA-256) | `panel.deriveKey('2fa-secrets')` = HMAC-SHA256 of the auth secret (`auth({ secret })`, 4.x `jwt.secret`; byte-identical in 5.0) | `:277-290`, `src/secretBox.ts:13-22`                                                            |
-| `previousEncryptionKeys`                                             | `[]`                                                                                                                            | `:287`; a secret opened with one is re-encrypted with the current key (`openSecret` `:300-314`) |
-| `required` (`boolean` or `(user) => boolean \| Promise<boolean>`)    | `false`                                                                                                                         | `isRequiredFor` `:268-272`                                                                      |
-| `recoveryCodes` (count)                                              | `10` (also used when the value is not a positive integer)                                                                       | `:332-335`                                                                                      |
+| Option                                                               | Default                                                                                                                                                        | Where resolved                                                                                              |
+| -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `issuer`                                                             | `'KratosJs'`                                                                                                                                                   | `:491-493`                                                                                                  |
+| `encryptionKey` (Buffer of 32 bytes, or string ≥ 32 chars → SHA-256) | **required** unless `NODE_ENV` is `development`/`test` (then `panel.deriveKey('2fa-secrets')`); `register()` throws without it or on a short key (Gamnoid #14) | `register()` `:184`, `keys` `:575`, `src/secretBox.ts`                                                      |
+| `previousEncryptionKeys`                                             | the derived 4.x key `panel.deriveKeys('2fa-secrets')` (warning at start when `encryptionKey` is set); `[]` turns it off                                        | `keys` `:575`; a secret opened with one is re-encrypted on use (`openSecret` `:618`) or by `reencryptAll()` |
+| `required` (`boolean` or `(user) => boolean \| Promise<boolean>`)    | `false`                                                                                                                                                        | `isRequiredFor` `:268-272`                                                                                  |
+| `recoveryCodes` (count)                                              | `10` (also used when the value is not a positive integer)                                                                                                      | `:332-335`                                                                                                  |
 
 ## Extension points
 
 - Add a challenge UI: core matches the server `type` to the client `authChallenges` key (`src/client/index.ts:14-24`); keep both in sync.
-- Support tooling: call `plugin.reset(userId, em)` from your own admin action/script after checking who asks.
-- Shared limits across instances: configure the panel rate-limit store, not the plugin.
+- Support tooling: `plugin.resetAction({ authorize })` on the user resource (wire the handler through `actions()`), or `plugin.reset(userId, em)` from your own code.
+- Step-up for app routes: `requireFreshAuth(panel, { methods: ['totp'] })`.
+- Shared limits across instances: they live in the auth store's counters (`auth({ store })`).
 
 ## Gotchas
 
-- **Default key depends on the auth secret** (the current one: `deriveKey` uses `secret[0]`). Rotating the secret without having set `encryptionKey` makes every secret undecryptable; `openSecret` then logs a warning and returns null (`:300-307`), so those users fail the `2fa-totp` step (still required, since `isRequired` only checks `enabled`, `:132-135`) until `reset()`. To migrate off the derived key, pass `panel.deriveKey('2fa-secrets')` (a 32-byte Buffer) in `previousEncryptionKeys`.
-- The key is resolved lazily on first use and cached (`:274-290`): a missing key/auth secret throws at the first enrol/verify, not at `register()`.
+- The 4.x default key depends on the auth secret. In 5.0 it is only a _previous_ key by default (and the current key in dev/test without `encryptionKey`); rotating the auth secret before `reencryptAll()` leaves those rows unreadable (`openSecret` logs and returns null; the user fails `2fa-totp` until `reset()`). `deriveKeys` gives one key per configured secret, so `auth({ secret: [new, old] })` keeps opening them.
+- Keys are validated at `register()` and resolved lazily into a cache (`keyCache`, reset at `register()`).
 - Plaintext secrets saved before 4.0 (no `enc1:` prefix) are accepted and re-encrypted on use (`src/secretBox.ts:44`).
-- `pendingRecoveryCodes` opened with a previous key are **not** re-wrapped (`openCodes` `:321-330`, unlike `openSecret`).
+- `pendingRecoveryCodes` opened with a previous key are **not** re-wrapped on use (`openCodes` `:639`, unlike `openSecret`); `reencryptAll()` re-wraps them.
 - `2fa-enroll` returns the raw secret in `getChallengeData` (`:176`) although core's `AuthChallengeProvider` doc says "Never secrets" (core `src/auth/types.ts:174`). Intentional: it runs after the password, like the settings page.
 - Single-use codes: `useCode` claims the TOTP time step with a conditional `nativeUpdate` on `lastUsedStep < step` (`:436-446`); recovery codes are claimed by a conditional update on the old JSON string (`:355-368`). Concurrent identical codes → one wins.
 - `looksLikeRecoveryCode` (`src/recoveryCodes.ts:49-51`) decides TOTP vs recovery path; recovery codes are refused on enable/recovery-codes routes and in `2fa-enroll` (`recovery: false`).
 - `reset()` defaults to `panel.getEm()`, the global EM (core `src/panel/OrmManager.ts:135-137`). Outside a request context MikroORM's global-context check may refuse it; pass a forked EM from scripts.
-- Pending challenge list is decided at login, so enrolling mid-login does not add `2fa-totp` to the same login (`:209-210` relies on this).
-- `handleEnable` uses a TOTP code against the pending secret, so the same code can't be reused right after to disable (step already claimed) — tested in `src/TwoFactorPlugin.test.ts:140`.
+- Pending challenge list is decided at login, so enrolling mid-login does not add `2fa-totp` to the same login.
+- `handleEnable` uses a TOTP code against the pending secret, so the same code can't be reused right after to disable (step already claimed).
+- Core checks the factor budget before verifying and counts after (sign-in, confirm and these routes alike): parallel requests can each be verified before any is counted.
+- In `test/realFlow.test.ts`, a `GET /auth/me` between `login()` and `POST /auth/challenge` made the challenge answer 419 (test client / pending-cookie interplay, not investigated).
 
 ## Dependency on core
 
-Peers (`package.json:45-51`): `@maxal_studio/kratosjs ^4.0.0`, `@maxal_studio/kratosjs-react ^4.0.0`, `@mikro-orm/core ^7.0.0`, `@mikro-orm/migrations ^7.1.5` (optional), `react ^19`. Deps: `otplib ^12`, `qrcode ^1.5`.
-Core server imports: `Plugin, Panel, AuthUser, AuthHookContext, KratosRequest, KratosReply, adminRoute, ChallengeAttemptLimiter, HttpError, TooManyRequestsError, sendError, getLogger, t, Page, Block, SerializedBlock, idProps, DriverKind, sqlDialect, sqlSchema`. Panel methods used: `registerTranslations, getDriverKind, registerEntities, registerMigrations, registerAuthChallenge, registerCustomBlock, registerPage, route, getEm, deriveKey, getRateLimitStore`.
+Peers: `@maxal_studio/kratosjs ^5.0.0`, `@maxal_studio/kratosjs-react ^5.0.0`, `@mikro-orm/core ^7.0.0`, `@mikro-orm/migrations ^7.1.5` (optional), `react ^19`. Deps: `otplib ^12`, `qrcode ^1.5`.
+Core server imports: `Plugin, Panel, AuthUser, AuthHookContext, KratosRequest, KratosReply, adminRoute, Action, FormBuilder, Textarea, HttpError, TooManyRequestsError, sendError, getLogger, t, Page, Block, SerializedBlock, idProps, DriverKind, sqlDialect, sqlSchema`. Panel methods used: `registerTranslations, getDriverKind, registerEntities, registerMigrations, registerAuthChallenge, registerConfirmMethod, registerCustomBlock, registerPage, route, getEm, deriveKeys, auth(), getAuthService()` (`auth().factors`, `assertFreshAuth`, `revokeSessions`, `events`, `getPanelGuard`, `getGuard`).
 Client imports from `@maxal_studio/kratosjs-react` (`AuthChallengeProps, Button, Card, Input, …, authenticatedFetch, useTranslation`) and `definePluginClient` from `/plugin`. `src/client/styles.test.ts` fails if a client `className` utility is missing from `@maxal_studio/kratosjs-react/styles.css` (the panel never scans plugin code).
-Tests run against the **installed** core in `node_modules/@maxal_studio/kratosjs` (a copy, 4.0.0), not this repo's `src/`.
+Tests run against the **installed** core in `node_modules/@maxal_studio/kratosjs`, not this repo's `src/`: install core's packed tarballs with `npm install --no-save <core.tgz> <react.tgz>` (never `file:`).
 
 ## Build / test
 
@@ -108,7 +121,8 @@ From `package.json:26-31`:
 ```sh
 cd /Users/dajanvulaj/Sites/kratosjs-plugin-2fa
 npm run build        # rm -rf dist && tsc -p tsconfig.server.json && tsc -p tsconfig.client.json
-npm test             # vitest run (all of src/**/*.test.ts(x), vitest.config.ts)
+npm test             # vitest run (src/**/*.test.ts(x) and test/**/*.test.ts)
+npx vitest run test/realFlow.test.ts               # real Panel: sign-in, confirm, budget, fresh auth, events, 4.x keys, reset action
 npx vitest run src/TwoFactorPlugin.test.ts          # one file
 npx vitest run src/migrations/sql/migrations.test.ts # SQLite always; set TEST_POSTGRES_URL / TEST_MYSQL_URL for others
 ```
