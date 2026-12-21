@@ -1,5 +1,202 @@
 # Changelog
 
+## 5.0.0 (unreleased)
+
+Draft, composed on 2026-12-21 from `changes/*.md` (themes A, B, C, D and G1a, merged on
+`main`). The auth themes (G1b guards and sessions, G2 sign-in methods and step-up) and the
+plugin themes (E1, E2) are not built yet and add their lines before the release; the auth
+store's "Action needed" line takes effect when G1b makes the panel use the store. All
+`@maxal_studio/kratosjs-*` packages move to `5.0.0`. Upgrade guide:
+[Migrating to v5](https://docs.kratosjs.com/migration-v5).
+
+### Action needed
+
+- **S3 users install the AWS SDK themselves.** `@aws-sdk/client-s3` and `@aws-sdk/s3-request-presigner`
+  are no longer dependencies of `@maxal_studio/kratosjs`, only optional peers:
+  `npm install @aws-sdk/client-s3 @aws-sdk/s3-request-presigner`. The core barrel no longer loads them;
+  `S3MediaAdapter` imports them on its first upload, delete or signed URL, and that use fails with an
+  error naming both packages when they are missing. Apps without S3 (and pnpm installs) start without
+  them. (Gamnoid #26)
+- **`S3MediaAdapter.getClient()` is async**: `const client = await adapter.getClient<S3Client>()`. The client is
+  created on first use, after the SDK loads. Its declared type is the structural `S3ClientLike` (exported) unless you
+  pass the SDK's `S3Client` as the type argument, so KratosJs's type declarations no longer import `@aws-sdk/*` and
+  apps without the SDK type-check with `skipLibCheck: false`. (Gamnoid #26)
+
+- **List filters fail closed.** The panel drops a filter the client sent empty (`''`, `null`, `[]`, a range with no ends) before the hooks run, so hooks see only filters that filter. Past that point the adapter skips only `undefined`: an empty array is `$in: []` (matches nothing), `null` is `IS NULL`, `''` is equality, a range with neither `from` nor `to` throws, and a relation filter (`author->name`) on an unknown or non-relation property throws instead of being dropped. `mergeWhere` turns an empty `{}` part into "match nothing". A hook that set `ctx.input.filters.owner = []` to hide everything now really hides everything; one that relied on empty values being ignored must delete the key instead. Scope rows with the new `scope` hook (see Added) rather than with filters. (Gamnoid #40)
+- **Custom `DataAdapter`s must apply the scope**, or they serve rows out of it: `findById(id, options?)` and `findByIds(ids, options?)` take `AdapterReadOptions` (`{ scope?, refresh? }`) and must AND `options.scope` into their query; `list`, `listRelated` and `buildFiltersQuery` must AND `params.scope` (`QueryParams.scope`, a MikroORM where object) into the rows **and the count**. An empty scope `{}` must match nothing. `findById` must throw a database error instead of answering `null` (only a missing or malformed id is `null`). `MikroOrmAdapter.findById` now does so, and its `findByIds` no longer falls back to one query per id. (Gamnoid #40, #44)
+- **`Resource.findManyById` rethrows** an error from `beforeFindById`/`afterFindById` or the database (a 429, a 403, a lost connection) instead of treating the record as missing; only a 404 still leaves the id out. (Gamnoid #44)
+- **Relation lists run the list hooks.** `listRelated` runs `beforeList` → `beforeListRelated` → read → `afterList` → `afterListRelated`, so a `beforeList` that scopes a resource also scopes it inside a parent's relation panel. The parent id and relation are re-applied after the hooks. (Gamnoid #45)
+- **Hooks and `dataFilter` see stored rows.** `afterCreate`, `afterUpdate`, `afterFindById`, `afterList` and `dataFilter` get the record as stored (every column), not the form- or table-filtered copy; the controllers cut the answer to the form fields / table columns afterwards. `Resource.create/update/findById/list` return stored rows too: code calling them directly and sending the result must cut it itself with the new `resource.formFields(record)` / `resource.tableColumns(rows)`. The rows are serialized like MikroORM's `toObject()`: `hidden: true` properties are never in them and `lazy: true` ones are not loaded. **Mark every secret column `hidden: true`** (the scaffolded `User` already does for `password`; check API keys, 2FA secrets, tokens): any other column now reaches hooks, `dataFilter` and `onRead`, and a logging or audit hook that persists `output.records` persists it. (Gamnoid #32)
+- **`DataOperation` adds `'action'` and `'export'`.** `dataFilter` runs with `'action'` (5th argument `{ action }`) on the records a row or bulk action loads, and with `'export'` (`{ format }`) on exported rows, where it used to run with `'list'`/`'view'`. A `dataFilter` that switches on the operation must handle both; exhaustive switches over `DataOperation` stop compiling. (Gamnoid #31, #12)
+- **List `total` is no longer rewritten.** When `dataFilter` removes rows from a list page, `pagination.total` stays the stored count and the answer carries `totalIsApproximate: true` (it used to be replaced by the page's remaining row count, which broke paging). Scope with `ctx.scope` to get exact totals. (Gamnoid #40)
+- **Refusals keep their status.** An `onRead` refusal (and a list hook's `HttpError` other than 403/404) in global search answers the whole search with that error; it used to leave the resource out silently. "Export selected" answers 403 when `dataFilter` (`'export'`) removes a selected row, instead of exporting fewer rows. (Gamnoid #42, #31)
+- **A scope with an `undefined` value throws.** A `scope` hook's result or a `ctx.scope` such as `{ tenant: user.tenantId }` for a user without `tenantId` refuses the read (500, logged) instead of matching every row. (Gamnoid #40)
+- **`required` applies on update** to a field present in the payload: `{ name: '' }` on update now fails validation for a required `name`; a field left out is still not required. (Gamnoid #40)
+
+- **`visible(fn)` and `enabled(fn)` now take effect** on form fields and table columns. In 4.x they serialized a closure over your function that neither the admin client nor the server could recompile, so the condition was ignored: the field was always shown, editable and saved. In 5.0 the condition runs: a field whose `visible(fn)` is false is hidden, one whose `enabled(fn)` is false is disabled (a table column too), and, as with `hidden(fn)` / `disabled(fn)`, a field hidden or disabled for the submitted values is **no longer saved** on create and update (its value is dropped) unless it has `.dehydrated()`. What to do: check each `visible(fn)` / `enabled(fn)` does what you want now that it runs, and add `.dehydrated()` to a field that must still be saved while hidden or disabled. (found while documenting the 5.0 plan)
+
+- **Panel routes take JSON only.** The panel API, `/auth/*` and every `panel.route()` / app route answer
+  `415 unsupported_media_type` (in the panel's error shape, before the body is read) to a body that is not
+  `application/json`: forms, multipart, `text/plain`, `application/*+json`, or a body without a `Content-Type`; a
+  declared body over the route's limit gets `413` before it is sent. Koa and Hapi used to
+  parse urlencoded forms. A route that takes an HTML form opts in with `panel.route(..., { body: 'form' })`.
+  Requests without a body (GET, an empty POST) are unaffected, and on a shared app (Express/Fastify `{ app }`,
+  NestJS) the app's own routes keep their parsers. (Gamnoid #13)
+- **Stricter security headers by default**, on every response the panel's server answers (API, admin
+  shell, views, static files, errors, 404s, on every adapter): `X-Frame-Options: DENY` (was `SAMEORIGIN`),
+  `Referrer-Policy: same-origin` (was `strict-origin-when-cross-origin`), and a real
+  `Content-Security-Policy`: `default-src 'none'; frame-ancestors 'none'` on API answers, files and errors,
+  and on HTML documents (admin shell, views, `reply.html()`)
+  `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: <media origins>; media-src (the same); connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`
+  plus `media-src` with the same sources (the admin shell's `script-src` also has `'unsafe-eval'`, which the
+  admin client needs for serialized resource functions; it lets a script the page runs turn strings into
+  code, see the security-headers docs for when to remove it). A views page that loads scripts, fonts or images from another origin, or that is
+  framed by your own site, needs `panel.http({ securityHeaders: { adminCsp: base => ..., frameOptions: 'SAMEORIGIN' } })`
+  or a per-route `securityHeaders` option. `securityHeaders: false` still turns them all off. (Gamnoid #20)
+- **`securityHeaders.contentSecurityPolicy` sets the policy of non-HTML answers only** (JSON, files,
+  errors, redirects). HTML documents (admin shell, views, `reply.html()`) get the document policy, changed
+  with `adminCsp(base)`. A 4.x app that set `contentSecurityPolicy` for its views pages moves that policy
+  to `adminCsp` (or a route's `securityHeaders`). (Gamnoid #20)
+- **JSON answers are `Cache-Control: no-store`** unless the handler set a `Cache-Control` (errors too). Views
+  pages that carry `auth.user` or a CSRF token (the default: `views({ csrf })` is on) are `no-store` with
+  `Vary: Cookie` (were `private, no-cache`). (Gamnoid #20)
+- **The admin shell carries its settings as JSON**: `<script type="application/json" id="kratos-settings">`
+  with `{ apiBasePath, panelPath, i18n }` replaces the inline script that set `window.__KRATOS_API_BASE_PATH__`,
+  `window.__KRATOS_PANEL_PATH__` and `window.__KRATOS_I18N__`. Update `@maxal_studio/kratosjs-react` together with
+  the server: the React client reads only the element (a global could be clobbered by injected HTML). A custom
+  client that read those globals, or a custom shell that set them, reads/writes the element instead. (Gamnoid #39)
+
+- **KratosJs keeps auth tables in your database** (5.0 guards, theme G1a): `kratos_sessions`, `kratos_access_tokens`, `kratos_identities`, `kratos_auth_codes`, `kratos_auth_counters` (MongoDB: same collections, with unique and TTL indexes ensured at every start). With `panel.orm({ ... })` KratosJs adds their entities and runs their migration (`Migration20261221000000KratosAuthStore`, before plugin migrations); that needs `@mikro-orm/migrations`, otherwise start fails and asks for `{ updateSchema: true }`. With `panel.orm(existingOrm)`, add `...authEntities('sql' | 'mongo')` to your ORM's entities (start fails with that hint otherwise). If you run your own migrations (`{ migrate: false, updateSchema: false }`), add `...authMigrations('postgresql' | 'mysql' | 'mariadb' | 'sqlite')` to your list: start checks the tables and columns exist and runs no DDL. If your MikroORM CLI generates migrations by schema diff, list `authEntities('sql')` in its config too. On MySQL/MariaDB let the migration create the tables (`utf8mb4_bin`, exact comparisons); tables made by `updateSchema` take the database's case-insensitive collation. (plan section 3)
+
+### Added
+
+- `kratosjs build-admin [--out-dir <dir>] [--config <file> | --no-config]` (CLI) and the
+  `kratosjs-build-admin` bin of `@maxal_studio/kratosjs` (also `buildAdminClient()` from
+  `@maxal_studio/kratosjs/vite`): build the admin client for production with KratosJs's own `vite` and
+  `@vitejs/plugin-react`, so the app needs neither; installed plugin clients are composed into
+  `virtual:kratos-client` as in development. New apps use it as `build:admin`, and their scaffolded
+  `vite.config.mts` no longer imports `vite` (`export default kratosAdminVite();`). Existing apps that
+  want to drop vite remove `import { defineConfig } from 'vite'` from that file. (Gamnoid #34)
+- `panel.adminClient({ distDir })`: the folder of the production admin bundle (absolute, or relative to
+  `process.cwd()`; default `dist/admin-client`, else `dist/admin`). `adminClient(true | false)` works as
+  before. (Gamnoid #34)
+- `kratosAdminVite({ root })` / `kratosViewsVite({ root })`: the app root the `optimizeDeps.include` ids
+  are resolved from (default `vite.root`, else `process.cwd()`). (Gamnoid #34)
+- `kratosjs new --id uuid` and `make resource --id uuid` give the key a database default as well as
+  `onCreate`: `defaultRaw: 'gen_random_uuid()'` on PostgreSQL, `'(UUID())'` with `ignoreSchemaChanges: ['default']` (no perpetual schema diff) on MySQL and MariaDB (none
+  on SQLite), so the app's own `em.insert` / `insertMany` and raw SQL, which skip `onCreate`, get a key.
+  The skill and the database docs say which insert paths run `onCreate`. (Gamnoid #23)
+
+- The `scope` resource hook, the one channel for row scoping: `hooks: { scope: [({ user, operation }) => ({ tenant: user.tenantId })] }` returns a where object ANDed into every read of the resource (list and its count, the record view, the record loads of actions, bulk delete and "export selected", the export of the list, relation lists and their parent, global search, relation select options and their load by ids, the widgets' `listParams`) and into the record loads of update and delete (a row out of scope is a 404, also for direct `Resource.update/delete` calls). `undefined` is no restriction; `{}` matches nothing; several hooks are ANDed. The client cannot set it. Exported `ScopeHandler`, `ScopeEvent`, `ScopeOperation`. (Gamnoid #40)
+- `ctx.scope` in `beforeList` and `beforeFindById`: a where object ANDed into that one operation's read (a list and its count, or one record); same fail-closed rules. (Gamnoid #40)
+- `onRead` resource hook: `onRead({ operation, records, user, request, em })` runs once per read request after the rows are read and before they are sent, with `operation` one of `'list' | 'view' | 'search' | 'export' | 'relation'`; never for widgets or action record loads. Throwing refuses the request (an `HttpError` keeps its status). Exported types `ReadEvent`, `ReadOperation`, `ReadHookHandler`. (Gamnoid #42)
+- Search modes: `TextColumn.make('email').searchable({ mode: 'exact' | 'prefix' | 'contains' })` (also on TextInput, Select and Tags columns). `contains` (default) and `prefix` are case-insensitive on every database and treat `%`/`_` in the search as literal characters (SQL: `LIKE ? ESCAPE '!'`, `ILIKE` on PostgreSQL; MongoDB: an escaped regex); `exact` matches the whole search text. Global search uses the columns' modes. Query-builder `contains`/`startsWith`/`endsWith` rules get the same escaping. Exported `SearchMode`, `SearchableOptions`. (Gamnoid #17)
+- `TableBuilder.requireSearch()`: without a search (or a key filter `filters: { id: [...] }`, how a relation select loads the records it shows) the list, relation list and export read nothing and answer `{ data: [], pagination: { total: 0, ... }, needsSearch: true }`; the React table shows "Search to see records". (Gamnoid #17)
+- `static globallySearchable = false` on a resource keeps it out of global search whatever its `globallySearchableAttributes`. (Gamnoid #17)
+- `static readOnly = true` on a resource: create, edit, delete and bulk delete answer 403 `read_only` (also relation creates into it and direct `Resource.create/update/delete` calls) and are reported off in the schema whatever a `capabilitiesFilter` grants; list, view, export and actions still work. A database permission error on any write (PostgreSQL `42501`, MySQL/MariaDB `1142`, e.g. an append-only trigger) answers 403 `read_only` instead of 500. (Gamnoid #24)
+- `static handlers = { create?, update?, delete? }` on a resource: the app's function replaces the adapter write and runs inside `em.transactional()` with `{ data | id, data, previous | ids, em, user, request, context, resourceClass }`; validation and the hooks still run around it and the stored row is read again for the after-hooks and the answer. Exported `ResourceHandlers`, `ResourceHandlerContext`. (Gamnoid #25)
+- `DataFilterDetails` (5th `dataFilter` argument: `{ action }` / `{ format }`), `AdapterReadOptions`, `QueryResult.totalIsApproximate`, `QueryResult.needsSearch`. (Gamnoid #31, #40, #17)
+
+- Actions can return a file: `return { download: { filename, contentType?, body } }` from a handler (`body`: Buffer, Uint8Array or string, at most 10 MB, sent inline as base64). The file name is sanitized. A content type outside `text/csv`, `application/json`, `text/plain`, `application/pdf`, `application/zip`, `image/png` is sent as `application/octet-stream`. The admin client saves the file through a Blob typed `application/octet-stream` and a temporary `<a download>`, and never opens it in the admin origin. Exported `ActionDownload`, `SerializedActionDownload`, `ACTION_DOWNLOAD_CONTENT_TYPES`, `MAX_ACTION_DOWNLOAD_BYTES`. Signed one-time download URLs come in 5.1. (Gamnoid #6)
+- Per-record, per-user action visibility: `Action.visible(({ record, user }) => boolean)`, `.hidden(…)` and `.disabled(…)` (sync or async). They run on the server for every row of a list or relation list answer (rows carry `__actions: { [name]: { visible, disabled } }`) and for the record view (`GET /:resource/:id?actions=1` → `metadata.actions`). Header actions are evaluated without a record when the table schema is served. The conditions are enforced when the action runs: 403 `This action is not available for this record` if one target record hides or disables it, on the action endpoint and, for an `exportsTo()` action, on the export endpoint. Actions sharing a name (a row and a bulk `close`) share their conditions: all must hold. The admin client hides and greys out actions in the row menu, the bulk bar, the header and the record view to match. Exported `ActionCondition`, `ActionConditionContext`, `ActionState`. (Gamnoid #7)
+- `Widget.color()` takes `(value, { name, user }) => className` as well as a string, resolved on the server with the data: `POST /:resource/widgets` answers `colors: { [name]: className }`, and page answers set the colour on the widget block. Exported `WidgetColor`, `WidgetColorContext`. (Gamnoid #10)
+- Per-request select options: `SelectFilter.options(async ({ user, em }) => options)` (any function: an async one, one returning a promise, transpiled async code), and `SelectInput` / `Radio` `.options(async …)` in action forms, resource forms and form blocks. They are resolved on the server per request: in the schema endpoints, and before a write, an action's form data or a form block submit is validated. The value must be one of that request's options, and a field whose options come back empty accepts no value. Exported `OptionsContext`, `PerRequestOptions`. (Gamnoid #43)
+- `FormBlock.make(form).name('lookup').onSubmit(async ({ data, user, em, request }) => ({ message?, redirect?, blocks? }))`. The panel serves `POST <api>/pages/:page/blocks/:block/submit`. It requires auth like every panel route, runs the page's `pageAccessCheck`, requires the block to still be on the page after `pageBlocksFilter` (404 otherwise), and validates the data with the block's form (400). The returned blocks are filtered, get their widget data, and are rendered under the form by the admin client. The page answer points such a form at the route. Exported `FormBlockSubmitContext`, `FormBlockSubmitResult`, `FormBlockSubmitHandler`. (Gamnoid #5)
+- `TableBlock.forResource(slug).recordIds([...])`: a resource's own table on a page or in a form block result. Its schema, rows and row actions come from the resource's endpoints with their access checks, and the table is limited to the given records (`recordIds([])` shows none). Names of form blocks with `onSubmit` must be unique on their page. (Gamnoid #5)
+- `Action.writes()`: an action that changes records needs `canEdit` as well as `canView` (the default stays `canView`), and it is not offered to users who cannot edit. (found while documenting the 5.0 plan)
+
+- `panel.route(method, path, { body: 'form' }, ...handlers)`: the route also reads
+  `application/x-www-form-urlencoded` bodies, parsed flat into `{ key: string }` (no nesting: `a[b]=1` is the key
+  `'a[b]'`; a repeated key keeps its first value; `__proto__`, `constructor` and `prototype` are dropped), within the
+  route's `bodyLimit`. CSRF checks for form routes come with the new auth (theme G); the hook point is marked in
+  `src/views/pipeline.ts`. (Gamnoid #13)
+- `panel.http({ securityHeaders: { adminCsp: base => string | false } })` changes the HTML documents' policy, and
+  `panel.route(..., { securityHeaders: { contentSecurityPolicy, frameOptions, referrerPolicy, extra } })` changes one
+  route's (`contentSecurityPolicy` may be a function of the policy the answer would have; `frameOptions` also sets the
+  policy's `frame-ancestors`). `frameOptions: false` leaves `frame-ancestors` out too. Media adapters'
+  origins are added to `img-src` (`MediaAdapter.getContentOrigins()`: S3's bucket, endpoint and `publicUrl`,
+  Local's absolute `publicUrl`). With `NODE_ENV=development` the document policy lets Vite's inline scripts and
+  HMR websocket through. Exported: `documentCsp`, `resolveDocumentSecurityHeaders`, `API_CSP`. (Gamnoid #20)
+- `panel.http({ allowIps: ['10.0.0.0/8', '203.0.113.7'] })`: every answer (routes, static files, the admin client,
+  preflights, 404s) to a client outside the list is `403 ip_not_allowed`, on every adapter. The client is the
+  socket's address, or the one `trustProxy` resolves from `X-Forwarded-For`; `panel.http()` refuses `allowIps` with
+  `trustProxy: true` or a `/0` range (a client could pick its own address) and asks for a hop count or the proxies' addresses.
+  A proxy or VPN in front stays the stronger option. (Gamnoid #19)
+- `Panel.make().viewsOnly()`: a public site of views and app routes. The panel API, the admin client, its
+  catch-all and the bundled `/assets` are not served; `/auth/*` stays when `auth()` is configured, and so does
+  the signed private-media link route (`GET <basePath>/media/file/:bucket/:token`).
+  `panel.printRoutes()` lists the routes the panel serves (`GET / (app)`), one per line. (Gamnoid #35)
+- `@maxal_studio/kratosjs-nestjs` runs the shared HTTP contract suite on real Nest apps, on Express and on Fastify
+  (`@nestjs/platform-fastify` 11.2.14 is a devDependency).
+- For adapter authors: `classifyRequestBody`, `parseFormBody`, `readRawBody`, `compileClientFilter`,
+  `compileAddressList`; `AdapterInitContext.clientAllowed`; `BodyLimitTable.match()` also returns the route's
+  `body` and whether a panel route `matched`; `AdminSpaService.indexHeaders()` (the shell's headers).
+
+- The auth store on MikroORM: `MikroOrmAuthStore` (SQL and MongoDB) implementing `AuthStore` (`src/auth/store/types.ts`), with conditional touches (never of a rotated session), an atomic `sessions.rotate` (of parallel rotations of one session exactly one makes a successor; the old row gets `rotatedAt` and keeps only its grace), an atomic one-time-code consume (conditional delete / increment, never past `maxAttempts`), atomic database-backed rate-limit counters, and a batched `prune()` that leaves rows renewed while it runs. Exported `authEntities(kind)`, `authMigrations(dialect?)`, `AUTH_MIGRATION_NAME`, `scheduleAuthStorePrune(store, options)` (start + every 24 h, unref'd timer), and `runAuthStoreContract(name, makeStore, { describe, it, expect })`, the shared test suite every store passes, with the store types. (plan section 3)
+
+### Fixed
+
+- `import { Panel } from '@maxal_studio/kratosjs'` no longer fails with "Cannot find package
+  '@aws-sdk/client-s3'" when the optional AWS SDK is not installed. (Gamnoid #26)
+- `kratosAdminVite({ vite: { optimizeDeps: { include } } })` adds the app's ids to KratosJs's
+  pre-bundle list instead of replacing it (which broke the dev admin client), and ids the app cannot
+  resolve itself (pnpm: `react-hook-form` lives under kratosjs-react) are named through the KratosJs
+  package that depends on them (`@maxal_studio/kratosjs-react > react-hook-form`); ids nothing provides
+  are left out, so vite no longer warns "Failed to resolve dependency". Same for `kratosViewsVite`.
+  (Gamnoid #34)
+- `kratosjs make resource --id uuid` in a MongoDB app is refused, as `kratosjs new` refuses it, instead
+  of silently writing ObjectId keys. (Gamnoid #23)
+- The skill's entity examples, the database and resource docs, and the scaffolded `User` and
+  `make resource` entities are typed `EntitySchema<Row>` without the `properties: { … } as any` cast,
+  which hid misspelt options and wrong `kind`s; the skill shows the annotation a self-referencing entity
+  needs. A test type-checks the skill's entity files and the generated entities, and fails on any
+  `as any` in the skill's code without a `// why:` comment. (Gamnoid #22)
+
+- SQLite search for a term with `%` or `_` matched nothing (no default LIKE escape character) and PostgreSQL search was case-sensitive, also for a search field or query-builder rule through a relation (`owner.name`, `owner->name`). (Gamnoid #17)
+- `registerResourceHooks` called after the resource was registered merged its hooks twice, so each ran twice. (Gamnoid #40)
+- A relation create whose `localKey` is not a form field (e.g. `code`) stored no foreign key: the parent's key is now read from the stored parent row. (Gamnoid #32)
+- A single-record read that failed in the database answered 404 instead of 500; a hook's 429/403 on a bulk read was swallowed. (Gamnoid #44)
+
+- An action handler that returned nothing answered 500 (`result.success` of undefined). It now answers as a success. (found while documenting the 5.0 plan)
+- `BaseResource.getLabel()` cut the slug's last character whatever it was (`staff` → `Staf`, `categories` → `Categorie`). It now drops only an English plural ending (`users` → `User`, `categories` → `Category`, `addresses` → `Address`, `staff` → `Staff`). (found while documenting the 5.0 plan)
+- A page that showed one widget in several blocks ran the widget once per block. It now runs once per page answer. (Gamnoid #10)
+
+- `NestAdapter.close()` (run by `panel.stop()`) no longer closes the server Nest owns: on Fastify it closed
+  Nest's whole instance. It closes only the admin client's Vite dev server. `FastifyAdapter.close()` and
+  `HapiAdapter.close()` leave a shared instance/server (`{ app }`) open unless their own `listen()` started it.
+- The Hapi adapter sends the panel's security headers on its static files and admin client on a shared server too.
+- The Koa adapter on a shared app keeps koa-bodyparser's defaults (JSON and forms) for the app's own routes.
+- The Hapi adapter answers CORS preflights (`OPTIONS` with `Access-Control-Request-Method`) with 204, like the
+  other adapters; it answered 404.
+- The admin shell escapes the panel title and favicon path in the HTML, and the settings JSON escapes `<`, `>`, `&`
+  and U+2028/2029, so a title or a catalog value cannot break out of the page. (Gamnoid #39)
+- The Express adapter answers an unknown path on an app it owns with the panel's JSON 404 when no panel
+  handler is installed, instead of Express's HTML page.
+- Express and Koa matched a panel route's body rules case-sensitively while their routers do not: `POST /API/AUTH/LOGIN`
+  with a form body reached the route without the 415 (Koa parsed the form) or the early 401. The rules now match
+  every spelling the router matches.
+- The admin shell no longer reads `$'`, `$&` or `` $` `` in the panel title or a translation as replacement patterns
+  (they copied parts of the page into it).
+- On an app the Koa adapter owns, an error outside the panel's routes (an unreadable static file) answers in the
+  panel's error shape with the security headers; Koa's own error answer dropped every header.
+- `allowIps` checks the panel's not-found answer on a shared app with the address the adapters check (the socket,
+  through the panel's `trustProxy`), not the framework's `req.ip`.
+- NestJS on Fastify with the admin client: `app.listen()` threw "Not found handler already set" (the adapter set
+  fastify's not-found handler for the admin client's pages, and Nest sets its own). On a shared Fastify instance
+  the admin client's pages are now `GET <panelPath>/*` routes; unknown paths stay the app's.
+
+- A second `Panel` in one process (a config reload, a test that restarts the panel, even after the first one's `stop()`) failed at entity discovery with `MetadataError: Duplicate table names are not allowed: admin_permissions`. A long-lived entity (the app's `User`) kept a relation to the schema a plugin built for the first panel (the permissions plugin patches `User.role` once per process, and builds a fresh `AdminPermissions` schema at every register), so MikroORM discovered both. The panel now points such relations at its own schema of that name and table before building the ORM (a relation to another entity with the same class name and another table is left alone); an ORM that is already running keeps what it discovered. The auth store's entities are one schema per table for the whole process. (Gamnoid #48)
+- A panel's own and its plugins' migrations no longer hide an app's migrations folder: with `migrations.path`/`pathTs` and no `migrationsList`, MikroORM read only the list KratosJs set (its migrations and the plugins'), so the app's own `orm.migrator.up()` found nothing of its folder. The list is now set only for the start's run. (G1a review)
+
+### Dependencies
+
+- `@nestjs/platform-fastify` 11.2.14 is a new **devDependency** of `@maxal_studio/kratosjs-nestjs` (MIT,
+  109 KB unpacked), so the HTTP contract suite runs NestJS on Fastify. New in the lockfile with it:
+  `@fastify/formbody` 8.0.2 (MIT, 15.7 KB) and its own `fastify-plugin` 5.1.0 (MIT, 42.5 KB; the
+  top-level `fastify-plugin` 6.0.0 was already there). Published packages are unchanged.
+- `@aws-sdk/client-s3` and `@aws-sdk/s3-request-presigner` moved from `dependencies` to
+  `devDependencies` of `@maxal_studio/kratosjs`; they stay optional peers (see "Action needed"). (Gamnoid #26)
+
 ## 4.0.0 — Hardening (unreleased)
 
 A security and consistency release driven by running KratosJs in production. All

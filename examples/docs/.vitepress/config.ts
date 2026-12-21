@@ -18,6 +18,7 @@ const sidebar: DefaultTheme.Sidebar = [
 		text: 'Upgrading',
 		collapsed: true,
 		items: [
+			{ text: 'Migrating to v5', link: '/migration-v5' },
 			{ text: 'Migrating to v4', link: '/migration-v4' },
 			{ text: 'Migrating to v3', link: '/migration-v3' },
 			{ text: 'Migrating to v2', link: '/migration-v2' },

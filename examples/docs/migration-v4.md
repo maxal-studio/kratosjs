@@ -89,6 +89,8 @@ npx @maxal_studio/kratosjs-skill@latest --force
 | count requests per IP or user in your own middleware or a framework plugin             | the route option `rateLimit: { limit, windowSeconds, by }`, or `rateLimit()` / `hitRateLimit()`                                                                     |
 | generate OpenAPI from your own route list                                              | `panel.openapi({ info })` and route `openapi: { operationId, tags }`                                                                                                |
 
+5.0 changes the security header and views caching defaults described here: see [Migrating to v5](/migration-v5).
+
 ## 3. CORS is off by default
 
 v3 reflected **any** origin with credentials (`{ origin: true, credentials: true }`), so any
@@ -294,6 +296,7 @@ See [Lifecycle Order](/resources/hooks#lifecycle-order).
 - Views answers carry `Vary: X-Kratos-View` and `Cache-Control` (`private, no-cache` for
   HTML, `no-store` for the router's JSON). If a CDN cached your public pages, set
   `Cache-Control` in those routes before `reply.view()` (it wins over the default).
+  In 5.0, pages carrying the user or a CSRF token are `no-store`: see [Migrating to v5](/migration-v5#_4-caching-json-is-no-store).
 - `panel.viewShare()` functions and the function props of `reply.view()` resolve
   concurrently. Merge props that must run in order into one function.
 - **Plugin pages come from `virtual:kratos-views`.** The views entries bundled every
