@@ -74,15 +74,22 @@ panel.route('post', '/reindex', adminRoute(panel), (req, reply) => reply.json({ 
 token is sent and never blocks. Route options combine: `{ auth: 'required', bodyLimit: '10mb' }`.
 :::
 
+The other route options: `bodyLimit`, `schema`, `rateLimit`, `openapi`, `body` and
+`securityHeaders`. Routes read JSON bodies only (anything else gets `415`); `body: 'form'` also
+reads plain HTML form posts, parsed flat into string values (see
+[Request bodies](/backend/http-adapters#request-bodies-json-or-forms-on-opt-in-routes)).
+`securityHeaders` changes this route's Content-Security-Policy, framing or referrer policy (see
+[Security headers](#security-headers)).
+
 Opt into cross-cutting concerns with exported middleware:
 
-| Middleware              | Effect                                                                                                                                                                                             |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `adminRoute(panel)`     | Prefix the API base path + require a signed-in user (401 without `panel.auth()`); `{ auth: 'optional' }` lets anonymous requests through.                                                          |
-| `requireAuth(panel)`    | Require auth (JSON 401), no path prefix. Same as `{ auth: 'required' }`.                                                                                                                           |
-| `optionalAuth(panel)`   | Attach the user when signed in; never block.                                                                                                                                                       |
-| `viewAuth(panel)`       | Protected page: browser → redirect to login (`?redirect=`), XHR → 409.                                                                                                                             |
-| `csrfProtection(panel)` | CSRF check on non-GET: the signed `kratosjs_csrf` cookie (`__Host-kratosjs_csrf` in production) against the `X-Kratos-CSRF` header (the client router sends it) or a `_csrf` field in a JSON body. |
+| Middleware              | Effect                                                                                                                                                                                          |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `adminRoute(panel)`     | Prefix the API base path + require a signed-in user (401 without `panel.auth()`); `{ auth: 'optional' }` lets anonymous requests through.                                                       |
+| `requireAuth(panel)`    | Require auth (JSON 401), no path prefix. Same as `{ auth: 'required' }`.                                                                                                                        |
+| `optionalAuth(panel)`   | Attach the user when signed in; never block.                                                                                                                                                    |
+| `viewAuth(panel)`       | Protected page: browser → redirect to login (`?redirect=`), XHR → 409.                                                                                                                          |
+| `csrfProtection(panel)` | CSRF check on non-GET: the signed `kratosjs_csrf` cookie (`__Host-kratosjs_csrf` in production) against the `X-Kratos-CSRF` header (the client router sends it) or a `_csrf` field in the body. |
 
 ```typescript
 import { viewAuth } from '@maxal_studio/kratosjs';
@@ -112,6 +119,17 @@ panel.route('post', '/login', csrfProtection(panel), async (req, reply) => {
 Post the form to the same URL (`router.post(page.url, data)`, so the query comes along) or
 include the `redirect` value in the body. `safeRedirectPath(value)` checks any other
 "return to" value by the same rule.
+
+A plain HTML `<form method="post">` (no client router) sends a urlencoded body: give the
+route `{ body: 'form' }`, or it answers `415`, and post the page's `csrf` prop as a hidden
+`<input name="_csrf">` for `csrfProtection(panel)`:
+
+```typescript
+panel.route('post', '/login', { body: 'form' }, csrfProtection(panel), async (req, reply) => {
+	// req.body: { email: '…', password: '…', _csrf: '…' } — every value a string
+	reply.intended('/account');
+});
+```
 
 ## Error pages
 
@@ -351,10 +369,11 @@ One URL answers HTML (a page load) or JSON (a client-router visit), so every vie
 carries `Vary: X-Kratos-View`: a cache, or the browser's back button, never serves one for
 the other. The defaults:
 
-| Answer                     | `Cache-Control`     | Why                                                             |
-| -------------------------- | ------------------- | --------------------------------------------------------------- |
-| HTML (first load)          | `private, no-cache` | it carries the visitor's CSRF token and user: no shared caches  |
-| JSON (client-router visit) | `no-store`          | it never replaces the cached HTML that history navigation shows |
+| Answer                                                          | `Cache-Control`     | Why                                                             |
+| --------------------------------------------------------------- | ------------------- | --------------------------------------------------------------- |
+| HTML with a CSRF token (the default) or a signed-in `auth.user` | `no-store`          | it is the visitor's own: no cache keeps it; also `Vary: Cookie` |
+| HTML without either (`views({ csrf: false })`, anonymous)       | `private, no-cache` | no shared caches; the browser revalidates                       |
+| JSON (client-router visit)                                      | `no-store`          | it never replaces the cached HTML that history navigation shows |
 
 A `Cache-Control` the route sets before `reply.view()` wins, and a `Vary` it sets is merged:
 
@@ -366,6 +385,46 @@ panel.route('get', '/pricing', (_req, reply) =>
 
 Only do that for pages that show nothing personal: the HTML embeds the shared props
 (`auth.user`, `csrf`).
+
+## Security headers
+
+Views pages get the panel's [security headers](/backend/http-adapters#security-headers) with
+the document Content-Security-Policy:
+
+```text
+default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
+img-src 'self' data: blob: <media origins>; connect-src 'self'; frame-ancestors 'none';
+base-uri 'none'; form-action 'self'
+```
+
+So in production a page runs only scripts from this origin (no inline `<script>`; the page
+data travels as JSON, which is not run), loads images from here and from your media
+adapters, calls only this origin's API, posts forms only here, and no site may frame it
+(`X-Frame-Options: DENY`). In development Vite's inline scripts and HMR websocket are let
+through. A page that needs more (a CDN, web fonts, an analytics script, an embed) widens the
+policy for every page, or for one route:
+
+```typescript
+panel.http({
+	securityHeaders: {
+		adminCsp: base => base.replace("script-src 'self'", "script-src 'self' https://plausible.io"),
+	},
+});
+
+panel.route(
+	'get',
+	'/widget',
+	{
+		securityHeaders: {
+			frameOptions: 'SAMEORIGIN', // also sets the CSP's frame-ancestors 'self'
+		},
+	},
+	(_req, reply) => reply.view('Widget'),
+);
+```
+
+`adminCsp` applies to every HTML document, the admin client's included. A route's
+`securityHeaders` change or add headers; they cannot remove one.
 
 ## Document language (`<html lang>`)
 

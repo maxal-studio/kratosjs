@@ -1,5 +1,12 @@
 import { ValidationError } from '../resource/types';
-import { BadRequestError, HttpError, PayloadTooLargeError, UnauthorizedError, isHttpError } from './HttpError';
+import {
+	BadRequestError,
+	ForbiddenError,
+	HttpError,
+	PayloadTooLargeError,
+	UnauthorizedError,
+	isHttpError,
+} from './HttpError';
 import type { KratosRequest } from './types';
 import { getLogger } from './logger';
 
@@ -157,9 +164,12 @@ export function buildErrorResponse(
 	// Answers built outside the request pipeline (body parser, adapter 404) still carry
 	// the id the body and the log line name
 	const headers = { ...info.headers };
-	if (options.req?.id && !Object.keys(headers).some(name => name.toLowerCase() === 'x-request-id')) {
+	const has = (header: string) => Object.keys(headers).some(name => name.toLowerCase() === header);
+	if (options.req?.id && !has('x-request-id')) {
 		headers['X-Request-Id'] = options.req.id;
 	}
+	// Error answers are never cached (like every JSON answer, see reply.json())
+	if (!has('cache-control')) headers['Cache-Control'] = 'no-store';
 	return { status: info.status, headers, body };
 }
 
@@ -173,6 +183,7 @@ export const adapterErrors = {
 	payloadTooLarge: () => new PayloadTooLargeError('Payload too large', { code: 'payload_too_large' }),
 	invalidJson: () => new BadRequestError('Invalid JSON body', { code: 'invalid_json' }),
 	unsupportedMediaType: () => new HttpError(415, 'Unsupported media type', { code: 'unsupported_media_type' }),
+	ipNotAllowed: () => new ForbiddenError('Forbidden', { code: 'ip_not_allowed' }),
 	missingCredentials: () =>
 		new UnauthorizedError('Unauthorized - No token provided', { code: 'missing_credentials' }),
 };

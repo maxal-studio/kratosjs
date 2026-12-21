@@ -1,4 +1,4 @@
-import fastify, { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import fastify, { FastifyInstance, FastifyReply, FastifyRequest, RouteOptions } from 'fastify';
 import fastifyCors from '@fastify/cors';
 import fastifyStatic from '@fastify/static';
 import middie from '@fastify/middie';
@@ -17,14 +17,17 @@ import {
 	untrustedFileHeaders,
 	adminFileCacheControl,
 	mountCacheControl,
-	NO_CACHE_CONTROL,
 	hasAuthCredentials,
 	NotFoundError,
 	applyServerTimeouts,
 	bodyParserError,
 	missingCredentialsResponse,
+	adapterErrors,
+	classifyRequestBody,
+	parseFormBody,
+	FORM_CONTENT_TYPE,
 } from '@maxal_studio/kratosjs';
-import type { ServerOptions } from '@maxal_studio/kratosjs';
+import type { ClientFilter, ErrorResponse, ServerOptions } from '@maxal_studio/kratosjs';
 import { FastifyReplyDriver, toKratosRequest } from './driver.js';
 
 /**
@@ -90,6 +93,11 @@ export class FastifyAdapter extends KratosHttpAdapter {
 	private notFound?: KratosHandler;
 	private notFoundInstalled = false;
 	private securityHeaders: Record<string, string> = {};
+	private clientAllowed?: ClientFilter;
+	/** `body: 'form'` routes, registered in a scope with the flat urlencoded parser */
+	private formRoutes?: RouteOptions[];
+	/** URL prefixes of the panel's static mounts (gated on a shared app, see init) */
+	private readonly staticPrefixes: string[] = [];
 
 	constructor(options: FastifyAdapterOptions = {}) {
 		super();
@@ -117,14 +125,27 @@ export class FastifyAdapter extends KratosHttpAdapter {
 		}
 		this.defaultBodyLimit = parseByteSize(this.bodyLimitOption ?? ctx.bodyLimit);
 
-		// Security headers on every response of an app we own (routes, static files, the
-		// admin client, 404s); on a shared app only on the panel's routes
+		// Security headers and allowIps on every response of an app we own (routes, static
+		// files, the admin client, preflights, 404s); on a shared app only on the panel's own
+		// answers: its routes, its static mounts and the admin client
 		this.securityHeaders = ctx.securityHeaders ?? {};
-		if (this.ownsApp && Object.keys(this.securityHeaders).length > 0) {
-			const headers = this.securityHeaders;
-			this.app.addHook('onRequest', (_request, reply, done) => {
-				reply.headers(headers);
-				done();
+		this.clientAllowed = ctx.clientAllowed;
+		const gate = async (request: FastifyRequest, fastifyReply: FastifyReply) => {
+			if (!this.admit(request, fastifyReply)) return fastifyReply;
+		};
+		if (this.ownsApp) {
+			this.app.addHook('onRequest', gate);
+		} else {
+			// The panel's static mounts (registered by @fastify/static after this)
+			this.app.addHook('onRoute', (route: RouteOptions) => {
+				const methods = [route.method].flat();
+				const url = route.url ?? '';
+				const isPanelFile =
+					methods.includes('GET') &&
+					this.staticPrefixes.some(
+						prefix => url === prefix || url.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`),
+					);
+				if (isPanelFile) route.onRequest = [gate, ...[route.onRequest ?? []].flat()];
 			});
 		}
 
@@ -153,26 +174,52 @@ export class FastifyAdapter extends KratosHttpAdapter {
 		}
 	}
 
+	/**
+	 * The panel's security headers, then `allowIps`: false (403 sent) when the client may
+	 * not be served.
+	 */
+	private admit(request: FastifyRequest, fastifyReply: FastifyReply): boolean {
+		fastifyReply.headers(this.securityHeaders);
+		if (!this.clientAllowed || this.clientAllowed(request.raw.socket?.remoteAddress, request.headers)) return true;
+		this.sendErrorResponse(
+			fastifyReply,
+			this.panel.errorResponse(adapterErrors.ipNotAllowed(), toKratosRequest(request, this.panel)),
+		);
+		return false;
+	}
+
+	private sendErrorResponse(fastifyReply: FastifyReply, answer: ErrorResponse): void {
+		fastifyReply.code(answer.status).headers(answer.headers).send(answer.body);
+	}
+
 	registerRoute(route: RouteDefinition): void {
-		this.app.route({
+		const options: RouteOptions = {
 			method: route.method,
 			url: route.path,
 			bodyLimit: route.bodyLimit ? parseByteSize(route.bodyLimit) : this.defaultBodyLimit,
-			// Large-body routes that need a user: no credentials, no body read (onRequest
-			// runs before fastify parses the body)
-			...(route.requiresCredentials
-				? {
-						onRequest: async (request: FastifyRequest, fastifyReply: FastifyReply) => {
-							if (!hasAuthCredentials(request.headers)) {
-								const answer = missingCredentialsResponse(error =>
-									this.panel.errorResponse(error, toKratosRequest(request, this.panel)),
-								);
-								fastifyReply.code(answer.status).headers(answer.headers).send(answer.body);
-								return fastifyReply;
-							}
-						},
-					}
-				: {}),
+			// Before fastify reads the body: the panel's headers and allowIps (shared app),
+			// credentials on large-body routes, then the body's type (JSON only, or JSON and
+			// urlencoded forms on `body: 'form'` routes: 415 otherwise)
+			onRequest: async (request: FastifyRequest, fastifyReply: FastifyReply) => {
+				if (!this.ownsApp && !this.admit(request, fastifyReply)) return fastifyReply;
+				if (route.requiresCredentials && !hasAuthCredentials(request.headers)) {
+					const answer = missingCredentialsResponse(error =>
+						this.panel.errorResponse(error, toKratosRequest(request, this.panel)),
+					);
+					this.sendErrorResponse(fastifyReply, answer);
+					return fastifyReply;
+				}
+				if (classifyRequestBody(request.method, request.headers, route.body) === 'unsupported') {
+					this.sendErrorResponse(
+						fastifyReply,
+						this.panel.errorResponse(
+							adapterErrors.unsupportedMediaType(),
+							toKratosRequest(request, this.panel),
+						),
+					);
+					return fastifyReply;
+				}
+			},
 			// Errors before the handler (body too large, invalid JSON, wrong content type)
 			// answer in the panel's error shape, not fastify's
 			errorHandler: (error: any, request: FastifyRequest, fastifyReply: FastifyReply) => {
@@ -193,11 +240,29 @@ export class FastifyAdapter extends KratosHttpAdapter {
 					fastifyReply.send('');
 				}
 			},
-		});
+		};
+		if (route.body !== 'form') {
+			this.app.route(options);
+			return;
+		}
+		// Form routes live in a scope whose urlencoded parser is core's flat one (whatever
+		// parser the app or Nest installed for the rest)
+		if (!this.formRoutes) {
+			const formRoutes: RouteOptions[] = (this.formRoutes = []);
+			this.app.register(async scope => {
+				if (scope.hasContentTypeParser(FORM_CONTENT_TYPE)) scope.removeContentTypeParser(FORM_CONTENT_TYPE);
+				scope.addContentTypeParser(FORM_CONTENT_TYPE, { parseAs: 'string' }, (_req, body, done) => {
+					done(null, parseFormBody(body as string));
+				});
+				for (const formRoute of formRoutes) scope.route(formRoute);
+			});
+		}
+		this.formRoutes.push(options);
 	}
 
 	useStatic(mount: StaticMount): void {
 		const root = path.resolve(mount.directory);
+		this.staticPrefixes.push(mount.urlPath);
 		this.app.register(fastifyStatic, {
 			root,
 			prefix: mount.urlPath,
@@ -231,6 +296,7 @@ export class FastifyAdapter extends KratosHttpAdapter {
 			// middleware, so a `/assets` mount would otherwise shadow `/assets/*.js`
 			// from the bundle). Unknown paths reach the not-found handler → SPA shell.
 			const root = path.resolve(spa.adminDistDir!);
+			this.staticPrefixes.push(spa.panelPath);
 			this.app.register(fastifyStatic, {
 				root,
 				// Serve the built bundle under the panel path (e.g. /admin/assets/app.js).
@@ -269,16 +335,13 @@ export class FastifyAdapter extends KratosHttpAdapter {
 		this.app.setNotFoundHandler(async (request: FastifyRequest, fastifyReply: FastifyReply) => {
 			const pathname = request.url.split('?')[0];
 			if (spa?.shouldFallback(request.method, pathname)) {
+				if (!this.ownsApp && !this.admit(request, fastifyReply)) return;
 				const html =
 					spa.mode === 'production'
 						? spa.getIndexHtml()
 						: await (await spa.createDevServer()).renderIndexHtml(request.url);
-				fastifyReply
-					.code(200)
-					.header('Content-Type', 'text/html; charset=utf-8')
-					// The shell names the current hashed assets: always revalidate it
-					.header('Cache-Control', NO_CACHE_CONTROL)
-					.send(html);
+				// HTML type, no-cache (it names the current hashed assets) and the document CSP
+				fastifyReply.code(200).headers(spa.indexHeaders()).send(html);
 				return;
 			}
 			if (notFound) {
@@ -299,12 +362,18 @@ export class FastifyAdapter extends KratosHttpAdapter {
 		this.installNotFoundHandler();
 		applyServerTimeouts(this.app.server, this.serverOptions);
 		await this.app.listen({ port, host: this.serverOptions?.host ?? '0.0.0.0' });
+		this.listened = true;
 		callback?.();
 	}
 
+	/** listen() ran: panel.start() bound the port, so panel.stop() closes it */
+	private listened = false;
+
 	async close(): Promise<void> {
 		await this.spa?.close();
-		await this.app?.close();
+		// A shared instance the app listens on itself (NestJS) is the app's to close
+		if (this.ownsApp || this.listened) await this.app?.close();
+		this.listened = false;
 	}
 
 	getNative<T = unknown>(): T {

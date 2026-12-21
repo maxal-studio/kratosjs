@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Panel } from '../Panel';
 import { hasAdminClientEntry, resolveAppViteConfig, scaffoldAdminClient } from '../scaffold/adminClient';
 import { getLogger } from './logger';
+import { NO_CACHE_CONTROL } from './staticFiles';
 
 /**
  * Connect-style middleware (what `vite.createServer({server:{middlewareMode:true}})`
@@ -33,10 +34,11 @@ export interface AdminSpaDevServer {
  * Framework-agnostic admin SPA serving.
  *
  * Owns everything about the admin client that is panel logic rather than HTTP
- * framework logic: index.html transformation (title, favicon, injected
- * `window.__KRATOS_API_BASE_PATH__` / `window.__KRATOS_I18N__` settings), the
- * production static bundle, and the Vite dev server (middleware mode — this is
- * what replaces vite-express). Adapters consume it in `serveAdminSpa()`.
+ * framework logic: index.html transformation (escaped title and favicon, the settings
+ * JSON in `<script type="application/json" id="kratos-settings">`), the headers the
+ * shell is sent with ({@link indexHeaders}), the production static bundle, and the Vite
+ * dev server (middleware mode — this is what replaces vite-express). Adapters consume
+ * it in `serveAdminSpa()`.
  */
 export class AdminSpaService {
 	readonly mode: 'development' | 'production';
@@ -56,6 +58,7 @@ export class AdminSpaService {
 
 	private readonly panel: Panel;
 	private readonly appRoot: string;
+	private readonly documentHeaders: Record<string, string>;
 	private cachedIndexHtml?: string;
 	private devServer?: AdminSpaDevServer;
 
@@ -71,9 +74,15 @@ export class AdminSpaService {
 			 * relative to `appRoot`. Default: `dist/admin-client`, else `dist/admin`.
 			 */
 			distDir?: string;
+			/**
+			 * The document security headers of the shell (the panel's document CSP). Default:
+			 * the panel's (`panel.http({ securityHeaders })`).
+			 */
+			documentHeaders?: Record<string, string>;
 		} = {},
 	) {
 		this.panel = panel;
+		this.documentHeaders = options.documentHeaders ?? panel.getSecurityHeaderSet?.()?.admin ?? {};
 		this.appRoot = options.appRoot ?? process.cwd();
 		this.panelPath = normalizePanelPath(options.panelPath ?? panel.getPanelPath());
 		this.mode = options.mode ?? (process.env.NODE_ENV === 'production' ? 'production' : 'development');
@@ -103,6 +112,20 @@ export class AdminSpaService {
 	 */
 	transformIndexHtml(html: string): string {
 		return transformAdminIndexHtml(this.panel, html);
+	}
+
+	/**
+	 * The headers to send with the shell (`getIndexHtml()` / `renderIndexHtml()`), over the
+	 * adapter's security headers: the HTML content type, `Cache-Control: no-cache` (the
+	 * shell names the current hashed assets) and the document `Content-Security-Policy`.
+	 * Every adapter sets all of them on the SPA fallback answer.
+	 */
+	indexHeaders(): Record<string, string> {
+		return {
+			'Content-Type': 'text/html; charset=utf-8',
+			'Cache-Control': NO_CACHE_CONTROL,
+			...this.documentHeaders,
+		};
 	}
 
 	/**
@@ -246,20 +269,55 @@ function replacePlaceholder(html: string, name: string, value: string): string {
 	return html;
 }
 
+/** Escape text for HTML content and double-quoted attribute values. */
+export function escapeHtml(value: string): string {
+	return value.replace(/[&<>"']/g, char => HTML_ESCAPES[char]);
+}
+
+const HTML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+/**
+ * JSON that is safe inside a `<script>` element: `<`, `>`, `&` and the line separators
+ * are written as `\uXXXX`, so no value (a translation, a path) can close the element.
+ */
+export function scriptSafeJson(value: unknown): string {
+	return JSON.stringify(value).replace(
+		/[<>&\u2028\u2029]/g,
+		char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
+	);
+}
+
+/** The id of the admin shell's settings element, read by the React client at boot. */
+export const ADMIN_SETTINGS_ELEMENT_ID = 'kratos-settings';
+
+/** What the admin client reads from the shell (`#kratos-settings`). */
+export interface AdminClientSettings {
+	/** The panel API base path, e.g. '/kratosjs/api'. */
+	apiBasePath: string;
+	/** The admin UI mount path, e.g. '/' or '/admin'. */
+	panelPath: string;
+	/** The client i18n config: locales and every catalog. */
+	i18n: unknown;
+}
+
 /**
  * Inject panel title, favicon, and client settings into the admin index.html
  * (placeholders `<!-- KRATOS_PANEL_TITLE -->`, `<!-- KRATOS_PANEL_FAVICON -->` and
  * `<!-- KRATOS_PANEL_SETTINGS -->`; the old `VALAJS_*` names are still accepted).
- * The `window.__KRATOS_API_BASE_PATH__` / `__KRATOS_PANEL_PATH__` / `__KRATOS_I18N__`
- * globals injected here are what the React admin client reads at boot — every adapter
- * must serve HTML that went through this transform.
+ * The settings ({@link AdminClientSettings}) are JSON in
+ * `<script type="application/json" id="kratos-settings">`, which the React admin client
+ * reads at boot: the shell runs no inline script, so the document CSP's
+ * `script-src 'self'` holds (Gamnoid #39). Title and favicon are HTML-escaped. Every
+ * adapter must serve HTML that went through this transform.
  */
 export function transformAdminIndexHtml(panel: Panel, html: string): string {
-	// Replace the title placeholder with the panel title
 	const panelTitle = panel.getTitle();
-	html = replacePlaceholder(html, 'PANEL_TITLE', `<title>${panelTitle || 'KratosJs Admin Panel'}</title>`);
+	html = replacePlaceholder(
+		html,
+		'PANEL_TITLE',
+		`<title>${escapeHtml(panelTitle || 'KratosJs Admin Panel')}</title>`,
+	);
 
-	// Replace the favicon placeholder with the panel favicon
 	const panelFavicon = panel.getFavicon();
 	if (panelFavicon) {
 		const faviconExt = panelFavicon.split('.').pop()?.toLowerCase();
@@ -274,26 +332,22 @@ export function transformAdminIndexHtml(panel: Panel, html: string): string {
 		html = replacePlaceholder(
 			html,
 			'PANEL_FAVICON',
-			`<link rel="icon" type="${faviconType}" href="${panelFavicon}" />`,
+			`<link rel="icon" type="${faviconType}" href="${escapeHtml(panelFavicon)}" />`,
 		);
 	} else {
 		html = replacePlaceholder(html, 'PANEL_FAVICON', '');
 	}
 
-	// Inject panel settings
-	const basePath = panel.getBasePath();
-	const panelPath = panel.getPanelPath();
-	// Serialize the i18n config as JSON; escape `<` so a translation value can't
-	// break out of the <script> tag (e.g. a stray "</script>" in a catalog).
-	const i18nJson = JSON.stringify(panel.getClientI18nConfig()).replace(/</g, '\\u003c');
-	const settingsScript = `
-			<script>
-				// Panel settings injected by server
-				window.__KRATOS_API_BASE_PATH__ = '${basePath}';
-				window.__KRATOS_PANEL_PATH__ = '${panelPath}';
-				window.__KRATOS_I18N__ = ${i18nJson};
-			</script>`;
-	html = replacePlaceholder(html, 'PANEL_SETTINGS', settingsScript);
+	const settings: AdminClientSettings = {
+		apiBasePath: panel.getBasePath(),
+		panelPath: panel.getPanelPath(),
+		i18n: panel.getClientI18nConfig(),
+	};
+	html = replacePlaceholder(
+		html,
+		'PANEL_SETTINGS',
+		`<script type="application/json" id="${ADMIN_SETTINGS_ELEMENT_ID}">${scriptSafeJson(settings)}</script>`,
+	);
 
 	return html;
 }

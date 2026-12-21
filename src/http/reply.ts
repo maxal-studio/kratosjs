@@ -1,6 +1,55 @@
 import type { CookieOptions, KratosReply, ReplyDriver } from './types';
 import { serializeCookie, serializeClearCookie } from './cookies';
 import { getLogger } from './logger';
+import type { RouteSecurityHeaders, SecurityHeaderSet } from './securityHeaders';
+import { withFrameAncestors } from './securityHeaders';
+
+/** What a reply sends on top of the adapter's headers: the panel's sets and a route's changes. */
+interface ReplySecurity {
+	set: SecurityHeaderSet;
+	route?: RouteSecurityHeaders;
+}
+
+const replySecurity = new WeakMap<KratosReply, ReplySecurity>();
+
+/**
+ * Give a reply the panel's security headers (`withRequestLifecycle` does, for every
+ * route): an HTML answer (`html()`, a `text/html` `send()`) then carries the document
+ * policy instead of the API one. A route's own changes come in `route`. @internal
+ */
+export function setReplySecurityHeaders(reply: KratosReply, set: SecurityHeaderSet): void {
+	const current = replySecurity.get(reply);
+	replySecurity.set(reply, { ...current, set });
+}
+
+/** A route's `securityHeaders` option, applied to its answers. @internal */
+export function setRouteSecurityHeaders(reply: KratosReply, route: RouteSecurityHeaders): void {
+	const current = replySecurity.get(reply);
+	replySecurity.set(reply, { set: current?.set ?? { api: {}, document: {}, admin: {} }, route });
+}
+
+/** The security headers an answer gets (names as given), for HTML or not. */
+function securityHeadersFor(security: ReplySecurity | undefined, html: boolean): Record<string, string> {
+	if (!security) return {};
+	const { set, route } = security;
+	const headers: Record<string, string> = html ? { ...set.document } : {};
+	if (route) {
+		const policy = route.contentSecurityPolicy;
+		let base = (html ? set.document : set.api)['Content-Security-Policy'];
+		// The route's framing opens (or closes) the policy's frame-ancestors too
+		if (base !== undefined && route.frameOptions) {
+			base = withFrameAncestors(base, route.frameOptions);
+			headers['Content-Security-Policy'] = base;
+		}
+		if (policy !== undefined) {
+			headers['Content-Security-Policy'] = typeof policy === 'function' ? policy(base ?? '') : policy;
+		}
+		if (route.frameOptions) headers['X-Frame-Options'] = route.frameOptions;
+		if (route.referrerPolicy) headers['Referrer-Policy'] = route.referrerPolicy;
+		Object.assign(headers, route.extra);
+	}
+	return headers;
+}
 
 /**
  * Build the framework-neutral {@link KratosReply} over an adapter-supplied {@link ReplyDriver}.
@@ -14,6 +63,13 @@ export function createReply(driver: ReplyDriver): KratosReply {
 	let contentTypeSet = false;
 	let statusCode = 200;
 	const headers = new Map<string, string>();
+
+	/** The security headers for this answer, except those the handler set itself. */
+	const applySecurityHeaders = (html: boolean) => {
+		for (const [name, value] of Object.entries(securityHeadersFor(replySecurity.get(reply), html))) {
+			if (!headers.has(name.toLowerCase())) driver.setHeader(name, value);
+		}
+	};
 
 	const markSent = (method: string): boolean => {
 		if (sent) {
@@ -73,6 +129,9 @@ export function createReply(driver: ReplyDriver): KratosReply {
 		json(payload: unknown) {
 			if (!markSent('json')) return;
 			driver.setHeader('Content-Type', 'application/json; charset=utf-8');
+			// API answers are never cached unless the route says so (they carry users' data)
+			if (!headers.has('cache-control')) driver.setHeader('Cache-Control', 'no-store');
+			applySecurityHeaders(false);
 			driver.sendBody(JSON.stringify(payload));
 		},
 
@@ -81,12 +140,14 @@ export function createReply(driver: ReplyDriver): KratosReply {
 			if (!contentTypeSet) {
 				driver.setHeader('Content-Type', 'text/plain; charset=utf-8');
 			}
+			applySecurityHeaders(/^\s*text\/html\b/i.test(headers.get('content-type') ?? ''));
 			driver.sendBody(body);
 		},
 
 		html(body: string) {
 			if (!markSent('html')) return;
 			driver.setHeader('Content-Type', 'text/html; charset=utf-8');
+			applySecurityHeaders(true);
 			driver.sendBody(body);
 		},
 
@@ -94,6 +155,7 @@ export function createReply(driver: ReplyDriver): KratosReply {
 			if (!markSent('redirect')) return;
 			reply.status(redirectStatus);
 			reply.header('Location', url);
+			applySecurityHeaders(false);
 			driver.sendBody('');
 		},
 

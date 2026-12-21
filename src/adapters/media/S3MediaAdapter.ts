@@ -8,6 +8,7 @@ import {
 	MediaUploadOptions,
 	MediaDeleteOptions,
 	MediaUrlOptions,
+	originOf,
 } from './MediaAdapter';
 
 interface S3Sdk {
@@ -322,6 +323,24 @@ export class S3MediaAdapter extends MediaAdapter<S3MediaAdapterConfig> {
 	 */
 	getProviderName(): string {
 		return 's3';
+	}
+
+	/** Where browsers load the files from: `publicUrl`, and the bucket's own URLs (signed links). */
+	getContentOrigins(): string[] {
+		const { bucket, region, endpoint, forcePathStyle, publicUrl } = this.config;
+		const origins = [originOf(publicUrl)];
+		const endpointOrigin = originOf(endpoint);
+		if (endpointOrigin) {
+			origins.push(endpointOrigin);
+			// Virtual-hosted URLs on an S3-compatible endpoint: https://<bucket>.<host>
+			if (!forcePathStyle) {
+				const url = new URL(endpointOrigin);
+				origins.push(`${url.protocol}//${bucket}.${url.host}`);
+			}
+		} else {
+			origins.push(`https://${bucket}.s3.${region}.amazonaws.com`);
+		}
+		return [...new Set(origins.filter((origin): origin is string => origin !== undefined))];
 	}
 
 	/**

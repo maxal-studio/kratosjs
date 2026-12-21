@@ -3,7 +3,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import zlib from 'zlib';
-import type { Panel } from '../../Panel';
+import { Panel } from '../../Panel';
+import { ViewService } from '../../views/ViewService';
 import type { KratosHttpAdapter } from '../KratosHttpAdapter';
 import type { KratosHandler, KratosMiddleware, KratosRequest } from '../types';
 import { composeHandler } from '../pipeline';
@@ -11,8 +12,8 @@ import { AdminSpaService } from '../adminSpa';
 import { ValidationError } from '../../resource/types';
 import { ConflictError, ForbiddenError, HttpError, NotFoundError } from '../HttpError';
 import { buildErrorResponse, defaultErrorBody, type ErrorFormatter } from '../errorFormat';
-import { compileTrustProxy, type TrustProxy } from '../clientIp';
-import { resolveSecurityHeaders } from '../securityHeaders';
+import { compileClientFilter, compileTrustProxy, type TrustProxy } from '../clientIp';
+import { API_CSP, resolveDocumentSecurityHeaders, resolveSecurityHeaders } from '../securityHeaders';
 
 /**
  * The test-runner primitives the suite needs, injected by the calling test file.
@@ -35,6 +36,16 @@ function writeCompressedFixture(directory: string, name: string): void {
 	fs.writeFileSync(path.join(directory, `${name}.gz`), zlib.gzipSync('console.log("gzip")'));
 }
 
+const TRICKY_TITLE = 'Suite </title><script>alert("x")</script> & Co';
+
+/** The policy of HTML documents (views, `reply.html()`) in production (no media origins in the suite). */
+const DOCUMENT_CSP =
+	"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
+	"connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+
+/** The admin shell's: the admin client compiles serialized functions (`'unsafe-eval'`). */
+const SHELL_CSP = DOCUMENT_CSP.replace("script-src 'self'", "script-src 'self' 'unsafe-eval'");
+
 const INDEX_HTML_TEMPLATE = [
 	'<!doctype html><html><head>',
 	'<!-- KRATOS_PANEL_TITLE -->',
@@ -50,6 +61,12 @@ export interface HttpContractSuiteConfig {
 	createAdapter: () => KratosHttpAdapter;
 	/** Test-runner primitives from the calling test file: pass `{ describe, it, expect, beforeAll, afterAll }` from 'vitest' */
 	test: ContractSuiteTestTools;
+	/**
+	 * False for an adapter mounted onto an app it does not own (NestJS): the app answers
+	 * CORS, unknown paths and owns the server's settings, so those tests are skipped.
+	 * Default true.
+	 */
+	ownsServer?: boolean;
 }
 
 /**
@@ -59,7 +76,7 @@ export interface HttpContractSuiteConfig {
 export function createStubPanel(
 	basePath = '/kratosjs/api',
 	panelPath = '/',
-	options: { trustProxy?: TrustProxy; formatError?: ErrorFormatter } = {},
+	options: { trustProxy?: TrustProxy; formatError?: ErrorFormatter; title?: string } = {},
 ): Panel {
 	const trustProxyFn = options.trustProxy === undefined ? undefined : compileTrustProxy(options.trustProxy);
 	return {
@@ -69,7 +86,7 @@ export function createStubPanel(
 		getTrustProxyFn: () => trustProxyFn,
 		getBasePath: () => basePath,
 		getPanelPath: () => panelPath,
-		getTitle: () => 'Contract Suite',
+		getTitle: () => options.title ?? 'Contract Suite',
 		getFavicon: () => undefined,
 		getClientI18nConfig: () => ({}),
 		transformMediaFieldsForStorage: async () => undefined,
@@ -89,6 +106,11 @@ export function createStubPanel(
  */
 export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): void {
 	const { describe, it, beforeAll, afterAll, expect } = config.test;
+	const ownsServer = config.ownsServer !== false;
+	/** Tests that need the adapter to own the server (CORS, 404s, server settings). */
+	const itOwned = (name: string, fn: () => void | Promise<void>) => {
+		if (ownsServer) it(name, fn);
+	};
 
 	describe(`HTTP adapter contract: ${config.name}`, () => {
 		let adapter: KratosHttpAdapter;
@@ -121,6 +143,7 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 				// would see a reset instead of the response.
 				bodyLimit: '16kb',
 				cors: { origin: true, credentials: true },
+				securityHeaders: resolveSecurityHeaders(undefined, 'test'),
 				// Node server settings the adapter applies to the server it creates
 				server: { host: '127.0.0.1', keepAliveTimeout: 7000 },
 			});
@@ -173,6 +196,18 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 				source: 'app',
 				bodyLimit: '1kb',
 				handler: bodySize,
+			});
+
+			// Bodies (#13): JSON-only by default, JSON or urlencoded on a form route
+			const echoBody: KratosHandler = async (req, reply) => reply.json({ body: req.body ?? null });
+			adapter.registerRoute({ method: 'POST', path: '/bodies/json', source: 'panel', handler: echoBody });
+			adapter.registerRoute({
+				method: 'POST',
+				path: '/bodies/form',
+				source: 'app',
+				body: 'form',
+				bodyLimit: '1kb',
+				handler: echoBody,
 			});
 
 			adapter.registerRoute({
@@ -618,7 +653,7 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			expect(await res.text()).toBe('static hello');
 		});
 
-		it('answers unmatched requests with the panel not-found handler, after static files', async () => {
+		itOwned('answers unmatched requests with the panel not-found handler, after static files', async () => {
 			const get = await fetch(`${baseUrl}/no/such/page?x=1`);
 			expect(get.status).toBe(404);
 			expect(await get.json()).toEqual({ notFound: true, method: 'GET', path: '/no/such/page' });
@@ -651,9 +686,9 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			expect(html.headers.get('content-security-policy')).toContain('sandbox');
 			expect(html.headers.get('content-disposition')).toBe('attachment');
 
-			// Trusted mounts are unchanged
+			// Trusted mounts keep the panel's (API) policy
 			const trusted = await fetch(`${baseUrl}/assets/hello.txt`);
-			expect(trusted.headers.get('content-security-policy')).toBeNull();
+			expect(trusted.headers.get('content-security-policy')).toBe(API_CSP);
 		});
 
 		it('serves the precompressed sibling the request accepts (F4)', async () => {
@@ -784,7 +819,7 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			}
 		});
 
-		it('applies the server settings (host, keep-alive timeout) to the server it creates', async () => {
+		itOwned('applies the server settings (host, keep-alive timeout) to the server it creates', async () => {
 			const res = await fetch(`${baseUrl}/echo/greet`);
 			expect(res.status).toBe(200);
 			expect(res.headers.get('keep-alive')).toContain('timeout=7');
@@ -806,12 +841,108 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			expect(res.headers.get('content-type')).toContain('application/json');
 		});
 
-		it('returns CORS headers reflecting the origin with credentials', async () => {
+		itOwned('returns CORS headers reflecting the origin with credentials', async () => {
 			const res = await fetch(`${baseUrl}/echo/greet`, {
 				headers: { Origin: 'http://localhost:5173' },
 			});
 			expect(res.headers.get('Access-Control-Allow-Origin')).toBe('http://localhost:5173');
 			expect(res.headers.get('Access-Control-Allow-Credentials')).toBe('true');
+		});
+
+		itOwned('answers a CORS preflight with 204 and the allowed methods and headers', async () => {
+			const res = await fetch(`${baseUrl}/bodies/json`, {
+				method: 'OPTIONS',
+				headers: {
+					Origin: 'http://localhost:5173',
+					'Access-Control-Request-Method': 'POST',
+					'Access-Control-Request-Headers': 'content-type',
+				},
+			});
+			expect(res.status).toBe(204);
+			expect(res.headers.get('Access-Control-Allow-Origin')).toBe('http://localhost:5173');
+			expect(res.headers.get('Access-Control-Allow-Credentials')).toBe('true');
+			expect(res.headers.get('Access-Control-Allow-Methods')).toContain('POST');
+			expect((res.headers.get('Access-Control-Allow-Headers') ?? '').toLowerCase()).toContain('content-type');
+			expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+		});
+
+		const post = (url: string, body: BodyInit | undefined, contentType?: string) =>
+			fetch(`${baseUrl}${url}`, {
+				method: 'POST',
+				headers: contentType ? { 'Content-Type': contentType } : {},
+				body,
+			});
+
+		it('answers 415 for a body that is not JSON on a JSON route, in the panel shape (#13)', async () => {
+			const refused: Array<[string | undefined, BodyInit]> = [
+				['text/plain', '{"a":1}'],
+				['application/x-www-form-urlencoded', 'a=1'],
+				[
+					'multipart/form-data; boundary=x',
+					'--x\r\nContent-Disposition: form-data; name="a"\r\n\r\n1\r\n--x--',
+				],
+				// A body without a Content-Type
+				[undefined, new Uint8Array([123, 125])],
+			];
+			for (const [type, body] of refused) {
+				const res = await post('/bodies/json', body, type);
+				expect(res.status).toBe(415);
+				expect(res.headers.get('content-type')).toContain('application/json');
+				const answer = await res.json();
+				expect(answer).toMatchObject({ code: 'unsupported_media_type', formatted: true });
+				expect(typeof answer.requestId).toBe('string');
+			}
+		});
+
+		it('reads JSON, with or without a charset, and a request without a body (#13)', async () => {
+			const json = await post('/bodies/json', '{"a":1}', 'application/json; charset=utf-8');
+			expect(json.status).toBe(200);
+			expect(await json.json()).toEqual({ body: { a: 1 } });
+
+			const empty = await fetch(`${baseUrl}/bodies/json`, { method: 'POST' });
+			expect(empty.status).toBe(200);
+			expect(await empty.json()).toEqual({ body: null });
+		});
+
+		it('parses urlencoded bodies flat on a form route, without prototype keys (#13)', async () => {
+			const res = await post(
+				'/bodies/form',
+				'a=1&b%5Bc%5D=2&a=3&list%5B%5D=x&list%5B%5D=y&__proto__=p&constructor=c&prototype=q&empty=&n=%F0%9F%99%82',
+				'application/x-www-form-urlencoded',
+			);
+			expect(res.status).toBe(200);
+			const { body } = await res.json();
+			// Flat key -> string: brackets stay in the key, the first value wins
+			expect(body).toEqual({ a: '1', 'b[c]': '2', 'list[]': 'x', empty: '', n: '\u{1F642}' });
+			expect(({} as any).p).toBeUndefined();
+
+			// JSON is still accepted on a form route
+			const json = await post('/bodies/form', '{"a":[1,2]}', 'application/json');
+			expect(await json.json()).toEqual({ body: { a: [1, 2] } });
+
+			// Other types are refused there too
+			expect((await post('/bodies/form', 'a=1', 'text/plain')).status).toBe(415);
+		});
+
+		it("answers a JSON 413 above a form route's limit (#13)", async () => {
+			const res = await post('/bodies/form', `a=${'x'.repeat(4 * 1024)}`, 'application/x-www-form-urlencoded');
+			expect(res.status).toBe(413);
+			expect(await res.json()).toMatchObject({ code: 'payload_too_large', formatted: true });
+		});
+
+		it('sends JSON answers and errors with Cache-Control: no-store (#20)', async () => {
+			const answers = [
+				await fetch(`${baseUrl}/echo/greet`),
+				await fetch(`${baseUrl}/errors/forbidden`),
+				await post('/bodies/json', 'a', 'text/plain'),
+				await postJson('/limits/default', 32 * 1024),
+			];
+			for (const res of answers) {
+				await res.arrayBuffer();
+				expect(res.headers.get('cache-control')).toBe('no-store');
+				expect(res.headers.get('content-security-policy')).toBe(API_CSP);
+				expect(res.headers.get('x-frame-options')).toBe('DENY');
+			}
 		});
 	});
 
@@ -830,7 +961,8 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			writeCompressedFixture(path.join(adminDist, 'assets'), 'index-B1c2D3e4.js');
 
 			adapter = config.createAdapter();
-			const panel = createStubPanel();
+			// A title that would break out of <title> (and the settings) if it were not escaped
+			const panel = createStubPanel('/kratosjs/api', '/', { title: TRICKY_TITLE });
 
 			await adapter.init({
 				panel,
@@ -840,6 +972,9 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 				cors: false,
 				securityHeaders: resolveSecurityHeaders(undefined, 'production'),
 			});
+
+			fs.writeFileSync(path.join(appRoot, 'note.txt'), 'a file');
+			adapter.useStatic({ urlPath: '/files', directory: appRoot });
 
 			adapter.registerRoute({
 				method: 'GET',
@@ -857,10 +992,20 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 				method: 'GET',
 				path: '/kratosjs/api/framable',
 				source: 'panel',
-				handler: async (_req, reply) => reply.header('X-Frame-Options', 'DENY').json({ ok: true }),
+				handler: async (_req, reply) => reply.header('X-Frame-Options', 'SAMEORIGIN').json({ ok: true }),
+			});
+			adapter.registerRoute({
+				method: 'POST',
+				path: '/kratosjs/api/meta',
+				source: 'panel',
+				handler: async (_req, reply) => reply.json({ api: true }),
 			});
 
-			const spa = new AdminSpaService(panel, { appRoot, mode: 'production' });
+			const spa = new AdminSpaService(panel, {
+				appRoot,
+				mode: 'production',
+				documentHeaders: resolveDocumentSecurityHeaders(undefined, { env: 'production', adminClient: true }),
+			});
 			await adapter.serveAdminSpa(spa);
 			await adapter.listen(0);
 			baseUrl = `http://127.0.0.1:${adapter.getPort()}`;
@@ -889,19 +1034,59 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			expect(host).toMatch(/^127\.0\.0\.1:\d+$/);
 		});
 
-		it('sends the security headers on routes, the admin client, assets and 404s', async () => {
-			for (const url of ['/kratosjs/api/meta', '/some/client/route', '/assets/app.js', '/kratosjs/api/nope']) {
-				const res = await fetch(`${baseUrl}${url}`);
-				expect(res.headers.get('x-content-type-options')).toBe('nosniff');
-				expect(res.headers.get('x-frame-options')).toBe('SAMEORIGIN');
-				expect(res.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
-				expect(res.headers.get('strict-transport-security')).toBe('max-age=15552000');
+		it('sends the security headers on routes, the shell, assets, static files, errors and 404s (#20, #39)', async () => {
+			const answers: Array<[string, Response]> = [
+				['route', await fetch(`${baseUrl}/kratosjs/api/meta`)],
+				['shell', await fetch(`${baseUrl}/some/client/route`)],
+				['admin asset', await fetch(`${baseUrl}/assets/app.js`)],
+				['static file', await fetch(`${baseUrl}/files/note.txt`)],
+				['415', await fetch(`${baseUrl}/kratosjs/api/meta`, { method: 'POST', body: 'x' })],
+			];
+			if (ownsServer) {
+				// The adapter's own 404 (no route, file or shell for a POST)
+				answers.push(['404', await fetch(`${baseUrl}/kratosjs/api/nope`, { method: 'POST' })]);
+			}
+			for (const [what, res] of answers) {
+				await res.arrayBuffer();
+				const headers = Object.fromEntries(
+					['x-content-type-options', 'x-frame-options', 'referrer-policy', 'strict-transport-security'].map(
+						name => [name, res.headers.get(name)],
+					),
+				);
+				expect({ what, ...headers }).toEqual({
+					what,
+					'x-content-type-options': 'nosniff',
+					'x-frame-options': 'DENY',
+					'referrer-policy': 'same-origin',
+					'strict-transport-security': 'max-age=15552000',
+				});
+				const csp = res.headers.get('content-security-policy');
+				expect({ what, csp }).toEqual({ what, csp: what === 'shell' ? SHELL_CSP : API_CSP });
 			}
 		});
 
 		it('lets a route set its own value for a security header', async () => {
 			const res = await fetch(`${baseUrl}/kratosjs/api/framable`);
-			expect(res.headers.get('x-frame-options')).toBe('DENY');
+			expect(res.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+		});
+
+		it('puts the shell settings in escaped JSON, with no inline executable script (#39)', async () => {
+			const html = await (await fetch(`${baseUrl}/some/client/route`)).text();
+			const scripts = [...html.matchAll(/<script\b([^>]*)>/g)].map(match => match[1]);
+			for (const attributes of scripts) {
+				expect(attributes).toMatch(/\bsrc=|type="application\/json"/);
+			}
+			const settings = /<script type="application\/json" id="kratos-settings">([^<]*)<\/script>/.exec(html);
+			expect(settings).not.toBeNull();
+			expect(JSON.parse(settings![1])).toEqual({
+				apiBasePath: '/kratosjs/api',
+				panelPath: '/',
+				i18n: {},
+			});
+			expect(html).toContain(
+				'<title>Suite &lt;/title&gt;&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; Co</title>',
+			);
+			expect(html).not.toContain('<script>alert');
 		});
 
 		it('sends no CORS headers when cors is false (the panel default)', async () => {
@@ -911,15 +1096,13 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			expect(res.headers.get('Access-Control-Allow-Credentials')).toBeNull();
 		});
 
-		it('serves the transformed index.html as SPA fallback with injected globals', async () => {
+		it('serves the transformed index.html as SPA fallback with the injected settings', async () => {
 			const res = await fetch(`${baseUrl}/some/client/route`);
 			expect(res.status).toBe(200);
 			expect(res.headers.get('Content-Type')).toContain('text/html');
 			const html = await res.text();
-			expect(html).toContain("window.__KRATOS_API_BASE_PATH__ = '/kratosjs/api'");
-			expect(html).toContain("window.__KRATOS_PANEL_PATH__ = '/'");
-			expect(html).toContain('window.__KRATOS_I18N__ =');
-			expect(html).toContain('<title>Contract Suite</title>');
+			expect(html).toContain('<script type="application/json" id="kratos-settings">');
+			expect(html).toContain('"apiBasePath":"/kratosjs/api"');
 		});
 
 		it('serves built admin assets statically', async () => {
@@ -1006,8 +1189,8 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			expect(res.status).toBe(200);
 			expect(res.headers.get('Content-Type')).toContain('text/html');
 			const html = await res.text();
-			expect(html).toContain("window.__KRATOS_PANEL_PATH__ = '/admin'");
-			expect(html).toContain("window.__KRATOS_API_BASE_PATH__ = '/kratosjs/api'");
+			expect(html).toContain('"panelPath":"/admin"');
+			expect(html).toContain('"apiBasePath":"/kratosjs/api"');
 		});
 
 		it('serves built admin assets under the panel path', async () => {
@@ -1016,7 +1199,7 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			expect(await res.text()).toContain('bundle');
 		});
 
-		it('does NOT serve the SPA outside the panel path (root is free)', async () => {
+		itOwned('does NOT serve the SPA outside the panel path (root is free)', async () => {
 			const res = await fetch(`${baseUrl}/some/client/route`);
 			expect(res.status).toBe(404);
 		});
@@ -1032,4 +1215,276 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			expect(res.status).toBe(404);
 		});
 	});
+
+	describe(`HTTP adapter contract: ${config.name} — allowIps (#19)`, () => {
+		let adapter: KratosHttpAdapter;
+		let baseUrl: string;
+		let appRoot: string;
+
+		beforeAll(async () => {
+			appRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kratos-http-allow-'));
+			const adminDist = path.join(appRoot, 'dist', 'admin');
+			fs.mkdirSync(path.join(adminDist, 'assets'), { recursive: true });
+			fs.writeFileSync(path.join(adminDist, 'index.html'), INDEX_HTML_TEMPLATE);
+			fs.writeFileSync(path.join(adminDist, 'assets', 'app.js'), 'console.log("bundle");');
+			fs.writeFileSync(path.join(appRoot, 'note.txt'), 'a file');
+
+			adapter = config.createAdapter();
+			// The suite's requests come from loopback: trusted, so X-Forwarded-For names the client
+			const panel = createStubPanel('/kratosjs/api', '/admin', { trustProxy: 'loopback' });
+			await adapter.init({
+				panel,
+				basePath: '/kratosjs/api',
+				panelPath: '/admin',
+				bodyLimit: '16kb',
+				cors: { origin: true, credentials: true },
+				trustProxy: 'loopback',
+				securityHeaders: resolveSecurityHeaders(undefined, 'test'),
+				clientAllowed: compileClientFilter(['203.0.113.0/24'], compileTrustProxy('loopback')),
+				notFound: composeHandler([], async (_req, reply) => reply.status(404).json({ notFound: true })),
+				customNotFound: true,
+			});
+			adapter.useStatic({ urlPath: '/files', directory: appRoot });
+			adapter.registerRoute({
+				method: 'GET',
+				path: '/kratosjs/api/meta',
+				source: 'panel',
+				handler: async (_req, reply) => reply.json({ api: true }),
+			});
+			adapter.registerRoute({
+				method: 'POST',
+				path: '/kratosjs/api/echo',
+				source: 'panel',
+				handler: async (req, reply) => reply.json({ body: req.body ?? null }),
+			});
+			await adapter.serveAdminSpa(
+				new AdminSpaService(panel, { appRoot, mode: 'production', panelPath: '/admin' }),
+			);
+			await adapter.listen(0);
+			baseUrl = `http://127.0.0.1:${adapter.getPort()}`;
+		});
+
+		afterAll(async () => {
+			await adapter.close();
+			fs.rmSync(appRoot, { recursive: true, force: true });
+		});
+
+		const every = async (forwardedFor?: string): Promise<Array<[string, Response]>> => {
+			const from: Record<string, string> = forwardedFor ? { 'X-Forwarded-For': forwardedFor } : {};
+			const answers: Array<[string, Response]> = [
+				['route', await fetch(`${baseUrl}/kratosjs/api/meta`, { headers: from })],
+				[
+					'route with a body',
+					await fetch(`${baseUrl}/kratosjs/api/echo`, {
+						method: 'POST',
+						headers: { ...from, 'Content-Type': 'application/json' },
+						body: '{"a":1}',
+					}),
+				],
+				['static file', await fetch(`${baseUrl}/files/note.txt`, { headers: from })],
+				['shell', await fetch(`${baseUrl}/admin/some/page`, { headers: from })],
+				['admin asset', await fetch(`${baseUrl}/admin/assets/app.js`, { headers: from })],
+			];
+			if (ownsServer) {
+				answers.push(['404', await fetch(`${baseUrl}/no/such/page`, { headers: from })]);
+				answers.push([
+					'preflight',
+					await fetch(`${baseUrl}/kratosjs/api/echo`, {
+						method: 'OPTIONS',
+						headers: { ...from, Origin: 'http://localhost:5173', 'Access-Control-Request-Method': 'POST' },
+					}),
+				]);
+			}
+			return answers;
+		};
+
+		it('refuses every answer to a client outside allowIps with a 403 in the panel shape', async () => {
+			for (const forwardedFor of [undefined, '198.51.100.9']) {
+				for (const [what, res] of await every(forwardedFor)) {
+					expect({ what, status: res.status }).toEqual({ what, status: 403 });
+					expect({ what, code: (await res.json()).code }).toEqual({ what, code: 'ip_not_allowed' });
+					expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+				}
+			}
+		});
+
+		it('serves a client inside allowIps, resolved through the trusted proxies', async () => {
+			const expected: Record<string, number> = {
+				route: 200,
+				'route with a body': 200,
+				'static file': 200,
+				shell: 200,
+				'admin asset': 200,
+				'404': 404,
+				preflight: 204,
+			};
+			for (const [what, res] of await every('203.0.113.7')) {
+				await res.arrayBuffer();
+				expect({ what, status: res.status }).toEqual({ what, status: expected[what] });
+			}
+		});
+
+		it('cannot be passed by prepending an allowed address to X-Forwarded-For', async () => {
+			const res = await fetch(`${baseUrl}/kratosjs/api/meta`, {
+				headers: { 'X-Forwarded-For': '203.0.113.7, 198.51.100.9' },
+			});
+			expect(res.status).toBe(403);
+		});
+	});
+
+	describe(`HTTP adapter contract: ${config.name} — a real panel`, () => {
+		let panel: Panel;
+		let baseUrl: string;
+		let appRoot: string;
+
+		beforeAll(async () => {
+			appRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kratos-http-panel-'));
+			const adapter = config.createAdapter();
+			panel = Panel.make('contract').httpAdapter(adapter).adminClient(false);
+			panel.route('get', '/page', (_req, reply) => reply.html('<p>page</p>'));
+			panel.route('get', '/data', (_req, reply) => reply.json({ ok: true }));
+			panel.route('post', '/contact', { body: 'form' }, (req, reply) => reply.json({ body: req.body }));
+			panel.route('post', '/json-only', (req, reply) => reply.json({ body: req.body ?? null }));
+			panel.route(
+				'get',
+				'/embeddable',
+				{
+					securityHeaders: {
+						frameOptions: 'SAMEORIGIN',
+						contentSecurityPolicy: base => `${base}; upgrade-insecure-requests`,
+					},
+				},
+				(_req, reply) => reply.html('<p>embeddable</p>'),
+			);
+			panel.route('get', '/view', (_req, reply) => reply.view('Home'));
+			await startWithFakeViews(panel, appRoot);
+			baseUrl = `http://127.0.0.1:${adapter.getPort()}`;
+		});
+
+		afterAll(async () => {
+			await panel.stop();
+			fs.rmSync(appRoot, { recursive: true, force: true });
+		});
+
+		it('gives HTML answers the document policy and the rest the API policy, JSON no-store (#20)', async () => {
+			const page = await fetch(`${baseUrl}/page`);
+			expect(await page.text()).toBe('<p>page</p>');
+			expect(page.headers.get('content-security-policy')).toBe(DOCUMENT_CSP);
+			expect(page.headers.get('x-frame-options')).toBe('DENY');
+
+			const data = await fetch(`${baseUrl}/data`);
+			expect(await data.json()).toEqual({ ok: true });
+			expect(data.headers.get('content-security-policy')).toBe(API_CSP);
+			expect(data.headers.get('cache-control')).toBe('no-store');
+			expect(data.headers.get('referrer-policy')).toBe('same-origin');
+		});
+
+		it("applies a route's own security headers (#20)", async () => {
+			const res = await fetch(`${baseUrl}/embeddable`);
+			await res.text();
+			expect(res.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+			// frameOptions opens frame-ancestors too (browsers follow the CSP over X-Frame-Options)
+			expect(res.headers.get('content-security-policy')).toBe(
+				`${DOCUMENT_CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")}; upgrade-insecure-requests`,
+			);
+		});
+
+		it('reads a form route through the pipeline; the panel API and other routes are JSON-only (#13)', async () => {
+			const form = { 'Content-Type': 'application/x-www-form-urlencoded' };
+			const contact = await fetch(`${baseUrl}/contact`, {
+				method: 'POST',
+				headers: form,
+				body: 'name=Ada&_csrf=t',
+			});
+			expect(await contact.json()).toEqual({ body: { name: 'Ada', _csrf: 't' } });
+
+			for (const url of ['/json-only', '/kratosjs/api/global-search', '/kratosjs/api/users/list']) {
+				const res = await fetch(`${baseUrl}${url}`, { method: 'POST', headers: form, body: 'a=1' });
+				expect({ url, status: res.status }).toEqual({ url, status: 415 });
+				expect((await res.json()).code).toBe('unsupported_media_type');
+			}
+		});
+
+		it('sends views that carry the CSRF token with no-store and Vary: Cookie (#20)', async () => {
+			const html = await fetch(`${baseUrl}/view`, { headers: { Accept: 'text/html' } });
+			expect(await html.text()).toContain('data-component="Home"');
+			expect(html.headers.get('cache-control')).toBe('no-store');
+			expect(html.headers.get('vary')).toBe('X-Kratos-View, Cookie');
+			expect(html.headers.get('content-security-policy')).toBe(DOCUMENT_CSP);
+
+			const json = await fetch(`${baseUrl}/view`, { headers: { 'X-Kratos-View': 'true' } });
+			expect((await json.json()).component).toBe('Home');
+			expect(json.headers.get('cache-control')).toBe('no-store');
+			expect(json.headers.get('vary')).toBe('X-Kratos-View, Cookie');
+		});
+	});
+
+	describe(`HTTP adapter contract: ${config.name} — viewsOnly() (#35)`, () => {
+		let panel: Panel;
+		let baseUrl: string;
+
+		beforeAll(async () => {
+			const adapter = config.createAdapter();
+			panel = Panel.make('site').httpAdapter(adapter).adminClient(false).viewsOnly();
+			panel.route('get', '/hello', (_req, reply) => reply.html('<p>hello</p>'));
+			await panel.start(0);
+			baseUrl = `http://127.0.0.1:${adapter.getPort()}`;
+		});
+
+		afterAll(async () => {
+			await panel.stop();
+		});
+
+		it('registers the app routes only: no panel API (printRoutes)', async () => {
+			// Only the signed private-media links stay (view pages may show them)
+			expect(panel.getRegisteredRoutes()).toEqual([
+				{ method: 'GET', path: '/hello' },
+				{ method: 'GET', path: '/kratosjs/api/media/file/:bucket/:token' },
+			]);
+			expect(panel.printRoutes()).toBe('GET /hello (app)\nGET /kratosjs/api/media/file/:bucket/:token (panel)');
+		});
+
+		it('serves the app routes and 404s the panel API', async () => {
+			const hello = await fetch(`${baseUrl}/hello`);
+			expect(await hello.text()).toBe('<p>hello</p>');
+			for (const [method, url] of [
+				['GET', '/kratosjs/api/meta'],
+				['POST', '/kratosjs/api/users/list'],
+			]) {
+				const res = await fetch(`${baseUrl}${url}`, {
+					method,
+					headers: { 'Content-Type': 'application/json' },
+					...(method === 'POST' ? { body: '{}' } : {}),
+				});
+				await res.arrayBuffer();
+				expect({ url, status: res.status }).toEqual({ url, status: 404 });
+			}
+		});
+	});
+}
+
+/** The views fixture: renders `<main data-component>` from a plain template, without Vite. */
+const VIEWS_TEMPLATE = '<html><head><!--kratos-head--></head><body><!--kratos-app--><!--kratos-page--></body></html>';
+
+/**
+ * Start `panel` with a view service whose SSR render is a stub, so `reply.view()` answers
+ * end to end on any adapter without a views build or a Vite dev server.
+ */
+async function startWithFakeViews(panel: Panel, appRoot: string): Promise<void> {
+	fs.writeFileSync(path.join(appRoot, 'views.html'), VIEWS_TEMPLATE);
+	const internals = panel as unknown as { shouldActivateViews: () => boolean; _viewService?: ViewService };
+	// The real views machinery stays off (it would scaffold the client into the cwd and start Vite)
+	internals.shouldActivateViews = () => false;
+	await panel.start(0);
+	const service = new ViewService(panel, panel.getResolvedViewsConfig(), { appRoot, mode: 'development' });
+	service.bindDevServer({
+		transformIndexHtml: async (_url: string, html: string) => html,
+		ssrLoadModule: async () => ({
+			render: (page: { component: string }) => ({
+				html: `<main data-component="${page.component}"></main>`,
+				headTags: '',
+			}),
+		}),
+	} as never);
+	internals._viewService = service;
 }

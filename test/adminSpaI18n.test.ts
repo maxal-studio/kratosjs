@@ -20,19 +20,19 @@ function transform(panel: Panel): string {
 }
 
 function extractInjectedI18n(html: string): unknown {
-	const match = html.match(/window\.__KRATOS_I18N__ = (\{.*?\});/s);
-	if (!match) throw new Error('window.__KRATOS_I18N__ not injected');
-	return JSON.parse(match[1]);
+	const match = html.match(/<script type="application\/json" id="kratos-settings">([^<]*)<\/script>/);
+	if (!match) throw new Error('#kratos-settings not injected');
+	return JSON.parse(match[1]).i18n;
 }
 
 describe('Admin SPA i18n injection', () => {
-	it('injects window.__KRATOS_I18N__ with the panel locale config + app/plugin catalogs', () => {
+	it('injects the i18n settings (#kratos-settings) with the panel locale config + app/plugin catalogs', () => {
 		const panel = Panel.make('admin').i18n({ locales: ['en', 'sq'], defaultLocale: 'en', fallbackLocale: 'en' });
 		panel.registerTranslations('app', { en: { 'home.title': 'Home' }, sq: { 'home.title': 'Ballina' } });
 		(panel as unknown as { buildServerI18n(): void }).buildServerI18n();
 
 		const html = transform(panel);
-		expect(html).toContain('window.__KRATOS_I18N__ = {');
+		expect(html).toContain('<script type="application/json" id="kratos-settings">{');
 
 		const cfg = extractInjectedI18n(html) as {
 			locales: string[];
@@ -54,7 +54,8 @@ describe('Admin SPA i18n injection', () => {
 
 		const html = transform(panel);
 		// The raw closing tag must not appear inside the injected JSON...
-		expect(html).toContain('\\u003c/script>');
+		expect(html).toContain('\\u003c/script\\u003e');
+		expect(html).not.toContain('</script><script>alert');
 		// ...and the value still round-trips back to its original form.
 		const cfg = extractInjectedI18n(html) as { resources: Record<string, Record<string, Record<string, string>>> };
 		expect(cfg.resources.app.en['x.evil']).toBe('a </script><script>alert(1)</script> b');

@@ -17,14 +17,16 @@ import {
 	adminFileCacheControl,
 	mountCacheControl,
 	resolveStaticFile,
-	NO_CACHE_CONTROL,
 	type ResolvedStaticFile,
 	hasAuthCredentials,
 	applyServerTimeouts,
 	bodyParserError,
 	missingCredentialsResponse,
+	adapterErrors,
+	classifyRequestBody,
+	parseFormBody,
 } from '@maxal_studio/kratosjs';
-import type { ServerOptions } from '@maxal_studio/kratosjs';
+import type { ClientFilter, ErrorResponse, ServerOptions } from '@maxal_studio/kratosjs';
 import { HapiReplyDriver, toKratosRequest } from './driver.js';
 
 /**
@@ -58,6 +60,9 @@ export interface HapiAdapterOptions {
 	 */
 	bodyLimit?: string;
 }
+
+/** A form route's JSON payload that did not parse. */
+const INVALID_JSON = Symbol('invalid-json');
 
 /** Translate ':name' route params (Express/Fastify style) to Hapi's '{name}'. */
 function toHapiPath(routePath: string): string {
@@ -150,10 +155,51 @@ export class HapiAdapter extends KratosHttpAdapter {
 		this.defaultBodyLimit = parseByteSize(this.bodyLimitOption ?? ctx.bodyLimit);
 
 		await this.ensureInert();
+		this.clientAllowed = ctx.clientAllowed;
+
+		// A server we own: allowIps and CORS preflights before routing, for every request
+		// (routes, files, the admin client, 404s). A shared server: the panel's own answers only.
+		if (this.ownsServer) {
+			this.server.ext('onRequest', (request, h) => {
+				const refused = this.refuse(request, h);
+				if (refused) return refused;
+				if (
+					this.cors !== false &&
+					request.method === 'options' &&
+					request.headers['access-control-request-method']
+				) {
+					const requestHeaders = request.headers['access-control-request-headers'];
+					const response = h
+						.response()
+						.code(204)
+						.header('access-control-allow-methods', 'GET,HEAD,PUT,PATCH,POST,DELETE');
+					if (requestHeaders) response.header('access-control-allow-headers', String(requestHeaders));
+					return response.takeover();
+				}
+				return h.continue;
+			});
+		}
 
 		// CORS is applied manually (reflect origin + credentials) so behavior matches
 		// every other adapter exactly, rather than Hapi's `origin: ['*']` semantics.
 		this.server.ext('onPreResponse', (request, h) => this.onPreResponse(request, h));
+	}
+
+	private clientAllowed?: ClientFilter;
+
+	/** The 403 for a client `allowIps` refuses (security headers come in onPreResponse), else undefined. */
+	private refuse(request: Request, h: ResponseToolkit) {
+		if (!this.clientAllowed || this.clientAllowed(request.info.remoteAddress, request.headers)) return undefined;
+		return this.errorAnswer(
+			h,
+			this.panel.errorResponse(adapterErrors.ipNotAllowed(), toKratosRequest(request, this.panel)),
+		).takeover();
+	}
+
+	private errorAnswer(h: ResponseToolkit, answer: ErrorResponse) {
+		const response = h.response(answer.body as object).code(answer.status);
+		for (const [name, value] of Object.entries(answer.headers)) response.header(name, value);
+		return response;
 	}
 
 	private async ensureInert(): Promise<void> {
@@ -164,6 +210,7 @@ export class HapiAdapter extends KratosHttpAdapter {
 	}
 
 	registerRoute(route: RouteDefinition): void {
+		const form = route.body === 'form';
 		this.server.route({
 			method: route.method,
 			path: toHapiPath(route.path),
@@ -176,36 +223,67 @@ export class HapiAdapter extends KratosHttpAdapter {
 					: {
 							payload: {
 								maxBytes: route.bodyLimit ? parseByteSize(route.bodyLimit) : this.defaultBodyLimit,
+								// Form routes: the raw body, parsed below (forms flat, by core)
+								...(form ? { parse: false, output: 'data' as const } : {}),
 							},
 						}),
-				// Large-body routes that need a user: no credentials, no body read (onPreAuth
-				// runs before Hapi reads the payload)
-				...(route.requiresCredentials
-					? {
-							ext: {
-								onPreAuth: {
-									method: (request: Request, h: ResponseToolkit) => {
-										if (hasAuthCredentials(request.headers)) return h.continue;
-										const answer = missingCredentialsResponse(error =>
-											this.panel.errorResponse(error, toKratosRequest(request, this.panel)),
-										);
-										const response = h.response(answer.body as object).code(answer.status);
-										for (const [name, value] of Object.entries(answer.headers))
-											response.header(name, value);
-										return response.takeover();
-									},
-								},
-							},
-						}
-					: {}),
+				// Before Hapi reads the payload: allowIps (shared server), credentials on
+				// large-body routes, then the body's type (JSON only, or JSON and urlencoded
+				// forms on `body: 'form'` routes: 415 otherwise; Hapi would parse forms too)
+				ext: {
+					onPreAuth: {
+						method: (request: Request, h: ResponseToolkit) => {
+							if (!this.ownsServer) {
+								const refused = this.refuse(request, h);
+								if (refused) return refused;
+							}
+							if (route.requiresCredentials && !hasAuthCredentials(request.headers)) {
+								const answer = missingCredentialsResponse(error =>
+									this.panel.errorResponse(error, toKratosRequest(request, this.panel)),
+								);
+								return this.errorAnswer(h, answer).takeover();
+							}
+							if (classifyRequestBody(request.method, request.headers, route.body) === 'unsupported') {
+								const answer = this.panel.errorResponse(
+									adapterErrors.unsupportedMediaType(),
+									toKratosRequest(request, this.panel),
+								);
+								return this.errorAnswer(h, answer).takeover();
+							}
+							return h.continue;
+						},
+					},
+				},
 			},
 			handler: async (request: Request, h: ResponseToolkit) => {
+				const parsed = form ? this.parseRawBody(request) : request.payload;
+				if (parsed === INVALID_JSON) {
+					const answer = this.panel.errorResponse(
+						adapterErrors.invalidJson(),
+						toKratosRequest(request, this.panel, null),
+					);
+					return this.errorAnswer(h, answer);
+				}
+				const kratosRequest = toKratosRequest(request, this.panel, parsed);
 				const driver = new HapiReplyDriver(h);
 				const reply = createReply(driver);
-				await route.handler(toKratosRequest(request, this.panel), reply);
+				await route.handler(kratosRequest, reply);
 				return driver.toResponse();
 			},
 		});
+	}
+
+	/** A form route's raw payload: a flat form, JSON, or nothing. */
+	private parseRawBody(request: Request): unknown {
+		const raw = request.payload;
+		if (!Buffer.isBuffer(raw) || raw.length === 0) return undefined;
+		const kind = classifyRequestBody(request.method, request.headers, 'form');
+		if (kind === 'form') return parseFormBody(raw);
+		try {
+			return JSON.parse(raw.toString('utf-8'));
+		} catch {
+			return INVALID_JSON;
+		}
 	}
 
 	useStatic(mount: StaticMount): void {
@@ -213,8 +291,13 @@ export class HapiAdapter extends KratosHttpAdapter {
 		this.server.route({
 			method: 'GET',
 			path: `${mount.urlPath}/{param*}`,
-			options: { cors: false },
+			// A panel answer: its security headers on a shared server too
+			options: { cors: false, app: { kratos: true } },
 			handler: (request: Request, h: ResponseToolkit) => {
+				if (!this.ownsServer) {
+					const refused = this.refuse(request, h);
+					if (refused) return refused;
+				}
 				const relative = String(request.params.param ?? '');
 				// Upload folders: nosniff + a sandbox CSP so a stored file can't run script here,
 				// and files sent as stored; other folders: a `.br`/`.gz` sibling when accepted
@@ -263,10 +346,10 @@ export class HapiAdapter extends KratosHttpAdapter {
 
 		// SPA / static fallback for unmatched GET/HEAD requests under the panel path.
 		if (this.spa && statusCode === 404 && this.spa.shouldFallback(request.method, this.originalPathname(request))) {
-			const fallback = await this.buildSpaFallback(request, h);
+			const fallback = (!this.ownsServer && this.refuse(request, h)) || (await this.buildSpaFallback(request, h));
 			if (fallback) {
 				this.applyCors(request, fallback);
-				this.applySecurityHeaders(request, fallback);
+				this.applySecurityHeaders(request, fallback, true);
 				return fallback.takeover();
 			}
 		}
@@ -321,16 +404,21 @@ export class HapiAdapter extends KratosHttpAdapter {
 				precompressed: true,
 			});
 			if (file) return sendStaticFile(h, file);
-			return h
-				.response(spa.getIndexHtml())
-				.type('text/html; charset=utf-8')
-				.header('cache-control', NO_CACHE_CONTROL)
-				.code(200);
+			return this.shellResponse(h, spa.getIndexHtml());
 		}
 
 		const dev = await spa.createDevServer();
-		const html = await dev.renderIndexHtml(this.originalPathname(request) + request.url.search);
-		return h.response(html).type('text/html; charset=utf-8').code(200);
+		return this.shellResponse(h, await dev.renderIndexHtml(this.originalPathname(request) + request.url.search));
+	}
+
+	/** The SPA shell: HTML type, no-cache (it names the current hashed assets) and the document CSP. */
+	private shellResponse(h: ResponseToolkit, html: string) {
+		const response = h.response(html).code(200);
+		for (const [name, value] of Object.entries(this.spa!.indexHeaders())) {
+			if (name.toLowerCase() === 'content-type') response.type(value);
+			else response.header(name, value);
+		}
+		return response;
 	}
 
 	private securityHeaders: Record<string, string> = {};
@@ -339,8 +427,8 @@ export class HapiAdapter extends KratosHttpAdapter {
 	 * Security headers: on every response of a server we own; on a shared server only on
 	 * the panel's routes. A header the response already has wins.
 	 */
-	private applySecurityHeaders(request: Request, response: any): void {
-		if (!this.ownsServer && !(request.route?.settings?.app as any)?.kratos) return;
+	private applySecurityHeaders(request: Request, response: any, panelAnswer = false): void {
+		if (!this.ownsServer && !panelAnswer && !(request.route?.settings?.app as any)?.kratos) return;
 		const headers = response?.isBoom ? response.output.headers : response?.headers;
 		if (!headers) return;
 		for (const [name, value] of Object.entries(this.securityHeaders)) {
@@ -385,12 +473,18 @@ export class HapiAdapter extends KratosHttpAdapter {
 		if (this.serverOptions?.host) this.server.settings.host = this.serverOptions.host;
 		applyServerTimeouts(this.server.listener, this.serverOptions);
 		await this.server.start();
+		this.started = true;
 		callback?.();
 	}
 
+	/** listen() ran: panel.start() started the server, so panel.stop() stops it */
+	private started = false;
+
 	async close(): Promise<void> {
 		await this.spa?.close();
-		await this.server.stop();
+		// A shared server the app starts itself is the app's to stop
+		if (this.ownsServer || this.started) await this.server.stop();
+		this.started = false;
 	}
 
 	getNative<T = unknown>(): T {

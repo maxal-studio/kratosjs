@@ -7,6 +7,7 @@ import type { FieldRegistry, WidgetRegistry, BlockRegistry } from './types';
 import type { ColumnRegistry } from './contexts/ColumnRegistryContext';
 import type { AuthChallengeRegistry } from './contexts/AuthChallengeRegistryContext';
 import { readableTextOn } from './utils/accentColor';
+import { readAdminSettings } from './utils/adminSettings';
 import type { RuleDefinition } from '@maxal_studio/kratosjs';
 import { ValidationEngine } from '@maxal_studio/kratosjs/dist/validation';
 import type { ClientI18nConfig } from './i18n/buildClientI18n';
@@ -48,12 +49,12 @@ export interface MountAdminPanelOptions {
 	slots?: SlotMap;
 	/**
 	 * API base URL. Defaults to the base path injected by the KratosJs server
-	 * (window.__KRATOS_API_BASE_PATH__) on the current origin.
+	 * (the `apiBasePath` of the `#kratos-settings` JSON) on the current origin.
 	 */
 	apiBaseUrl?: string;
 	/**
 	 * Optional i18n override. Locales and every app/plugin catalog are authored once
-	 * on the server and injected into the page (`window.__KRATOS_I18N__`) — you rarely
+	 * on the server and written into the page (the `#kratos-settings` JSON) — you rarely
 	 * need this. Use it only to override built-in `core:` chrome or add React-only
 	 * strings; `translations` keys may target any namespace via a `ns:` prefix
 	 * (e.g. `core:common.save`), unprefixed keys → `app`. It layers over the injected config.
@@ -108,19 +109,16 @@ function applyAccentColor(accentColor: string): void {
 }
 
 function resolveApiBaseUrl(): string {
-	const injected = window as any;
-	const basePath = injected.__KRATOS_API_BASE_PATH__ || injected.__VALAJS_API_BASE_PATH__ || '/api';
-	return `${window.location.origin}${basePath}`;
+	return `${window.location.origin}${readAdminSettings().apiBasePath}`;
 }
 
 /**
- * The i18n config the KratosJs server injects into the admin HTML
- * (`window.__KRATOS_I18N__`). This is the source of truth for locales and every
+ * The i18n config the KratosJs server writes into the admin HTML (the
+ * `#kratos-settings` JSON). This is the source of truth for locales and every
  * app/plugin catalog — authored once on the server.
  */
 function resolveInjectedI18n(): ClientI18nConfig {
-	const injected = window as any;
-	return ((injected.__KRATOS_I18N__ ?? injected.__VALAJS_I18N__) as ClientI18nConfig | undefined) ?? {};
+	return readAdminSettings().i18n;
 }
 
 /**

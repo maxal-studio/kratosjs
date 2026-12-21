@@ -11,9 +11,9 @@ text, and KratosJs renders it in the active locale — on the server and in the 
 ## The model
 
 - **The backend is the single source of truth.** You declare your locales and register every
-  app/plugin catalog on the panel. The server injects that config into the admin HTML
-  (`window.__KRATOS_I18N__`), so the React client auto-configures itself — there is no second place
-  to keep translations in sync.
+  app/plugin catalog on the panel. The server writes that config into the admin HTML (a JSON
+  `<script type="application/json" id="kratos-settings">` element), so the React client
+  auto-configures itself — there is no second place to keep translations in sync.
 - **`t()` returns a real string.** Call `t('users.fields.email')` anywhere — a field label, an action
   message, a custom route, a cron job — and it returns the translated string for the active locale.
   There are no special wrapper types and no build step; labels stay plain strings.
@@ -83,8 +83,9 @@ panel
 	.registerTranslations('app', { en: enCatalog, sq: sqCatalog });
 ```
 
-The admin client reads this from the injected `window.__KRATOS_I18N__` at load — no i18n config is
-needed in `mountAdminPanel`.
+The admin client reads this from the page's `#kratos-settings` JSON at load — no i18n config is
+needed in `mountAdminPanel`. Update `@maxal_studio/kratosjs-react` together with the server: since
+this change the server no longer sets `window.__KRATOS_I18N__`.
 
 ## Where to go next
 

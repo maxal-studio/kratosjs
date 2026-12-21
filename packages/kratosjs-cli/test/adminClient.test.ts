@@ -64,9 +64,12 @@ describe('admin index.html placeholders', () => {
 			expect(html).not.toContain('<!--');
 			expect(html).toContain('<title>Shop admin</title>');
 			expect(html).toContain('<link rel="icon" type="image/png" href="/assets/icon.png" />');
-			expect(html).toContain("window.__KRATOS_API_BASE_PATH__ = '/kratosjs/api'");
-			expect(html).toContain("window.__KRATOS_PANEL_PATH__ = '/admin'");
-			expect(html).toContain('window.__KRATOS_I18N__ = {"locales":["en"]};');
+			// Settings travel as JSON data, not an inline script (a strict CSP allows no inline scripts)
+			expect(html).toContain(
+				'<script type="application/json" id="kratos-settings">' +
+					'{"apiBasePath":"/kratosjs/api","panelPath":"/admin","i18n":{"locales":["en"]}}</script>',
+			);
+			expect(html).not.toContain('window.__');
 			expect(html).not.toContain('__VALAJS_');
 		});
 	}

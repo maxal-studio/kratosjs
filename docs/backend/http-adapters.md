@@ -141,7 +141,8 @@ panel.http({
 	uploadBodyLimit: '50mb', // the panel's media upload routes (default '50mb', base64 JSON)
 	cors: false, // default: no CORS headers (admin, Views and the dev server are same-origin)
 	trustProxy: 1, // behind one load balancer: req.ip is the client (default: unset)
-	securityHeaders: { frameOptions: 'DENY' }, // default: on (see below); false turns them off
+	allowIps: ['10.0.0.0/8'], // serve only these clients (default: every client; see below)
+	securityHeaders: { frameOptions: 'SAMEORIGIN' }, // default: on (see below); false turns them off
 	rateLimitStore: redisStore(redis), // where sign-in attempt counts live (default: memory; see below)
 	formatError: info => ({ error: info }), // the body of every error answer (see Errors)
 	requestIdHeader: 'x-request-id', // trusted incoming request id (default: only with trustProxy)
@@ -152,7 +153,16 @@ panel.http({
 panel.adminClient(false); // headless / API-only: skip serving the admin SPA
 
 panel.panelPath('/admin'); // serve the admin UI under /admin (default '/'); frees the rest
+
+panel.viewsOnly(); // a public site: views and your routes, no panel API and no admin client
 ```
+
+`viewsOnly()` serves views, your `panel.route()` routes and plugin routes, plus `/auth/*` when
+`auth()` is configured (so pages can sign in). The resource API, the admin client, its
+catch-all and the bundled `/assets` are not served. `panel.printRoutes()` lists what the
+panel serves, one `METHOD /path (source)` line per route in match order (`GET /hello (app)`);
+call it after `start()`, when plugin routes are registered. Static mounts, the admin client
+and the not-found handler come after these.
 
 Every official adapter honours these options. A body above the limit gets a JSON `413`
 (`{ "message": "Payload too large", "code": "payload_too_large" }`) and is never parsed. Error
@@ -177,6 +187,31 @@ A route that needs a signed-in user (`adminRoute(panel)` or `{ auth: 'required' 
 no credentials (no auth cookie, no `Authorization: Bearer` header) before reading its body:
 anonymous clients can't make the server parse large bodies. The panel's media upload routes
 work the same way.
+
+### Request bodies: JSON, or forms on opt-in routes
+
+The panel API, `/auth/*` and every `panel.route()` read **JSON only**. Any other body — an
+HTML form (`application/x-www-form-urlencoded`), `multipart/form-data`, `text/plain`, or a body
+without a `Content-Type` — gets `415 { "code": "unsupported_media_type" }` before it is read,
+on every adapter. Requests without a body (GET, an empty POST) are not affected. So a form on
+another site can't post to the panel's routes with a body they read.
+
+A route that takes a plain HTML form (no JavaScript) opts in with `body: 'form'`:
+
+```typescript
+panel.route('post', '/newsletter', { body: 'form' }, async (req, reply) => {
+	// req.body: { email: 'a@example.com' } — every value a string
+	reply.redirect('/thanks');
+});
+```
+
+The form is parsed flat: every key maps to a string (`a[b]=1` is the key `'a[b]'`, never a
+nested object), a repeated key keeps its first value, and `__proto__`, `constructor` and
+`prototype` are dropped. The route's `bodyLimit` applies, and the route still takes JSON. A
+form route gets no CSRF check by itself: add `csrfProtection(panel)` and post the page's
+`csrf` prop as a hidden `_csrf` field (see [Views](/backend/views)). On an app you passed to
+the adapter (`new ExpressAdapter({ app })`, NestJS) your app's own routes keep their own body
+parsers.
 
 ### CORS
 
@@ -207,34 +242,80 @@ A separate front end that writes with the cookie must be in the CORS allow-list 
 
 ### Security headers
 
-Every response (API, admin client, Views, static files, 404s) carries:
+Every response the panel serves (API, admin client, Views, static files, errors, 404s) carries:
 
-| Header                       | Default                                             |
-| ---------------------------- | --------------------------------------------------- |
-| `X-Content-Type-Options`     | `nosniff`                                           |
-| `X-Frame-Options`            | `SAMEORIGIN`                                        |
-| `Content-Security-Policy`    | `frame-ancestors 'self'`                            |
-| `Referrer-Policy`            | `strict-origin-when-cross-origin`                   |
-| `Cross-Origin-Opener-Policy` | `same-origin`                                       |
-| `Strict-Transport-Security`  | `max-age=15552000`, only with `NODE_ENV=production` |
+| Header                       | Default                                                        |
+| ---------------------------- | -------------------------------------------------------------- |
+| `X-Content-Type-Options`     | `nosniff`                                                      |
+| `X-Frame-Options`            | `DENY`                                                         |
+| `Content-Security-Policy`    | `default-src 'none'; frame-ancestors 'none'` (HTML: see below) |
+| `Referrer-Policy`            | `same-origin`                                                  |
+| `Cross-Origin-Opener-Policy` | `same-origin`                                                  |
+| `Strict-Transport-Security`  | `max-age=15552000`, only with `NODE_ENV=production`            |
+| `Cache-Control` (JSON only)  | `no-store` (answers and errors), unless the route set its own  |
 
-A header a route sets itself wins (uploads keep their sandbox policy). Change one, add your own,
-or turn them all off when a proxy or helmet sets them:
+HTML documents (Views pages, `reply.html()`, a `reply.send()` with a `text/html` type, and the
+admin client's shell) get the document policy instead:
+
+```text
+default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
+img-src 'self' data: blob: <media origins>; connect-src 'self'; frame-ancestors 'none';
+base-uri 'none'; form-action 'self'
+```
+
+- `<media origins>` are where your media adapters' files load from (S3: the bucket's URL,
+  `endpoint` and `publicUrl`; local storage: an absolute `publicUrl`), so images show.
+- The admin shell's `script-src` also has `'unsafe-eval'`: the admin client compiles the
+  functions resources send (`visible(record => …)`, column formatters). Views do not get it.
+- With `NODE_ENV=development`, `script-src` adds `'unsafe-inline'` and `connect-src` adds
+  `ws: wss:`, for Vite's inline scripts and its HMR websocket.
+- `form-action 'self'`: forms post to this origin only. OAuth sign-in starts with a link
+  (a GET), so it works.
+
+A page that loads scripts, fonts or images from another origin, or calls an API on one, needs
+a wider policy. `adminCsp` changes it for every HTML document (views too, despite the name):
+it gets the default and returns the policy to send, or `false` for none. `frameOptions:
+'SAMEORIGIN'` lets your own site frame the panel (`frame-ancestors` becomes `'self'` in both
+policies):
 
 ```typescript
 panel.http({
 	securityHeaders: {
-		frameOptions: 'DENY',
-		contentSecurityPolicy: "default-src 'self'; frame-ancestors 'none'",
+		adminCsp: base => base.replace("img-src 'self'", "img-src 'self' https://cdn.example.com"),
+		frameOptions: 'SAMEORIGIN',
 		hsts: 'max-age=31536000; includeSubDomains',
 		extra: { 'Permissions-Policy': 'camera=()' },
 	},
 });
-panel.http({ securityHeaders: false });
+panel.http({ securityHeaders: false }); // a proxy or helmet sets them
 ```
 
+`contentSecurityPolicy` replaces the policy of everything that is not an HTML document, and
+`referrerPolicy`, `crossOriginOpenerPolicy` and `frameOptions` take a value or `false`.
+
+One route changes its own answers with the `securityHeaders` route option.
+`contentSecurityPolicy` may be a function of the policy the answer would have had (the document
+policy for HTML, the API one otherwise):
+
+```typescript
+panel.route(
+	'get',
+	'/embed/:id',
+	{
+		securityHeaders: {
+			frameOptions: 'SAMEORIGIN', // X-Frame-Options and the CSP's frame-ancestors 'self'
+			extra: { 'Cross-Origin-Resource-Policy': 'same-site' },
+		},
+	},
+	(req, reply) => reply.view('Embed', { id: req.params.id }),
+);
+```
+
+Route options change or add headers; they cannot remove one. A header a route sets itself
+(`reply.header(...)`) wins, and so do the upload folders' sandbox policies.
+
 On an app you passed to the adapter (`new ExpressAdapter({ app })`, NestJS) they are sent on the
-panel's routes only; your app's own responses keep your policy.
+panel's own answers only; your app's own responses keep your policy.
 
 ### Rate-limit store
 
@@ -326,6 +407,24 @@ The header is read right to left, so a client cannot choose its address by sendi
 `https` or another host). Use `req.ip` for rate limits and audit logs. The Express adapter also
 sets Express's `trust proxy` (on an app it created), so raw Express handlers agree; on the
 other frameworks the native request's own `ip` follows that framework's settings.
+
+### Serving only some clients: `allowIps`
+
+```typescript
+panel.http({ allowIps: ['10.0.0.0/8', '203.0.113.7', 'loopback'] });
+```
+
+Addresses, CIDRs and the keywords `loopback`, `linklocal` and `uniquelocal`, as an array or a
+comma-separated string; an invalid entry throws at `http()`. A client outside the list gets
+`403 { "code": "ip_not_allowed" }` on every answer: routes, `/auth/*`, Views, static files, the
+admin client, CORS preflights and 404s, on every adapter. On an app you passed to the adapter
+only the panel's own answers are checked.
+
+The client is the connecting address, or the one `trustProxy` resolves from
+`X-Forwarded-For`. `panel.http()` refuses `allowIps` with `trustProxy: true`, which would let a
+client pick its own address: behind a proxy set a hop count (`trustProxy: 1`) or the proxies'
+addresses. A VPN, or the proxy's own allow-list, is the stronger fence; `allowIps` is a
+second line behind it.
 
 ### Static files: caching and precompression
 

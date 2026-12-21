@@ -1,5 +1,7 @@
 import type { Panel } from '../Panel';
-import { answeredError } from './errors';
+import { answeredError, sendError } from './errors';
+import { adapterErrors } from './errorFormat';
+import { setReplySecurityHeaders } from './reply';
 import type { KratosHandler, KratosReply, KratosRequest } from './types';
 
 /** What an `onResponse` hook learns about the finished request. */
@@ -17,13 +19,20 @@ export type OnResponseHook = (req: KratosRequest, reply: KratosReply, info: Resp
 
 /**
  * Wrap a fully composed route handler with the per-request work every route shares:
- * the `X-Request-Id` answer header, the in-flight count used by `panel.stop()`, and,
- * once the handler is done, the `onResponse` hooks and the access log.
+ * the `X-Request-Id` answer header, the in-flight count used by `panel.stop()`, the
+ * panel's security headers for HTML answers, `allowIps` (again: adapters check it before
+ * the body is read), and, once the handler is done, the `onResponse` hooks and the access log.
  */
 export function withRequestLifecycle(panel: Panel, handler: KratosHandler): KratosHandler {
 	return async (req, reply) => {
 		const started = performance.now();
 		reply.header('X-Request-Id', req.id);
+		const securityHeaders = panel.getSecurityHeaderSet?.();
+		if (securityHeaders) setReplySecurityHeaders(reply, securityHeaders);
+		if (panel.isClientIpAllowed && !panel.isClientIpAllowed(req.ip)) {
+			sendError(reply, adapterErrors.ipNotAllowed(), req);
+			return;
+		}
 		const release = panel.trackRequest(reply);
 		if (!release) return; // shutting down: answered 503
 		try {

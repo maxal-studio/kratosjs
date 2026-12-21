@@ -23,7 +23,10 @@ The full guide is the docs site's "Migrating to v4". The changes agents trip on:
 - [ ] Hand-made `KratosRequest`/`KratosReply` mocks add `id`/`log` and `statusCode`/`getHeader()` (or use `buildKratosRequest()`/`createReply()`).
 - [ ] `new FastifyAdapter({ bodyLimit })` / `new HapiAdapter({ bodyLimit })` → `panel.http({ bodyLimit })` (adapter option deprecated).
 - [ ] Views entries import `pluginViews` from `virtual:kratos-views` (not `virtual:kratos-client`); plugins with Views pages add `"kratosjs": { "views": "…" }`; view routes `throw new NotFoundError()` instead of `reply.status(404).html(...)`.
-- [ ] Custom clients read `window.__KRATOS_API_BASE_PATH__` / `__KRATOS_PANEL_PATH__` / `__KRATOS_I18N__` (not `__VALAJS_*`); rename `<!-- VALAJS_* -->` placeholders in `index.html` to `<!-- KRATOS_* -->`.
+- [ ] Update `@maxal_studio/kratosjs-react` with the server: the admin shell's settings are JSON in `<script type="application/json" id="kratos-settings">` (`{ apiBasePath, panelPath, i18n }`); the server no longer sets `window.__KRATOS_*__` globals (the React client still falls back to them). A custom client reads the element; rename `<!-- VALAJS_* -->` placeholders in `index.html` to `<!-- KRATOS_* -->`.
+- [ ] Panel routes take JSON only: a urlencoded/multipart/`text/plain` body (or one without `Content-Type`) gets `415 unsupported_media_type`. A no-JS HTML form route adds `{ body: 'form' }` (flat string values).
+- [ ] Stricter security headers: `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, a real CSP (no inline or third-party scripts on HTML, no framing). A page that loads a CDN script/font/image or is framed by your site needs `securityHeaders.adminCsp` / `frameOptions: 'SAMEORIGIN'` or a per-route `securityHeaders` (see #13b).
+- [ ] JSON answers are `Cache-Control: no-store`; views pages with the CSRF token (the default) or a user are `no-store` + `Vary: Cookie` (were `private, no-cache`).
 - [ ] `panel.route()` paths with `*`, `?`, `(…)`, `{…}`, `+` throw: use `:name` and `panel.notFound()`.
 - [ ] No seeded `admin@example.com` / `password`: seed from `ADMIN_SEED_EMAIL` / `ADMIN_SEED_PASSWORD` (see getting-started).
 - [ ] `recordTitleAttribute` functions that returned HTML now show the tags (titles render as text); identity HTML belongs in `stripHtml(false)` columns.
@@ -46,7 +49,7 @@ Custom routes get `(req: KratosRequest, reply: KratosReply)` — NOT Express `re
 
 ## 0b. Relocating the admin UI: `.panelPath()` (backend-only)
 
-By default the admin SPA is served at the domain root `/` (API is separate, at `.path()`, default `/kratosjs/api`); the 4.0 CLI scaffold sets `.panelPath('/admin')`. To move the UI to e.g. `/admin` and free `/`, set ONLY `panel.panelPath('/admin')` on the backend — **no vite.config change**. `kratosAdminVite()` builds with a relative asset base and the server drives the Vite base from `panelPath` (dev server base + rewriting the built index.html). The React client auto-picks the router basename from an injected global. Outside the panel path everything 404s (own `/` via the raw framework instance before `start()`). Default `'/'` = root, no config needed.
+By default the admin SPA is served at the domain root `/` (API is separate, at `.path()`, default `/kratosjs/api`); the 4.0 CLI scaffold sets `.panelPath('/admin')`. To move the UI to e.g. `/admin` and free `/`, set ONLY `panel.panelPath('/admin')` on the backend — **no vite.config change**. `kratosAdminVite()` builds with a relative asset base and the server drives the Vite base from `panelPath` (dev server base + rewriting the built index.html). The React client auto-picks the router basename from the shell's `#kratos-settings` JSON. Outside the panel path everything 404s (own `/` via the raw framework instance before `start()`). Default `'/'` = root, no config needed.
 
 ## 1. `extraFields` before `populate`
 
@@ -136,9 +139,21 @@ Behind a load balancer `req.ip` is the proxy's address until you set `panel.http
 
 ## 13b. Security headers, CSRF and sign-in limits are on by default
 
-Every response gets nosniff, `X-Frame-Options: SAMEORIGIN`, `frame-ancestors 'self'`, Referrer-Policy, COOP (HSTS in production) — change with `panel.http({ securityHeaders })` or `false`. Cookie-authenticated writes from another site get `403 cross_site_request`; list other front ends in the CORS allow-list. Sign-ins are limited (429). In tests that post with cookies, send `Origin` = the server, or use `Authorization: Bearer`.
+Every response (API, admin, views, files, errors, 404s) gets nosniff, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, `Cross-Origin-Opener-Policy: same-origin`, HSTS in production, and `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`; HTML documents (views, `reply.html()`, the admin shell) get `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: <media origins>; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'` (admin shell: `script-src` also `'unsafe-eval'`; `NODE_ENV=development`: `'unsafe-inline'` + `ws: wss:` for Vite). JSON answers are `Cache-Control: no-store`. Widen the HTML policy with `panel.http({ securityHeaders: { adminCsp: base => base.replace("img-src 'self'", "img-src 'self' https://cdn.example.com") } })` (applies to views too), per route with `panel.route(..., { securityHeaders: { contentSecurityPolicy: base => …, frameOptions, referrerPolicy, extra } }, handler)`, or turn everything off with `securityHeaders: false`. A route's `frameOptions` alone does not allow framing: also change `frame-ancestors` in its CSP. Route overrides change or add, never remove. `panel.use()` middleware does not run for static files, the admin shell or 404s — set headers for everything with `securityHeaders.extra`. Cookie-authenticated writes from another site get `403 cross_site_request`; list other front ends in the CORS allow-list. Sign-ins are limited (429). In tests that post with cookies, send `Origin` = the server, or use `Authorization: Bearer`.
 
-## 13c. Route paths: literal segments and `:name` only
+## 13c. JSON-only bodies; `body: 'form'` for plain HTML forms
+
+The panel API, `/auth/*` and every `panel.route()` answer `415 unsupported_media_type` to a body that is not `application/json` — before reading it, on every adapter. `panel.route('post', '/contact', { body: 'form' }, csrfProtection(panel), handler)` also reads `application/x-www-form-urlencoded`: `req.body` is `{ key: string }` (no nesting, first value of a repeated key, `__proto__`/`constructor`/`prototype` dropped), within the route's `bodyLimit`. A form route has no CSRF check of its own — add `csrfProtection(panel)` and a hidden `_csrf` field. Multipart is never parsed: uploads go through the media routes (base64 JSON). On a shared app (`new ExpressAdapter({ app })`, NestJS) the app's own routes keep their parsers.
+
+## 13d. `allowIps`: serve only some clients
+
+`panel.http({ allowIps: ['10.0.0.0/8', '203.0.113.7', 'loopback'] })` (IPs, CIDRs, `loopback`/`linklocal`/`uniquelocal`; a bad entry throws at `http()`) answers every other client `403 ip_not_allowed` — routes, static files, the admin client, preflights, 404s. The client is resolved with `trustProxy`; `http()` throws on `allowIps` + `trustProxy: true` (any client could send `X-Forwarded-For`), so behind a proxy use `trustProxy: 1` or the proxies' CIDRs. A VPN or the proxy's allow-list is the stronger fence; this is a second line.
+
+## 13e. A public site without the admin: `viewsOnly()`
+
+`Panel.make('web').httpAdapter(...).viewsOnly()` serves views, app and plugin routes (and `/auth/*` when `auth()` is set) — no resource API, no `/meta`, no `/media/*` (so no private-media links), no admin SPA or catch-all, no bundled `/assets`. Check with `console.log(panel.printRoutes())` after `start()` (`GET / (app)`, one route per line, match order).
+
+## 13f. Route paths: literal segments and `:name` only
 
 `panel.route()` throws on `*`, `?`, `(…)`, `{…}`, `+` — adapters read them differently. For a catch-all (e.g. JSON 404s under `/v1`), use `panel.notFound((req, reply) => …)` and check `req.path`.
 

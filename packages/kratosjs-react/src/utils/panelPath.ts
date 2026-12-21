@@ -1,5 +1,7 @@
+import { readAdminSettings } from './adminSettings';
+
 /**
- * The admin UI mount path the server injected as `window.__KRATOS_PANEL_PATH__`.
+ * The admin UI mount path the server wrote into the admin settings (`#kratos-settings`).
  *
  * React Router (`navigate`, `<Link>`, `useLocation`) becomes basename-aware once
  * `<BrowserRouter basename>` is set, so those need no help. But **raw**
@@ -11,8 +13,7 @@
 
 /** The panel UI base path ('/' when the admin is served at the domain root). */
 export function getPanelBasePath(): string {
-	const injected = window as unknown as { __KRATOS_PANEL_PATH__?: string; __VALAJS_PANEL_PATH__?: string };
-	return injected.__KRATOS_PANEL_PATH__ || injected.__VALAJS_PANEL_PATH__ || '/';
+	return readAdminSettings().panelPath;
 }
 
 /** Router `basename` — `undefined` at root (BrowserRouter wants no basename there). */

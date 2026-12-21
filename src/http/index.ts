@@ -1,7 +1,7 @@
 export { KratosHttpAdapter } from './KratosHttpAdapter';
 export { createReply } from './reply';
 export { buildKratosRequest, parseByteSize } from './request';
-export { compileTrustProxy, resolveClientIp } from './clientIp';
+export { compileTrustProxy, resolveClientIp, compileAddressList, compileClientFilter } from './clientIp';
 export type { TrustProxy, TrustProxyFn } from './clientIp';
 export { serializeCookie, serializeClearCookie, parseCookieHeader } from './cookies';
 export { composeHandler } from './pipeline';
@@ -13,6 +13,17 @@ export {
 	DEFAULT_BODY_LIMIT,
 	DEFAULT_UPLOAD_BODY_LIMIT,
 } from './bodyLimits';
+export type { BodyRouteMatch } from './bodyLimits';
+export {
+	BODY_TOO_LARGE,
+	FORM_CONTENT_TYPE,
+	classifyRequestBody,
+	mediaTypeOf,
+	parseFormBody,
+	readRawBody,
+	requestHasBody,
+} from './bodies';
+export type { RequestBodyKind, RouteBodyType } from './bodies';
 export { ACCESS_TOKEN_COOKIE, hasAuthCredentials, MISSING_CREDENTIALS } from './credentials';
 export {
 	contentTypeFor,
@@ -42,8 +53,15 @@ export {
 	isHttpError,
 } from './HttpError';
 export type { ErrorReplyTarget } from './errors';
-export { AdminSpaService, transformAdminIndexHtml, normalizePanelPath } from './adminSpa';
-export type { AdminSpaDevServer, ConnectMiddleware } from './adminSpa';
+export {
+	AdminSpaService,
+	transformAdminIndexHtml,
+	normalizePanelPath,
+	escapeHtml,
+	scriptSafeJson,
+	ADMIN_SETTINGS_ELEMENT_ID,
+} from './adminSpa';
+export type { AdminSpaDevServer, ConnectMiddleware, AdminClientSettings } from './adminSpa';
 export type {
 	HttpMethod,
 	KratosRequest,
@@ -57,11 +75,12 @@ export type {
 	RouteDefinition,
 	StaticMount,
 	AdapterInitContext,
+	ClientFilter,
 	ReplyDriver,
 } from './types';
 
-export { resolveSecurityHeaders } from './securityHeaders';
-export type { SecurityHeadersOptions } from './securityHeaders';
+export { resolveSecurityHeaders, resolveDocumentSecurityHeaders, documentCsp, API_CSP } from './securityHeaders';
+export type { SecurityHeadersOptions, RouteSecurityHeaders, SecurityHeaderSet } from './securityHeaders';
 export { MemoryRateLimitStore, withMemoryFallback } from './rateLimit';
 export type { RateLimitStore, RateLimitEntry, LoginAttemptLimits } from './rateLimit';
 export {

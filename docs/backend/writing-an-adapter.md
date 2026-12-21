@@ -43,8 +43,9 @@ Create the native app. Install JSON body parsing honoring `ctx.bodyLimit` — th
 routes without their own limit ('1mb') — **and** each route's `route.bodyLimit` (the panel's
 upload routes carry `uploadBodyLimit`, '50mb'). A larger body must get a JSON `413` and never
 be parsed. When the parser runs before routing (Express, Koa), `BodyLimitTable` from core
-picks the limit per request. Apply CORS per `ctx.cors` (`{ origin, credentials } | false`;
-the panel default is `false`). Static mounts flagged `untrusted` (upload folders) must send
+picks the limit per request: `match(method, path)` returns `{ limit, requiresCredentials, body, matched }`
+(`matched: false` is a request no panel route takes: the app's own, or a 404). Apply CORS per
+`ctx.cors` (`{ origin, credentials } | false`; the panel default is `false`). Static mounts flagged `untrusted` (upload folders) must send
 `untrustedFileHeaders(filePath)` with every file. Do **not** install cookie parsing — core parses the
 `Cookie` header itself. `ctx.panelPath` is the admin UI mount path (default `'/'`) — used
 in `serveAdminSpa` to scope the SPA.
@@ -58,6 +59,19 @@ Since 4.0 the context also carries:
   404). Call it, like a route handler, for requests that nothing else answered: after
   routes, static mounts (including a missing file) and the SPA fallback. On an app the
   user passed in, install it only when `ctx.customNotFound` is true.
+- `ctx.securityHeaders` — the panel's headers (`panel.http({ securityHeaders })`, with the API
+  policy `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`). On an app the
+  adapter owns, send them on every response: routes, static files, the admin client,
+  preflights, errors answered before a route runs, 404s. On an app the user passed in, only on
+  the panel's own answers (its routes, static mounts and admin client). A header the handler
+  or a static mount sets wins. HTML documents get the document policy on top: core's
+  `reply.html()` and views set it themselves, the admin shell's comes from `spa.indexHeaders()`.
+- `ctx.clientAllowed` — set when `panel.http({ allowIps })` is. Call
+  `ctx.clientAllowed(socketRemoteAddress, headers)` **first**, before the body is read, for
+  every request the adapter serves (on an app the user passed in: the panel's own answers),
+  and answer `panel.errorResponse(adapterErrors.ipNotAllowed(), req)` (`403 ip_not_allowed`)
+  when it returns false. Core resolves the client from the socket address and
+  `X-Forwarded-For` with `trustProxy`.
 
 ### `registerRoute(route)`
 
@@ -80,6 +94,19 @@ anonymous client can't make the server parse a large body. Both are exported fro
 token itself is still checked by the composed handler. Express and Koa check it in their
 body-parsing middleware (`BodyLimitTable.match()` returns the flag), Fastify in an `onRequest`
 route hook, Hapi in a route `onPreAuth` extension.
+
+Panel routes read **JSON only**, unless `route.body === 'form'`. Before reading a body, call
+`classifyRequestBody(method, headers, route.body)`:
+
+| Result          | Do                                                                                                    |
+| --------------- | ----------------------------------------------------------------------------------------------------- |
+| `'none'`        | GET/HEAD/OPTIONS, or no body: read nothing                                                            |
+| `'json'`        | parse JSON with the route's limit                                                                     |
+| `'form'`        | (`body: 'form'` routes only) read the raw body (`readRawBody(stream, limit)`), then `parseFormBody()` |
+| `'unsupported'` | answer `panel.errorResponse(adapterErrors.unsupportedMediaType(), req)` (`415`) unread                |
+
+Never let the framework's own form or multipart parser fill `req.body` on a panel route. On an
+app the user passed in, the app's own routes keep their parsers.
 
 Per request, build the neutral request/reply and invoke the handler:
 
@@ -150,24 +177,27 @@ path (`spa.assetRelativePath(pathname)`). Paths outside the panel path must fall
 - **Production** (`spa.mode === 'production'`): serve `spa.adminDistDir` assets under the
   panel path (using `spa.assetRelativePath(pathname)` to map `/admin/assets/x` →
   `assets/x`), then a catch-all for `spa.shouldFallback(method, pathname)` (GET/HEAD)
-  requests sending `spa.getIndexHtml()` as HTML.
+  requests sending `spa.getIndexHtml()` with `spa.indexHeaders()` (HTML content type,
+  `Cache-Control: no-cache` and the shell's `Content-Security-Policy`).
 - **Development**: `const dev = await spa.createDevServer()` returns Vite in middleware
   mode — `dev.middlewares` is a standard connect-style middleware (Express: `app.use(dev.middlewares)`;
   Fastify: via `@fastify/middie`), then a GET/HEAD catch-all sending
-  `await dev.renderIndexHtml(originalUrl)`.
+  `await dev.renderIndexHtml(originalUrl)`, also with `spa.indexHeaders()`.
   **Gotcha:** when the panel path is non-root, Vite's base middleware **strips the panel
   path from the raw request URL** before your fallback runs. Scope the dev fallback against
   the _original_ pathname (Express `req.originalUrl`, Koa `ctx.originalUrl`, or a snapshot
   taken before Vite runs), not the framework's post-middleware URL.
 
-All panel-specific HTML transformation (title, favicon, the injected
-`window.__KRATOS_API_BASE_PATH__` / `window.__KRATOS_PANEL_PATH__` / `window.__KRATOS_I18N__`
-globals the React client boots from) happens inside the service — never reimplement it.
+All panel-specific HTML transformation (the escaped title and favicon, and the settings the
+React client boots from, as JSON in `<script type="application/json" id="kratos-settings">`)
+happens inside the service — never reimplement it. The shell runs no inline script, so its
+`script-src 'self'` policy holds.
 
 ### `listen` / `getPort` / `close` / `getNative`
 
 `listen(0)` must work and `getPort()` must return the OS-assigned port (the contract test
-suite relies on it). `close()` also closes the SPA dev server if one was created.
+suite relies on it). `close()` also closes the SPA dev server if one was created, and only
+what the adapter created: an app or server the user passed in stays open.
 `getNative()` returns the framework app for user escape hatches.
 
 ## Validating with the contract test suite
@@ -191,7 +221,9 @@ runHttpAdapterContractSuite({
 The suite pins: request field mapping (params/query/body/headers/cookies/ip/protocol),
 reply semantics (status/headers/JSON/binary/HTML/redirects), exact cookie serialization
 (including the refresh-token path scoping), error mapping, route-order precedence, static
-mounts, CORS, multi-megabyte JSON bodies, and production SPA serving.
+mounts, CORS, multi-megabyte JSON bodies, `415` for non-JSON bodies and flat forms on
+`body: 'form'` routes, `Cache-Control: no-store` on JSON, the security headers on every
+answer, `allowIps`, and production SPA serving (escaped settings JSON, no inline script).
 
 ## Packaging conventions
 

@@ -1,4 +1,5 @@
 import type { RouteDefinition } from './types';
+import type { RouteBodyType } from './bodies';
 import { parseByteSize } from './request';
 
 /** Default JSON body limit for every route without its own (`panel.http({ bodyLimit })`). */
@@ -37,7 +38,19 @@ export function assertPortableRoutePath(routePath: string): void {
 /** Methods that carry no body: no limit lookup is needed. */
 const BODYLESS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-type LimitEntry = { regex: RegExp; limit: number; requiresCredentials: boolean };
+type LimitEntry = { regex: RegExp; limit: number; requiresCredentials: boolean; body: RouteBodyType };
+
+/** What {@link BodyLimitTable.match} knows about a request's route. */
+export interface BodyRouteMatch {
+	/** The body limit in bytes (the default for an unmatched request). */
+	limit: number;
+	/** Refuse the request before its body is read when it has no credentials. */
+	requiresCredentials: boolean;
+	/** What the route accepts (`'json'` for an unmatched request). */
+	body: RouteBodyType;
+	/** A panel route matched (false: the request is the app's own, or a 404). */
+	matched: boolean;
+}
 
 /**
  * Per-route body limits for adapters whose body parser runs before routing
@@ -53,13 +66,13 @@ export class BodyLimitTable {
 	}
 
 	/** Record a route's limit (routes without `bodyLimit` use the default). */
-	add(route: Pick<RouteDefinition, 'method' | 'path' | 'bodyLimit' | 'requiresCredentials'>): void {
+	add(route: Pick<RouteDefinition, 'method' | 'path' | 'bodyLimit' | 'requiresCredentials' | 'body'>): void {
 		const method = route.method.toUpperCase();
 		if (BODYLESS.has(method)) return;
 		const limit = route.bodyLimit ? parseByteSize(route.bodyLimit) : this.defaultBytes;
 		const requiresCredentials = route.requiresCredentials === true;
 		const list = this.routes.get(method) ?? [];
-		list.push({ regex: compileRoutePath(route.path), limit, requiresCredentials });
+		list.push({ regex: compileRoutePath(route.path), limit, requiresCredentials, body: route.body ?? 'json' });
 		this.routes.set(method, list);
 	}
 
@@ -68,16 +81,24 @@ export class BodyLimitTable {
 		return this.match(method, pathname).limit;
 	}
 
-	/** The matched route's limit and whether it needs credentials before its body is read. */
-	match(method: string, pathname: string): { limit: number; requiresCredentials: boolean } {
+	/**
+	 * The matched route's limit, whether it needs credentials before its body is read, and
+	 * the bodies it accepts.
+	 */
+	match(method: string, pathname: string): BodyRouteMatch {
 		const list = this.routes.get(method.toUpperCase());
 		if (list) {
 			for (const route of list) {
 				if (route.regex.test(pathname)) {
-					return { limit: route.limit, requiresCredentials: route.requiresCredentials };
+					return {
+						limit: route.limit,
+						requiresCredentials: route.requiresCredentials,
+						body: route.body,
+						matched: true,
+					};
 				}
 			}
 		}
-		return { limit: this.defaultBytes, requiresCredentials: false };
+		return { limit: this.defaultBytes, requiresCredentials: false, body: 'json', matched: false };
 	}
 }

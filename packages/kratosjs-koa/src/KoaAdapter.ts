@@ -17,15 +17,19 @@ import {
 	adminFileCacheControl,
 	mountCacheControl,
 	resolveStaticFile,
-	NO_CACHE_CONTROL,
 	BodyLimitTable,
 	DEFAULT_BODY_LIMIT,
 	hasAuthCredentials,
 	applyServerTimeouts,
 	bodyParserError,
 	missingCredentialsResponse,
+	adapterErrors,
+	classifyRequestBody,
+	parseFormBody,
+	readRawBody,
+	BODY_TOO_LARGE,
 } from '@maxal_studio/kratosjs';
-import type { ErrorResponse, ServerOptions } from '@maxal_studio/kratosjs';
+import type { ClientFilter, ErrorResponse, ServerOptions } from '@maxal_studio/kratosjs';
 import { KoaReplyDriver, toKratosRequest } from './driver.js';
 
 export interface KoaAdapterOptions {
@@ -113,7 +117,7 @@ export class KoaAdapter extends KratosHttpAdapter {
 	private panel!: Panel;
 	private bodyLimits = new BodyLimitTable(DEFAULT_BODY_LIMIT);
 	/** One body parser per distinct limit (in bytes) */
-	private readonly bodyParsers = new Map<number, ReturnType<typeof bodyParser>>();
+	private readonly bodyParsers = new Map<string, ReturnType<typeof bodyParser>>();
 	private cors: CorsOptions = false;
 	private staticMounts: StaticMount[] = [];
 	private spa?: AdminSpaService;
@@ -139,16 +143,33 @@ export class KoaAdapter extends KratosHttpAdapter {
 		this.bodyLimits = new BodyLimitTable(ctx.bodyLimit);
 		this.cors = ctx.cors;
 		this.securityHeaders = ctx.securityHeaders ?? {};
+		this.clientAllowed = ctx.clientAllowed;
 	}
 
 	private securityHeaders: Record<string, string> = {};
+	private clientAllowed?: ClientFilter;
+
+	/**
+	 * The panel's security headers, then `allowIps`: false (403 sent) when the client may
+	 * not be served.
+	 */
+	private admit(ctx: Context): boolean {
+		ctx.set(this.securityHeaders);
+		if (!this.clientAllowed || this.clientAllowed(ctx.req.socket?.remoteAddress, ctx.headers)) return true;
+		ctx.req.resume();
+		this.sendErrorResponse(
+			ctx,
+			this.panel.errorResponse(adapterErrors.ipNotAllowed(), toKratosRequest(ctx, this.panel)),
+		);
+		return false;
+	}
 
 	registerRoute(route: RouteDefinition): void {
 		this.bodyLimits.add(route);
 		const method = route.method.toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete';
 		// @koa/router understands ':param' natively — no path translation needed.
 		this.router[method](route.path, async (ctx: Context) => {
-			if (!this.ownsApp) ctx.set(this.securityHeaders);
+			if (!this.ownsApp && !this.admit(ctx)) return;
 			const reply = createReply(new KoaReplyDriver(ctx));
 			await route.handler(toKratosRequest(ctx, this.panel), reply);
 		});
@@ -181,13 +202,11 @@ export class KoaAdapter extends KratosHttpAdapter {
 
 	/** Wire the middleware stack in order. Called once, from listen(). */
 	private assembleMiddleware(): void {
-		// Security headers on every response of an app we own (routes, static files, the
-		// admin client, 404s); on a shared app only on the panel's routes
-		if (this.ownsApp && Object.keys(this.securityHeaders).length > 0) {
-			const headers = this.securityHeaders;
+		// Security headers and allowIps on every response of an app we own (routes, static
+		// files, the admin client, preflights, 404s); on a shared app only on the panel's own
+		if (this.ownsApp) {
 			this.app.use(async (ctx, next) => {
-				ctx.set(headers);
-				await next();
+				if (this.admit(ctx)) await next();
 			});
 		}
 		this.app.use((ctx, next) => this.bodyMiddleware(ctx, next));
@@ -216,9 +235,15 @@ export class KoaAdapter extends KratosHttpAdapter {
 		}
 	}
 
-	/** JSON body parsing with the matched route's limit; body errors answer JSON. */
+	/**
+	 * Body parsing with the matched route's limit; body errors answer JSON. Panel routes
+	 * read JSON only (forms too on `body: 'form'` routes, parsed flat by core); any other
+	 * body gets 415 before it is read.
+	 */
 	private async bodyMiddleware(ctx: Context, next: Next): Promise<void> {
-		const { limit, requiresCredentials } = this.bodyLimits.match(ctx.method, ctx.path);
+		const { limit, requiresCredentials, body, matched } = this.bodyLimits.match(ctx.method, ctx.path);
+		// A panel route on a shared app: its headers and allowIps before the body is read
+		if (matched && !this.ownsApp && !this.admit(ctx)) return;
 		// Large-body routes that need a user: no credentials, no body read
 		if (requiresCredentials && !hasAuthCredentials(ctx.headers)) {
 			this.sendErrorResponse(
@@ -227,10 +252,41 @@ export class KoaAdapter extends KratosHttpAdapter {
 			);
 			return;
 		}
-		let parser = this.bodyParsers.get(limit);
+		const kind = matched ? classifyRequestBody(ctx.method, ctx.headers, body) : 'json';
+		if (kind === 'unsupported') {
+			ctx.req.resume();
+			this.sendErrorResponse(
+				ctx,
+				this.panel.errorResponse(adapterErrors.unsupportedMediaType(), toKratosRequest(ctx, this.panel)),
+			);
+			return;
+		}
+		if (kind === 'none') {
+			await next();
+			return;
+		}
+		if (kind === 'form') {
+			const raw = await readRawBody(ctx.req, limit);
+			if (raw === BODY_TOO_LARGE) {
+				this.sendErrorResponse(
+					ctx,
+					this.panel.errorResponse(adapterErrors.payloadTooLarge(), toKratosRequest(ctx, this.panel)),
+				);
+				return;
+			}
+			(ctx.request as { body?: unknown }).body = raw.length > 0 ? parseFormBody(raw) : undefined;
+			await next();
+			return;
+		}
+		const key = `${limit}:${matched}`;
+		let parser = this.bodyParsers.get(key);
 		if (!parser) {
-			parser = bodyParser({ jsonLimit: limit, encoding: 'utf-8' });
-			this.bodyParsers.set(limit, parser);
+			// Panel routes: JSON only (forms are read on `body: 'form'` routes alone, by core's
+			// flat parser). The app's own routes on a shared app keep koa-bodyparser's defaults.
+			parser = matched
+				? bodyParser({ jsonLimit: limit, encoding: 'utf-8', enableTypes: ['json'] })
+				: bodyParser({ jsonLimit: limit, encoding: 'utf-8' });
+			this.bodyParsers.set(key, parser);
 		}
 		let parsed = false;
 		try {
@@ -298,6 +354,7 @@ export class KoaAdapter extends KratosHttpAdapter {
 			return next();
 		}
 		if (ctx.path === mount.urlPath || ctx.path.startsWith(`${mount.urlPath}/`)) {
+			if (!this.ownsApp && !this.admit(ctx)) return;
 			const served = serveFileFrom(ctx, mount.directory, ctx.path.slice(mount.urlPath.length), {
 				untrusted: mount.untrusted,
 				cacheControl: relative => mountCacheControl(mount, relative),
@@ -324,9 +381,10 @@ export class KoaAdapter extends KratosHttpAdapter {
 
 	private async prodAssetMiddleware(ctx: Context, next: Next): Promise<void> {
 		const spa = this.spa!;
+		const candidate = (ctx.method === 'GET' || ctx.method === 'HEAD') && spa.isUnderPanelPath(ctx.path);
+		if (candidate && !this.ownsApp && !this.admit(ctx)) return;
 		if (
-			(ctx.method === 'GET' || ctx.method === 'HEAD') &&
-			spa.isUnderPanelPath(ctx.path) &&
+			candidate &&
 			serveFileFrom(ctx, spa.adminDistDir!, spa.assetRelativePath(ctx.path), {
 				cacheControl: adminFileCacheControl,
 			})
@@ -344,9 +402,9 @@ export class KoaAdapter extends KratosHttpAdapter {
 		if (!spa.shouldFallback(ctx.method, originalPath)) {
 			return next(); // not-found handler (or Koa's 404)
 		}
-		ctx.type = 'html';
-		// The shell names the current hashed assets: always revalidate it
-		if (spa.mode === 'production') ctx.set('Cache-Control', NO_CACHE_CONTROL);
+		if (!this.ownsApp && !this.admit(ctx)) return;
+		// HTML type, no-cache (it names the current hashed assets) and the document CSP
+		ctx.set(spa.indexHeaders());
 		ctx.body =
 			spa.mode === 'production'
 				? spa.getIndexHtml()

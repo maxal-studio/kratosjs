@@ -1,6 +1,8 @@
 import type { RouteSchema } from '../http/routeSchema';
 import type { RouteRateLimit } from '../http/routeRateLimit';
 import type { HttpMethod, KratosReply, KratosRequest } from '../http/types';
+import type { RouteBodyType } from '../http/bodies';
+import type { RouteSecurityHeaders } from '../http/securityHeaders';
 
 /**
  * The reply handed to a route handler registered via `panel.route(...)`. Adds
@@ -189,4 +191,20 @@ export interface RouteOptions<S extends RouteSchema = RouteSchema> {
 	rateLimit?: RouteRateLimit | RouteRateLimit[];
 	/** How the route appears in `panel.openapi()`. */
 	openapi?: RouteOpenApi;
+	/**
+	 * What the route accepts as a body. Default `'json'`: `application/json` only, any
+	 * other body gets 415 `unsupported_media_type`. `'form'` also takes HTML form posts
+	 * (`application/x-www-form-urlencoded`), parsed flat into `req.body` (every value a
+	 * string, the first of a repeated key, brackets kept in the key, no nesting,
+	 * `__proto__`/`constructor`/`prototype` dropped), up to `bodyLimit`.
+	 */
+	body?: RouteBodyType;
+	/**
+	 * Change the panel's security headers for this route's answers. A
+	 * `contentSecurityPolicy` function gets the policy the answer would have had (the
+	 * document policy for HTML, the API policy otherwise).
+	 *
+	 * @example { securityHeaders: { frameOptions: 'SAMEORIGIN', contentSecurityPolicy: base => `${base}; upgrade-insecure-requests` } }
+	 */
+	securityHeaders?: RouteSecurityHeaders;
 }
