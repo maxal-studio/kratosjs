@@ -58,7 +58,8 @@ panel
   `{ superAdminRoleIds: [...] }` / `PermissionsPlugin.markSuperAdminRole(id)`.
 - Only a super admin can open the **Permissions** page, create, edit or delete roles, or set a
   user's `role`, whatever a role was granted: a role that could do any of these could grant
-  itself anything.
+  itself anything. A role change (the role select, or a new user with a role) needs a recent
+  sign-in or confirmation, like the editor's save.
 - A role's slug never changes after create, a role users still have cannot be deleted, and
   `{ fixedRoles: true }` stops roles being created, deleted or renamed at all. The editor's save
   runs the `admin-roles` resource hooks and needs a recent sign-in or confirmation (core's
@@ -108,12 +109,19 @@ panel
   the password: a set-up step (QR code, key, confirm with a code), then a step that shows
   the recovery codes until the user confirms they saved them. Both steps last 30 minutes.
 - Enabling gives one-time recovery codes (`recoveryCodes`, default 10), stored hashed. One
-  works in place of a code at sign-in or to turn 2FA off, never to confirm (step-up).
+  works in place of a code at sign-in or to turn 2FA off, never to confirm (step-up). A
+  sign-in with a recovery code is not a TOTP confirmation either: a route with
+  `requireFreshAuth(panel, { methods: ['totp'] })` still asks for a code.
+- Of many wrong codes sent at once, at most the budget's worth are checked (each attempt is
+  counted before its check). After the confirm dialog, the request that asked for it is sent
+  again with the same code and accepted (only by the session that confirmed with it).
 - Setting up, turning off and replacing recovery codes need a recent sign-in or confirmation;
   turning off needs a current code or a recovery code, and an active setup cannot be replaced
   until it is turned off, so a stolen session cannot swap in its own authenticator.
 - `plugin.resetAction({ authorize })` is an admin action that turns a user's 2FA off with a
-  reason and a fresh confirmation, and ends that user's sessions and tokens.
+  reason and a fresh confirmation, and ends that user's sessions and tokens. It is never offered
+  on the admin's own row (one's own 2FA is turned off with a code); its texts follow the
+  request's language.
 - The settings routes and the reset emit `two_factor_*` [auth events](/authentication/overview#auth-events) (ids
   only); the logging plugin stores them.
 
@@ -127,7 +135,10 @@ their name, email, phone and avatar, and changes their password (the current pas
 recent sign-in or confirmation, is required to change the password or the email). The page
 reads and writes only those fields; the password hash never leaves the server. A password
 change gives this session a new id and ends every other session and personal access token of
-the user. The **Security** tab lists where the user is signed in (with **Sign out other
+the user (core's `revokeOtherSessions`, which knows this session by its id; with
+`auth({ cacheMs })` the ended sessions stop at once). Wrong current passwords count on the
+user's sign-in budget, and of many sent at once at most the budget's worth are checked. The
+**Security** tab lists where the user is signed in (with **Sign out other
 sessions**), their tokens (with **Revoke**) and, when the panel offers OAuth sign-in, the
 linked accounts.
 
@@ -158,7 +169,8 @@ and error (and, if asked, lists and views), every media upload and delete (`medi
 hash of the address, sign-outs, 2FA, confirmations, revoked sessions and tokens), with the
 user, and shows them in a **Logs** section. Server-only. Sensitive fields (passwords, hashes,
 secrets, tokens, API keys, auth headers and cookies, 2FA codes, card and identity numbers) are
-stored as `[redacted]`, list searches are redacted, secrets in error messages are scrubbed, and
+stored as `[redacted]` (also compound names such as `client_secret` or `accessToken`; counts of
+tokens stay numbers), list searches are redacted, secrets in error messages are scrubbed, and
 `redact`, `hashFields`, `logErrors` and `retentionDays` control what is kept and for how long.
 Rows hold IP addresses: they are personal data.
 

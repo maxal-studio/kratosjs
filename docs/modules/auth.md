@@ -196,8 +196,8 @@ confirms }` (W7: `confirms: 'recovery'` stamps that name instead, `false` stamps
   another registered confirm method (`password`, `emailCode`) is not stamped, only the step's own
   method or a name that is no confirm method;
   kept per pending row in `data.stamps`; an object is judged by `passed`, never by being truthy;
-  `acting_as` is never stamped). The 2FA plugin should answer `{ passed: true, confirms:
-'recovery' }` for a recovery code (taken as recommended, owner to confirm); `POST /auth/confirm` stamps one and rotates the session. `acting_as` never
+  `acting_as` is never stamped). The 2FA plugin answers `{ passed: true, confirms:
+'recovery' }` for a recovery code (E3; taken as recommended, owner to confirm); `POST /auth/confirm` stamps one and rotates the session. `acting_as` never
   counts; a token request is never fresh (403 `fresh_auth_required`, `details.reason: 'token'`).
   Required by `panel.route(…, { freshAuth })`, `requireFreshAuth(panel, opts)`,
   `Action.requireFreshAuth()` (checked in `CrudController.handleAction` for every action of that
@@ -230,7 +230,7 @@ confirms }` (W7: `confirms: 'recovery'` stamps that name instead, `false` stamps
   needs nothing more, `succeeded` resets, `release` (a `decrement`) gives back an attempt that was
   not checked (a disabled account in a challenge). `blocked` (read only) and `failed` stay for
   plugins but race (`blocked` then `failed` lets every parallel guess through): the 2FA and
-  profile plugins must move to `reserve`. The MikroORM store reads the count back after its
+  profile plugins use `reserve` since E3. The MikroORM store reads the count back after its
   `hits = hits + 1`, so in a burst it may see a later count and refuse a little early (never late).
   Core uses `reserve` in password sign-in, `POST /auth/confirm`, sign-in challenges of a confirm
   method's factor and the OAuth confirm callback; `startConfirm` of a redirect method only reads
