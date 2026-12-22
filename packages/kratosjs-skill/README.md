@@ -50,7 +50,7 @@ re-run the installer with `--force` so your assistant gets the matching version:
 npx @maxal_studio/kratosjs-skill@latest --force          # same target flags as above
 ```
 
-The skill's major version follows KratosJS: skill `4.x` describes `@maxal_studio/kratosjs@^4`.
+The skill's major version follows KratosJS: skill `5.x` describes `@maxal_studio/kratosjs@^5`.
 
 ## Manual install (no npx)
 

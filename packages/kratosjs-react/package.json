@@ -1,6 +1,6 @@
 {
 	"name": "@maxal_studio/kratosjs-react",
-	"version": "4.0.0",
+	"version": "5.0.0",
 	"description": "React components for KratosJs form builder",
 	"type": "module",
 	"main": "dist/index.js",
@@ -64,7 +64,7 @@
 		"node": ">=22.17.0"
 	},
 	"peerDependencies": {
-		"@maxal_studio/kratosjs": "^4.0.0",
+		"@maxal_studio/kratosjs": "^5.0.0",
 		"react": "^19.0.0",
 		"react-dom": "^19.0.0",
 		"react-hook-form": "^7.0.0"

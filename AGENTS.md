@@ -13,7 +13,7 @@ the backend serves a JSON API, an auth router and a React admin SPA
 (Inertia-style `panel.route()` + `reply.view()`). HTTP is pluggable: core defines a contract
 (`src/http`), adapters implement it for Express, Fastify, Hapi, Koa and NestJS.
 
-Current version: **4.0.0** (published 2026-12-19). All packages share one version
+Current version: **5.0.0** (bumped 2026-12-22, not yet published; 4.0.0 published 2026-12-19). All packages share one version
 (`scripts/version.mjs` bumps them in lockstep).
 
 ## Package layout
@@ -33,7 +33,7 @@ Current version: **4.0.0** (published 2026-12-19). All packages share one versio
 
 **Plugins are separate git repos**, siblings of this one: `~/Sites/kratosjs-plugin-2fa`,
 `-logging`, `-permissions` (also `-csv-export`, `-profile`; `-cms` is not git and not on npm).
-They peer-depend on `@maxal_studio/kratosjs@^4.0.0`. Their docs: `docs/modules/plugin-*.md`.
+Their 5.0.0 versions (on each repo's `v5` branch) peer-depend on `@maxal_studio/kratosjs@^5.0.0`. Their docs: `docs/modules/plugin-*.md`.
 
 ## Commands
 
@@ -85,11 +85,12 @@ or they test the old build.
   must declare `TBase & Constructor<NamedInterface>` as their return type; never add per-class
   interface merges. Guarded by `test/builderMixinTypes.test.ts` (no `/*elided*/` in `.d.ts`).
 - **The core barrel stays light**: `src/index.ts` must not statically import optional peers or
-  heavy SDKs. Load them lazily with dynamic `import()`. (4.0.0 breaks this rule:
-  `src/adapters/media/S3MediaAdapter.ts:9` imports `@aws-sdk/*` statically; see the issues plan.)
-- **Auth is stateless JWT today** (see `docs/modules/auth.md`). A stateful refresh store was
-  built and removed in July 2026 because an in-memory store logged everyone out on restart; any
-  stateful token design needs a persistent (DB) store.
+  heavy SDKs. Load them lazily with dynamic `import()` (5.0 fixed `S3MediaAdapter`, which imported
+  `@aws-sdk/*` statically in 4.x).
+- **Auth is session and token guards since 5.0** (see `docs/modules/auth.md`, `auth-store.md`):
+  opaque sessions and personal access tokens in a persistent auth store (the app's database;
+  `MemoryAuthStore` is for tests and refused in production). No JWTs. Attempt limits reserve
+  before checking (`factors.reserve()`).
 - **`role` is not part of the core user.** Base apps are role-free; the permissions plugin adds
   the `role` relation. Core only normalises a role when present (`src/auth/normalizeRole.ts`).
 - **kratosjs-react**: plugin CSS contract is the `.k-*` classes (plugins ship precompiled JS

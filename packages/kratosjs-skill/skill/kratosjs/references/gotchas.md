@@ -2,6 +2,20 @@
 
 Non-obvious pitfalls. Read this first when a relation, deeplink, total, or projection misbehaves.
 
+## Upgrading to 5.0 (checklist for a 4.x app)
+
+The full guide is the docs site's "Migrating to v5" (every "Action needed" line of the 5.0.0 CHANGELOG has a row there). The changes agents trip on:
+
+- [ ] Bump every `@maxal_studio/kratosjs*` package and the official plugins to `^5`; Node `>=22.17.0`; re-install this skill (`npx @maxal_studio/kratosjs-skill@latest --force`).
+- [ ] Sign-in is session and token guards, no JWTs: configure `auth({ secret, users, guards: { admin: sessionGuard(...), api: tokenGuard(...) } })` (the 4.x `jwt` config is shimmed with a warning); every user signs in again once. `references/auth.md`.
+- [ ] Auth state lives in the app's database (`kratos_*` tables, gotcha #19); production refuses `MemoryAuthStore`, a panel without `auth()` and a secret under 32 characters.
+- [ ] Custom clients send the session's CSRF token (`X-Kratos-CSRF`, else `419`); only `Authorization: Bearer` selects token guards.
+- [ ] Exports name their export action and row/bulk actions send `recordIds` (gotcha #21); `exportable(false)` is refused by core.
+- [ ] Filters fail closed and one `scope` hook covers every read; custom `DataAdapter`s apply `options.scope` / `params.scope`; hooks and `dataFilter` see stored rows (mark secret columns `hidden: true`).
+- [ ] A challenge `verify` that answers an object is judged by `.passed`; plugins that check a factor call `factors.reserve()` before and `succeeded()` after (`references/plugins.md`).
+- [ ] S3 users install `@aws-sdk/client-s3` and `@aws-sdk/s3-request-presigner`; `await adapter.getClient()`.
+- [ ] Tests: `InMemoryHttpAdapter` listens on `127.0.0.1`; use `createTestClient(panel)`; a session from `actingAs()` never counts as a recent confirmation, so tests of fresh-auth routes sign in with `client.login()`.
+
 ## Upgrading to 4.0 (checklist for a 3.x app)
 
 The full guide is the docs site's "Migrating to v4". The changes agents trip on:
