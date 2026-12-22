@@ -2,12 +2,15 @@
 
 ## 5.0.0 (unreleased)
 
-Draft, composed on 2026-12-21 from `changes/*.md` (themes A, B, C, D and G1a, merged on
-`main`). The auth themes (G1b guards and sessions, G2 sign-in methods and step-up) and the
-plugin themes (E1, E2) are not built yet and add their lines before the release; the auth
-store's "Action needed" line takes effect when G1b makes the panel use the store. All
-`@maxal_studio/kratosjs-*` packages move to `5.0.0`. Upgrade guide:
+Every theme of the 5.0 plan is built and merged on `main`: packaging (A), fail-closed resources and data (B),
+actions, blocks and widgets (C), HTTP, admin and views security (D), the auth store (G1a), session and token guards
+in place of JWT (G1b), sign-in methods and step-up (G2), the official plugins' 5.0 (E1, E2) and two rounds of review
+fixes (waves 6 and 7). All `@maxal_studio/kratosjs-*` packages move to `5.0.0` in lockstep, and the official plugins
+to `5.0.0` (see Plugins). Node 22.17 or later. Upgrade guide:
 [Migrating to v5](https://docs.kratosjs.com/migration-v5).
+
+"Gamnoid #n" names an entry of the issue list kept by Gamnoid, the first production app on KratosJs: 45 of its 49
+entries are fixed in 5.0, #35 in part (no-hydration views come in 5.1), and #2, #9 and #15 move to 5.1.
 
 ### Action needed
 
@@ -22,6 +25,25 @@ store's "Action needed" line takes effect when G1b makes the panel use the store
   pass the SDK's `S3Client` as the type argument, so KratosJs's type declarations no longer import `@aws-sdk/*` and
   apps without the SDK type-check with `skipLibCheck: false`. (Gamnoid #26)
 
+- **KratosJs keeps auth tables in your database**: `kratos_sessions`, `kratos_access_tokens`, `kratos_identities`, `kratos_auth_codes`, `kratos_auth_counters` (MongoDB: same collections, with unique and TTL indexes ensured at every start). With `panel.orm({ ... })` KratosJs adds their entities and runs their migration (`Migration20261221000000KratosAuthStore`, before plugin migrations); that needs `@mikro-orm/migrations`, otherwise start fails and asks for `{ updateSchema: true }`. With `panel.orm(existingOrm)`, add `...authEntities('sql' | 'mongo')` to your ORM's entities (start fails with that hint otherwise). If you run your own migrations (`{ migrate: false, updateSchema: false }`), add `...authMigrations('postgresql' | 'mysql' | 'mariadb' | 'sqlite')` to your list: start checks the tables and columns exist and runs no DDL. If your MikroORM CLI generates migrations by schema diff, do **not** list `authEntities()` in its config (a migration generated on an empty database would create the `kratos_*` tables a second time and fail at boot); keep `migrations: { dropTables: false }` there instead, so a diff never drops them (the CLI template does). On MySQL/MariaDB let the migration create the tables (`utf8mb4_bin`, exact comparisons); tables made by `updateSchema` take the database's case-insensitive collation. (plan section 3)
+- **Sign-in is session and token guards, no more JWTs**: the admin panel and `panel.route()` routes sign in with an opaque session id in an HttpOnly cookie (`kratos_<guard>_session`, `__Host-` and `Secure` in production; idle 2 h, absolute 12 h) kept in the auth store; API clients use personal access tokens (`kjs_…`) of a `tokenGuard`. `panel.auth({ jwt, userEntity, userFields, providers, ... })` still works through a shim that maps each 4.x key and warns once; move to `panel.auth({ secret, users: { default: entityUsers({ entity: User }) }, guards, methods: [password()] })`. Keep the **same secret value** (`jwt.secret` → `secret`, `JWT_SECRET` → `AUTH_SECRET` in the CLI template): `deriveKey(purpose)` is byte-identical, so 2FA secrets, media receipts and signed URLs keep working; rotate with `secret: [current, ...previous]`. Every user signs in once after the upgrade; the old `kratosjs_access_token`/`kratosjs_refresh_token` cookies are ignored and cleared. (Gamnoid #4, #27)
+- **Removed:** `POST /auth/refresh` (a 401 now means signed out), `AuthManager`/`getAuthManager()`, `jwt.ts`, `mintCsrfToken`/`verifyCsrfToken`/`CSRF_COOKIE`, `userFields.sessionVersion` (throws: use `panel.auth().revokeSessions()`), the `jsonwebtoken` dependency. Deprecated, kept for the shim: `AuthProvider`/`EmailAuthProvider` (`providers: [new EmailAuthProvider()]` maps to `password()`), `panel.revokeSessions(id)` (→ `panel.auth().revokeSessions({ id })`); `GitHubAuthProvider` throws (use `oauth.github()`, below). Plugins and apps that called `panel.getAuthManager()` use `panel.auth()` (`revokeSessions`, `rotateSession`, `listSessions`, `on`, `getStore`, `deriveKey`).
+- **CSRF is bound to the session.** Every unsafe cookie request (panel API included) needs `X-Kratos-CSRF` (or `_csrf` on a `{ body: 'form' }` route) with the token from `/auth/login`, `/auth/me` or `GET /auth/csrf`, and an `Origin` or `Sec-Fetch-Site` from this site: a cookie write with neither header is now 403 `cross_site_request` (4.x let it through), a wrong token 419 `csrf_mismatch`. Sign-in itself needs the pre-session token of `GET /auth/csrf`. There is no readable CSRF cookie: views get the shared prop `csrfToken` (4.x: `csrf`). Bearer requests need no token. (Gamnoid #13)
+- **An `Authorization: Bearer` header means token guards only**: a bad or unaccepted bearer is a 401 even when a valid cookie is present, and the panel API takes only the panel's session guard. Other schemes (`Basic` from a password-protected proxy) are ignored.
+- **Auth hooks and answers:** `afterIssueTokens(user, session, ctx)` gets `{ guard, userSource, expiresAt, absoluteExpiresAt }` instead of the 4.x `AuthTokens`; `LoginResult` is `{ status: 'authenticated', user, csrfToken }` or `{ status: 'challenge', challenge: { type, data }, csrfToken }` (no `tokens`, no `challengeToken`: the pending sign-in is an HttpOnly cookie). Two session guards may not share a cookie name (`auth()` throws).
+- **Production `start()` refuses** a panel without `panel.auth()` (an open admin API) unless `panel.auth(false)`, views-only panels excepted, and refuses `MemoryAuthStore` unless `NODE_ENV` is `development` or `test`. A secret shorter than 32 characters throws in production.
+- **Password hashing:** `hashPassword` uses bcrypt cost 12 and throws over 72 bytes; `password()` rehashes lower-cost hashes on sign-in and refuses passwords over 72 bytes; emails match case-insensitively.
+- **Login and challenge limits live in the auth store** (`kratos_auth_counters`), shared by every instance. A plugin's own `ChallengeAttemptLimiter` takes `() => panel.auth().getStore().counters`.
+- **React client (`@maxal_studio/kratosjs-react`):** `AuthApiClient.refreshToken()` and the `AuthTokens` type are gone; `verifyChallenge(type, payload, csrfToken?)` and `login()` answer `{ status, user | challenge, csrfToken }`; `authenticatedFetch` sends the CSRF header, retries once on 419 and fires `kratosjs-unauthorized` on 401 (the provider signs the user out). Custom clients do the same.
+- **Test client:** `createTestClient(panel).login({ email, password })` keeps its signature but fetches the pre-session CSRF token first, signs in with method `password` (4.x: `email`, still accepted) and returns the session (`user` or `challenge`, `csrfToken`); writes send `X-Kratos-CSRF` and an `Origin`. Its cookie jar keeps `Secure`/`__Host-` cookies over http but, like a browser, ignores a `__Host-` Set-Cookie without `Secure`. `actingAs(user, { guard })` and `withToken(token)` are new.
+- **Minting a token from a request needs a recent confirmation**: `panel.auth().tokens.create({ req })` answers `403 fresh_auth_required` unless the session signed in or confirmed (`POST /auth/confirm`) within 5 minutes, and always for a request authenticated by a token, so a token can no longer mint tokens. Turn it off with `auth({ freshAuth: { require: { 'tokens.create': false } } })`; `tokens.create({ user })` from your own code is not checked. (Gamnoid #8, #38)
+- **A custom `AuthStore` implements `deleteUser(userSource, userId)`**: it deletes the user's sessions, tokens and identities (one transaction where the store can) and returns the counts. Deleting a user through a resource now makes this one call. (G1b review carry-over)
+- **Wrong answers count per user and per factor**, across password sign-in (when `loginAttempts` is on), `POST /auth/confirm` and the sign-in challenge of the same factor: 10 in 15 minutes lock that factor with `429 too_many_attempts`. Tune with `auth({ factorAttempts: { max, windowSeconds } })`. (Gamnoid #38)
+- **GitHub sign-in is `oauth.github()`** (4.x `GitHubAuthProvider` still throws): users are found by their GitHub account id in `kratos_identities`, never by email. Copy stored GitHub ids into identities once (SQL in the OAuth docs). The OAuth start is `POST /auth/oauth/<name>/start` (the 4.x `GET /auth/oauth/<name>?redirect_uri=` is gone). (Gamnoid #3)
+- **Tests of fresh-auth routes** sign in with `client.login()`: a session from `actingAs()` never counts as a recent confirmation.
+- **A `ConfirmMethod` whose `verify` throws counts as a failed attempt** (it spends the factor's budget; an `HttpError` keeps its answer, anything else answers `401 verification_failed` and is logged). A sign-in challenge of a confirm method's factor that throws spends the budget too. Return `false` for a wrong answer. (Gamnoid #38)
+- **A challenge `verify` that answers an object is judged by its `passed` field** (a truthy object passed before): return `true`/`false`, or the new `{ passed, confirms }` verdict. (E2 review, Gamnoid #38)
+
 - **List filters fail closed.** The panel drops a filter the client sent empty (`''`, `null`, `[]`, a range with no ends) before the hooks run, so hooks see only filters that filter. Past that point the adapter skips only `undefined`: an empty array is `$in: []` (matches nothing), `null` is `IS NULL`, `''` is equality, a range with neither `from` nor `to` throws, and a relation filter (`author->name`) on an unknown or non-relation property throws instead of being dropped. `mergeWhere` turns an empty `{}` part into "match nothing". A hook that set `ctx.input.filters.owner = []` to hide everything now really hides everything; one that relied on empty values being ignored must delete the key instead. Scope rows with the new `scope` hook (see Added) rather than with filters. (Gamnoid #40)
 - **Custom `DataAdapter`s must apply the scope**, or they serve rows out of it: `findById(id, options?)` and `findByIds(ids, options?)` take `AdapterReadOptions` (`{ scope?, refresh? }`) and must AND `options.scope` into their query; `list`, `listRelated` and `buildFiltersQuery` must AND `params.scope` (`QueryParams.scope`, a MikroORM where object) into the rows **and the count**. An empty scope `{}` must match nothing. `findById` must throw a database error instead of answering `null` (only a missing or malformed id is `null`). `MikroOrmAdapter.findById` now does so, and its `findByIds` no longer falls back to one query per id. (Gamnoid #40, #44)
 - **`Resource.findManyById` rethrows** an error from `beforeFindById`/`afterFindById` or the database (a 429, a 403, a lost connection) instead of treating the record as missing; only a 404 still leaves the id out. (Gamnoid #44)
@@ -34,6 +56,11 @@ store's "Action needed" line takes effect when G1b makes the panel use the store
 - **`required` applies on update** to a field present in the payload: `{ name: '' }` on update now fails validation for a required `name`; a field left out is still not required. (Gamnoid #40)
 
 - **`visible(fn)` and `enabled(fn)` now take effect** on form fields and table columns. In 4.x they serialized a closure over your function that neither the admin client nor the server could recompile, so the condition was ignored: the field was always shown, editable and saved. In 5.0 the condition runs: a field whose `visible(fn)` is false is hidden, one whose `enabled(fn)` is false is disabled (a table column too), and, as with `hidden(fn)` / `disabled(fn)`, a field hidden or disabled for the submitted values is **no longer saved** on create and update (its value is dropped) unless it has `.dehydrated()`. What to do: check each `visible(fn)` / `enabled(fn)` does what you want now that it runs, and add `.dehydrated()` to a field that must still be saved while hidden or disabled. (found while documenting the 5.0 plan)
+- **An export must name its export action**: `POST /:slug/export` without `action` answers `400 export_action_required` when the table has a header or bulk action that `exportsTo()` that format, so the action's `visible`/`disabled` conditions and `requireFreshAuth()` can no longer be skipped by leaving the name out. The admin client always sends it; a custom client sends `{ action: '<name>' }`. A table without export actions still exports as plain `'export'`. (Gamnoid #8, #12)
+- **`table().exportable(false)` is refused by core for every exporter** with `403 export_disabled` (the code the CSV plugin uses), not only by the CSV plugin. (Gamnoid #12)
+- **Row and bulk actions need records**: `POST /:slug/actions` for a row or bulk action without `recordIds` (or with `[]`) answers `400 records_required`; before, the action's per-record conditions ran once without a record and could pass. Header actions run without records as before. (Gamnoid #7)
+- **Page widget blocks follow the access of their resource**: a `WidgetBlock` whose widget belongs to a resource the user can't read (`checkOperationAccess`), or that the resource's `tableSchemaFilter` hides from the user (the permissions plugin's widget grants), is left out of the page answer, tabs included. Widget render functions are still not scoped by `scope` hooks: filter per user or tenant inside them. (Gamnoid #41)
+- **An action's inline handler runs**: `Action.make('pin').action(async data => …)` (row, bulk or header) is run by `POST /:slug/actions` when the resource's static `actions()` has no handler of that name; a static handler of the same name still wins. Before, such a handler never ran and the action answered `404 handler_not_found`: check inline handlers left in old code before upgrading. The handler gets `ActionHandlerData` (`{ records, formData, user, request, em }`, like a static one): the `ActionHandler`/`BulkActionHandler` types of `Action.ts`/`BulkAction.ts` (the `/tablebuilder` exports) said `(row)` / `(rows)`. `ActionRegistry` is deprecated (core never reads it). (E2 review)
 
 - **Panel routes take JSON only.** The panel API, `/auth/*` and every `panel.route()` / app route answer
   `415 unsupported_media_type` (in the panel's error shape, before the body is read) to a body that is not
@@ -53,10 +80,6 @@ store's "Action needed" line takes effect when G1b makes the panel use the store
   code, see the security-headers docs for when to remove it). A views page that loads scripts, fonts or images from another origin, or that is
   framed by your own site, needs `panel.http({ securityHeaders: { adminCsp: base => ..., frameOptions: 'SAMEORIGIN' } })`
   or a per-route `securityHeaders` option. `securityHeaders: false` still turns them all off. (Gamnoid #20)
-- **`securityHeaders.contentSecurityPolicy` sets the policy of non-HTML answers only** (JSON, files,
-  errors, redirects). HTML documents (admin shell, views, `reply.html()`) get the document policy, changed
-  with `adminCsp(base)`. A 4.x app that set `contentSecurityPolicy` for its views pages moves that policy
-  to `adminCsp` (or a route's `securityHeaders`). (Gamnoid #20)
 - **JSON answers are `Cache-Control: no-store`** unless the handler set a `Cache-Control` (errors too). Views
   pages that carry `auth.user` or a CSRF token (the default: `views({ csrf })` is on) are `no-store` with
   `Vary: Cookie` (were `private, no-cache`). (Gamnoid #20)
@@ -65,8 +88,7 @@ store's "Action needed" line takes effect when G1b makes the panel use the store
   `window.__KRATOS_PANEL_PATH__` and `window.__KRATOS_I18N__`. Update `@maxal_studio/kratosjs-react` together with
   the server: the React client reads only the element (a global could be clobbered by injected HTML). A custom
   client that read those globals, or a custom shell that set them, reads/writes the element instead. (Gamnoid #39)
-
-- **KratosJs keeps auth tables in your database** (5.0 guards, theme G1a): `kratos_sessions`, `kratos_access_tokens`, `kratos_identities`, `kratos_auth_codes`, `kratos_auth_counters` (MongoDB: same collections, with unique and TTL indexes ensured at every start). With `panel.orm({ ... })` KratosJs adds their entities and runs their migration (`Migration20261221000000KratosAuthStore`, before plugin migrations); that needs `@mikro-orm/migrations`, otherwise start fails and asks for `{ updateSchema: true }`. With `panel.orm(existingOrm)`, add `...authEntities('sql' | 'mongo')` to your ORM's entities (start fails with that hint otherwise). If you run your own migrations (`{ migrate: false, updateSchema: false }`), add `...authMigrations('postgresql' | 'mysql' | 'mariadb' | 'sqlite')` to your list: start checks the tables and columns exist and runs no DDL. If your MikroORM CLI generates migrations by schema diff, list `authEntities('sql')` in its config too. On MySQL/MariaDB let the migration create the tables (`utf8mb4_bin`, exact comparisons); tables made by `updateSchema` take the database's case-insensitive collation. (plan section 3)
+- **`InMemoryHttpAdapter` listens on `127.0.0.1`** unless `panel.http({ host })` sets one (it listened on every address). A test server reached from another host or container needs `panel.http({ host: '0.0.0.0' })`. (W6 merge flake)
 
 ### Added
 
@@ -86,6 +108,7 @@ store's "Action needed" line takes effect when G1b makes the panel use the store
   `onCreate`: `defaultRaw: 'gen_random_uuid()'` on PostgreSQL, `'(UUID())'` with `ignoreSchemaChanges: ['default']` (no perpetual schema diff) on MySQL and MariaDB (none
   on SQLite), so the app's own `em.insert` / `insertMany` and raw SQL, which skip `onCreate`, get a key.
   The skill and the database docs say which insert paths run `onCreate`. (Gamnoid #23)
+- `"engines": { "node": ">=22.17.0" }` in every published package (MikroORM 7's own floor); a test checks each range is a `>=` floor that Node 24.11.0 and the running Node satisfy.
 
 - The `scope` resource hook, the one channel for row scoping: `hooks: { scope: [({ user, operation }) => ({ tenant: user.tenantId })] }` returns a where object ANDed into every read of the resource (list and its count, the record view, the record loads of actions, bulk delete and "export selected", the export of the list, relation lists and their parent, global search, relation select options and their load by ids, the widgets' `listParams`) and into the record loads of update and delete (a row out of scope is a 404, also for direct `Resource.update/delete` calls). `undefined` is no restriction; `{}` matches nothing; several hooks are ANDed. The client cannot set it. Exported `ScopeHandler`, `ScopeEvent`, `ScopeOperation`. (Gamnoid #40)
 - `ctx.scope` in `beforeList` and `beforeFindById`: a where object ANDed into that one operation's read (a list and its count, or one record); same fail-closed rules. (Gamnoid #40)
@@ -108,8 +131,7 @@ store's "Action needed" line takes effect when G1b makes the panel use the store
 - `panel.route(method, path, { body: 'form' }, ...handlers)`: the route also reads
   `application/x-www-form-urlencoded` bodies, parsed flat into `{ key: string }` (no nesting: `a[b]=1` is the key
   `'a[b]'`; a repeated key keeps its first value; `__proto__`, `constructor` and `prototype` are dropped), within the
-  route's `bodyLimit`. CSRF checks for form routes come with the new auth (theme G); the hook point is marked in
-  `src/views/pipeline.ts`. (Gamnoid #13)
+  route's `bodyLimit`. Such a route takes the CSRF token as a `_csrf` field (see "CSRF is bound to the session"). (Gamnoid #13)
 - `panel.http({ securityHeaders: { adminCsp: base => string | false } })` changes the HTML documents' policy, and
   `panel.route(..., { securityHeaders: { contentSecurityPolicy, frameOptions, referrerPolicy, extra } })` changes one
   route's (`contentSecurityPolicy` may be a function of the policy the answer would have; `frameOptions` also sets the
@@ -133,6 +155,30 @@ store's "Action needed" line takes effect when G1b makes the panel use the store
   `body` and whether a panel route `matched`; `AdminSpaService.indexHeaders()` (the shell's headers).
 
 - The auth store on MikroORM: `MikroOrmAuthStore` (SQL and MongoDB) implementing `AuthStore` (`src/auth/store/types.ts`), with conditional touches (never of a rotated session), an atomic `sessions.rotate` (of parallel rotations of one session exactly one makes a successor; the old row gets `rotatedAt` and keeps only its grace), an atomic one-time-code consume (conditional delete / increment, never past `maxAttempts`), atomic database-backed rate-limit counters, and a batched `prune()` that leaves rows renewed while it runs. Exported `authEntities(kind)`, `authMigrations(dialect?)`, `AUTH_MIGRATION_NAME`, `scheduleAuthStorePrune(store, options)` (start + every 24 h, unref'd timer), and `runAuthStoreContract(name, makeStore, { describe, it, expect })`, the shared test suite every store passes, with the store types. (plan section 3)
+- Guards: `sessionGuard({ users, idle, absolute, cookie, sameSite })` and `tokenGuard({ users, maxLifetime, maxPerUser, grantable })`, several of each, each bound to one user source (`entityUsers()`, `defineUserSource()`, `memoryUsers()` on the testing subpath); route options `{ guard, abilities }`, `requireAuth/optionalAuth/viewAuth/csrfProtection(panel, { guard })`, `req.auth` (`{ guard, userSource, user, session | token }`, also on `RequestContext`). (plan section 3)
+- Personal access tokens: `panel.auth().tokens.create/list/revoke`, abilities (none by default, `'*'` only explicitly, 403 `missing_ability`), expiry (90 d by default), 20 per user, 10 creations an hour; stored as HMACs, the secret shown once.
+- Sessions: `revokeSessions({ users, id }, { tokens })` takes effect on the next request; `rotateSession` (10 s grace for the old id); `listSessions`; `logout { everywhere }`; deleting a user through a resource deletes their sessions and tokens; `canSignIn` and the user lookup run on every request.
+- Sign-in methods: `password()` and `defineSignInMethod()`; challenges (`registerAuthChallenge`, contract unchanged) run on a pending session row with their own HttpOnly cookie and step lifetime; `GET /auth/csrf` answers the pending sign-in's token too, so a reload in the middle of 2FA still works.
+- Auth events, ids only: `panel.auth().on('signed_in' | 'sign_in_failed' | 'signed_out' | 'challenge_passed' | 'challenge_failed' | 'session_revoked' | 'token_created' | 'token_revoked', fn)`; challenge events carry `type`, `userId` and `enrolment` (true for a 2FA set-up step). (Gamnoid #49)
+- The shared HTTP contract suite has an auth section (cookie flags, `/me`, logout, revocation, rotation, CSRF, bearer abilities, two guards, challenges), run on every adapter; OpenAPI documents a security scheme per guard of a route.
+- `routeRateLimit({ by: 'user' })` counts per user source and id.
+- `emailCode({ send })`: sign in with a code mailed to the address (`POST /auth/email-code`, then `POST /auth/login { provider: 'emailCode', email, code }`); 6 digits, 10 minutes, 5 tries per code, codes stored as keyed hashes, the same answer for unknown addresses, mail sent after the answer, `onNewUser` to sign up; also a step-up confirm method. (Gamnoid #1)
+- Limits across codes in the auth store (`kratos_auth_counters`), shared by every instance: failures per address (10/24 h) and IP (50/24 h), sends per address (5/h) and IP (20/h), for email codes, password reset and email change (`limits`). (Gamnoid #1)
+- `passwordReset({ send })`: `POST /auth/password-reset` and `/password-reset/confirm` (revokes every session and token, mails "password changed"); email change with confirmation of the new address (`POST /auth/email-change`, fresh `email.change`, and `/email-change/confirm`, which mails the old address and rotates the session).
+- `oauth.github()` and `oauth.google()` over `fetch` (no SDK): PKCE S256, `state`, `nonce` and RFC 9207 `iss` checks, a single-use 10-minute flow row in the auth store bound to the browser by an HttpOnly SameSite=Lax cookie, Google ID tokens verified against JWKS (RS256 pinned, unknown `kid` refetched at most once a minute, `iss`/`aud`/`azp`/`exp`/`iat`/`nonce`), `hostedDomain`, GitHub's verified primary email only. Callback failures come back as redirects with `?kratos_auth_error=<code>`; a 2FA step as `?kratos_auth=challenge`. (Gamnoid #3, #16)
+- Linked identities: `link: 'never' | 'verifiedEmail'` (Google; never on the panel guard, never for a user with a required challenge or `isPrivileged`, unless `allowPrivileged`), `onNewIdentity(profile, ctx)`, `notify`, and a separate signed-in link flow bound to the session that started it (`GET /auth/identities`, `POST /auth/identities/:provider/link|unlink`, fresh auth required). `oauthRedirectOrigins` now applies. (Gamnoid #3, #16)
+- Step-up: `requireFreshAuth(panel, { within, methods })`, `panel.route(…, { freshAuth })`, `Action.requireFreshAuth()`, `panel.auth().assertFreshAuth(req, name)`; `GET /auth/confirm`, `POST /auth/confirm/start`, `POST /auth/confirm` (rotates the session); `panel.registerConfirmMethod({ name, challengeTypes, isAvailable, verify, start })` (`password` and `emailCode` built in); a default list `DEFAULT_FRESH_AUTH_ACTIONS` (`tokens.create`, `identities.link`, `identities.unlink`, `password.change`, `email.change`, `2fa.setup`, `2fa.disable`, `2fa.regenerate`, `2fa.reset`, `permissions.save`) tuned with `auth({ freshAuth: { within, require } })`. Answers `403 fresh_auth_required` with the methods to use. (Gamnoid #8, #38)
+- Auth events: `identity_linked`, `identity_unlinked`, `fresh_auth_passed`, `fresh_auth_failed`, `password_reset_requested`, `password_reset_failed`, `password_reset_completed`, `email_change_requested`, `email_changed`. (Gamnoid #49)
+- `GET /auth/csrf` answers `pendingChallenge: { type }` with `pendingCsrfToken`, so a sign-in that paused for 2FA (after OAuth, or a reload) continues.
+- Admin client: the login page renders a method's `button.fields`, email-code sign-in, OAuth buttons, "Forgot your password?" and reset links, and OAuth callback errors; a "Confirm it is you" dialog answers `fresh_auth_required` (password, email code, or a plugin's challenge component) and resends the request; `FreshAuthProvider`, `FreshAuthDialog` and `setFreshAuthHandler` are exported. The views router fetches the page's new `csrfToken` and resends a write once on 419.
+- The shared HTTP contract suite covers step-up and an OAuth round trip on every adapter.
+- Unlinking an identity that is the user's last way to sign in is refused with `409 last_sign_in_method` (a password with `password()`, email codes with `emailCode()`, or another provider's identity must remain); fresh auth is still required for an unlink that is allowed. Taken as recommended, owner to confirm. (Gamnoid #3, #16)
+- `oauth.google()` is a step-up confirm method for users with a Google identity: `POST /auth/confirm/start { method: 'google', redirect }` answers `{ status: 'redirect', url }` (Google with `prompt=login&max_age=0`, bound to the session that started it); the callback checks the account is the user's own (`confirm_identity_mismatch`) and that the ID token's `auth_time` is after the start (`reauthentication_required`), both counted in the factor budget, then gives the session that started it a new id (as `POST /auth/confirm` does: the callback sets the new session cookie, the old id stays unconfirmed for its grace period) and comes back with `?kratos_auth=confirmed`. `POST /auth/confirm` refuses it with `400 confirm_use_start`. GitHub has no re-login parameter and is not a confirm method: GitHub-only users need `emailCode()`. The admin's confirm dialog shows such a method as a "Sign in with Google" button. (Gamnoid #8, #3, #16)
+- `ConfirmMethod.label` and `ConfirmMethod.redirect`, `ConfirmMethodContext.reply`; `GET /auth/confirm` and `fresh_auth_required` list `label` and `redirect: true`; `AuthApiClient.startRedirectConfirm(method, redirect)` in the React client. (Gamnoid #8)
+- A production `start()` warns for each OAuth method without `redirectUri` (its callback URL is otherwise built from the request's `Host` header); the docs now say to set it in production. (Gamnoid #3)
+- `panel.auth().revokeOtherSessions(req, { tokens? })`: ends every session of the request's user (every guard, sign-ins half done included) except the request's own, found by the session id hash the request presented, never by when it was created; tokens too with `{ tokens: true }`; `401 missing_credentials` without a session, `409 session_rotated` for an id in its rotation grace; emits `session_revoked`. The profile plugin's "sign out other sessions" and password change can use it (they matched sessions by `createdAt`, so two sign-ins in one millisecond ended every session). (E2 review)
+- `ChallengeVerdict`: an `AuthChallengeProvider.verify` may answer `{ passed, confirms }`. A passed sign-in step of a confirm method's factor stamps that method as freshly confirmed; `confirms: 'recovery'` stamps that name instead and `false` stamps nothing (a verdict can only narrow what the step proves: the name of another registered confirm method, such as `password` or `emailCode`, is not stamped), so a sign-in with a 2FA recovery code no longer counts as a fresh `totp` confirmation (actions that require `totp` ask for a code). Taken as recommended, owner to confirm; the 2FA plugin must answer `{ passed: true, confirms: 'recovery' }` for a recovery code. (E2 review, Gamnoid #38)
+- `FactorBudget.reserve(method, userSource, userId)` and `release(...)` on `panel.auth().factors` (and a sign-in method's `ctx.factors`): see Security.
 
 ### Fixed
 
@@ -168,19 +214,12 @@ store's "Action needed" line takes effect when G1b makes the panel use the store
 - The Koa adapter on a shared app keeps koa-bodyparser's defaults (JSON and forms) for the app's own routes.
 - The Hapi adapter answers CORS preflights (`OPTIONS` with `Access-Control-Request-Method`) with 204, like the
   other adapters; it answered 404.
-- The admin shell escapes the panel title and favicon path in the HTML, and the settings JSON escapes `<`, `>`, `&`
-  and U+2028/2029, so a title or a catalog value cannot break out of the page. (Gamnoid #39)
 - The Express adapter answers an unknown path on an app it owns with the panel's JSON 404 when no panel
   handler is installed, instead of Express's HTML page.
-- Express and Koa matched a panel route's body rules case-sensitively while their routers do not: `POST /API/AUTH/LOGIN`
-  with a form body reached the route without the 415 (Koa parsed the form) or the early 401. The rules now match
-  every spelling the router matches.
 - The admin shell no longer reads `$'`, `$&` or `` $` `` in the panel title or a translation as replacement patterns
   (they copied parts of the page into it).
 - On an app the Koa adapter owns, an error outside the panel's routes (an unreadable static file) answers in the
   panel's error shape with the security headers; Koa's own error answer dropped every header.
-- `allowIps` checks the panel's not-found answer on a shared app with the address the adapters check (the socket,
-  through the panel's `trustProxy`), not the framework's `req.ip`.
 - NestJS on Fastify with the admin client: `app.listen()` threw "Not found handler already set" (the adapter set
   fastify's not-found handler for the admin client's pages, and Nest sets its own). On a shared Fastify instance
   the admin client's pages are now `GET <panelPath>/*` routes; unknown paths stay the app's.
@@ -188,14 +227,154 @@ store's "Action needed" line takes effect when G1b makes the panel use the store
 - A second `Panel` in one process (a config reload, a test that restarts the panel, even after the first one's `stop()`) failed at entity discovery with `MetadataError: Duplicate table names are not allowed: admin_permissions`. A long-lived entity (the app's `User`) kept a relation to the schema a plugin built for the first panel (the permissions plugin patches `User.role` once per process, and builds a fresh `AdminPermissions` schema at every register), so MikroORM discovered both. The panel now points such relations at its own schema of that name and table before building the ORM (a relation to another entity with the same class name and another table is left alone); an ORM that is already running keeps what it discovered. The auth store's entities are one schema per table for the whole process. (Gamnoid #48)
 - A panel's own and its plugins' migrations no longer hide an app's migrations folder: with `migrations.path`/`pathTs` and no `migrationsList`, MikroORM read only the list KratosJs set (its migrations and the plugins'), so the app's own `orm.migrator.up()` found nothing of its folder. The list is now set only for the start's run. (G1a review)
 
+- The default email sign-in failed for a `lazy` password column and for an email stored in other capitals. `password()` populates the password field and compares emails case-insensitively. (Gamnoid #28)
+- No auth event for a failed challenge step or a 2FA enrolment. (Gamnoid #49)
+- Deleting a user removed its sessions, tokens and identities in separate statements; it is one `AuthStore.deleteUser()` call, one transaction on SQL. (G1b review)
+- The admin login page ignored a custom method's `button.fields` and always asked for an email and a password.
+- A views form write after the session's CSRF token rotated (a sign-in or confirmation in another tab) failed with 419; the router now refreshes the token and retries once.
+- Google ID-token checks fetched the JWKS twice when the cache had expired and the token's `kid` was unknown; one fetch per call now. (Gamnoid #16)
+- Stale comments and module docs said the permissions plugin adds `role` through `extendUser`; it wraps the user source's `serialize`. (Gamnoid #29)
+- Docs: `migration:create --initial` fails once the app has booted (KratosJs's own migration is recorded); the database guide and the skill give the order that works. (G1a review)
+- `createTestClient`: after `login()` answered a challenge, a `GET /auth/me` (a `401` carrying the sign-in flow token) made the next `POST /auth/challenge` answer `419` twice (the retry fetched `csrfToken`, not `pendingCsrfToken`). The client keeps the pending sign-in's token for `/auth/challenge`. The server never changed the pending sign-in; the admin client already retried with `pendingCsrfToken`. A contract-suite test covers every adapter. (E2 review)
+- Test servers could be answered by another test's server on macOS ("createTestClient: could not get a CSRF token (404)"): `InMemoryHttpAdapter` and the adapter contract suite listen on `127.0.0.1`, where a second bind on the same port fails with `EADDRINUSE`. (W6 merge flake)
+- `createTestClient(panel).actingAs(user)` failed under MikroORM's default `allowGlobalContext: false` ("Using global EntityManager instance methods for context specific actions is disallowed"): it runs outside a request and the user source looked the user up on the global EntityManager. Outside a request a user source now gets a fork (inside one, the request's EntityManager as before). Test: `test/actingAsGlobalContext.test.ts`. (E2 review: every `actingAs` of the 2FA plugin's real-flow tests)
+- The NestJS package's integration test listens on `127.0.0.1` like the contract suite (W6 merge flake).
+
+### Security
+
+Described above, and security-relevant:
+
+- Sign-in state is server-side: opaque sessions in the auth store, in HttpOnly cookies (`__Host-` and `Secure` in
+  production), and personal access tokens stored as HMACs; logout, `revokeSessions` and a disabled user end them on
+  the next request. No JWT, no refresh token. See "Sign-in is session and token guards". (Gamnoid #4, #27)
+- CSRF tokens are bound to the session: a cookie write from another site is `403 cross_site_request`, a wrong token
+  `419 csrf_mismatch`; forms opt in per route and take `_csrf`. See "CSRF is bound to the session" and "Panel routes
+  take JSON only". (Gamnoid #13)
+- An `Authorization: Bearer` header selects token guards only (a bad bearer is a 401 even with a valid cookie, and the
+  panel API takes only its session guard); other schemes are ignored.
+- A production `start()` refuses a panel without `auth()`, the `MemoryAuthStore` (outside `NODE_ENV` `development` or
+  `test`), and a secret under 32 characters.
+- Step-up: minting a token from a request, linking or unlinking an identity, changing the email, the 2FA plugin's
+  changes, saving permissions and (in the profile plugin) a password change without the current password need a
+  sign-in or confirmation from the last 5 minutes; wrong answers spend one
+  budget per user and factor (10 in 15 minutes) across sign-in, `POST /auth/confirm` and challenges, and a throwing
+  confirm method spends it too. (Gamnoid #8, #38)
+- A Google step-up confirmation gives the session that started it a new id, like `POST /auth/confirm`.
+  (Gamnoid #8, #16)
+- A challenge's `ChallengeVerdict` can only narrow what a sign-in step proves: it cannot stamp another registered
+  confirm method, and a 2FA recovery code does not count as a fresh `totp`. (Gamnoid #38)
+- OAuth sign-in finds users by the provider's account id, never by email; Google links by verified email only for
+  addresses Google is the authority for, never on the panel guard or for privileged users. (Gamnoid #3, #16)
+- An export must name its export action, `exportable(false)` is enforced by core, row and bulk actions need records,
+  and page widget blocks follow their resource's access, so none of those checks can be skipped. (Gamnoid #7, #8,
+  #12, #41)
+- Reads fail closed: empty filters filter, one `scope` hook covers every read, and refusals keep their status.
+  (Gamnoid #40, #42, #44, #45)
+- Stricter security headers and a real document CSP on every response; the admin shell has no inline script.
+  (Gamnoid #20, #39)
+- Passwords: bcrypt cost 12, refused over 72 bytes, rehashed on sign-in.
+
+Fixed:
+
+- A refresh token stayed valid after it was used and after logout; access tokens kept working after `revokeSessions` until they expired. Sessions are rows in the auth store: logout, revocation and a disabled user end them on the next request. (Gamnoid #4, #27)
+- Behind a password-protected proxy (HTTP Basic) every admin API call and session route answered 401: any `Authorization` header counted as a token. Only `Bearer` does now. A `{ body: 'form' }` route refused bearer requests (it asked them for a CSRF token). `__Host-` session cookies were never cleared in a browser (logout, a dead session): the clearing Set-Cookie had no `Secure`. The shim now maps `jwt.cookie.sameSite`. (G1b review)
+- `afterAuthenticate` changes to the user were lost when a challenge followed; `logout { everywhere }` with an expired access token revoked nothing; the panel API was open in production when `auth()` was missing. (plan section 1, G1b review items)
+- An OAuth `redirect` such as `/..//evil.example` (dot segments a URL parser folds into a protocol-relative `//evil.example`) passed the same-origin check and sent the browser to another host; such paths are refused (`400 invalid_redirect`). (Gamnoid #3)
+- Google `link: 'verifiedEmail'` linked any address with `email_verified: true`; it now links only addresses Google is the authority for (`@gmail.com`, or the Workspace `hd` domain's own), so a Google account made long ago with a work address can't take over the account of whoever has that address now. `profile.emailAuthoritative` says which. (Gamnoid #16)
+- A password reset token kept working after the password was changed another way (profile, admin, another reset); tokens are now bound to the current password hash. (security review H7)
+- An export action with `requireFreshAuth()` could run through the export endpoint without a confirmation; the endpoint checks it, and every action of the name is checked (not only the first). (Gamnoid #8)
+- OAuth requests to the provider had no timeout and no size limit; `timeout` (default `'10s'`) and a 1 MiB cap per answer (token, user, emails, JWKS). (Gamnoid #3)
+- Code and reset addresses with `<>()[]\,;:"` (read by a mailer as a list or a display name) are refused with `email_invalid`. (Gamnoid #1)
+- The admin client follows an OAuth start answer only to an `http(s)` URL.
+- Global search built the record title and featured image from the full row, so `recordTitleAttribute` (or a title function) could show a column the user's table hides; hidden columns are left out first. (Gamnoid #30)
+- Password sign-in with an unknown email spent no factor budget, so with `loginAttempts.perIdentifier` above `factorAttempts.max` an account answered `429` sooner than an unknown address, telling them apart; unknown addresses spend a budget of their own. (Gamnoid #38)
+- **Parallel guesses could each be checked against the factor budget** (Gamnoid #38, found by E2: the profile plugin's 4.x "at most 5 parallel guesses" test). Core read the budget (`blocked`) before checking an answer and counted it (`failed`) after, so N parallel wrong guesses all found it open. Every attempt is now reserved with one atomic `counters.increment` before the check (`factors.reserve`): of parallel guesses at most `factorAttempts.max` are checked and the rest answer `429`, on `MemoryAuthStore` and the MikroORM store (a single `hits = hits + 1` update; it reads the count back after, so in a burst it may refuse slightly early, never late). Covers password sign-in (accounts and unknown addresses alike), `POST /auth/confirm`, sign-in challenges of a confirm method's factor (`2fa-totp`) and the Google confirm callback. Plugins that check a factor themselves (the 2FA settings routes, the profile plugin's current-password check) must move from `blocked` + `failed` to `reserve` (then `succeeded` on a right answer). Test: `test/factorBudgetRace.test.ts`.
+- The admin shell escapes the panel title and favicon path in the HTML, and the settings JSON escapes `<`, `>`, `&`
+  and U+2028/2029, so a title or a catalog value cannot break out of the page. (Gamnoid #39)
+- Express and Koa matched a panel route's body rules case-sensitively while their routers do not: `POST /API/AUTH/LOGIN`
+  with a form body reached the route without the 415 (Koa parsed the form) or the early 401. The rules now match
+  every spelling the router matches.
+- `allowIps` checks the panel's not-found answer on a shared app with the address the adapters check (the socket,
+  through the panel's `trustProxy`), not the framework's `req.ip`.
+
+**npm audit** (lockfile of this release, before the 5.0.0 bump). Every range that pulls the fixed versions already
+allowed them, so no `package.json` changed and fresh installs of the published packages get them too.
+`npm audit --omit=dev`: 0 vulnerabilities.
+
+| Package                       | Lockfile                                                                                                | Advisory                                                                                   | Reached by                                                                                                                                                                                                  | Status                                                    |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `semver`                      | 6.3.1 → 6.3.2; 7.8.5 → 7.8.6 (under `fastify`); 7.8.4 → 7.8.6 (under `mongodb-memory-server-core`, dev) | GHSA-rfgr-cjwv-66j6 (moderate, ReDoS in range parsing)                                     | shipped transitively (`@vitejs/plugin-react` → babel; `fastify`), not reached: no KratosJs code parses semver ranges from input (fastify checks its plugins' declared ranges, babel compares build targets) | fixed                                                     |
+| `parse5` (with `entities`)    | 8.0.1 → 8.1.1 (`entities` 8.0.0 → 9.0.0)                                                                | GHSA-wp8c-jm64-5g84 (high)                                                                 | `jsdom`, dev only                                                                                                                                                                                           | fixed                                                     |
+| `vite` (under `vitepress`)    | 5.4.21                                                                                                  | GHSA-p4f5-76q4-ffq7 (critical, network-exposed dev server) and older dev-server advisories | `vitepress` 1.6.4, the docs site's dev server only (`examples/docs`, never published or shipped)                                                                                                            | left: no stable fix (only a vitepress 2.0 alpha is newer) |
+| `esbuild` (under `vitepress`) | 0.21.5                                                                                                  | GHSA-67mh-4wv8-2f99 (moderate, dev server)                                                 | the same                                                                                                                                                                                                    | left: as above                                            |
+
+KratosJs's own `vite` (7.3.8) and `esbuild` (0.28.1) are not affected.
+
+### Plugins
+
+Every official plugin moves to **5.0.0** with `peerDependencies` on `@maxal_studio/kratosjs` (and, where it has a
+client, `@maxal_studio/kratosjs-react`) `^5.0.0`; for KratosJs 4 stay on the `4.x` plugins, which npm refuses to
+install next to 5.0. Upgrade them together with core. The lines below are headlines: each plugin's CHANGELOG has the
+full list (some follow-ups are still being added there before the release).
+
+- **`@maxal_studio/kratosjs-plugin-2fa`**: TOTP becomes a core confirm method
+  (`requireFreshAuth(panel, { methods: ['totp'] })`, `POST /auth/confirm`; recovery codes are refused for step-up),
+  wrong codes spend core's one budget per user (sign-in, confirm and the settings routes), an admin `resetAction()`, `reencryptAll()`, and
+  `two_factor_*` auth events. Action needed: `encryptionKey` is required in production (the key 4.x derived from the
+  JWT secret stays a previous key until `reencryptAll()`); setting up, turning off and replacing recovery codes need
+  fresh auth; the settings routes' own limit is replaced by core's `totp` budget. (Gamnoid #14, #18, #38, #49)
+  [CHANGELOG](https://github.com/maxal-studio/kratosjs-plugin-2fa/blob/main/CHANGELOG.md)
+- **`@maxal_studio/kratosjs-plugin-logging`**: logs core's auth events (sign-ins, refusals, sign-outs, 2FA, fresh
+  auth, sessions, tokens, linked accounts), `retentionDays`, `redact` / `hashFields`, `logErrors` / `redactError`,
+  `entities` / `migrations` exports, a read-only Logs resource, and hooks on resources registered after it. Action
+  needed: run the migration that indexes `log.timestamp`; auth events are logged by default (`'auth'` in
+  `operations`); error rows use the operation `error`; list search and filter values are stored redacted; action
+  downloads are stored as metadata only; log rows are personal data, so set `retentionDays`. (Gamnoid #11, #21, #33,
+  #46, #47) [CHANGELOG](https://github.com/maxal-studio/kratosjs-plugin-logging/blob/main/CHANGELOG.md)
+- **`@maxal_studio/kratosjs-plugin-profile`**: moves to the guard session API, with the user's sessions, tokens and
+  linked accounts on the Security tab. Action needed: a password change ends the user's other sessions and revokes
+  their tokens (a 4.x plugin under KratosJs 5 silently ended nothing); the current password counts on core's
+  `password` factor budget; changing a password without the current one, or an email without a password, needs fresh
+  auth. [CHANGELOG](https://github.com/maxal-studio/kratosjs-plugin-profile/blob/main/CHANGELOG.md)
+- **`@maxal_studio/kratosjs-plugin-permissions`**: puts the role id on the signed-in user itself, field and column
+  levels (`'all'`, `'editable'`, `'readonly'`, …), `export` grants, grants for core's `'action'` operation,
+  `fixedRoles`, an editor save that runs the `admin-roles` hooks and needs fresh auth, `403 widget_denied`, and
+  `entities` / `migrations` / `roleColumnMigration()`. Action needed: exports need `export: true`; actions need `read`
+  and the action, not `update` (`.writes()` actions still need it); widgets answer `403`; role slugs never change and a
+  role in use cannot be deleted; the editor save refuses unknown, mismatched and super admin roles; page block keys
+  changed (save page permissions again); saving permissions and giving a user a role need fresh auth; an app's
+  `extendUser` that adds `role` can go. (Gamnoid #29, #30, #31, #33, #36, #37, #41) [CHANGELOG](https://github.com/maxal-studio/kratosjs-plugin-permissions/blob/main/CHANGELOG.md)
+- **`@maxal_studio/kratosjs-plugin-csv-export`**: a table with `exportable(false)` cannot be exported at all
+  (`403 export_disabled`, which core 5.0 now enforces for every exporter), roles export with the permissions plugin's
+  `export: true` grant, and `panel.getExporter('csv')` refuses a slug that is not a resource of the panel.
+  `@maxal_studio/kratosjs-react` is an optional peer (the plugin has no client part). (Gamnoid #12)
+  [CHANGELOG](https://github.com/maxal-studio/kratosjs-plugin-csv-export/blob/main/CHANGELOG.md)
+
 ### Dependencies
 
-- `@nestjs/platform-fastify` 11.2.14 is a new **devDependency** of `@maxal_studio/kratosjs-nestjs` (MIT,
-  109 KB unpacked), so the HTTP contract suite runs NestJS on Fastify. New in the lockfile with it:
-  `@fastify/formbody` 8.0.2 (MIT, 15.7 KB) and its own `fastify-plugin` 5.1.0 (MIT, 42.5 KB; the
-  top-level `fastify-plugin` 6.0.0 was already there). Published packages are unchanged.
-- `@aws-sdk/client-s3` and `@aws-sdk/s3-request-presigner` moved from `dependencies` to
-  `devDependencies` of `@maxal_studio/kratosjs`; they stay optional peers (see "Action needed"). (Gamnoid #26)
+Added:
+
+- `@nestjs/platform-fastify` 11.2.14, a **devDependency** of `@maxal_studio/kratosjs-nestjs` (MIT, 109 KB unpacked),
+  so the HTTP contract suite runs NestJS on Fastify. It brings into the lockfile `@fastify/formbody` 8.0.2 (MIT,
+  15.7 KB) and that package's own `fastify-plugin` 5.1.0 (MIT, 42.5 KB; the top-level `fastify-plugin` 6.0.0 was
+  already there). Published packages are unchanged.
+- `@mikro-orm/sqlite` 7.2.16, a **devDependency** of `@maxal_studio/kratosjs-plugin-profile` (MIT, 20 KB unpacked), so
+  its tests run on a real database. It pulls `@mikro-orm/sql` 7.2.16 (MIT, about 1.2 MB on disk), `better-sqlite3`
+  13.2.0 (MIT, about 27.8 MB, a native module), `kysely` 0.29.10 (MIT, about 1.75 MB) and `node-addon-api` 8.9.2
+  (MIT, about 420 KB on disk). Dev only; the published plugin is unchanged.
+
+Removed:
+
+- `jsonwebtoken` (9.0.3, a dependency of `@maxal_studio/kratosjs`) and `@types/jsonwebtoken` (9.0.10, dev): sessions
+  and tokens replace JWTs.
+
+Moved:
+
+- `@aws-sdk/client-s3` and `@aws-sdk/s3-request-presigner` from `dependencies` to `devDependencies` of
+  `@maxal_studio/kratosjs`; they stay optional peers (see "Action needed"). (Gamnoid #26)
+
+Lockfile only, no `package.json` change (see Security): `semver` 6.3.1 → 6.3.2 and 7.8.5/7.8.4 → 7.8.6 (ISC),
+`parse5` 8.0.1 → 8.1.1 (MIT, dev) and `entities` 8.0.0 → 9.0.0 (BSD-2-Clause, dev).
 
 ## 4.0.0 — Hardening (unreleased)
 

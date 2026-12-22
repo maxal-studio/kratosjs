@@ -4,9 +4,9 @@ title: Migrating to v5
 
 # Migrating from v4 to v5
 
-::: warning Draft
-This guide is written while 5.0 is being built. The sections below describe what is on the
-5.0 branch today. The guide is finished before 5.0.0 is published.
+::: warning Not published yet
+5.0.0 is built but not yet on npm. This guide describes the release as it will be published; the
+[CHANGELOG](https://github.com/maxal-studio/kratosjs/blob/main/CHANGELOG.md) lists every change.
 :::
 
 v5 makes KratosJs **fail closed**. Row scoping gets one channel that every read honours,
@@ -26,8 +26,24 @@ server: the 5.0 server and client read the admin settings differently (see
 npm install @maxal_studio/kratosjs@^5 @maxal_studio/kratosjs-express@^5 @maxal_studio/kratosjs-react@^5
 ```
 
-The official plugins (`-permissions`, `-2fa`, `-logging`, `-profile`, `-csv-export`) need their
-`5.x` versions; the `4.x` plugins peer-depend on KratosJs 4. Their 5.0 versions are not out yet.
+Every package declares `"engines": { "node": ">=22.17.0" }` (MikroORM 7's own floor).
+
+The official plugins (`-permissions`, `-2fa`, `-logging`, `-profile`, `-csv-export`) move to `5.0.0` with
+KratosJs; the `4.x` plugins peer-depend on KratosJs 4 and npm refuses them next to 5.0. Upgrade them in the same step
+and read the "Action needed" of each plugin's CHANGELOG. The ones most apps meet:
+
+- **2fa**: set `encryptionKey` in production (start fails without it); setting up, turning off and replacing
+  recovery codes need fresh auth; wrong codes spend core's `totp` budget.
+- **permissions**: exports need the resource's `export: true` grant; row and bulk actions need `read` and the action
+  (not `update`, unless the action is `.writes()`); widgets answer `403 widget_denied`; role slugs never change and a
+  role in use cannot be deleted; saving permissions and giving a user a role need fresh auth; saved page block keys
+  changed (save the page's permissions again).
+- **logging**: run its new migration (an index on `log.timestamp`); auth events are logged by default; error rows use
+  the operation `error`; list search and filter values are stored redacted; set `retentionDays`.
+- **profile**: a password change ends the user's other sessions and revokes their tokens; the current password counts
+  on core's `password` budget.
+- **csv-export**: `exportable(false)` tables cannot be exported at all; with the permissions plugin, roles export with
+  `export: true`.
 
 If your assistant uses the KratosJS skill, re-install it so it describes 5.0:
 
@@ -37,38 +53,43 @@ npx @maxal_studio/kratosjs-skill@latest --force
 
 ## 2. Checklist
 
-| You…                                                                                      | Do this                                                                                                                                                    |
-| ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| sign users in (every app with `auth()`)                                                   | see [Authentication](#authentication-guards-replace-jwt)                                                                                                   |
-| frame the admin or views pages from your own site                                         | `panel.http({ securityHeaders: { frameOptions: 'SAMEORIGIN' } })`: the default is now `DENY`                                                               |
-| load scripts, fonts, styles or images on views pages from another origin (CDN, analytics) | extend the document policy with `securityHeaders: { adminCsp: base => … }` or a route's `securityHeaders`                                                  |
-| set `securityHeaders: { contentSecurityPolicy }` in 4.x                                   | it now applies to JSON, files and errors only; HTML documents take `adminCsp`                                                                              |
-| cache JSON answers in a CDN or the browser                                                | set `Cache-Control` in those handlers: JSON answers default to `no-store`                                                                                  |
-| post HTML forms (urlencoded or multipart) to `panel.route()` routes                       | add `{ body: 'form' }` to those routes (urlencoded only); other non-JSON bodies answer `415`                                                               |
-| post forms to the panel API on Koa or Hapi                                                | send JSON: those adapters no longer parse forms there                                                                                                      |
-| wrote a custom admin client or shell that reads or sets `window.__KRATOS_*__`             | read or write `<script type="application/json" id="kratos-settings">`                                                                                      |
-| have hooks, `dataFilter` or `onRead` code that stores or sends whole records              | mark every secret column `hidden: true`: hooks now see every stored column                                                                                 |
-| call `Resource.create/update/findById/list` yourself and send the result                  | cut it with `resource.formFields(record)` / `resource.tableColumns(rows)`                                                                                  |
-| use `visible(fn)` or `enabled(fn)` on form fields or table columns                        | check each one: it now runs; add `.dehydrated()` to fields that must be saved while hidden or disabled                                                     |
-| update records with a partial payload that sends `''` for a required field                | send the value, or leave the field out: `required` now applies on update to fields present                                                                 |
-| scope rows with `beforeList` filters (tenants, owners)                                    | move the scoping to the new [`scope` hook](#_9-list-filters-fail-closed-and-scope-has-its-own-hook)                                                        |
-| set a hook filter to `[]`, `null` or `''` expecting it to be ignored                      | delete the key instead: those values now filter (`[]` matches nothing)                                                                                     |
-| read `pagination.total` after a `dataFilter` that removes rows                            | it is the stored count now; check `totalIsApproximate`, or scope with `ctx.scope` / the `scope` hook                                                       |
-| scope a resource that is also listed as another resource's relation                       | nothing: relation lists now run `beforeList` / `afterList` too (check those hooks expect it)                                                               |
-| switch on `DataOperation` in `dataFilter`                                                 | handle `'action'` and `'export'`                                                                                                                           |
-| throw `HttpError`s (429, 403) from find hooks or `onRead`                                 | nothing: bulk actions, global search and exports now answer that status instead of skipping the record                                                     |
-| post to `/:slug/export` or `/:slug/actions` from your own client                          | name the export action when the table has one; send `recordIds` for row and bulk actions (else `400`)                                                      |
-| show page widget blocks to users who can't read the widget's resource                     | nothing: those blocks are left out now; widget render functions are not scoped, filter per user there                                                      |
-| wrote a `ConfirmMethod` whose `verify` throws on a wrong answer                           | nothing: a throw counts as a failed attempt; return `false` for a plain wrong answer                                                                       |
-| gave actions an inline handler with `Action.make(…).action(fn)`                           | check each one: it now runs (it answered `404` before) with `{ records, formData, user, request, em }`; a `static actions()` handler of the same name wins |
-| wrote an `AuthChallengeProvider` whose `verify` returns an object                         | return `true`/`false` or `{ passed, confirms? }`: an object now passes only with `passed: true`                                                            |
-| check a factor yourself with `panel.auth().factors.blocked()` then `failed()` (a plugin)  | call `factors.reserve()` before the check and `succeeded()` after a right answer: `blocked` + `failed` let parallel guesses through                        |
-| reach an `InMemoryHttpAdapter` test server from another host or container                 | `panel.http({ host: '0.0.0.0' })`: it listens on `127.0.0.1` now                                                                                           |
-| use `S3MediaAdapter`                                                                      | `npm install @aws-sdk/client-s3 @aws-sdk/s3-request-presigner`; `await adapter.getClient()`                                                                |
-| wrote a custom `DataAdapter`                                                              | AND `scope` into every read and count; let `findById` throw on database errors                                                                             |
-| call `panel.stop()` on a NestJS app or a shared Fastify/Hapi instance                     | close the framework's server yourself (`app.close()`): the panel no longer closes a server it did not start                                                |
-| relied on default resource labels from the slug                                           | check them: `getLabel()` now drops only an English plural ending (`staff` → `Staff`, was `Staf`; `categories` → `Category`)                                |
-| build the admin client with `vite build`                                                  | nothing; or switch to `kratosjs-build-admin` and drop `vite` from your dependencies ([section 15](#_15-new-in-5-0-no-action-needed))                       |
+| You…                                                                                      | Do this                                                                                                                                                        |
+| ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| sign users in (every app with `auth()`)                                                   | see [Authentication](#authentication-guards-replace-jwt)                                                                                                       |
+| use the official plugins                                                                  | upgrade them to `5.0.0` together with core; see [Bump the packages](#_1-bump-the-packages)                                                                     |
+| call the panel API or `panel.route()` writes with cookies from your own client or tests   | send `X-Kratos-CSRF` (from `/auth/login`, `/auth/me` or `GET /auth/csrf`) and a same-site `Origin`: without them `403 cross_site_request`, a wrong token `419` |
+| use the `csrf` prop in views                                                              | read `csrfToken` instead                                                                                                                                       |
+| run a production panel without `auth()`, on `MemoryAuthStore`, or with a short secret     | call `panel.auth(false)` for an open panel; use the database store; a secret of 32+ characters                                                                 |
+| use `table().exportable(false)` to hide a table's export                                  | nothing: core now refuses its export for every exporter (`403 export_disabled`), not only the CSV plugin                                                       |
+| frame the admin or views pages from your own site                                         | `panel.http({ securityHeaders: { frameOptions: 'SAMEORIGIN' } })`: the default is now `DENY`                                                                   |
+| load scripts, fonts, styles or images on views pages from another origin (CDN, analytics) | extend the document policy with `securityHeaders: { adminCsp: base => … }` or a route's `securityHeaders`                                                      |
+| set `securityHeaders: { contentSecurityPolicy }` in 4.x                                   | it now applies to JSON, files and errors only; HTML documents take `adminCsp`                                                                                  |
+| cache JSON answers in a CDN or the browser                                                | set `Cache-Control` in those handlers: JSON answers default to `no-store`                                                                                      |
+| post HTML forms (urlencoded or multipart) to `panel.route()` routes                       | add `{ body: 'form' }` to those routes (urlencoded only); other non-JSON bodies answer `415`                                                                   |
+| post forms to the panel API on Koa or Hapi                                                | send JSON: those adapters no longer parse forms there                                                                                                          |
+| wrote a custom admin client or shell that reads or sets `window.__KRATOS_*__`             | read or write `<script type="application/json" id="kratos-settings">`                                                                                          |
+| have hooks, `dataFilter` or `onRead` code that stores or sends whole records              | mark every secret column `hidden: true`: hooks now see every stored column                                                                                     |
+| call `Resource.create/update/findById/list` yourself and send the result                  | cut it with `resource.formFields(record)` / `resource.tableColumns(rows)`                                                                                      |
+| use `visible(fn)` or `enabled(fn)` on form fields or table columns                        | check each one: it now runs; add `.dehydrated()` to fields that must be saved while hidden or disabled                                                         |
+| update records with a partial payload that sends `''` for a required field                | send the value, or leave the field out: `required` now applies on update to fields present                                                                     |
+| scope rows with `beforeList` filters (tenants, owners)                                    | move the scoping to the new [`scope` hook](#_9-list-filters-fail-closed-and-scope-has-its-own-hook)                                                            |
+| set a hook filter to `[]`, `null` or `''` expecting it to be ignored                      | delete the key instead: those values now filter (`[]` matches nothing)                                                                                         |
+| read `pagination.total` after a `dataFilter` that removes rows                            | it is the stored count now; check `totalIsApproximate`, or scope with `ctx.scope` / the `scope` hook                                                           |
+| scope a resource that is also listed as another resource's relation                       | nothing: relation lists now run `beforeList` / `afterList` too (check those hooks expect it)                                                                   |
+| switch on `DataOperation` in `dataFilter`                                                 | handle `'action'` and `'export'`                                                                                                                               |
+| throw `HttpError`s (429, 403) from find hooks or `onRead`                                 | nothing: bulk actions, global search and exports now answer that status instead of skipping the record                                                         |
+| post to `/:slug/export` or `/:slug/actions` from your own client                          | name the export action when the table has one; send `recordIds` for row and bulk actions (else `400`)                                                          |
+| show page widget blocks to users who can't read the widget's resource                     | nothing: those blocks are left out now; widget render functions are not scoped, filter per user there                                                          |
+| wrote a `ConfirmMethod` whose `verify` throws on a wrong answer                           | nothing: a throw counts as a failed attempt; return `false` for a plain wrong answer                                                                           |
+| gave actions an inline handler with `Action.make(…).action(fn)`                           | check each one: it now runs (it answered `404` before) with `{ records, formData, user, request, em }`; a `static actions()` handler of the same name wins     |
+| wrote an `AuthChallengeProvider` whose `verify` returns an object                         | return `true`/`false` or `{ passed, confirms? }`: an object now passes only with `passed: true`                                                                |
+| check a factor yourself with `panel.auth().factors.blocked()` then `failed()` (a plugin)  | call `factors.reserve()` before the check and `succeeded()` after a right answer: `blocked` + `failed` let parallel guesses through                            |
+| reach an `InMemoryHttpAdapter` test server from another host or container                 | `panel.http({ host: '0.0.0.0' })`: it listens on `127.0.0.1` now                                                                                               |
+| use `S3MediaAdapter`                                                                      | `npm install @aws-sdk/client-s3 @aws-sdk/s3-request-presigner`; `await adapter.getClient()`                                                                    |
+| wrote a custom `DataAdapter`                                                              | AND `scope` into every read and count; let `findById` throw on database errors                                                                                 |
+| call `panel.stop()` on a NestJS app or a shared Fastify/Hapi instance                     | close the framework's server yourself (`app.close()`): the panel no longer closes a server it did not start                                                    |
+| relied on default resource labels from the slug                                           | check them: `getLabel()` now drops only an English plural ending (`staff` → `Staff`, was `Staf`; `categories` → `Category`)                                    |
+| build the admin client with `vite build`                                                  | nothing; or switch to `kratosjs-build-admin` and drop `vite` from your dependencies ([section 15](#_15-new-in-5-0-no-action-needed))                           |
 
 ## Authentication (guards replace JWT)
 
@@ -92,8 +113,25 @@ What apps do:
   `oauthRedirectOrigins` keep their names.
 - **Remove `userFields.sessionVersion`**: it throws (revoking deletes sessions instead); drop
   the column when ready.
+- **CSRF is bound to the session**: every cookie write (the panel API included) sends the `X-Kratos-CSRF` header
+  (or `_csrf` on a `{ body: 'form' }` route) and comes with an `Origin` or `Sec-Fetch-Site` of this site; without
+  them it is `403 cross_site_request`, with a wrong token `419 csrf_mismatch`. Sign-in itself takes the pre-session
+  token of `GET /auth/csrf`. There is no readable CSRF cookie; views get the prop `csrfToken` (4.x: `csrf`).
+  Bearer requests need no token.
+- **A `Bearer` header means token guards only**: a bad or unaccepted bearer is a `401` even when a valid session
+  cookie is present. Other schemes (`Basic` from a password-protected proxy) are ignored.
+- **Auth hooks and answers change shape**: `afterIssueTokens(user, session, ctx)` gets
+  `{ guard, userSource, expiresAt, absoluteExpiresAt }` instead of the 4.x tokens; a sign-in answers
+  `{ status: 'authenticated', user, csrfToken }` or `{ status: 'challenge', challenge: { type, data }, csrfToken }`
+  (no `tokens`, no `challengeToken`: the pending sign-in is an HttpOnly cookie). Two session guards may not share a
+  cookie name.
+- **Passwords**: `hashPassword` uses bcrypt cost 12 and throws over 72 bytes; `password()` refuses passwords over 72
+  bytes and rehashes lower-cost hashes on sign-in; emails match case-insensitively.
+- **Login and challenge limits live in the auth store** (`kratos_auth_counters`), shared by every instance. A plugin's
+  own `ChallengeAttemptLimiter` takes `() => panel.auth().getStore().counters`.
 - **Move GitHub sign-in to `oauth.github()`**: `new GitHubAuthProvider()` throws, because sign-in
-  now finds users by the provider's account id, never by email. Copy the GitHub ids your users
+  now finds users by the provider's account id, never by email. The OAuth start is
+  `POST /auth/oauth/<name>/start` (the 4.x `GET /auth/oauth/<name>?redirect_uri=` is gone). Copy the GitHub ids your users
   table keeps into `kratos_identities` once
   ([the SQL](/authentication/oauth#moving-from-4-x-githubauthprovider)), and pass `onNewIdentity`
   if new GitHub accounts may sign up. Google is new: `oauth.google({ link: 'verifiedEmail' })`.
@@ -121,7 +159,9 @@ What apps do:
   challenge token helpers, `renewSession` (→ `rotateSession`), `ACCESS_TOKEN_COOKIE`, and the
   views CSRF helpers (`mintCsrfToken`, `verifyCsrfToken`, `csrfCookieName`, `getCsrfSecret`) are
   removed or changed.
-- **Production without `auth()`**: `start()` refuses it unless you call `panel.auth(false)`.
+- **Production refusals**: `start()` refuses a panel without `auth()` unless you call `panel.auth(false)` (views-only
+  panels excepted), refuses `MemoryAuthStore` unless `NODE_ENV` is `development` or `test`, and a secret shorter than
+  32 characters throws.
 - **Custom HTTP adapters** rerun the contract suite (it has an auth section, step-up and OAuth
   included).
 - **Tests**: the test client's `login()` returns the session; `actingAs(user)` and
@@ -155,8 +195,10 @@ TTL indexes:
 - If you run your own migrations (`{ migrate: false, updateSchema: false }`), add
   `...authMigrations('postgresql')` (or `'mysql'`, `'mariadb'`, `'sqlite'`) to your migrations
   list. Start then checks the tables and columns exist and runs no DDL.
-- If the MikroORM CLI generates your migrations by schema diff, list `authEntities('sql')` in
-  its config too, or every diff drops the tables.
+- If the MikroORM CLI generates your migrations by schema diff, do **not** list `authEntities()` in
+  its config (a migration generated on an empty database would create the `kratos_*` tables a second time and fail
+  at boot); keep `migrations: { dropTables: false }` there instead, so a diff never drops them (the CLI template
+  does).
 - On MySQL/MariaDB let the migration create the tables: it makes them `utf8mb4_bin` (exact
   comparisons); tables made by `updateSchema` take the database's case-insensitive collation.
 

@@ -1,51 +1,81 @@
 # KratosJs 5.0 for Gamnoid: what each issue became, and which workarounds can go
 
-Draft, 2026-12-21, written against `main` at `2f9aac2` (themes A, B, C, D and G1a merged).
-Source: Gamnoid's `docs/vendor/kratosjs-issues.md` (49 entries, numbered in file order as in
-the 5.0 plan, `docs/plans/2026-12-21-issues-plan.md` section 1). The general upgrade guide is
-`examples/docs/migration-v5.md`.
-
-**Not built yet**: G1b (guards, sessions, password sign-in, CSRF, auth events), G2 (email
-codes, OAuth/OIDC, step-up), E1 (plugin-permissions, plugin-csv-export 5.0) and E2
-(plugin-2fa, plugin-logging, plugin-profile 5.0). Entries that wait for them are **pending**:
-their Gamnoid workaround stays until that theme lands, and what is written about their 5.0 API
-is the plan, not shipped code.
+Written 2026-12-22 against `main` at `1dd0af5`: every 5.0 theme is built and merged (A, B, C, D, G1a, G1b, G2 and
+the wave 6 and 7 fixes), and the plugins' 5.0 (E1, E2) are on their repos' `v5` branches. Nothing is published yet:
+the version bump and the npm release are the owner's. Source: Gamnoid's `docs/vendor/kratosjs-issues.md` (49
+entries, numbered in file order as in the 5.0 plan, `docs/plans/2026-12-21-issues-plan.md`, whose section 4 is the
+status table with the evidence for each entry). The general upgrade guide is `examples/docs/migration-v5.md`; the
+release notes are `CHANGELOG.md` → 5.0.0.
 
 ## Before Gamnoid upgrades
 
-- Gamnoid's backend uses `kratosjs-plugin-2fa`, `-logging` and `-permissions`. Their 4.x
-  versions peer-depend on KratosJs `^4.0.0`, and their 5.0 versions (E1, E2) do not exist yet,
-  so Gamnoid cannot move to 5.0 until they ship. Everything marked **fixed** below can be
-  adopted then.
-- The 5.0 auth (G1b) removes `userFields.sessionVersion` (it will throw) and the JWT helpers
-  Gamnoid calls (`verifyChallengeToken`, `registerHook` on the `AuthManager`). The admin's
-  `token_version` check, `auth-audit.ts` and the custom `validateCredentials` must be reworked
-  in the same upgrade; see the G1b entries.
+- Gamnoid's backend uses `kratosjs-plugin-2fa`, `-logging` and `-permissions`. Their 4.x versions peer-depend on
+  KratosJs `^4.0.0` and npm refuses them next to 5.0; their 5.0.0 versions (peer `^5.0.0`) are built but published
+  only with core. Upgrade core, `-fastify`, `-react` and the three plugins together.
+- The auth rewrite (G1b, G2) removes what Gamnoid's admin auth is built on: `userFields.sessionVersion` throws,
+  `AuthManager` / `getAuthManager()`, `verifyChallengeToken`, `registerHook` on the `AuthManager`, `/auth/refresh` and
+  the JWT cookies are gone (every admin signs in once after the upgrade). The admin's `token_version` check,
+  `auth-audit.ts` and the step-up code in `two-factor.ts` / `run.ts` are reworked in the same upgrade; see the G1b
+  and G2 entries. Keep the same secret value (`jwt.secret` → `secret`) so the 2FA key and signed URLs derived from it
+  stay the same.
+- Gamnoid runs its own migrations (`migrate: false, updateSchema: false`): add `...authMigrations('postgresql')` (the
+  five `kratos_*` tables) and the plugins' `migrations` to its list; start then checks the tables exist and runs no
+  DDL. Do not list `authEntities()` in a MikroORM CLI config that generates migrations by diff.
 - 5.0 changes that touch Gamnoid's existing code even where no entry asks for it:
-    - hooks and `dataFilter` see **stored rows** (every column not `hidden: true`): check that
-      secrets in Gamnoid's entities exposed to resources are `hidden: true` (a `lazy: true`
-      column is not loaded, so the admin password stays out);
-    - `visible(fn)` / `enabled(fn)` on form fields now run, and hidden or disabled fields are
-      not saved without `.dehydrated()`;
+    - hooks and `dataFilter` see **stored rows** (every column not `hidden: true`): check that secrets in Gamnoid's
+      entities exposed to resources are `hidden: true` (a `lazy: true` column is not loaded, so the admin password
+      stays out);
+    - `visible(fn)` / `enabled(fn)` on form fields now run, and hidden or disabled fields are not saved without
+      `.dehydrated()`;
     - `required` applies on update to fields present in the payload;
-    - the panel API is JSON only (415 otherwise), security headers are stricter (`DENY`,
-      `same-origin`, a document CSP on the shell), JSON answers are `no-store`;
+    - the panel API is JSON only (415 otherwise), security headers are stricter (`DENY`, `same-origin`, a document
+      CSP on the shell), JSON answers are `no-store`;
+    - every cookie write to the panel API needs the `X-Kratos-CSRF` token and a same-site `Origin` (the admin client
+      sends both; scripts and tests that call the API use `createTestClient`, which does);
     - `dataFilter` runs with `'action'` and `'export'` operations.
 
 ## Status counts
 
-| Status                                     | Count | Entries                                                                                                                      |
-| ------------------------------------------ | ----- | ---------------------------------------------------------------------------------------------------------------------------- |
-| fixed (on `main`)                          | 21    | #5 #6 #7 #10 #17 #19 #20 #22 #23 #24 #25 #26 #32 #34 #39 #40 #42 #43 #44 #45 #48                                             |
-| pending (fixed-pending-auth/plugin themes) | 25    | G1b: #4 #27 #28 #49 · G2: #1 #3 #8 #16 #38 · E: #11 #12 #14 #18 #21 #29 #30 #31 #33 #36 #37 #41 #46 #47 · D+G1b/5.1: #13 #35 |
-| deferred to 5.1                            | 3     | #2 #9 #15                                                                                                                    |
-| works as designed                          | 0     | (in part: #12 per table, #23 core inserts; see the entries)                                                                  |
+| Status          | Count | Entries                                                                                                                                                                      |
+| --------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| fixed           | 45    | #1 #3 #4 #5 #6 #7 #8 #10 #11 #12 #13 #14 #16 #17 #18 #19 #20 #21 #22 #23 #24 #25 #26 #27 #28 #29 #30 #31 #32 #33 #34 #36 #37 #38 #39 #40 #41 #42 #43 #44 #45 #46 #47 #48 #49 |
+| partly          | 1     | #35 (views-only mount and session-bound CSRF in 5.0; no-hydration views in 5.1)                                                                                              |
+| deferred to 5.1 | 3     | #2 #9 #15                                                                                                                                                                    |
+| won't fix       | 0     |                                                                                                                                                                              |
 
-Partly done on `main` but counted as pending, because the workaround can only go once the rest
-lands: #12 (core `'export'` operation; the role grant is E1), #13 (`{ body: 'form' }` routes and
-`_csrf` in a form body work; the session-bound token is G1b), #31 (core `'action'` operation;
-the role grant is E1), #35 (`viewsOnly()`; session-bound CSRF is G1b, no-hydration views are
-5.1).
+In part works as designed: #12 per table (`exportable(false)`, now also enforced by core), #23 core inserts (only the
+CLI scaffold needed the database default).
+
+## Behaviour changes from waves 6 and 7 that Gamnoid must act on
+
+Found while reviewing the themes, after the entries below were first written:
+
+- **Exports name their action.** `POST /:slug/export` without `action` answers `400 export_action_required` when the
+  table has an export action for that format, and `table().exportable(false)` is refused by core (`403
+export_disabled`). The admin client sends the name. Gamnoid installs no exporter today; tests or scripts that post
+  to `/export` send `{ action: '<name>' }`.
+- **Row and bulk actions need records**: `POST /:slug/actions` for a row or bulk action without `recordIds` (or with
+  `[]`) answers `400 records_required`. Check the pg tests that post support or publishing actions directly.
+- **Inline action handlers run**: `Action.make(…).action(fn)` is run when the resource's `static actions()` has no
+  handler of that name (it answered `404` before). Check Gamnoid's resources for inline handlers left from 4.x.
+- **Page widget blocks follow their resource's access**: a dashboard `WidgetBlock` whose widget belongs to a
+  resource the role cannot read, or whose widget the permissions plugin does not grant, is left out of the page
+  (Gamnoid's `registry.buildSchemaMax` grant stays valid). Widget render functions are not scoped: filter per user
+  inside them.
+- **`ChallengeVerdict`**: a challenge `verify` that answers an object passes only with `passed: true`; a
+  recovery-code sign-in confirms `'recovery'`, not `totp` (taken as recommended, owner to confirm), so an action that
+  requires `totp` step-up asks for a code after a recovery-code sign-in. Gamnoid's capture of the `2fa-totp` verify
+  (`two-factor.ts`) goes with #8 below rather than being adapted.
+- **One factor budget, reserved first**: wrong passwords and codes spend core's budget per user and factor (10 in 15
+  minutes, `auth({ factorAttempts })`), reserved before each check, so parallel guesses cannot all be checked. A
+  `ConfirmMethod` whose `verify` throws spends it too. Code that checks a factor itself calls
+  `panel.auth().factors.reserve()` before and `succeeded()` after a right answer.
+- **`panel.auth().revokeOtherSessions(req, { tokens })`** ends every session of the request's user but the request's
+  own (found by the session id, never by creation time). Gamnoid's own "sign out other sessions" or password-change
+  code uses it instead of listing and revoking sessions.
+- **`InMemoryHttpAdapter` listens on `127.0.0.1`** (it listened on every address): a test server reached from another
+  container needs `panel.http({ host: '0.0.0.0' })`.
+- **`engines.node` is `>=22.17.0`** in every package: Gamnoid's Node 24.11 satisfies it; nothing to change.
 
 ---
 
@@ -229,7 +259,7 @@ message?, redirect?, blocks? }))`, served at `POST <api>/pages/:page/blocks/:blo
 - Remove (optional): `player-data.ts` can add a "which of my open lookups" filter instead of
   showing every account of the admin's open lookups.
 
-## Theme D: HTTP, admin and views security
+## Theme D: HTTP, admin and views security (fixed; #35 in part)
 
 ### #20 Views: no documented security headers — **fixed**
 
@@ -265,26 +295,23 @@ securityHeaders })` values that equal the defaults (`frame-ancestors 'none'`, `D
 - Remove: nothing; the VPN with the admin bound to a private interface stays the stronger
   control. `allowIps` with a hop count for `trustProxy` can be added as a second layer.
 
-### #13 Views: plain HTML form posts and CSRF — **pending** (body part fixed; token G1b)
+### #13 Views: plain HTML form posts and CSRF — **fixed**
 
-- 5.0 now: panel routes are JSON only (415 otherwise) on every adapter; `panel.route(…,
-{ body: 'form' }, handler)` opts a route into urlencoded forms (flat, prototype-safe,
-  within `bodyLimit`), so `csrfProtection` finds `_csrf` in `req.body`. The token is still the
-  4.x readable double-submit cookie.
-- Planned (G1b): a synchronizer token bound to the server-side session (`HMAC(session id +
-guard)`), `X-Kratos-CSRF` or `_csrf` on form routes, no readable CSRF cookie,
-  `views({ csrf: false })` honoured.
+- 5.0: panel routes are JSON only (415 otherwise) on every adapter; `panel.route(…, { body: 'form' }, handler)` opts
+  a route into urlencoded forms (flat, prototype-safe, within `bodyLimit`) and takes the CSRF token as `_csrf`. The
+  token is a synchronizer token bound to the server-side session (`X-Kratos-CSRF` header or `_csrf`), with no readable
+  CSRF cookie; a cookie write from another site is `403 cross_site_request`, a wrong token `419 csrf_mismatch`. Views
+  get it as the `csrfToken` prop.
 - Remove: nothing. The website does not mount KratosJs and keeps its own flow-bound token
   (`apps/backend/src/web/server.ts` `csrfToken`).
 
-### #35 Views-only mount still registers the panel API and cookies — **pending** (mount fixed; rest G1b / 5.1)
+### #35 Views-only mount still registers the panel API and cookies — **partly** (5.0 mount and CSRF; no-hydration views 5.1)
 
-- 5.0 now: `Panel.make('web').viewsOnly()` serves views and app routes only (no panel API, no
-  admin client or its catch-all, no `/assets`; `/auth/*` only when `auth()` is configured, and
-  the signed private-media route). `panel.printRoutes()` lists what is served.
-- Still open: the page payload script and hydration (`hydrate: false` is 5.1); the CSRF cookie
-  bound to a session (G1b).
-- Remove: nothing. `apps/backend/src/web/` (its escaper `web/html.ts` and CSRF token) stays.
+- 5.0: `Panel.make('web').viewsOnly()` serves views and app routes only (no panel API, no admin client or its
+  catch-all, no `/assets`; `/auth/*` only when `auth()` is configured, and the signed private-media route).
+  `panel.printRoutes()` lists what is served. The CSRF token is bound to the session, with no readable cookie (G1b).
+- Still open: the page payload script and hydration (a no-hydration mode, `hydrate: false`, is 5.1).
+- Remove: nothing. `apps/backend/src/web/` (its escaper `web/html.ts` and CSRF token) stays until 5.1 at least.
 
 ## Theme G1a: auth store and a second panel (fixed)
 
@@ -297,180 +324,202 @@ guard)`), `X-Kratos-CSRF` or `_csrf` on form routes, no readable CSRF cookie,
   `drills/admin-rotation.pg.test.ts`, could run the panels in-process; keeping one process per
   panel stays closer to a real restart with a new `.env`.
 
-The auth store itself (`MikroOrmAuthStore`, tables `kratos_sessions`, `kratos_access_tokens`,
-`kratos_identities`, `kratos_auth_codes`, `kratos_auth_counters`) is built but not used by the
-panel until G1b. Gamnoid runs its own migrations (`migrate: false, updateSchema: false`), so it
-will add `...authMigrations('postgresql')` to its migration list; start then checks the tables
-exist and runs no DDL.
+The auth store (`MikroOrmAuthStore`, tables `kratos_sessions`, `kratos_access_tokens`, `kratos_identities`,
+`kratos_auth_codes`, `kratos_auth_counters`) is what the panel's sessions, tokens, codes and counters live in since
+G1b. Gamnoid adds `...authMigrations('postgresql')` to its migration list (see "Before Gamnoid upgrades").
 
-## Theme G1b: guards, sessions, password sign-in (pending)
+## Theme G1b: guards, sessions, password sign-in (fixed)
 
-### #27 Access tokens outlive `revokeSessions` — **pending (G1b)**
+### #27 Access tokens outlive `revokeSessions` — **fixed**
 
-- Planned: opaque database sessions checked on every request (session row, user, `canSignIn`);
-  `panel.auth().revokeSessions(…)` deletes them, effective on the next request.
-- Keep until then: the `panel.use` middleware in `apps/backend/src/admin/panel.ts` that checks
-  `disabled` and `token_version` = `sv` on every request. With G1b, remove it and
-  `userFields.sessionVersion` (it will throw), and drop `token_version` when ready.
+- 5.0: the admin signs in with an opaque session in an HttpOnly cookie (`__Host-` and `Secure` in production), kept
+  in `kratos_sessions` and checked on every request (session row, user lookup, `canSignIn`);
+  `panel.auth().revokeSessions({ users, id }, { tokens })` deletes them, effective on the next request.
+- Remove: the `panel.use` middleware in `apps/backend/src/admin/panel.ts` that checks `disabled` and `token_version` =
+  `sv` on every request (make `canSignIn` refuse a disabled admin: it runs on every request now), and
+  `userFields.sessionVersion` (it throws). Drop the `token_version` column when ready.
 
-### #4 Stateless refresh, no rotation or reuse detection — **pending (G1b)**
+### #4 Stateless refresh, no rotation or reuse detection — **fixed**
 
-- Planned: no refresh tokens; the session id rotates on sign-in, challenges, privilege change
-  and fresh auth (10 s grace), and revocation deletes rows.
+- 5.0: no refresh tokens and no `/auth/refresh` (a 401 means signed out); the session id rotates on sign-in,
+  challenges and confirmations (10 s grace for the old id), and revocation deletes rows.
 - Keep: player tokens live in Gamnoid's api; nothing in KratosJs to adopt for them.
 
-### #28 Default email sign-in ignores a lazy password — **pending (G1b)**
+### #28 Default email sign-in ignores a lazy password — **fixed**
 
-- Planned: `password()` populates the password even when `lazy: true`, compares the email
-  case-insensitively, verifies a dummy hash for unknown users, bcrypt cost 12 with rehash.
-- Keep until then: the custom `validateCredentials` in `apps/backend/src/admin/panel.ts`.
+- 5.0: `password()` populates the password even when `lazy: true`, compares the email case-insensitively, verifies a
+  dummy hash for unknown users, hashes with bcrypt cost 12 and rehashes lower-cost hashes on sign-in.
+- Remove: the custom `validateCredentials` in `apps/backend/src/admin/panel.ts` if it only works around the lazy
+  column (`validateCredentials` still exists for a credential check of your own).
 
-### #49 No auth event for a 2FA enrolment or a failed challenge step — **pending (G1b + E2)**
+### #49 No auth event for a 2FA enrolment or a failed challenge step — **fixed**
 
-- Planned: G1b auth events carry the challenge type, user id and step; E2's 2FA settings routes
-  emit `two_factor.*` events.
-- Keep until then: `apps/backend/src/admin/auth-audit.ts` (enrolment inferred from
-  `user_two_factor`, step from the path, `verifyChallengeToken`) and `TWO_FACTOR_EVENTS` /
-  `REFUSED_AUDIT_RULE` in `admin/panel.ts`. Note `verifyChallengeToken` and `registerHook` on
-  the `AuthManager` are planned to be removed or changed by G1b, so this file is rewritten
-  against the events in the same upgrade.
+- 5.0: `panel.auth().on('signed_in' | 'sign_in_failed' | 'challenge_passed' | 'challenge_failed' | …, fn)`, ids
+  only; challenge events carry `type`, `userId` and `enrolment` (true for a 2FA set-up step). The 2FA plugin emits
+  `two_factor_setup_started`, `two_factor_enabled`, `two_factor_disabled`, `two_factor_recovery_regenerated`,
+  `two_factor_recovery_code_used`, `two_factor_failed` and `two_factor_reset`, with actor and user ids.
+- Remove: `apps/backend/src/admin/auth-audit.ts` (enrolment inferred from `user_two_factor`, step from the path,
+  `verifyChallengeToken`) and `TWO_FACTOR_EVENTS` / `REFUSED_AUDIT_RULE` in `admin/panel.ts`: subscribe to the events,
+  or let the logging plugin record them (#11). `verifyChallengeToken` and the `AuthManager` hooks no longer exist, so
+  this file cannot stay as it is.
 
-## Theme G2: sign-in methods and step-up (pending)
+## Theme G2: sign-in methods and step-up (fixed)
 
-### #1 Email-code sign-in — **pending (G2)**
+### #1 Email-code sign-in — **fixed**
 
-- Planned: `emailCode({ send, length: 6, ttl: '10m' })` with per-code and cumulative limits.
+- 5.0: `emailCode({ send })`: 6 digits, 10 minutes, 5 tries per code, keyed hashes, the same answer for unknown
+  addresses, limits per address and IP in the auth store; also a step-up confirm method.
 - Keep: Gamnoid's api implements player codes; nothing to change.
 
-### #3 Google provider; link by `sub` — **pending (G2)**
+### #3 Google provider; link by `sub` — **fixed**
 
-- Planned: `oauth.google()` with PKCE, nonce and ID-token checks; identities keyed by
-  `(userSource, provider, subject)`.
-- Keep: Gamnoid's api does Google OIDC itself.
+- 5.0: `oauth.google()` (and `oauth.github()`) over `fetch`: PKCE S256, `state`, `nonce`, `iss`, ID tokens checked
+  against JWKS; identities keyed by provider and subject in `kratos_identities`, never found by email. Set
+  `redirectUri` in production (a production start warns without it).
+- Keep: Gamnoid's api does Google OIDC itself; the admin panel does not use OAuth.
 
-### #16 Account linking by verified email — **pending (G2)**
+### #16 Account linking by verified email — **fixed**
 
-- Planned: sign-in finds the subject only; `link: 'never'` by default, `'verifiedEmail'` only for
-  OIDC with `email_verified` and never for the panel's users; linking an existing account is its
-  own flow (session + CSRF + fresh auth). `GitHubAuthProvider` will throw.
-- Keep: Gamnoid's api links Google by `sub` after an email code; the admin panel does not use
-  OAuth.
+- 5.0: sign-in finds the subject only; `link: 'never'` by default, `'verifiedEmail'` only for Google and only for
+  addresses Google is the authority for (`@gmail.com` or the Workspace domain), never on the panel guard or for a user
+  with a required challenge; linking an existing account is its own flow (session, CSRF, fresh auth); unlinking the
+  last sign-in method is refused (`409 last_sign_in_method`, taken as recommended, owner to confirm).
+  `GitHubAuthProvider` throws.
+- Keep: Gamnoid's api links Google by `sub` after an email code.
 
-### #8 Step-up re-authentication (TOTP) — **pending (G2 + E2)**
+### #8 Step-up re-authentication (TOTP) — **fixed**
 
-- Planned: `requireFreshAuth({ within: '5m', methods: ['totp'] })` on routes and actions,
-  `POST /auth/confirm`, a TOTP confirm method registered by plugin-2fa.
-- Keep until then: the `stepUpCode` form fields checked through the 2FA challenge
-  (`apps/backend/src/admin/two-factor.ts`, `run.ts`) and `RoleEditGuard` in `admin/panel.ts`.
+- 5.0: `Action.make(…).requireFreshAuth({ within: '5m', methods: ['totp'] })`, `panel.route(…, { freshAuth })`,
+  `requireFreshAuth(panel, { within, methods })` and `panel.auth().assertFreshAuth(req, name)`; `POST /auth/confirm`;
+  the 2FA plugin registers `totp` as a confirm method (recovery codes refused). The admin client answers `403
+fresh_auth_required` with a "Confirm it is you" dialog and resends the request. Saving permissions and giving a
+  user a role need fresh auth by default (`'permissions.save'`).
+- Remove: the `stepUpCode` form fields checked through the captured `2fa-totp` challenge
+  (`apps/backend/src/admin/two-factor.ts`, `run.ts`): put `requireFreshAuth({ within: '5m', methods: ['totp'] })` on
+  those actions instead. `RoleEditGuard` in `admin/panel.ts` can go with #37 (fixed roles) and the editor's fresh
+  auth. Tests that run those actions sign in with `client.login()` and confirm (an `actingAs()` session is never
+  fresh).
 
-### #38 Step-up verify has no attempt limit — **pending (G2 + E2)**
+### #38 Step-up verify has no attempt limit — **fixed**
 
-- Planned: one attempt budget per user per factor shared by sign-in, confirm and the 2FA manage
-  routes, in the database counters.
-- Keep until then: `STEP_UP_FAILURES` in `apps/backend/src/admin/run.ts`.
+- 5.0: one budget per user and factor (10 wrong answers in 15 minutes, `auth({ factorAttempts })`), in
+  `kratos_auth_counters`, shared by sign-in, `POST /auth/confirm`, the `2fa-totp` sign-in step and the 2FA settings
+  routes, and reserved before each check in core (parallel guesses cannot all be checked). The 2FA settings routes'
+  own check moves to `reserve()` in a plugin follow-up being finished now (until it lands, parallel wrong codes on
+  those routes can each be checked).
+- Remove: `STEP_UP_FAILURES` in `apps/backend/src/admin/run.ts` (with the step-up code of #8).
 
-## Theme E1: plugin-permissions and plugin-csv-export 5.0 (pending)
+## Theme E1: plugin-permissions and plugin-csv-export 5.0 (fixed)
 
-### #29 PermissionsPlugin needs `role` on the serialized user — **built (E1)**
+### #29 PermissionsPlugin needs `role` on the serialized user — **fixed**
 
-- The plugin puts the role id on the signed-in user itself: it wraps the serializer of each
-  auth user source of the user entity (`BoundUserSource.serialize`) and adds `role` when the
-  app's `serializeUser`/`extendUser` result has none. Users without a role are denied and logged.
-- Can go: `extendUser` returning `role` in `apps/backend/src/admin/panel.ts` (an app's own
-  `role` still wins if you keep it).
+- 5.0: the plugin puts the role id on the signed-in user itself: it wraps the serializer of each auth user source of
+  the user entity and adds `role` when the app's `serializeUser`/`extendUser` result has none. Users without a role
+  are denied and logged.
+- Remove: `extendUser` returning `role` in `apps/backend/src/admin/panel.ts` (an app's own `role` still wins if you
+  keep it).
 
-### #30 Fields and columns denied unless named — **pending (E1)**
+### #30 Fields and columns denied unless named — **fixed**
 
-- Planned: deny-by-default documented; `'all' | 'readonly' | 'editable'` accepted, documented
-  and shown by the editor.
-- Keep: the named `fields` / `columns` in `apps/backend/src/db/migrations/roles.ts` (they stay
-  valid).
+- 5.0: deny-by-default documented; `fields` / `columns` accept `'all'`, `'editable'`, `'readonly'`, `'hidden'`,
+  `'none'` for every name at once, and the editor shows and keeps them. Global search titles leave out columns the
+  role's table hides.
+- Keep: the named `fields` / `columns` in `apps/backend/src/db/migrations/roles.ts` (they stay valid).
 
-### #31 Row actions need `update` permission — **pending (E1)** (core fixed)
+### #31 Row actions need `update` permission — **fixed**
 
-- 5.0 now: core runs `dataFilter` with `'action'` (and `{ action }`) for action records instead
-  of `'update'`; `Action.writes()` makes an action need `canEdit`.
-- Planned (E1): a grant for the `action` operation per action.
-- Keep until then: `update: true` on roles that run row actions
-  (`apps/backend/src/db/migrations/roles.ts`, `act()`), and `canEdit = false` on those
-  resources. Then grant the actions and drop `update`.
+- 5.0: core checks action records as the `'action'` operation (`dataFilter` gets `{ action }`); the plugin grants
+  row and bulk actions with `read` and the action, and an action declared `.writes()` still needs `update`.
+- Remove: `update: true` on roles that only had it to run row actions (`apps/backend/src/db/migrations/roles.ts`,
+  `act()`); `canEdit = false` on those resources can stay.
 
-### #12 CSV export per role and per table — **pending (E1)**
+### #12 CSV export per role and per table — **fixed**
 
-- 5.0 now: core runs `dataFilter` with `'export'` (`{ format }`); "export selected" answers 403
-  when a selected row is filtered out. Per table, `.exportable(false)` already worked.
-- Planned (E1): the csv-export plugin requires an `export` grant.
-- Keep: the plugin stays uninstalled; nothing to remove.
+- 5.0: core runs `dataFilter` with `'export'` and refuses `exportable(false)` tables for every exporter; the
+  permissions plugin's `export: true` grant decides exports per role (naming the export actions no longer grants
+  them); the csv-export plugin refuses `exportable(false)` tables too.
+- Keep: the plugin stays uninstalled; nothing to remove. If Gamnoid installs it, grant `export: true` only to the
+  roles that may export.
 
-### #33 Logging and permissions plugins do not export migrations — **pending (E1 + E2)**
+### #33 Logging and permissions plugins do not export migrations — **fixed**
 
-- Planned: both plugins export `entities` and `migrations`; permissions adds a
-  `roleColumnMigration` factory for the app's user table.
-- Keep until then: `apps/backend/src/db/admin-schema.ts` and the schema test
-  `db/schema.pg.test.ts`; then replace the hand-written tables with the plugins' migrations.
+- 5.0: both plugins export `entities(driver)` and `migrations`; permissions adds `roleColumnMigration({ table })` for
+  the app's user table.
+- Remove: the hand-written tables in `apps/backend/src/db/admin-schema.ts`: list the plugins' `migrations` (and
+  `roleColumnMigration({ table: … })`) in Gamnoid's migration list; keep the schema test `db/schema.pg.test.ts` to
+  check the result.
 
-### #36 The permissions editor's save skips resource hooks — **pending (E1)**
+### #36 The permissions editor's save skips resource hooks — **fixed**
 
-- Planned: the save goes through the `admin-roles` resource update (hooks run), refuses unknown
-  roles, encodes the role in redirects, can require fresh auth.
-- Keep until then: the `panel.use` middleware on the save route in `admin/panel.ts`
-  (admin.pg.test.ts "the permissions editor's own save route").
+- 5.0: the save goes through the `admin-roles` resource update (hooks run), refuses unknown roles (`404
+role_not_found`), a body role other than the query's and super admin roles, encodes the role in redirects, and needs
+  fresh auth by default.
+- Remove: the `panel.use` middleware on the save route in `admin/panel.ts` (keep admin.pg.test.ts "the permissions
+  editor's own save route" against the plugin).
 
-### #37 `admin-roles` lets the super admin create, delete and rename roles — **pending (E1)**
+### #37 `admin-roles` lets the super admin create, delete and rename roles — **fixed**
 
-- Planned: `PermissionsPlugin({ fixedRoles: true })`; slugs never change after create; a role
-  still referenced cannot be deleted; the super admin by id everywhere.
-- Keep until then: `RoleEditGuard` in `admin/panel.ts` (admin.pg.test.ts "the six roles are
+- 5.0: `new PermissionsPlugin({ fixedRoles: true })` (no create, delete or rename, super admins included); slugs
+  never change after create; a role in use cannot be deleted (`409 role_in_use`); the super admin by id everywhere
+  (`isSuperAdmin(user)` for your own checks).
+- Remove: `RoleEditGuard` in `admin/panel.ts`; set `fixedRoles: true` (keep admin.pg.test.ts "the six roles are
   fixed").
 
-### #41 Widgets denied unless named, silently — **pending (E1)**
+### #41 Widgets denied unless named, silently — **fixed**
 
-- Planned: widget denial answers 403 `widget_denied`; deny-by-default documented.
+- 5.0: `POST /:slug/widgets` answers `403 widget_denied` when the role may see none of the table's widgets or asks
+  for one it may not see; deny-by-default documented; page widget blocks follow their resource's access (W6).
 - Keep: `widgets: ['registry.buildSchemaMax']` in
   `apps/backend/src/db/migrations/Migration20261223000000PartCAdmin.ts` (stays valid).
 
-## Theme E2: plugin-2fa and plugin-logging 5.0 (pending)
+## Theme E2: plugin-2fa and plugin-logging 5.0 (fixed)
 
-### #14 2FA key derived from the JWT secret — **pending (E2)**
+### #14 2FA key derived from the JWT secret — **fixed**
 
-- Planned: `encryptionKey` required outside development and test, refused at `register()`;
-  the derived 4.x key becomes a default previous key; `plugin.reencryptAll()`.
-- Keep: `ADMIN_2FA_KEY` / `ADMIN_2FA_PREVIOUS_KEYS` in `apps/backend/src/admin/panel.ts` and
-  `config.ts`. That is the 5.0 setup, so nothing goes.
+- 5.0: `encryptionKey` is required in production (start fails without it outside development and test);
+  `previousEncryptionKeys` defaults to the key 4.x derived from the secret; `twoFactor.reencryptAll()` re-wraps every
+  secret and pending recovery codes under the current key.
+- Keep: `ADMIN_2FA_KEY` / `ADMIN_2FA_PREVIOUS_KEYS` in `apps/backend/src/admin/panel.ts` and `config.ts`: that is
+  the 5.0 setup. Run `reencryptAll()` once if old keys are still listed.
 
-### #18 2FA reset has no admin action — **pending (E2)**
+### #18 2FA reset has no admin action — **fixed**
 
-- Planned: optional `resetAction({ reason: true })`: super admin, fresh auth, reason,
-  `revokeSessions`, auth event.
-- Keep until then: `resetTwoFactor` in `apps/backend/src/admin/resources/admins.ts` and
-  `admin-reset-2fa` in `commands.ts`.
+- 5.0: `twoFactor.resetAction({ authorize, reason: true })`: an admin row action with a required reason, fresh auth
+  (`'2fa.reset'`), the user's sessions and tokens ended and a `two_factor_reset` event; never offered on (and refused
+  for) the admin's own row.
+- Remove: `resetTwoFactor` in `apps/backend/src/admin/resources/admins.ts` (use `resetAction` with Gamnoid's owner
+  check as `authorize`). `admin-reset-2fa` in `commands.ts` can stay (call `plugin.reset(userId)`; it ends no
+  sessions, so revoke them there too).
 
-### #11 LoggingPlugin: sign-in and 2FA events — **pending (E2, on G1b's events)**
+### #11 LoggingPlugin: sign-in and 2FA events — **fixed**
 
-- Planned: the plugin logs core auth events (sign-in, failure with a reason code and an HMAC of
-  the identifier, sign-out, challenges, 2FA enrol/reset, sessions and tokens), ids only.
-- Keep until then: `apps/backend/src/admin/auth-audit.ts` and
-  `admin/logging-events.pg.test.ts`.
+- 5.0: the plugin logs core's auth events by default (`'auth'` in `operations`): sign-ins, refusals with a reason
+  code and an HMAC of the identifier, sign-outs, challenges, 2FA steps, fresh auth, sessions, tokens and linked
+  accounts, as `resource: 'auth'` rows, ids only.
+- Remove: `apps/backend/src/admin/auth-audit.ts` (with #49); rewrite `admin/logging-events.pg.test.ts` against the
+  plugin's rows.
 
-### #21 LoggingPlugin: no retention and no redaction — **pending (E2)**
+### #21 LoggingPlugin: no retention and no redaction — **fixed**
 
-- Planned: `retentionDays` with a batched prune, `redact: { fields, params: true }`,
-  `hashFields`; the log resource `readOnly`.
-- Keep until then: `logRecordData: false`, the `prune-admin-log` and `sweep-admin-ips` jobs
-  (`services/jobs.ts`), and not searching admins by email (`admin/resources/admins.ts`).
+- 5.0: `retentionDays` (deleted at start and every 24 h, 1000 per statement), `redact: { fields, params }` (list
+  search and filter values redacted by default), `hashFields`; the log resource is read-only.
+- Remove: the `prune-admin-log` job (`services/jobs.ts`) once `retentionDays` is set. Keep `logRecordData: false`,
+  `sweep-admin-ips` (the plugin does not clear IP addresses of rows it keeps) and not searching admins by email
+  (`admin/resources/admins.ts`) unless `hashFields` covers what Gamnoid needs.
 
-### #46 LoggingPlugin: no index on `log.timestamp` — **pending (E2)**
+### #46 LoggingPlugin: no index on `log.timestamp` — **fixed**
 
-- Planned: the `Log` entity declares the `timestamp` index.
-- Keep until then: Gamnoid's migration; after E2, add the index to it so the schema test agrees
-  with the entity.
+- 5.0: the `Log` entity declares the `timestamp` index (and `resource, timestamp`, `operation, timestamp`); the
+  plugin's migration `Migration20261221000001AddLogTimestampIndex` adds it on SQL.
+- Keep: Gamnoid's own migration that creates the index; with the plugin's `migrations` listed (#33), check the schema
+  test agrees with the entity.
 
-### #47 LoggingPlugin: `logError` stores message and stack — **pending (E2)**
+### #47 LoggingPlugin: `logError` stores message and stack — **fixed**
 
-- Planned: `logErrors: 'full' | 'code-only'` and `redactError(error, ctx)`; error rows use the
-  action `error`.
-- Keep until then: fixed-message refusals (`services/errors.ts`) and the C11 test in
-  `admin/part-c.pg.test.ts`; afterwards `logErrors: 'code-only'` can back them up.
+- 5.0: `logErrors: 'full' | 'code-only'` and `redactError(error, ctx)`; error rows use the operation `error` (the
+  failed operation is in `data.operation`).
+- Keep: fixed-message refusals (`services/errors.ts`) and the C11 test in `admin/part-c.pg.test.ts`; add `logErrors:
+'code-only'` to back them up, and update queries that read error rows by the failed operation's name.
 
 ## Deferred to 5.1
 
