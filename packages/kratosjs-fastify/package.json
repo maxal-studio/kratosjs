@@ -1,6 +1,6 @@
 {
 	"name": "@maxal_studio/kratosjs-fastify",
-	"version": "5.1.0",
+	"version": "5.1.1",
 	"description": "Fastify HTTP adapter for KratosJs admin panels",
 	"main": "dist/index.js",
 	"types": "dist/index.d.ts",
@@ -37,7 +37,7 @@
 		"url": "git+ssh://git@github.com/maxal-studio/kratosjs.git"
 	},
 	"peerDependencies": {
-		"@maxal_studio/kratosjs": "^5.1.0"
+		"@maxal_studio/kratosjs": "^5.1.1"
 	},
 	"dependencies": {
 		"@fastify/cors": "^11.4.3",
@@ -46,7 +46,7 @@
 		"fastify": "^5.12.9"
 	},
 	"devDependencies": {
-		"@maxal_studio/kratosjs": "^5.1.0",
+		"@maxal_studio/kratosjs": "^5.1.1",
 		"@types/node": "^25.9.3",
 		"typescript": "^5.9.3",
 		"vitest": "^4.1.8"

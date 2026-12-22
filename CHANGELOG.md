@@ -1,5 +1,20 @@
 # Changelog
 
+## 5.1.1 (unreleased)
+
+From Gamnoid's staging stack. No action needed. The plugins keep their versions (`kratosjs-plugin-2fa` 5.0.1,
+`kratosjs-plugin-permissions` 5.1.0).
+
+### Fixed
+
+- A widget defined only in a `Page`'s `blocks()` (or in a form submit's result `blocks`) gets its data. Before, the
+  page answer looked every widget name up in the resources' `widgets()`, and a name none defined got `null` and a
+  `Widget "<name>" not found in any resource` warning, so a dashboard built from page-own `StatsWidget`s showed "—"
+  in every tile. A page-own widget now runs itself with no entity (name the entity in its query) and resolves its
+  own `color()`. It belongs to no resource, so no resource access check applies: `pageAccessCheck` and
+  `pageBlocksFilter` are its guards. A name a resource also defines keeps the resource widget, its data and its
+  access rules (the first resource wins), as before. New: `WidgetBlock.getWidget()`.
+
 ## 5.1.0 (2026-12-22)
 
 Four entries from Gamnoid's upgrade to 5.0.0 (milestone E0). No action needed: every change is opt-in or a fix.

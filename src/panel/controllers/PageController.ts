@@ -5,6 +5,7 @@ import type { Panel } from '../../Panel';
 import type { Page } from '../../Page';
 import type { Block } from '../../blocks/Block';
 import { FormBlock } from '../../blocks/FormBlock';
+import { WidgetBlock } from '../../blocks/WidgetBlock';
 import { t } from '../../i18n/serverT';
 import type { Widget } from '../../widgets/Widget';
 import type { RegisteredResource } from '../types';
@@ -33,7 +34,8 @@ export class PageController {
 			if (!PageClass) return;
 
 			// Serialize page (blocks() can use Page.getContext() inside)
-			let pageData = await PageClass.toJSON();
+			const { page: serialized, blocks: instances } = await PageClass.toJSONWithBlocks();
+			let pageData = serialized;
 			assertUniqueFormBlockNames(pageData.blocks ?? [], pageSlug);
 
 			// Filter page blocks if hook is registered
@@ -46,7 +48,11 @@ export class PageController {
 
 			// Form blocks with onSubmit post to their core route
 			const blocks = withSubmitUrls(pageData.blocks ?? [], pageSlug);
-			const { blocks: shown, widgetData } = await this.withWidgetData(blocks, req.authUser);
+			const { blocks: shown, widgetData } = await this.withWidgetData(
+				blocks,
+				req.authUser,
+				pageOwnWidgets(instances),
+			);
 
 			reply.json({
 				page: { ...pageData, blocks: shown },
@@ -118,7 +124,11 @@ export class PageController {
 				if (this.panel.hooks.pageBlocksFilter) {
 					serialized = await this.panel.hooks.pageBlocksFilter(serialized, pageSlug, req.authUser);
 				}
-				const withData = await this.withWidgetData(withSubmitUrls(serialized, pageSlug), req.authUser);
+				const withData = await this.withWidgetData(
+					withSubmitUrls(serialized, pageSlug),
+					req.authUser,
+					pageOwnWidgets(result.blocks),
+				);
 				resultBlocks = withData.blocks;
 				widgetData = withData.widgetData;
 			}
@@ -161,12 +171,16 @@ export class PageController {
 	 * the first resource wins); a colour function of that widget is resolved with the data
 	 * onto the block. A widget block of a resource the user cannot read, or whose table
 	 * hides the widget from the user (`tableSchemaFilter`), is left out, as in the resource
-	 * widgets answer. The render function's own query is not scoped (no `scope` hooks):
-	 * it gets the EntityManager and must scope what it counts itself.
+	 * widgets answer. A name no resource defines runs the block's own widget (`pageWidgets`,
+	 * from the block instances) with no entity: it has no owning resource, so page access
+	 * (`pageAccessCheck`, `pageBlocksFilter`) is its only guard. The render function's own
+	 * query is not scoped (no `scope` hooks): it gets the EntityManager and must scope what
+	 * it counts itself.
 	 */
 	private async withWidgetData(
 		blocks: any[],
 		user: AuthUser | undefined,
+		pageWidgets: Map<string, Widget> = new Map(),
 	): Promise<{ blocks: any[]; widgetData: Record<string, any> }> {
 		let widgetIndex: Map<string, { widget: Widget; registered: RegisteredResource }> | undefined;
 		const findWidget = (name: string) => {
@@ -202,16 +216,21 @@ export class PageController {
 		const run = (name: string): Promise<any> => {
 			if (!runs.has(name)) {
 				const found = findWidget(name);
+				const own = found ? undefined : pageWidgets.get(name);
+				const failed = (error: any) => {
+					getLogger().error(`Error rendering widget data for ${name}`, { error });
+					return null;
+				};
 				runs.set(
 					name,
 					found
-						? found.widget
-								.execute(this.panel.getEm(), found.registered.resourceClass.entity)
-								.catch((error: any) => {
-									getLogger().error(`Error rendering widget data for ${name}`, { error });
-									return null;
-								})
-						: (getLogger().warn(`Widget "${name}" not found in any resource`), Promise.resolve(null)),
+						? found.widget.execute(this.panel.getEm(), found.registered.resourceClass.entity).catch(failed)
+						: own
+							? Promise.resolve()
+									.then(() => own.execute(this.panel.getEm(), undefined as any))
+									.catch(failed)
+							: (getLogger().warn(`Widget "${name}" not found in any resource or page block`),
+								Promise.resolve(null)),
 				);
 			}
 			return runs.get(name)!;
@@ -228,7 +247,10 @@ export class PageController {
 							if (!(await shown(name))) return hidden;
 							const data = await run(name);
 							widgetData[name] = data;
-							const color = findWidget(name)?.widget.resolveColor(data, { name, user });
+							const color = (findWidget(name)?.widget ?? pageWidgets.get(name))?.resolveColor(data, {
+								name,
+								user,
+							});
 							return color !== undefined ? { ...block, widget: { ...block.widget, color } } : block;
 						}
 						if (block?.type === 'tabs' && Array.isArray(block.tabs)) {
@@ -340,4 +362,20 @@ function withSubmitUrls(blocks: any[], pageSlug: string): any[] {
 
 function isPlainObject(value: unknown): value is Record<string, any> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** The widgets of a page's widget blocks by name (tabs included; the first of a name wins). */
+function pageOwnWidgets(blocks: Block[] | undefined): Map<string, Widget> {
+	const widgets = new Map<string, Widget>();
+	const visit = (list: Block[]) => {
+		for (const block of list) {
+			if (block instanceof WidgetBlock) {
+				const widget = block.getWidget();
+				if (!widgets.has(widget.getName())) widgets.set(widget.getName(), widget);
+			}
+			visit(block.getChildBlocks());
+		}
+	};
+	visit(blocks ?? []);
+	return widgets;
 }

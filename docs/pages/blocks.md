@@ -8,22 +8,31 @@ Blocks are reusable components that can be used to build pages. KratosJs provide
 
 ## WidgetBlock
 
-Display widgets (stats, charts) from resources:
+Display widgets (stats, charts), from a resource or defined on the page itself:
 
 ```typescript
 import { WidgetBlock } from '@maxal_studio/kratosjs';
 
+// Defined only on the page: it gets no entity, so name the entity in the query
 const widget = StatsWidget.make('totalUsers')
 	.label('Total Users')
-	.render(async (em, entity) => em.count(entity, {}));
+	.render(async em => em.count(User, {}));
 
 WidgetBlock.make(widget).columns(3).title('User Statistics');
 ```
 
-The data comes from the resource widget with the same name. A user who can't read that
-resource, or whose permissions hide that widget, doesn't get the block at all. The render
-function runs its own query, without the resource's `scope` hooks: filter by the signed-in user
-yourself (`getRequestContext().auth`) when the numbers must differ per user or tenant.
+When a resource's `widgets()` defines a widget with the same name, the data comes from that
+resource widget, as does the entity it gets. A user who can't read that resource, or whose
+permissions hide that widget, doesn't get the block at all. The first resource with the name
+wins, also over the page's own widget of that name.
+
+A widget no resource defines runs itself (since 5.1.1), with no entity. It belongs to no resource,
+so no resource access check applies: who may open the page (`pageAccessCheck`) and
+`pageBlocksFilter` decide who sees it.
+
+Either way the render function runs its own query, without the resource's `scope` hooks: filter
+by the signed-in user yourself (`getRequestContext().auth`) when the numbers must differ per user
+or tenant.
 
 ## TableBlock
 

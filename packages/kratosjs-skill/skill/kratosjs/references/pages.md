@@ -37,13 +37,13 @@ export class DashboardPage extends Page {
 
 Import from `@maxal_studio/kratosjs`:
 
-| Block                          | Purpose                                                                                                                                                                    |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `WidgetBlock.make(widget)`     | Render a stats/chart widget (data from the resource widget of that name; left out when the user can't read the resource or the widget is hidden; the query is not scoped). |
-| `TableBlock.make(...)`         | Embed a table.                                                                                                                                                             |
-| `TableBlock.forResource(slug)` | A resource's own table (its schema, rows and row actions); `.recordIds([...])` limits it.                                                                                  |
-| `FormBlock.make(...)`          | Embed a form.                                                                                                                                                              |
-| `TabsBlock.make(...)`          | Group blocks into tabs.                                                                                                                                                    |
+| Block                          | Purpose                                                                                                                                                                                                                                                                       |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `WidgetBlock.make(widget)`     | Render a stats/chart widget (data from the resource widget of that name, left out when the user can't read the resource or the widget is hidden; a name no resource defines runs the page's own widget with no entity, guarded by page access only; the query is not scoped). |
+| `TableBlock.make(...)`         | Embed a table.                                                                                                                                                                                                                                                                |
+| `TableBlock.forResource(slug)` | A resource's own table (its schema, rows and row actions); `.recordIds([...])` limits it.                                                                                                                                                                                     |
+| `FormBlock.make(...)`          | Embed a form.                                                                                                                                                                                                                                                                 |
+| `TabsBlock.make(...)`          | Group blocks into tabs.                                                                                                                                                                                                                                                       |
 
 Block layout methods: `.columns(n)` (12-column grid width), `.title(text)`, `.subtitle(text)`.
 

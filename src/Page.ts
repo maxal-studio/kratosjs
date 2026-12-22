@@ -109,14 +109,25 @@ export abstract class Page {
 	 * Serialize page to JSON
 	 */
 	static async toJSON(): Promise<SerializedPage> {
+		return (await this.toJSONWithBlocks()).page;
+	}
+
+	/**
+	 * @internal The page JSON and the block instances it was made from (one `blocks()` call):
+	 * the page answer runs the widgets of page-own widget blocks from the instances.
+	 */
+	static async toJSONWithBlocks(): Promise<{ page: SerializedPage; blocks: Block[] }> {
 		const blocks = await this.blocks();
 		return {
-			slug: this.slug,
-			label: this.label,
-			icon: this.icon,
-			navigationGroup: this.navigationGroup,
-			navigationSort: this.navigationSort,
-			blocks: blocks.map(block => block.toJSON()),
+			blocks,
+			page: {
+				slug: this.slug,
+				label: this.label,
+				icon: this.icon,
+				navigationGroup: this.navigationGroup,
+				navigationSort: this.navigationSort,
+				blocks: blocks.map(block => block.toJSON()),
+			},
 		};
 	}
 }

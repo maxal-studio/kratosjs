@@ -32,6 +32,11 @@ export class WidgetBlock extends Block {
 		return new WidgetBlock(widget);
 	}
 
+	/** The widget this block shows (the page answer runs it when no resource defines its name). */
+	getWidget(): Widget {
+		return this._widget;
+	}
+
 	/**
 	 * Serialize block to JSON
 	 */

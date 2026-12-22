@@ -7,6 +7,21 @@ entries, numbered in file order as in the 5.0 plan, `docs/plans/2026-12-21-issue
 status table with the evidence for each entry). The general upgrade guide is `examples/docs/migration-v5.md`; the
 release notes are `CHANGELOG.md` → 5.0.0.
 
+## 5.1.1: page-own dashboard widgets
+
+Upgrade core and kratosjs-react to 5.1.1 (the plugins stay at 2FA 5.0.1 and permissions 5.1.0). The admin
+Dashboard's ten `StatsWidget`s, returned as `WidgetBlock.make(w)` from the Page's `blocks()`, now get their data:
+a name no resource's `widgets()` defines runs the block's own widget, with no entity, so each render function names
+its entity (`em.count(Game, …)`). The `Widget "<name>" not found in any resource` warnings stop.
+
+- **Guard:** these widgets belong to no resource, so the resource read check does not apply. Who may open the page
+  (`pageAccessCheck`, the permissions plugin's page access) and `pageBlocksFilter` decide who sees them. A tile
+  whose numbers only some admins may see needs a page access rule or a `pageBlocksFilter`, not a resource rule.
+- **Names:** a page-own widget with the same name as a resource widget gets the resource widget's data and access
+  rules. Give the dashboard's widgets their own names (for example `dashboard.games_total`).
+- **Scope:** render functions still run unscoped; filter by `getRequestContext().auth` where the numbers depend on
+  the admin.
+
 ## 5.1: the four E0 entries, and the workarounds that can go
 
 From Gamnoid's `docs/vendor/kratosjs-issues.md` (branch `review-e0`, the last four sections). Upgrade core and

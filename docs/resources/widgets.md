@@ -34,8 +34,8 @@ StatsWidget.make('pendingHolds')
 ```
 
 The resource widgets answer carries the result in `colors`, and a page answer sets it on
-the widget block. On pages the colour function of the resource widget that computes the
-data is used. A colour function that throws gives no colour. The class must exist in the
+the widget block. On pages the colour function of the widget that computes the data is used:
+the resource widget of that name, or the page's own widget when no resource defines it. A colour function that throws gives no colour. The class must exist in the
 admin's CSS (the prebuilt stylesheet, or your own).
 
 ### Format
