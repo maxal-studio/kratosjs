@@ -2,6 +2,8 @@
 export * from './types';
 export { Component } from './Component';
 export { Serializer } from './Serializer';
+export { when, isConditionAst, evaluateConditionAst } from './conditions';
+export type { ConditionAst, ConditionOperator, ConditionOperation, FieldCondition } from './conditions';
 
 // Form exports
 export { Field } from './form/Field';

@@ -208,6 +208,7 @@ confirms }` (W7: `confirms: 'recovery'` stamps that name instead, `false` stamps
   `verify` that throws counts as a wrong answer (the budget is spent; an `HttpError` keeps its
   answer, anything else is a 401 `verification_failed`); a sign-in challenge of a confirm
   method's factor that throws spends the budget too.
+- **What a sign-in counts as (5.1, Gamnoid E0).** `auth({ freshAuth: { signInCounts } })`: `true` (default, 5.0 behaviour) stamps the sign-in method and the challenges' factors at `createdAt`; `false` stamps nothing; a list keeps only those names (`AuthService.signInStamps`). Checked in the constructor (anything else throws). Every later confirmation (`stampFreshAuth`, `confirmSessionByRedirect`) is stamped with `confirmationTime(row)` = `max(now, createdAt + 1)`, so a stamp newer than `createdAt` always comes from `POST /auth/confirm` or a redirect confirm: the 2FA plugin relies on it to take a code twice only after a confirmation. Default unchanged because flipping it breaks apps' tests that sign in with `client.login()` and call a fresh-auth route (a 6.0 candidate). Test: `test/freshAuthSignInCounts.test.ts`.
 - **OAuth confirm (wave 6).** `ConfirmMethod.redirect: true` (and `label`): `POST /auth/confirm`
   refuses it (400 `confirm_use_start`, no budget spent); `POST /auth/confirm/start { method:
 'google', redirect? }` checks the budget (429) and starts a flow with intent `confirm`, bound

@@ -95,8 +95,8 @@ export class SchemaValidator {
 		) => {
 			const c = component as any;
 			return (
-				evaluateFieldState(c.hiddenFn ?? c.hidden, ctx) ||
-				evaluateFieldState(c.disabledFn ?? c.disabled, ctx) ||
+				evaluateFieldState(c.hiddenWhen ?? c.hiddenFn ?? c.hidden, ctx) ||
+				evaluateFieldState(c.disabledWhen ?? c.disabledFn ?? c.disabled, ctx) ||
 				evaluateFieldState(c.readOnlyFn ?? c.readOnly, ctx)
 			);
 		};

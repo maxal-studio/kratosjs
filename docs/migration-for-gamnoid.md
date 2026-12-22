@@ -7,6 +7,21 @@ entries, numbered in file order as in the 5.0 plan, `docs/plans/2026-12-21-issue
 status table with the evidence for each entry). The general upgrade guide is `examples/docs/migration-v5.md`; the
 release notes are `CHANGELOG.md` → 5.0.0.
 
+## 5.1: the four E0 entries, and the workarounds that can go
+
+From Gamnoid's `docs/vendor/kratosjs-issues.md` (branch `review-e0`, the last four sections). Upgrade core and
+kratosjs-react to 5.1.0, `kratosjs-plugin-2fa` to 5.0.1 and `kratosjs-plugin-permissions` to 5.1.0.
+
+| Entry                                                              | In 5.1                                                                                                                                            | Gamnoid's workaround                                                                                                                                                                                                       |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A sign-in's TOTP step counts as a fresh confirmation (security)    | `auth({ freshAuth: { signInCounts: ['password'] } })` (or `false`); 2FA 5.0.1 never takes the sign-in's code again                                | `SignInIsNotAStepUp` (reaches into `AuthService.challenges`) can go: set `signInCounts: ['password']`. Keep or drop the `totp > createdAt` checks in the actions (core stamps every later confirmation after `createdAt`). |
+| `kratosjs-build-admin` cannot resolve `react-hook-form` under pnpm | fixed: shared ids the app does not install are aliased to kratosjs-react's copy                                                                   | The direct `react-hook-form` dependency (ADR 0033) can go.                                                                                                                                                                 |
+| `panel.use` runs before the session is read                        | `panel.use(mw, { after: 'auth' })`                                                                                                                | `RoleEditGuard` in the `admin-roles` hooks may stay (it covers the permissions editor's save too); a session-state guard now fits in one `after: 'auth'` middleware.                                                       |
+| Client conditions need `'unsafe-eval'`                             | `when` conditions (`.hidden(when.operation('view'))`, `when.field(…).eq(…)`, `when.recordExists()`); the permissions plugin's role form uses them | The "no function conditions" unit test stays useful; constant `.disabled(true)` can become `when` conditions. No user/role condition: keep those checks on the server.                                                     |
+
+`signInCounts` keeps its 5.0 default (`true`): flipping it would break apps' tests that sign in with `client.login()`
+and call a fresh-auth route, so it waits for 6.0.
+
 ## Before Gamnoid upgrades
 
 - Gamnoid's backend uses `kratosjs-plugin-2fa`, `-logging` and `-permissions`. Their 4.x versions peer-depend on

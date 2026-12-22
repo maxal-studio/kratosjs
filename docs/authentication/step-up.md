@@ -61,6 +61,28 @@ panel.auth({
 Core checks `tokens.create` (`tokens.create({ req })`), `identities.*` and `email.change`. The
 other names are for plugins (2FA, profile, permissions) to check with `assertFreshAuth`.
 
+## What a sign-in counts as
+
+By default a sign-in counts as a fresh confirmation: the session is stamped with the sign-in
+method (`password`) and the factor of each challenge it passed (`totp` for the 2FA plugin's
+step). Right after signing in, every fresh-auth operation then passes until `within` runs
+out. Someone who has the password and saw one code could sign in and turn two-factor off at
+once. `freshAuth.signInCounts` (5.1) changes that:
+
+```typescript
+panel.auth({
+	// ...
+	freshAuth: {
+		signInCounts: ['password'], // a TOTP sign-in step is no step-up: methods: ['totp'] asks again
+		// signInCounts: false,     // a sign-in counts as nothing: every operation asks to confirm
+	},
+});
+```
+
+A confirmation made after sign-in is always stamped later than the session's `createdAt`.
+The 2FA plugin takes the code a confirmation was made with once more (the admin's confirm
+dialog sends the request again with it), but never the code that signed in.
+
 ## Confirming
 
 | Route                      | Does                                                                                                             |

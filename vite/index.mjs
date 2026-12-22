@@ -62,6 +62,39 @@ function optimizeDepsInclude(root, defaults, extra = []) {
 	return [...new Set([...resolved, ...extra])];
 }
 
+/** Packages the admin and views bundles must hold one copy of. */
+const SHARED_IDS = ['react', 'react-dom', 'react-hook-form'];
+
+/**
+ * `resolve.dedupe` and `resolve.alias` for the shared packages. One the app installs is
+ * deduped (resolved from the app root). One it does not (pnpm installs kratosjs-react's
+ * `react-hook-form` peer only next to kratosjs-react) is aliased to the copy the KratosJs
+ * package resolves: deduping it from the root fails the production build (Gamnoid, 5.0.0 E0).
+ *
+ * @param {string} root App root.
+ * @returns {{ dedupe: string[], alias: { find: RegExp, replacement: string }[] }}
+ */
+function sharedResolve(root) {
+	const dedupe = [];
+	const alias = [];
+	for (const id of SHARED_IDS) {
+		if (findPackageDir(root, id)) {
+			dedupe.push(id);
+			continue;
+		}
+		for (const carrier of KRATOS_CARRIERS) {
+			const carrierDir = findPackageDir(root, carrier);
+			const dir = carrierDir && findPackageDir(carrierDir, id);
+			if (dir) {
+				// The ids are plain package names: nothing to escape. Subpaths (`react-dom/client`) follow.
+				alias.push({ find: new RegExp(`^${id}(?=/|$)`), replacement: dir });
+				break;
+			}
+		}
+	}
+	return { dedupe, alias };
+}
+
 /**
  * Vite `ssr` config shared by the admin and views configs.
  *
@@ -163,7 +196,7 @@ export function kratosAdminVite(options = {}) {
 			...(vite.plugins ?? []),
 		],
 		resolve: {
-			dedupe: ['react', 'react-dom', 'react-hook-form'],
+			...sharedResolve(root),
 			...(vite.resolve ?? {}),
 		},
 		// Needed here (not just in kratosViewsVite) because the development server that
@@ -279,7 +312,7 @@ export function kratosViewsVite(options = {}) {
 				...(vite.plugins ?? []),
 			],
 			resolve: {
-				dedupe: ['react', 'react-dom', 'react-hook-form'],
+				...sharedResolve(options.root ?? vite.root ?? process.cwd()),
 				...(vite.resolve ?? {}),
 			},
 			server: {

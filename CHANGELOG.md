@@ -1,5 +1,54 @@
 # Changelog
 
+## 5.1.0 (unreleased)
+
+Four entries from Gamnoid's upgrade to 5.0.0 (milestone E0). No action needed: every change is opt-in or a fix.
+The official plugins move with it: `kratosjs-plugin-2fa` 5.0.1 (works with core `^5.0.0`) and
+`kratosjs-plugin-permissions` 5.1.0 (needs core `^5.1.0`).
+
+### Added
+
+- `auth({ freshAuth: { signInCounts } })`: what a sign-in counts as for step-up. `true` (default, as in 5.0) stamps
+  the sign-in method and each passed challenge's factor; `false` stamps nothing, so a fresh-auth operation right after
+  sign-in asks for `POST /auth/confirm`; a list keeps only those methods (`['password']`: a TOTP sign-in step is no
+  `totp` step-up). With the default, a stolen password plus one observed TOTP code passes every fresh-auth check for
+  `within` after signing in; set `['password']` or `false` when 2FA guards sensitive operations. A confirmation made
+  after sign-in is now always stamped later than the session's `createdAt`. (Gamnoid E0 review)
+- `panel.use(mw, { after: 'auth' })`: middleware that runs after the auth step, with `req.auth` and its session, so
+  it can guard by session state (or rate-limit per user). On `panel.route()` routes it runs right after the route's
+  auth, before its `freshAuth`, per-user limits and schema validation; it never runs for a request auth refused.
+  (Gamnoid E0)
+- `when`: declarative field conditions for `.hidden()`, `.visible()`, `.disabled()` and `.enabled()`
+  (`when.field('status').eq('approved')`, `.in([...])`, `.filled()`, `.gt(10)`, …, `when.operation('view')`,
+  `when.recordExists()`, `when.all/any/not`). They travel as data (`hiddenWhen`, `disabledWhen`), the admin client
+  reads them without `new Function`, so they work under an admin CSP without `'unsafe-eval'`
+  (`adminCsp: base => base.replace(" 'unsafe-eval'", '')`), and the server checks them when it drops the values of
+  locked fields. Types `ConditionAst`, `FieldCondition`. A function condition under such a CSP is refused in the
+  browser and counts as absent: switch it to `when`. (Gamnoid E0)
+
+### Fixed
+
+- `kratosjs-build-admin` (and `buildAdminClient()`, `kratosAdminVite()`, `kratosViewsVite()`) under pnpm: an app that
+  does not install `react-hook-form` itself failed the production build with "failed to resolve import
+  react-hook-form from …/kratosjs-react/…", because `resolve.dedupe` looked for it from the app root. A shared id
+  (`react`, `react-dom`, `react-hook-form`) the app root cannot resolve is now aliased to the copy kratosjs-react
+  resolves; ids the app installs are deduped as before. (Gamnoid E0)
+
+### Security
+
+- `kratosjs-plugin-2fa` 5.0.1: the code that signed in no longer disables 2FA or replaces the recovery codes. The
+  settings routes take a code a second time only after a confirmation with it through `POST /auth/confirm` (the
+  admin's confirm dialog sends the request again with the same code); the sign-in's own `totp` stamp no longer
+  vouches for it. Before, a stolen password and one observed code could turn 2FA off within 90 seconds of signing
+  in. (Gamnoid E0 review)
+
+### Plugins
+
+- `kratosjs-plugin-2fa` 5.0.1: the fix above. Peer `@maxal_studio/kratosjs@^5.0.0`.
+- `kratosjs-plugin-permissions` 5.1.0: the role form's two `role` fields use `when.operation('view')` instead of
+  function conditions, so the permissions pages work under an admin CSP without `'unsafe-eval'`. Peers
+  `@maxal_studio/kratosjs@^5.1.0`, `@maxal_studio/kratosjs-react@^5.1.0`.
+
 ## 5.0.0 (2026-12-22)
 
 Every theme of the 5.0 plan is built and merged on `main`: packaging (A), fail-closed resources and data (B),

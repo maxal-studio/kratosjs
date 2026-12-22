@@ -128,6 +128,36 @@ TextInput.make('name')
 	.disabled(context => context.operation === 'view');
 ```
 
+### Conditions without code (`when`)
+
+A function condition is sent to the browser as source code and compiled there with
+`new Function`, which needs `'unsafe-eval'` in the admin's Content-Security-Policy. A `when`
+condition is data: the admin client reads it without running code, so it works under a policy
+without `'unsafe-eval'`, and the server checks it the same way.
+
+```typescript
+import { TextInput, when } from '@maxal_studio/kratosjs';
+
+TextInput.make('slug').hidden(when.operation('view'));
+TextInput.make('amount').disabled(when.field('status').eq('approved'));
+TextInput.make('reason').visible(when.all(when.field('status').eq('rejected'), when.recordExists()));
+TextInput.make('code').enabled(when.not(when.recordExists())); // set on create, locked after
+```
+
+| Condition                                                | Holds when                             |
+| -------------------------------------------------------- | -------------------------------------- |
+| `when.field(name).eq(v)` / `.ne(v)`                      | the field's value is (not) `v`         |
+| `when.field(name).in([...])` / `.notIn([...])`           | the value is (not) one of these        |
+| `when.field(name).filled()` / `.blank()`                 | the value is truthy / falsy            |
+| `when.field(name).gt(v)`, `.gte(v)`, `.lt(v)`, `.lte(v)` | the value compares so with `v`         |
+| `when.operation('create' \| 'edit' \| 'view', ...)`      | the form is in one of these operations |
+| `when.recordExists()`                                    | the form shows a stored record         |
+| `when.all(...)`, `when.any(...)`, `when.not(c)`          | all, any, or not                       |
+
+A field name may be a dot path (`meta.kind`). Conditions read the form's values, not the
+signed-in user: hide a field per user on the server (the permissions plugin's field
+permissions, or a form that differs per request).
+
 ### What the server saves
 
 The server saves only the fields the form lets the user edit. A field that is

@@ -72,6 +72,18 @@ TextInput.make('verifyReason')
 
 `c.operation` is `'create' | 'edit' | 'view'`; `c.get('field')` reads a sibling field's current value. `.visible(pred)` / `.enabled(pred)` are the negated forms (fixed in 5.0; before, a predicate there never worked). Predicates are serialized as source and run in the browser and on the server: they cannot use variables from the surrounding code.
 
+**Prefer `when` (5.1)** for `.hidden()`, `.visible()`, `.disabled()` and `.enabled()`: a declarative condition the admin client reads without `new Function`, so it works under a CSP without `'unsafe-eval'` (a predicate there is refused and silently counts as absent), and the server checks it the same way.
+
+```ts
+import { when } from '@maxal_studio/kratosjs';
+
+HiddenInput.make('role').hidden(when.operation('view'));
+TextInput.make('amount').disabled(when.field('status').eq('approved'));
+TextInput.make('reason').visible(when.all(when.field('status').in(['rejected', 'held']), when.recordExists()));
+```
+
+`when.field(name)`: `.eq/.ne(v)`, `.in/.notIn([...])`, `.filled()`, `.blank()`, `.gt/.gte/.lt/.lte(v)` (dot paths read nested values); `when.operation('create' | 'edit' | 'view', ...)`, `when.recordExists()` (edit or view), `when.all/any(...)`, `when.not(c)`. Form values only: no user or role (decide per user on the server). Not for `.readOnly()` or table columns.
+
 Select and radio options may be per request: `.options(async ({ user, em }) => ({ value: label }))` (an `async` function) is resolved on the server in the schema endpoints and before validation; the value must be one of that request's options (none resolved → no value accepted).
 
 ## Custom fields

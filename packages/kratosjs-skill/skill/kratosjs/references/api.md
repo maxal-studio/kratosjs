@@ -105,6 +105,7 @@ panel.onResponse((req, reply, { statusCode, durationMs, error }) => metrics.obse
 ```
 
 - `use()` runs after the ORM/locale context, before auth, on panel API and `panel.route()` answers only (not static files, the admin shell, preflights or the default 404). `panel.middleware([...])` sets panel-scope middleware (replaces).
+- `panel.use(mw, { after: 'auth' })` (5.1) runs after the auth step: `req.auth` (user, session with `confirmations`) is set, so it can guard by session state or rate-limit per user. Not run when auth answered 401; on `panel.route()` routes it runs right after the route's auth, before `freshAuth`, per-user limits and schema validation.
 - `onResponse` runs after the response is sent; errors in it are logged. `reply.statusCode` and `reply.getHeader(name)` read what was sent.
 
 ## Operations

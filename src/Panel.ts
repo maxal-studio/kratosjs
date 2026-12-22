@@ -296,7 +296,7 @@ export class Panel {
 	/** HTTP behavior options passed to the adapter's init() */
 	private _httpOptions: PanelHttpOptions = {};
 	private _logger?: KratosLogger;
-	private _scopedMiddleware: { middleware: KratosMiddleware; scope: MiddlewareScope }[] = [];
+	private _scopedMiddleware: { middleware: KratosMiddleware; scope: MiddlewareScope; after?: 'auth' }[] = [];
 	private _responseHooks: OnResponseHook[] = [];
 	private _inFlight = 0;
 	private _shuttingDown = false;
@@ -629,6 +629,24 @@ export class Panel {
 		return [...this._middleware, ...this.scopedMiddleware('panel')];
 	}
 
+	/** Run the `after: 'auth'` middleware of `panel.route()` routes, then the rest. */
+	private afterAuthUseStep(): KratosMiddleware {
+		return async (req, reply, next) => {
+			const list = this.getAfterAuthMiddleware('routes');
+			const run = async (index: number): Promise<void> => {
+				if (reply.sent) return;
+				if (index === list.length) return next();
+				await list[index](req, reply, () => run(index + 1));
+			};
+			await run(0);
+		};
+	}
+
+	/** `panel.use(mw, { after: 'auth' })` middleware of a scope's routes. @internal */
+	getAfterAuthMiddleware(target: 'panel' | 'routes'): KratosMiddleware[] {
+		return this.scopedMiddleware(target, 'auth');
+	}
+
 	/**
 	 * Add middleware that runs on every request of a scope, after the ORM and locale
 	 * context are set up (so `getEm()` and `t()` work) and before auth:
@@ -638,6 +656,13 @@ export class Panel {
 	 *
 	 * Respond through `reply` without calling `next()` to stop the request.
 	 *
+	 * `after: 'auth'` runs it after the auth step instead, in the full request context, so it
+	 * sees `req.auth` (the user, and the session with its `confirmations`) and can guard by
+	 * session state. It does not run when auth refused the request (401); on a route without
+	 * auth `req.auth` is unset. On `panel.route()` routes it runs right after the route's auth
+	 * (and the CSRF check of a form route), before its `freshAuth`, per-user limits, schema
+	 * validation and own middleware.
+	 *
 	 * @example
 	 * ```typescript
 	 * panel.use(async (req, reply, next) => {
@@ -646,12 +671,15 @@ export class Panel {
 	 * });
 	 * ```
 	 */
-	use(middleware: KratosMiddleware, options: { scope?: MiddlewareScope } = {}): this {
+	use(middleware: KratosMiddleware, options: { scope?: MiddlewareScope; after?: 'auth' } = {}): this {
 		const scope = options.scope ?? 'all';
 		if (scope !== 'all' && scope !== 'panel' && scope !== 'routes') {
 			throw new Error(`[kratosjs] panel.use(): scope must be 'all', 'panel' or 'routes'`);
 		}
-		this._scopedMiddleware.push({ middleware, scope });
+		if (options.after !== undefined && options.after !== 'auth') {
+			throw new Error(`[kratosjs] panel.use(): after must be 'auth' (or left out)`);
+		}
+		this._scopedMiddleware.push({ middleware, scope, ...(options.after ? { after: options.after } : {}) });
 		return this;
 	}
 
@@ -660,9 +688,9 @@ export class Panel {
 		return this.scopedMiddleware('routes');
 	}
 
-	private scopedMiddleware(target: 'panel' | 'routes'): KratosMiddleware[] {
+	private scopedMiddleware(target: 'panel' | 'routes', after?: 'auth'): KratosMiddleware[] {
 		return this._scopedMiddleware
-			.filter(entry => entry.scope === 'all' || entry.scope === target)
+			.filter(entry => (entry.scope === 'all' || entry.scope === target) && entry.after === after)
 			.map(entry => entry.middleware);
 	}
 
@@ -1378,7 +1406,9 @@ export class Panel {
 				];
 			}
 		}
-		realHandlers.unshift(...([...beforeAuth, ...routeAuth, ...afterAuth] as any[]));
+		// panel.use(mw, { after: 'auth' }) right after the route's auth (read at request time, so
+		// a use() call after this route still counts)
+		realHandlers.unshift(...([...beforeAuth, ...routeAuth, this.afterAuthUseStep(), ...afterAuth] as any[]));
 
 		this._routes.push({
 			method: method.toUpperCase() as HttpMethod,

@@ -70,6 +70,14 @@ export interface FreshAuthConfig {
 	 * outside the list are allowed: plugins and apps ask `panel.auth().assertFreshAuth(req, name)`.
 	 */
 	require?: Partial<Record<FreshAuthAction | (string & {}), boolean | FreshAuthOptions>>;
+	/**
+	 * What a sign-in counts as fresh. `true` (default): the sign-in method (`password`) and the
+	 * factors of the challenges passed (`totp` for the 2FA plugin's step). `false`: nothing, so a
+	 * fresh-auth action right after sign-in asks for `POST /auth/confirm`. A list: only those
+	 * methods (`['password']`: a TOTP sign-in step is no step-up). A confirmation made after
+	 * sign-in is always stamped later than the session's `createdAt`.
+	 */
+	signInCounts?: boolean | string[];
 }
 
 /** What a confirm method gets. */

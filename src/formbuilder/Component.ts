@@ -1,4 +1,5 @@
 import { Resolvable, SerializedComponent } from './types';
+import { isConditionAst } from './conditions.js';
 import { HasName } from './concerns/HasName';
 import { HasLabel } from './concerns/HasLabel';
 import { HasState } from './concerns/HasState';
@@ -102,8 +103,10 @@ class BaseComponent {
 
 		// Add visibility state
 		if (self._isHidden !== undefined && self._isHidden !== false) {
-			// If it's a function, serialize it as a string for runtime evaluation
-			if (typeof self._isHidden === 'function') {
+			// A `when` condition travels as data (no eval in the client); a function as source
+			if (isConditionAst(self._isHidden)) {
+				json.hiddenWhen = self._isHidden;
+			} else if (typeof self._isHidden === 'function') {
 				json.hiddenFn = self._isHidden.toString();
 			} else {
 				json.hidden = self._isHidden;
@@ -112,8 +115,9 @@ class BaseComponent {
 
 		// Add disabled state
 		if (self._isDisabled !== undefined && self._isDisabled !== false) {
-			// If it's a function, serialize it as a string for runtime evaluation
-			if (typeof self._isDisabled === 'function') {
+			if (isConditionAst(self._isDisabled)) {
+				json.disabledWhen = self._isDisabled;
+			} else if (typeof self._isDisabled === 'function') {
 				json.disabledFn = self._isDisabled.toString();
 			} else {
 				json.disabled = self._isDisabled;

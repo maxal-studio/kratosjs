@@ -160,6 +160,9 @@ export function composePanelHandler(
 	// Full request context AFTER auth so context.user is set
 	steps.push(contextRunnerStep(panel));
 
+	// panel.use(mw, { after: 'auth' }): sees req.auth and its session
+	steps.push(...panel.getAfterAuthMiddleware('panel'));
+
 	return composeHandler(steps, handler);
 }
 

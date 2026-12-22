@@ -302,6 +302,7 @@ export {
 	Tabs,
 	Tab,
 	HiddenInput,
+	when,
 } from './formbuilder';
 export {
 	traverseFormComponents,
@@ -314,6 +315,10 @@ export {
 
 export type {
 	FormContext,
+	ConditionAst,
+	ConditionOperator,
+	ConditionOperation,
+	FieldCondition,
 	SerializedComponent,
 	SerializedForm,
 	ValidationRule,

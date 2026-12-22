@@ -286,10 +286,14 @@ base-uri 'none'; form-action 'self'
   inline scripts and scripts from other origins, but a script the page already runs may turn
   a string into code (`eval`, `new Function`, `setTimeout('…')`). An HTML-injection bug in the
   admin client is then easier to turn into script execution. If your resources use no
-  functions (`visible(true)`, or a structured condition such as `{ op: 'eq', field: 'type', value: 'post' }`),
-  you can take it out with
-  `adminCsp: base => base.replace(" 'unsafe-eval'", '')`; a resource that does use one then
-  fails in the browser with a CSP error.
+  functions in the browser, you can take it out with
+  `adminCsp: base => base.replace(" 'unsafe-eval'", '')`. Field conditions then use
+  [`when`](/forms/overview#conditions-without-code-when) (`.hidden(when.operation('view'))`)
+  or a boolean; what still needs `'unsafe-eval'` is a function the admin client runs: a
+  field condition (`.hidden(fn)`, `.disabled(fn)`, `.visible(fn)`), a column formatter or
+  `.hidden(fn)` on a table column. A function that the policy refuses fails in the browser
+  with a CSP error, and its condition counts as absent (the field shows and is enabled; the
+  server still refuses to save a field it locks).
 - With `NODE_ENV=development`, `script-src` adds `'unsafe-inline'` and `connect-src` adds
   `ws: wss:`, for Vite's inline scripts and its HMR websocket.
 - `form-action 'self'`: forms post to this origin only. OAuth sign-in starts with a link
@@ -527,6 +531,24 @@ panel.onResponse((req, reply, { statusCode, durationMs, error }) => {
 `panel.use()` middleware runs after the ORM and locale context are set up and before auth.
 Scopes: `'all'` (default), `'panel'` (the panel's own API) and `'routes'` (`panel.route()`
 routes, plugins' included). `panel.middleware([...])` still sets panel-scope middleware.
+
+`panel.use(mw, { after: 'auth' })` (5.1) runs it after the auth step instead, so it sees
+`req.auth`: the user, and the session with its `confirmations`. Use it to guard by session
+state. It does not run when auth already refused the request (401); on a route without auth
+`req.auth` is unset. On `panel.route()` routes it runs right after the route's auth, before
+its `freshAuth`, per-user limits and schema validation.
+
+```typescript
+panel.use(
+	async (req, reply, next) => {
+		if (req.path.startsWith('/admin/api/billing') && !req.auth?.session?.confirmations?.totp) {
+			return reply.status(403).json({ message: 'Confirm with your authenticator', code: 'totp_required' });
+		}
+		await next();
+	},
+	{ after: 'auth', scope: 'panel' },
+);
+```
 
 | `KratosRequest`                        | `KratosReply`                                  |
 | -------------------------------------- | ---------------------------------------------- |

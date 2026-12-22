@@ -191,6 +191,16 @@ export class AuthService {
 			},
 		};
 		if (options.freshAuth?.within !== undefined) resolveFreshAuth({}, options.freshAuth.within);
+		const signInCounts = options.freshAuth?.signInCounts;
+		if (
+			signInCounts !== undefined &&
+			typeof signInCounts !== 'boolean' &&
+			!(Array.isArray(signInCounts) && signInCounts.every(name => typeof name === 'string' && name !== ''))
+		) {
+			throw new Error(
+				'[kratosjs] auth({ freshAuth: { signInCounts } }) must be true, false or a list of method names.',
+			);
+		}
 		for (const [name, value] of Object.entries(options.freshAuth?.require ?? {})) {
 			if (value !== true && value !== false && (typeof value !== 'object' || value === null)) {
 				throw new Error(
@@ -1146,6 +1156,22 @@ export class AuthService {
 		return this.completeSignIn(req, reply, guard, method, row.userId!, user, ctx, stamps);
 	}
 
+	/** The sign-in's stamps that `auth({ freshAuth: { signInCounts } })` counts as fresh. */
+	private signInStamps(names: string[]): string[] {
+		const counts = this.options.freshAuth?.signInCounts ?? true;
+		if (counts === true) return names;
+		if (counts === false) return [];
+		return names.filter(name => counts.includes(name));
+	}
+
+	/**
+	 * When a confirmation made now is stamped: later than the session's sign-in, so a stamp
+	 * newer than `createdAt` always comes from `POST /auth/confirm` (the 2FA plugin relies on it).
+	 */
+	private confirmationTime(row: StoredSession): number {
+		return Math.max(this.now(), row.createdAt.getTime() + 1);
+	}
+
 	/** Create the session: a new id (the browser's earlier session of this guard is deleted). */
 	private async completeSignIn(
 		req: KratosRequest,
@@ -1178,8 +1204,9 @@ export class AuthService {
 			lastSeenAt: new Date(now),
 			expiresAt: new Date(now + guard.idleMs),
 			absoluteExpiresAt: new Date(now + guard.absoluteMs),
-			// The sign-in method (and the challenges' factors) count as a fresh authentication
-			confirmations: Object.fromEntries([method, ...stamps].map(name => [name, now])),
+			// The sign-in method (and the challenges' factors) count as a fresh authentication,
+			// as far as `freshAuth.signInCounts` lets them
+			confirmations: Object.fromEntries(this.signInStamps([method, ...stamps]).map(name => [name, now])),
 			...(req.ip ? { ip: req.ip } : {}),
 			...(req.header('user-agent') ? { userAgent: req.header('user-agent')!.slice(0, 512) } : {}),
 			data: {},
@@ -1506,7 +1533,7 @@ export class AuthService {
 			idHash: this.options.keys.mac('auth:sessions', raw),
 			lastSeenAt: new Date(now),
 			expiresAt: new Date(Math.min(now + guard.idleMs, row.absoluteExpiresAt.getTime())),
-			confirmations: { ...row.confirmations, [method]: now },
+			confirmations: { ...row.confirmations, [method]: this.confirmationTime(row) },
 		};
 		delete next.rotatedAt;
 		// Throws when another request rotated it first: the confirmation is then not kept
@@ -1607,8 +1634,10 @@ export class AuthService {
 	async stampFreshAuth(req: KratosRequest, reply: KratosReply, method: string): Promise<string> {
 		const handle = sessionHandleOf(req);
 		if (!handle) throw new HttpError(401, t('core:auth.unauthorized_no_token'), { code: 'missing_credentials' });
-		const now = this.now();
-		handle.row = { ...handle.row, confirmations: { ...handle.row.confirmations, [method]: now } };
+		handle.row = {
+			...handle.row,
+			confirmations: { ...handle.row.confirmations, [method]: this.confirmationTime(handle.row) },
+		};
 		if (req.auth?.session) req.auth.session.confirmations = { ...handle.row.confirmations };
 		const rotated = await this.rotateSession(req, reply);
 		if (rotated) return rotated;

@@ -14,6 +14,8 @@
 // never `eval`. If a predicate can't be compiled/run we default to applying the
 // rule, so server-side enforcement never silently disappears.
 
+import { evaluateConditionAst, isConditionAst } from '../formbuilder/conditions.js';
+
 export interface ConditionContext {
 	/** All resolved field values in the current scope. */
 	data: Record<string, any>;
@@ -81,6 +83,13 @@ export function resolveValidationCondition(condition: unknown, ctx: ConditionCon
 export function evaluateFieldState(condition: unknown, ctx: ConditionContext): boolean {
 	if (condition === undefined || condition === null || condition === false) return false;
 	if (condition === true) return true;
+	if (isConditionAst(condition)) {
+		try {
+			return evaluateConditionAst(condition, ctx.data ?? {}, ctx.operation);
+		} catch {
+			return false;
+		}
+	}
 	if (typeof condition === 'string') {
 		const fn = compilePredicate(condition);
 		if (!fn) return false;
