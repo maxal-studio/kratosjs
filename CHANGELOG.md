@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.1.1 (unreleased)
+## 5.1.1 (2026-12-22)
 
 From Gamnoid's staging stack. No action needed. The plugins keep their versions (`kratosjs-plugin-2fa` 5.0.1,
 `kratosjs-plugin-permissions` 5.1.0).
