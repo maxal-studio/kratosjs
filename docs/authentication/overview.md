@@ -139,6 +139,8 @@ const auth = panel.auth(); // the auth API, once panel.auth({ ... }) is configur
 
 await auth.revokeSessions({ id: user.id }); // every session and access token of the user
 await auth.revokeSessions({ id: user.id }, { tokens: false }); // sessions only
+await auth.revokeOtherSessions(req); // every session of the request's user but this one ("sign out other devices")
+await auth.revokeOtherSessions(req, { tokens: true }); // ... and every access token of the user
 await auth.listSessions({ id: user.id }); // for a "where you're signed in" page
 await auth.rotateSession(req, reply); // a new id for this request's session (returns the new CSRF token)
 await auth.forgetUser({ id: user.id }); // sessions, tokens and linked identities of a user you delete yourself
@@ -148,6 +150,11 @@ They take effect on the user's next request. `{ id }` is a user of the panel gua
 pass `{ users: 'players', id }` for another source. Deleting a user through its resource
 forgets their sessions by itself. The admin client signs out of every browser with
 `POST /auth/logout` and `{ "everywhere": true }`.
+
+`revokeOtherSessions(req)` keeps the request's own session (found by its id, never by when it
+was created) and ends the user's other sessions of every guard, sign-ins half done included. It
+answers `401` for a request without a session (a token) and `409 session_rotated` when the
+request came with an id another request renewed a moment ago.
 
 `revokeSessions` ends the current browser's session too. After a privilege change of the
 signed-in user themself (a role change), `rotateSession` is enough: the old id keeps working

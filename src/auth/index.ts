@@ -12,6 +12,7 @@ export type {
 	AuthHooks,
 	AuthHookContext,
 	AuthChallengeProvider,
+	ChallengeVerdict,
 	LoginResult,
 	RequestAuth,
 	SignInSessionInfo,

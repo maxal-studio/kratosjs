@@ -2,6 +2,7 @@ import type { AuthUser } from '../auth/types';
 import type { TableBuilder } from '../tablebuilder/table/TableBuilder';
 import type { Action, ActionState } from '../tablebuilder/table/actions/Action';
 import type { SerializedTable } from '../tablebuilder/types';
+import type { ActionHandler } from './types';
 
 /** The key of the per-row action states in list answers. */
 export const ROW_ACTIONS_KEY = '__actions';
@@ -61,6 +62,18 @@ export function actionsNamed(table: TableBuilder, name: string): Action[] {
 	return [...table.getActions(), ...table.getBulkActions(), ...table.getHeaderActions()].filter(
 		action => action.getName() === name,
 	);
+}
+
+/**
+ * The inline handler (`Action.action(fn)`) of the first of these actions that has one. Core
+ * runs it when the resource's static `actions()` has no handler of that name.
+ */
+export function inlineActionHandler(actions: Action[]): ActionHandler | undefined {
+	for (const action of actions) {
+		const handler = action.getHandler() ?? action.getActionCallback();
+		if (handler) return handler as ActionHandler;
+	}
+	return undefined;
 }
 
 /** {@link actionAllowedFor} for every action of the list (all must allow the run). */

@@ -17,7 +17,15 @@ import { t } from '../i18n/serverT.js';
 import { getLogger } from '../http/logger.js';
 import { ChallengeAttemptLimiter, type ChallengeAttemptLimits } from './ChallengeAttemptLimiter.js';
 import type { AuthStore, StoredSession, StoredToken } from './store/types.js';
-import type { AuthChallengeProvider, AuthHookContext, AuthHooks, AuthUser, LoginResult, RequestAuth } from './types.js';
+import type {
+	AuthChallengeProvider,
+	AuthHookContext,
+	AuthHooks,
+	AuthUser,
+	ChallengeVerdict,
+	LoginResult,
+	RequestAuth,
+} from './types.js';
 import type { BoundUserSource } from './users.js';
 import type { ResolvedGuard, ResolvedSessionGuard, ResolvedTokenGuard } from './guards.js';
 import { SignInRefusal, type FactorBudget, type SignInMethod } from './methods.js';
@@ -161,6 +169,15 @@ export class AuthService {
 		const key = (method: string, source: string, id: string) => `factor:${method}:${source}:${id}`;
 		const wait = (resetAt: number) => Math.max(1, (resetAt - Date.now()) / 1000);
 		this.factors = {
+			// One increment counts the attempt before its check: of parallel guesses, at most `max`
+			// see a count within the budget (the store's increment is atomic)
+			reserve: async (method, source, id) => {
+				const entry = await options.store.counters.increment(key(method, source, id), windowMs);
+				return entry.count > max ? wait(entry.resetAt) : null;
+			},
+			release: async (method, source, id) => {
+				await options.store.counters.decrement?.(key(method, source, id));
+			},
 			blocked: async (method, source, id) => {
 				const entry = await options.store.counters.get(key(method, source, id));
 				return entry && entry.count >= max ? wait(entry.resetAt) : null;
@@ -247,6 +264,38 @@ export class AuthService {
 		const tokens = options.tokens === false ? 0 : await this.options.store.tokens.deleteForUser(source, id);
 		this.dropCachedUser(source, id);
 		await this.events.emit('session_revoked', { userSource: source, userId: id, sessions, tokens });
+		return { sessions, tokens };
+	}
+
+	/**
+	 * End every session of the request's user except the request's own ("sign out my other
+	 * devices", after a password change): the current session is the one whose id the request
+	 * presented, never matched by time. Pending sign-ins and OAuth flows of the user end too.
+	 * Personal access tokens are kept unless `{ tokens: true }`. Takes effect on those sessions'
+	 * next request. A request without a session (a token, signed out) answers 401
+	 * `missing_credentials`; a session renewed by another request a moment ago (an id in its
+	 * 10 s grace) answers 409 `session_rotated`, since its successor would otherwise end too.
+	 */
+	async revokeOtherSessions(
+		req: KratosRequest,
+		options: { tokens?: boolean } = {},
+	): Promise<{ sessions: number; tokens: number }> {
+		const handle = sessionHandleOf(req);
+		const auth = req.auth;
+		if (!handle || !auth?.session) {
+			throw new HttpError(401, t('core:auth.unauthorized_no_token'), { code: 'missing_credentials' });
+		}
+		if (handle.row.rotatedAt) {
+			throw new HttpError(409, t('core:auth.session_rotated'), { code: 'session_rotated' });
+		}
+		const source = auth.userSource;
+		const id = String(auth.user.id);
+		const sessions = await this.options.store.sessions.deleteForUser(source, id, { exceptIdHash: handle.idHash });
+		const tokens = options.tokens === true ? await this.options.store.tokens.deleteForUser(source, id) : 0;
+		this.dropCachedUser(source, id);
+		if (sessions + tokens > 0) {
+			await this.events.emit('session_revoked', { userSource: source, userId: id, sessions, tokens });
+		}
 		return { sessions, tokens };
 	}
 
@@ -975,7 +1024,8 @@ export class AuthService {
 		// A challenge of a confirm method's factor (TOTP) shares that factor's budget per user
 		const factor = this.confirmMethodForChallenge(type);
 		if (factor) {
-			const blocked = await this.factors.blocked(factor.name, row.userSource, row.userId!);
+			// Reserved before the check: parallel answers can't each find the budget open
+			const blocked = await this.factors.reserve(factor.name, row.userSource, row.userId!);
 			if (blocked !== null) {
 				return fail(
 					new TooManyRequestsError(
@@ -991,6 +1041,7 @@ export class AuthService {
 		const source = this.options.users[guard.users];
 		const entity = await source.findById(row.userId!);
 		if (!entity || (!source.foundIsSerialized && !(await source.canSignIn(entity)))) {
+			if (factor) await this.factors.release(factor.name, row.userSource, row.userId!);
 			await this.deletePending(req, reply, guard);
 			return fail(
 				new HttpError(403, t('core:auth.account_disabled'), { code: 'account_disabled' }),
@@ -999,12 +1050,11 @@ export class AuthService {
 		}
 		// The user as the sign-in left it (afterAuthenticate changes are kept)
 		const user = (row.data.user as AuthUser) ?? (await source.serialize(entity));
-		let ok: boolean;
+		let verdict: boolean | ChallengeVerdict;
 		try {
-			ok = await challenge.verify(user, payload, ctx);
+			verdict = await challenge.verify(user, payload, ctx);
 		} catch (error) {
-			// A check that throws still spends an attempt of the factor's budget
-			if (factor) await this.factors.failed(factor.name, row.userSource, row.userId!);
+			// A check that throws still spends the attempt reserved in the factor's budget
 			await this.runHook('onLoginFailure', error, ctx);
 			await this.events.emit('sign_in_failed', {
 				guard: guard.name,
@@ -1018,8 +1068,10 @@ export class AuthService {
 			});
 			throw error;
 		}
+		// `{ passed, confirms }`: an object is judged by `passed` (never by being truthy)
+		const ok = typeof verdict === 'object' && verdict !== null ? verdict.passed === true : !!verdict;
 		if (!ok) {
-			if (factor) await this.factors.failed(factor.name, row.userSource, row.userId!);
+			// The attempt was counted by the reservation
 			return fail(
 				new HttpError(401, t('core:auth.verification_failed'), { code: 'verification_failed' }),
 				'verification_failed',
@@ -1044,12 +1096,33 @@ export class AuthService {
 		});
 
 		const remaining = pending.slice(1);
-		const passed = [...(Array.isArray(row.data.passed) ? (row.data.passed as string[]) : []), type];
+		const passedBefore = Array.isArray(row.data.passed) ? (row.data.passed as string[]) : [];
+		const passed = [...passedBefore, type];
+		// What the step counts as fresh: its factor's confirm method, unless the verdict says
+		// otherwise (a recovery code is a way back in, not a TOTP confirmation)
+		const confirms = typeof verdict === 'object' && verdict !== null ? verdict.confirms : undefined;
+		const stamp =
+			confirms === false
+				? undefined
+				: typeof confirms === 'string' && confirms !== ''
+					? NOT_A_CONFIRMATION.has(confirms)
+						? undefined
+						: confirms
+					: this.confirmMethodForChallenge(type)?.name;
+		const stamps = [
+			...(Array.isArray(row.data.stamps)
+				? (row.data.stamps as string[])
+				: passedBefore.flatMap(passedType => {
+						const confirm = this.confirmMethodForChallenge(passedType);
+						return confirm ? [confirm.name] : [];
+					})),
+			...(stamp ? [stamp] : []),
+		];
 		if (remaining.length > 0) {
 			const next = this.challenges.get(remaining[0]);
 			const now = this.now();
 			await this.options.store.sessions.update(idHash, {
-				data: { ...row.data, pending: remaining, passed },
+				data: { ...row.data, pending: remaining, passed, stamps },
 				lastSeenAt: new Date(now),
 				expiresAt: new Date(Math.min(now + stepMs(next), row.absoluteExpiresAt.getTime())),
 			});
@@ -1065,11 +1138,7 @@ export class AuthService {
 			path: '/',
 			...(guard.domain ? { domain: guard.domain } : {}),
 		});
-		// The challenges passed count as fresh for the confirm methods of their factor
-		const stamps = passed.flatMap(passedType => {
-			const confirm = this.confirmMethodForChallenge(passedType);
-			return confirm ? [confirm.name] : [];
-		});
+		// The challenges passed count as fresh for the confirm methods of their factor (`stamps`)
 		return this.completeSignIn(req, reply, guard, method, row.userId!, user, ctx, stamps);
 	}
 
@@ -1492,7 +1561,9 @@ export class AuthService {
 		const auth = req.auth!;
 		const userId = String(auth.user.id);
 		const who = { guard: auth.guard, userSource: auth.userSource, userId, method: method.name, ip: req.ip };
-		const blocked = await this.factors.blocked(method.name, auth.userSource, userId);
+		// Reserved before the check (one atomic increment): parallel wrong answers can't each
+		// find the budget open
+		const blocked = await this.factors.reserve(method.name, auth.userSource, userId);
 		if (blocked !== null) {
 			await this.events.emit('fresh_auth_failed', { ...who, reason: 'rate_limited' });
 			throw new TooManyRequestsError(t('core:auth.too_many_attempts'), {
@@ -1514,7 +1585,7 @@ export class AuthService {
 			}
 		}
 		if (!ok) {
-			await this.factors.failed(method.name, auth.userSource, userId);
+			// Already counted by the reservation
 			await this.events.emit('fresh_auth_failed', { ...who, reason: 'verification_failed' });
 			if (thrown instanceof HttpError) throw thrown;
 			throw new HttpError(401, t('core:auth.verification_failed'), { code: 'verification_failed' });

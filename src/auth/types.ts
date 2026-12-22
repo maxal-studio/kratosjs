@@ -138,13 +138,32 @@ export interface AuthHooks {
  * hook + challenge engine. A plugin registers one of these (via
  * `panel.registerAuthChallenge`) to add a verification step without touching any AuthProvider.
  */
+/**
+ * A challenge answer with what it proved. A passed step of a confirm method's factor (the
+ * method whose `challengeTypes` include the step's type) stamps that method as freshly
+ * confirmed on the new session; `confirms` changes that: a name stamps that name instead
+ * (`'recovery'`: a recovery code signs the user in but is not a fresh `totp`), `false` stamps
+ * nothing.
+ */
+export interface ChallengeVerdict {
+	passed: boolean;
+	confirms?: string | false;
+}
+
 export interface AuthChallengeProvider {
 	/** Unique challenge type identifier, e.g. 'email-code'. */
 	type: string;
 	/** Whether this challenge must be satisfied for the given user. */
 	isRequired(user: AuthUser, ctx: AuthHookContext): boolean | Promise<boolean>;
-	/** Verify the user's response to the challenge. Return true to pass. */
-	verify(user: AuthUser, payload: unknown, ctx: AuthHookContext): boolean | Promise<boolean>;
+	/**
+	 * Verify the user's response to the challenge. Return true to pass, or a
+	 * {@link ChallengeVerdict} to say what the answer proved (a recovery code is not a TOTP code).
+	 */
+	verify(
+		user: AuthUser,
+		payload: unknown,
+		ctx: AuthHookContext,
+	): boolean | ChallengeVerdict | Promise<boolean | ChallengeVerdict>;
 	/** Optional non-secret data sent to the client with the challenge. Never secrets. */
 	getChallengeData?(user: AuthUser, ctx: AuthHookContext): unknown | Promise<unknown>;
 	/**

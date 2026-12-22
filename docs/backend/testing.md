@@ -25,7 +25,10 @@ await panel.stop({ closeDatabase: true });
 - Use a throw-away database (SQLite `:memory:`, or a test schema) with
   `{ migrate: false, updateSchema: true }`, or run your migrations.
 - `InMemoryHttpAdapter` is a framework-free adapter built on `node:http`; use your app's own
-  adapter instead when the test covers framework middleware.
+  adapter instead when the test covers framework middleware. It listens on `127.0.0.1` unless
+  `panel.http({ host })` says otherwise (5.0; it used every address, and on macOS another test
+  server on `127.0.0.1` and the same port could answer its requests). With your own adapter,
+  set `panel.http({ host: '127.0.0.1' })` in tests for the same reason.
 
 ## Signing in and calling the API
 
@@ -64,7 +67,9 @@ const health = await client.get('/healthz', { root: true });
 
 A two-step sign-in (2FA) answers with a challenge instead of a session (`session.challenge`):
 post the code to `/auth/challenge` with `client.post` and the session cookie is stored from
-that answer.
+that answer. The client keeps the pending sign-in's CSRF token for `/auth/challenge`, so other
+calls in between (`GET /auth/me`, which answers `401` with a sign-in token) don't make the
+answer fail with `419` (5.0).
 
 ```typescript
 // Skip the sign-in form: a session row is created for the user directly

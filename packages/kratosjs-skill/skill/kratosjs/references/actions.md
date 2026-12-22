@@ -7,6 +7,8 @@ Actions have two halves that link by **name**:
 
 Keep both in `src/actions/` and import them into the resource.
 
+A handler can also sit on the builder: `Action.make('pin').action(async ({ records, formData, user }) => ({ message: 'Pinned' }))` (5.0). Core runs it when `static actions()` has no handler of that name (a static one wins); it gets the same data and answers the same way. Before 5.0 such inline handlers never ran (they went to an `ActionRegistry` core never read; `ActionRegistry` is deprecated). Prefer `static actions()` for handlers shared by several actions or tested on their own.
+
 ```ts
 // src/actions/productActions.ts
 import { Action, BulkAction, FormBuilder, TextInput, type ActionHandler } from '@maxal_studio/kratosjs';

@@ -174,7 +174,11 @@ secret)`; abilities default to none, `'*'` only when given; creation limited to 
   `fresh_auth_passed`/`fresh_auth_failed { method, reason }`, `password_reset_requested`,
   `password_reset_failed { reason }`, `password_reset_completed`, `email_change_requested`,
   `email_changed` (snake_case like the G1b events, not the plan's dotted names).
-- **Service API:** `revokeSessions({ users, id }, { tokens })`, `forgetUser(user)` (also called
+- **Service API:** `revokeSessions({ users, id }, { tokens })`, `revokeOtherSessions(req, { tokens? })`
+  (W7: every session of the request's user, all guards and stages, but the one whose id hash
+  the request presented, `deleteForUser(…, { exceptIdHash })`; tokens only with `tokens: true`;
+  401 `missing_credentials` without a session, 409 `session_rotated` for an id in its rotation
+  grace; drops the user's cache entries, emits `session_revoked`), `forgetUser(user)` (also called
   when a resource deletes an entity of an `entityUsers` source), `rotateSession(req, reply)`,
   `listSessions(user)`, `tokens.create({ guard, user, name, abilities, expiresIn })` /
   `tokens.list(user)` / `tokens.revoke(id, user?)`, `deriveKey(purpose)` / `deriveKeys(purpose)`,
@@ -183,7 +187,11 @@ options | name)`, `isFresh`, `registerConfirmMethod`, `listConfirmMethods`, `sta
   `confirm`. `forgetUser` is one `store.deleteUser()` (one transaction on SQL).
 - **Fresh auth (#8, #38).** `session.confirmations` maps a method name to when it was last
   proved: sign-in stamps the method and every confirm method whose `challengeTypes` include a
-  passed challenge; `POST /auth/confirm` stamps one and rotates the session. `acting_as` never
+  passed challenge, unless the challenge's `verify` answered a `ChallengeVerdict` `{ passed,
+confirms }` (W7: `confirms: 'recovery'` stamps that name instead, `false` stamps nothing;
+  kept per pending row in `data.stamps`; an object is judged by `passed`, never by being truthy;
+  `acting_as` is never stamped). The 2FA plugin should answer `{ passed: true, confirms:
+'recovery' }` for a recovery code (taken as recommended, owner to confirm); `POST /auth/confirm` stamps one and rotates the session. `acting_as` never
   counts; a token request is never fresh (403 `fresh_auth_required`, `details.reason: 'token'`).
   Required by `panel.route(…, { freshAuth })`, `requireFreshAuth(panel, opts)`,
   `Action.requireFreshAuth()` (checked in `CrudController.handleAction` for every action of that
@@ -210,8 +218,17 @@ options | name)`, `isFresh`, `registerConfirmMethod`, `listConfirmMethods`, `sta
   GitHub is not one (no re-login parameter): a GitHub-only user without `emailCode()` still gets
   `enrolment_required`. The admin's confirm dialog shows a redirect method as a button that
   goes to the provider and comes back to the page.
-- **Factor budget.** `factor:<method>:<source>:<id>` on `store.counters`, max 10 per 900 s:
-  `blocked` (count ≥ max → 429) before the check, `failed` increments, `succeeded` resets. Shared
+- **Factor budget.** `factor:<method>:<source>:<id>` on `store.counters`, max 10 per 900 s.
+  `reserve` (W7, security) counts the attempt with one atomic `counters.increment` **before** the
+  check (count > max → 429), so of parallel guesses at most `max` are checked; a wrong answer
+  needs nothing more, `succeeded` resets, `release` (a `decrement`) gives back an attempt that was
+  not checked (a disabled account in a challenge). `blocked` (read only) and `failed` stay for
+  plugins but race (`blocked` then `failed` lets every parallel guess through): the 2FA and
+  profile plugins must move to `reserve`. The MikroORM store reads the count back after its
+  `hits = hits + 1`, so in a burst it may see a later count and refuse a little early (never late).
+  Core uses `reserve` in password sign-in, `POST /auth/confirm`, sign-in challenges of a confirm
+  method's factor and the OAuth confirm callback; `startConfirm` of a redirect method only reads
+  `blocked`. Shared
   by password sign-in (only when `loginAttempts` is on), `/auth/confirm`, and sign-in challenges
   of a confirm method's `challengeTypes`. Password sign-in with an unknown email spends a budget
   of its own (`factor:password:<source>:unknown:<sha256(source\0email)>`), so with
@@ -249,6 +266,10 @@ redirect, redirectUri, initiator? }`), raw id in the HttpOnly Lax `kratos_oauth_
 - `memoryUsers()` never rehashes (`rehash: false`), so cheap test hashes stay cheap; it has
   `setPasswordHash`/`setEmail` for reset and email-change tests.
 - Mail (`send`) runs after the answer (`afterResponse`): tests wait a tick (`setImmediate`).
+- `GET /auth/me` during a pending sign-in answers 401 with the **flow** token in
+  `details.csrfToken`; the pending cookie and its token stay valid. A client that takes that
+  token for `POST /auth/challenge` gets 419; `GET /auth/csrf` gives the pending one as
+  `pendingCsrfToken`. The test client keeps it separately (W7; the React client retries with it).
 - Tests never hit the network: OAuth tests pass `fetch` stubs (`test/oauthStub.ts`).
 - OAuth confirm exists only for Google (and other providers with `spec.reauthenticates`): a
   GitHub-only user without `emailCode()` gets `enrolment_required` and cannot pass a fresh-auth
@@ -258,11 +279,13 @@ redirect, redirectUri, initiator? }`), raw id in the HttpOnly Lax `kratos_oauth_
 - Code and reset addresses must match `ADDRESS` (`src/auth/codes.ts`): no spaces and none of
   `<>()[]\,;:"`, so a mailer never reads one as a list or a display name.
 - Views without `panel.auth()` still get a CSRF token (flow cookie, a random per-process key).
-- The 4.x shared view prop `csrf` is `csrfToken`; the profile plugin's
-  `getAuthManager().revokeSessions/renewSession` must move to `panel.auth()` (theme E).
+- The 4.x shared view prop `csrf` is `csrfToken`.
 
 ## Tests
 
+- Core (W7): `factorBudgetRace` (parallel guesses on Memory and SQLite stores), `revokeOtherSessions`,
+  `challengeConfirms` (recovery-code verdicts), `challengeAfterMe` (and the contract suite's
+  "keeps a pending sign-in across GET /auth/me").
 - Core (G2): `emailCode`, `passwordReset`, `freshAuth`, `oauthGoogle`, `oauthGithub`,
   `identityLinking`; `memoryAuthStore`/`authStore.sqlite` (`deleteUser`). Wave 6: `oauthGoogle`
   ("a confirm method for fresh auth"), `oauthGithub` (not a confirm method), `oauthJwks`,

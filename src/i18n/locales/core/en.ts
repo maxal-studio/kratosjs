@@ -88,6 +88,7 @@ const en = {
 	'auth.invalid_redirect': 'Invalid redirect address',
 	'auth.oauth_failed': 'OAuth authentication failed',
 	'auth.unauthorized_no_token': 'Unauthorized: sign in first',
+	'auth.session_rotated': 'This session was just renewed: try again',
 	'auth.unauthorized_invalid_token': 'Unauthorized: the session or token is invalid or has expired',
 	'auth.csrf_mismatch': 'CSRF token mismatch',
 	'auth.unknown_guard': 'Unknown guard "{guard}"',

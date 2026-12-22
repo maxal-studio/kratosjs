@@ -23,6 +23,7 @@ import { getLogger } from '../../http/logger';
 import {
 	actionsAllowedFor,
 	actionsNamed,
+	inlineActionHandler,
 	actionStatesFor,
 	conditionalRecordActions,
 	hasConditionalRecordActions,
@@ -800,8 +801,11 @@ export class CrudController {
 				return;
 			}
 
-			// Get the action handler
-			const handler = registered.actions[action];
+			// The handler: the resource's static actions() entry, else the inline `.action()`
+			// handler of the table's action of that name (static wins when both exist)
+			const table = this.panel.resourceTable(registered);
+			const sameName = actionsNamed(table, action);
+			const handler = registered.actions[action] ?? inlineActionHandler(sameName);
 
 			if (!handler) {
 				sendError(reply, new NotFoundError(t('core:action.handler_not_found', { action })));
@@ -845,9 +849,7 @@ export class CrudController {
 
 			// The action's builder (its form's options), and every action of that name: the
 			// request names no kind, so a row and a bulk action of one name must all allow it
-			const table = this.panel.resourceTable(registered);
 			const builder = actionBuilderFor(table, definition);
-			const sameName = actionsNamed(table, action);
 
 			// An action that asks for fresh authentication (every kind of that name)
 			await this.assertActionsFresh(req, sameName);

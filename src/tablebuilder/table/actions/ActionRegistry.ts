@@ -2,8 +2,11 @@ import { ActionHandler } from './Action';
 import { BulkActionHandler } from './BulkAction';
 
 /**
- * Global registry for action handlers
- * Stores action handlers that can be executed on the backend
+ * Global registry of inline action handlers by bare name.
+ *
+ * @deprecated Core never reads it (names would collide across resources): the action endpoint
+ * runs a resource's static `actions()` handler, else the inline `Action.action()` handler of
+ * that resource's table. Kept for compatibility; to be removed in a later major.
  */
 class ActionRegistryClass {
 	private handlers: Map<string, ActionHandler | BulkActionHandler> = new Map();

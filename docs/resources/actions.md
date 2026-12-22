@@ -191,7 +191,7 @@ BulkAction.make('export').deselectRecordsAfterCompletion(false); // Keep selecti
 
 ## Action Handlers
 
-Actions are handled in the resource's `actions()` method:
+Actions are handled in the resource's `actions()` method (or inline, see below):
 
 ```typescript
 import type { ActionHandler } from '@maxal_studio/kratosjs';
@@ -224,6 +224,25 @@ static actions(): Record<string, ActionHandler> {
 	};
 }
 ```
+
+### Inline handlers
+
+A handler can also be given on the action itself with `.action()`. It receives the same
+`ActionHandlerData` and answers the same way. The server runs it when `actions()` has no
+handler of that name; a handler in `actions()` wins when both exist.
+
+```typescript
+Action.make('pin')
+	.label('Pin')
+	.action(async ({ records = [], em }) => {
+		for (const record of records) record.pinned = true;
+		await em!.flush();
+		return { message: `${records.length} pinned` };
+	});
+```
+
+Before 5.0 an inline handler never ran (the action answered `404`); `ActionRegistry`, where
+they were kept, is deprecated and not read by the server.
 
 ### Redirect Actions
 

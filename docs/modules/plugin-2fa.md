@@ -35,7 +35,7 @@ TOTP (Google Authenticator) two-factor auth for a KratosJs panel, built only on 
 - Migrations: `Migration20260101000000CreateUserTwoFactor`, `Migration20261215000000AddLastUsedStep`, `Migration20261218000000AddRecoveryCodes`
 - TOTP helpers from `src/totp.ts`
 - `reset(userId, em = panel.getEm()): Promise<boolean>` (`:380`) — `nativeDelete` of the user's row; true when a row was removed. No sessions end, no event (use `resetAction` for that).
-- `resetAction({ authorize, reason = true, name = 'reset-2fa', userSource? }): Action` (`:404`) — an admin row action: `visible` and the handler both call `authorize(actor, record)` (403 `not_allowed`), the handler calls `panel.auth().assertFreshAuth(req, '2fa.reset')`, needs a non-empty `formData.reason` (400 `reason_required`), then per record `reset()`, `panel.auth().revokeSessions({ users, id })` and emits `two_factor_reset`. **Core runs only handlers returned by the resource's static `actions()`** (an `Action`'s own `.action()` handler goes to an unused `ActionRegistry`): apps wire it as `static actions() { return { [a.getName()]: a.getHandler()! } }`.
+- `resetAction({ authorize, reason = true, name = 'reset-2fa', userSource? }): Action` (`:404`) — an admin row action: `visible` and the handler both call `authorize(actor, record)` (403 `not_allowed`), the handler calls `panel.auth().assertFreshAuth(req, '2fa.reset')`, needs a non-empty `formData.reason` (400 `reason_required`), then per record `reset()`, `panel.auth().revokeSessions({ users, id })` and emits `two_factor_reset`. Core 5.0 runs an action's inline `.action()` handler when the resource's static `actions()` has none of that name (W7; before, only `static actions()` handlers ran), so the README's `static actions() { return { [a.getName()]: a.getHandler()! } }` wiring is optional.
 - `reencryptAll(em = panel.getEm().fork(), { batchSize = 200 }): Promise<{ checked, secrets, recoveryCodes, failed }>` (`:468`) — batched by `id`; re-wraps every secret and `pendingRecoveryCodes` that opened with a non-current key (or plaintext) through a conditional `nativeUpdate` on the old values. No CLI: an app runs it from a script after `panel.start(0)`.
 - **There is no public `verify(userId, code)` method.** Code checking is private (`useCode`, `:746`); outside sign-in it is reached through `POST /auth/confirm` (method `totp`) and the settings routes.
 
@@ -47,9 +47,9 @@ Registration order is the order core evaluates them at login (core `AuthService.
 2. `2fa-enroll` (`:274`, `ttlSeconds` 30 min): required when `options.required` says so and the user is not enabled. `getChallengeData` creates/keeps a pending secret and returns `{ secret, otpauthUrl, qrDataUrl }`. `verify` accepts `{ code }` (TOTP only), then sets `enabled`, stores recovery-code hashes and an encrypted copy in `pendingRecoveryCodes` via a conditional `nativeUpdate` on `enabled: false`.
 3. `2fa-recovery-codes` (`:320`, 30 min): required when `pendingRecoveryCodes` is set, or when the user is about to enrol. Data `{ recoveryCodes }`; `verify` needs `{ acknowledged: true }` and clears `pendingRecoveryCodes`.
 
-**Confirm method** (`:254`): `panel.registerConfirmMethod({ name: 'totp', challengeTypes: ['2fa-totp'], isAvailable, verify })`. `isAvailable` = an enabled row; `verify` = `useCode(..., { recovery: false })` — **recovery codes are refused for step-up**. Because `challengeTypes` lists `2fa-totp`, core counts that sign-in step on the same factor budget and stamps the session fresh for `totp` when it passes (a recovery code at sign-in stamps it too: core's behaviour).
+**Confirm method** (`:254`): `panel.registerConfirmMethod({ name: 'totp', challengeTypes: ['2fa-totp'], isAvailable, verify })`. `isAvailable` = an enabled row; `verify` = `useCode(..., { recovery: false })` — **recovery codes are refused for step-up**. Because `challengeTypes` lists `2fa-totp`, core counts that sign-in step on the same factor budget and stamps the session fresh for `totp` when it passes. A recovery code at sign-in stamps it too today: core 5.0 (W7) lets `verify` answer `{ passed: true, confirms: 'recovery' }` to stamp `recovery` instead; the plugin's `2fa-totp` `verify` must return that for a recovery code (taken as recommended, owner to confirm; plugin change pending).
 
-**Attempt budget** (Gamnoid #38): one per user per factor, core's `panel.auth().factors` (`factor:totp:<source>:<id>` on `store.counters`, `auth({ factorAttempts })`, default 10 / 15 min), shared by the `2fa-totp` sign-in step, `POST /auth/confirm` and the settings routes (`checkManageCode` `:778`: `blocked` → `useCode` → `failed` / `succeeded`, same order as core's confirm). The sign-in step also keeps core's per-challenge limit (`challengeAttempts`).
+**Attempt budget** (Gamnoid #38): one per user per factor, core's `panel.auth().factors` (`factor:totp:<source>:<id>` on `store.counters`, `auth({ factorAttempts })`, default 10 / 15 min), shared by the `2fa-totp` sign-in step, `POST /auth/confirm` and the settings routes (`checkManageCode` `:778`: `blocked` → `useCode` → `failed` / `succeeded`). Core 5.0 (W7) moved its own checks to `factors.reserve()` (an atomic count before the check); the settings routes should do the same (`reserve` → `useCode` → `succeeded`). The sign-in step also keeps core's per-challenge limit (`challengeAttempts`).
 
 ## Routes (all `adminRoute(panel)` = base path + ORM context + auth; `src/TwoFactorPlugin.ts:355-377`)
 
@@ -88,7 +88,7 @@ Migrations are registered only when `panel.getDriverKind() === "sql"` (`src/TwoF
 ## Extension points
 
 - Add a challenge UI: core matches the server `type` to the client `authChallenges` key (`src/client/index.ts:14-24`); keep both in sync.
-- Support tooling: `plugin.resetAction({ authorize })` on the user resource (wire the handler through `actions()`), or `plugin.reset(userId, em)` from your own code.
+- Support tooling: `plugin.resetAction({ authorize })` in the user resource's table (core 5.0 runs its inline handler; `actions()` wiring optional), or `plugin.reset(userId, em)` from your own code.
 - Step-up for app routes: `requireFreshAuth(panel, { methods: ['totp'] })`.
 - Shared limits across instances: they live in the auth store's counters (`auth({ store })`).
 
@@ -104,8 +104,8 @@ Migrations are registered only when `panel.getDriverKind() === "sql"` (`src/TwoF
 - `reset()` defaults to `panel.getEm()`, the global EM (core `src/panel/OrmManager.ts:135-137`). Outside a request context MikroORM's global-context check may refuse it; pass a forked EM from scripts.
 - Pending challenge list is decided at login, so enrolling mid-login does not add `2fa-totp` to the same login.
 - `handleEnable` uses a TOTP code against the pending secret, so the same code can't be reused right after to disable (step already claimed).
-- Core checks the factor budget before verifying and counts after (sign-in, confirm and these routes alike): parallel requests can each be verified before any is counted.
-- In `test/realFlow.test.ts`, a `GET /auth/me` between `login()` and `POST /auth/challenge` made the challenge answer 419 (test client / pending-cookie interplay, not investigated).
+- The settings routes check the factor budget with `blocked` and count after (`failed`): parallel requests can each be verified before any is counted. Core's sign-in step and `POST /auth/confirm` reserve first since W7; move `checkManageCode` to `factors.reserve()`.
+- A `GET /auth/me` between `login()` and `POST /auth/challenge` made the challenge answer 419 in `test/realFlow.test.ts`: core's test client took `/auth/me`'s signed-out flow token for the challenge. Fixed in core's `createTestClient` (W7); the server never changed the pending sign-in.
 
 ## Dependency on core
 

@@ -400,12 +400,13 @@ export class OAuthFlows {
 		const userId = flow.row.userId!;
 		const initiator = await this.initiatorOf(req, flow);
 		const who = { guard, userSource, userId, method: oauth.name, ip: req.ip };
-		if ((await this.auth.factors.blocked(oauth.name, userSource, userId)) !== null) {
+		// Reserved before the checks (one atomic increment), like POST /auth/confirm
+		if ((await this.auth.factors.reserve(oauth.name, userSource, userId)) !== null) {
 			await this.auth.events.emit('fresh_auth_failed', { ...who, reason: 'rate_limited' });
 			throw new OAuthError('too_many_attempts');
 		}
 		const refuse = async (code: string) => {
-			await this.auth.factors.failed(oauth.name, userSource, userId);
+			// The attempt was counted by the reservation
 			await this.auth.events.emit('fresh_auth_failed', { ...who, reason: 'verification_failed' });
 			return new OAuthError(code);
 		};

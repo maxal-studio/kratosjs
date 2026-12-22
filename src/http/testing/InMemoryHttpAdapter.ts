@@ -80,7 +80,10 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 
 		applyServerTimeouts(this.server, this.ctx.server);
 		await new Promise<void>(resolve => {
-			this.server!.listen(port, this.ctx.server?.host, () => {
+			// Loopback unless a host is configured: the test client connects to 127.0.0.1, and on
+			// macOS another process binding 127.0.0.1 on a port held on the wildcard address gets
+			// that port's loopback requests (a test answered by another worker's server)
+			this.server!.listen(port, this.ctx.server?.host ?? '127.0.0.1', () => {
 				callback?.();
 				resolve();
 			});

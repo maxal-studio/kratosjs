@@ -33,6 +33,7 @@ from the code with file:line citations, so you can change one module without rea
 | Two-factor plugin (separate repo)                                         | `~/Sites/kratosjs-plugin-2fa`                                                                                                 | [plugin-2fa](./modules/plugin-2fa.md)                 |
 | Logging plugin (separate repo)                                            | `~/Sites/kratosjs-plugin-logging`                                                                                             | [plugin-logging](./modules/plugin-logging.md)         |
 | Permissions plugin (separate repo)                                        | `~/Sites/kratosjs-plugin-permissions`                                                                                         | [plugin-permissions](./modules/plugin-permissions.md) |
+| Profile plugin (separate repo)                                            | `~/Sites/kratosjs-plugin-profile`                                                                                             | [plugin-profile](./modules/plugin-profile.md)         |
 
 Plans for larger changes live in [`plans/`](./plans/).
 

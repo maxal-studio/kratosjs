@@ -1077,6 +1077,7 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 				bodyLimit: '1mb',
 				cors: false,
 				securityHeaders: resolveSecurityHeaders(undefined, 'production'),
+				server: { host: '127.0.0.1' }, // loopback: a wildcard bind can be shadowed on macOS
 			});
 
 			fs.writeFileSync(path.join(appRoot, 'note.txt'), 'a file');
@@ -1332,6 +1333,7 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 				panelPath: '/admin',
 				bodyLimit: '1mb',
 				cors: { origin: true, credentials: true },
+				server: { host: '127.0.0.1' }, // loopback: a wildcard bind can be shadowed on macOS
 			});
 
 			adapter.registerRoute({
@@ -1411,6 +1413,7 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 				clientAllowed: compileClientFilter(['203.0.113.0/24'], compileTrustProxy('loopback')),
 				notFound: composeHandler([], async (_req, reply) => reply.status(404).json({ notFound: true })),
 				customNotFound: true,
+				server: { host: '127.0.0.1' }, // loopback: a wildcard bind can be shadowed on macOS
 			});
 			adapter.useStatic({ urlPath: '/files', directory: appRoot });
 			adapter.registerRoute({
@@ -1597,6 +1600,7 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			const adapter = config.createAdapter();
 			panel = Panel.make('site').httpAdapter(adapter).adminClient(false).viewsOnly();
 			panel.route('get', '/hello', (_req, reply) => reply.html('<p>hello</p>'));
+			panel.http({ host: '127.0.0.1' }); // loopback: a wildcard bind can be shadowed on macOS
 			await panel.start(0);
 			baseUrl = `http://127.0.0.1:${adapter.getPort()}`;
 		});
@@ -1645,6 +1649,7 @@ async function startWithFakeViews(panel: Panel, appRoot: string): Promise<void> 
 	const internals = panel as unknown as { shouldActivateViews: () => boolean; _viewService?: ViewService };
 	// The real views machinery stays off (it would scaffold the client into the cwd and start Vite)
 	internals.shouldActivateViews = () => false;
+	panel.http({ host: '127.0.0.1' }); // loopback: a wildcard bind can be shadowed on macOS
 	await panel.start(0);
 	const service = new ViewService(panel, panel.getResolvedViewsConfig(), { appRoot, mode: 'development' });
 	service.bindDevServer({

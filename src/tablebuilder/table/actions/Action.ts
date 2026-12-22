@@ -4,6 +4,7 @@ import { makeConfigurable } from '../../../utils/configurable';
 import type { AuthUser } from '../../../auth/types';
 import { assertFreshAuthOptions, type FreshAuthOptions } from '../../../auth/freshAuth.js';
 import { parseDuration } from '../../../auth/duration.js';
+import type { ActionHandlerData, ActionResponse } from '../../../panel/types.js';
 
 /** What an action's `visible` / `disabled` condition receives. */
 export interface ActionConditionContext {
@@ -22,8 +23,14 @@ export interface ActionState {
 	disabled: boolean;
 }
 
-export type ActionHandler = (row: any) => Promise<{ success: boolean; message?: string; data?: any }>;
-export type ActionCallback = (record?: any) => void | Promise<void>;
+/**
+ * An inline action handler (`Action.action(fn)`): core runs it when the resource's static
+ * `actions()` has no handler of the action's name. It gets what a static handler gets
+ * (`{ records, formData, user, request, em }`) and answers the same way.
+ */
+export type ActionHandler = (data: ActionHandlerData) => Promise<ActionResponse | void>;
+/** A synchronous inline handler (same data; its return value is the answer, nothing is a success). */
+export type ActionCallback = (data: ActionHandlerData) => ActionResponse | void | Promise<ActionResponse | void>;
 
 /**
  * Base Action class
@@ -210,7 +217,9 @@ export class Action {
 	}
 
 	/**
-	 * Set a synchronous action callback
+	 * Set the action's handler inline. Core runs it on `POST /:slug/actions` when the
+	 * resource's static `actions()` has no handler of this name (a static one wins). It
+	 * receives `{ records, formData, user, request, em }`, like a static handler.
 	 */
 	action(callback: ActionCallback): this;
 	/**

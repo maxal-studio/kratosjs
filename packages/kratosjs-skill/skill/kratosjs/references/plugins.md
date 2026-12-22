@@ -35,7 +35,39 @@ Official plugins (npm `@maxal_studio/kratosjs-plugin-*`; plugin major = KratosJs
 | `logging`      | `LoggingPlugin`     | Audit log of CRUD, actions, errors, `media.*`                                            | server-only; passwords/hashes/secrets/tokens/auth headers/2FA codes stored as `[redacted]`                                                                                     |
 | `csv-export`   | `CsvExportPlugin`   | Export CSV on every table                                                                | server-only; formula-looking text prefixed with `'`; not on `exportable(false)` tables (core refuses them too); with `permissions`, a role needs the resource's `export` grant |
 
-`new TwoFactorPlugin({ issuer, encryptionKey, previousEncryptionKeys, required, recoveryCodes })`: `encryptionKey` encrypts TOTP secrets at rest (AES-256-GCM; ≥ 32 chars or a 32-byte Buffer). Its default, `panel.deriveKey('2fa-secrets')`, changes with the app secret (`auth({ secret })`; the same bytes as 4.x for the same value, so passing the old `JWT_SECRET` value keeps it) and then locks every 2FA user out, so set it in production; on a key change list the old one in `previousEncryptionKeys`. `required: true | (user) => boolean` makes users without 2FA enrol at sign-in (`2fa-enroll` step, then `2fa-recovery-codes` shows the codes until the user confirms they saved them; 30 minutes each). `recoveryCodes` = how many one-time, hashed recovery codes a user gets (default 10). `await plugin.reset(userId)` removes a user's secret and codes (support for lost devices; check who asks).
+Every official plugin `5.x` peer-depends on `@maxal_studio/kratosjs@^5.0.0` (and `-react@^5.0.0` when it has a client); `4.x` of a plugin is for KratosJs 4. Install them together.
+
+### 2FA (`@maxal_studio/kratosjs-plugin-2fa` 5.x)
+
+`new TwoFactorPlugin({ issuer, encryptionKey, previousEncryptionKeys, required, recoveryCodes })`:
+
+- `encryptionKey` (≥ 32 chars or a 32-byte Buffer) encrypts TOTP secrets at rest (AES-256-GCM). **Required in production**: `start()` fails without it unless `NODE_ENV` is `development`/`test` (then `panel.deriveKey('2fa-secrets')`). Read it from an env var.
+- `previousEncryptionKeys`: keys secrets may still be under; default the 4.x derived key (warning at start). Upgrading from 4.x: set `encryptionKey`, run `await plugin.reencryptAll()` once (after `panel.start(0)` in a script; `{ checked, secrets, recoveryCodes, failed }`), then `previousEncryptionKeys: []`.
+- `required: true | (user) => boolean` makes users without 2FA enrol at sign-in (`2fa-enroll`, then `2fa-recovery-codes`; 30 minutes each). `recoveryCodes` = how many one-time recovery codes (default 10).
+- Registers the confirm method `totp`: `requireFreshAuth(panel, { methods: ['totp'] })` asks for a code; recovery codes never confirm (step-up refuses them). Settings routes `/auth/2fa/setup|disable|recovery-codes` need fresh auth (`'2fa.setup'`, `'2fa.disable'`, `'2fa.regenerate'`; tune in `auth({ freshAuth: { require } })`).
+- Wrong codes spend core's per-user `totp` factor budget (`auth({ factorAttempts })`, shared by the sign-in step, `POST /auth/confirm` and the settings routes).
+- Support reset: `const reset = plugin.resetAction({ authorize: user => isSuperAdmin(user), reason: true })` in the users table's `actions([...])` (fresh auth `'2fa.reset'`, a reason, ends the user's sessions and tokens, emits `two_factor_reset`; never offered on one's own row). Since core 5.0 runs an action's inline handler, `static actions()` wiring is optional. From code: `await plugin.reset(userId)` (no sessions end).
+- Auth events `two_factor_*` (setup_started, enabled, disabled, recovery_regenerated, recovery_code_used, failed, reset) on `panel.auth().on(...)`.
+
+### Logging (`@maxal_studio/kratosjs-plugin-logging` 5.x)
+
+```ts
+new LoggingPlugin({
+	operations: ['create', 'update', 'delete', 'action', 'error', 'media', 'auth'], // + 'list' | 'listRelated' | 'findById' for reads
+	logRecordData: false, // true: records, changes { from, to }, action form data/results (sensitive fields [redacted])
+	retentionDays: 180, // prune at start and every 24 h (default: keep everything); plugin.prune() by hand
+	redact: { fields: ['nationalId'], params: true }, // list search text/filter values redacted by default
+	hashFields: ['email'], // keyed hash instead of the value
+	logErrors: 'full', // or 'code-only'; redactError: (error, { resource, operation }) => ({ ... }) | null
+	authEvents: ['signed_in', 'sign_in_failed'], // default: every core + 2FA auth event
+});
+```
+
+Logs every resource (also those registered by later plugins), media (`media.upload|delete|error`) and auth events (`resource: 'auth'`, `operation: 'auth.<event>'`, never a secret; a refused sign-in stores an HMAC of the address). Rows are personal data: set `retentionDays`, restrict the Logs resource. SQL apps with their own migrator: the package exports `entities(driver)` and `migrations`.
+
+### Profile (`@maxal_studio/kratosjs-plugin-profile` 5.x)
+
+`new ProfilePlugin({ userEntity: 'User' })`. The user entity needs `firstname`, `email`, `password`; optional `lastname`, `phone`, `profileMediaImage`. A new email or password needs `currentPassword` (core's `password` factor budget) or, without one, fresh auth (`'email.change'` / `'password.change'`). A password change rotates this session and ends every other session and every token. The Security tab lists sessions and tokens (revoke-others, revoke one) and linked OAuth accounts. Avatars go through its own `POST /profile/avatar` (`req.uploadMedia`, `resourceSlug: 'profile'`, `fieldName: 'profileMediaImage'`: allow that pair in an upload access hook). JSON bodies only.
 
 Docs: `/plugins/official` on the docs site.
 
@@ -80,9 +112,11 @@ Rules for plugin routes that touch users or files:
 - Hash and check passwords with core `hashPassword()` / `verifyPassword()`; don't add `bcrypt`.
 - Answer an allow-list of fields, never the user row (it holds the password hash).
 - Encrypt/sign plugin data with `panel.deriveKey(purpose)` (32 bytes from the app secret, one per purpose; throws without `panel.auth({ secret })`; `panel.deriveKeys(purpose)` adds the previous secrets' keys while `secret: [next, current]` rotates; offer a key option for data that must survive a secret change).
-- Auth from a plugin goes through `panel.auth()` (the `AuthService`; call it in `boot`/a route, after the app's `panel.auth({...})`): `on('signed_in' | 'sign_in_failed' | 'signed_out' | 'challenge_passed' | 'challenge_failed' | 'session_revoked' | 'token_created' | 'token_revoked', fn)` for audit logs (ids only; the logging plugin uses these), `revokeSessions({ id }, { tokens? })` after a password or email change, `rotateSession(req, reply)` to keep the current browser signed in with a new session id (returns the new CSRF token for the answer), `tokens.create/list/revoke`. `panel.getAuthManager()`, JWTs and `generateTokens` are gone: never read or sign a token yourself.
+- Auth from a plugin goes through `panel.auth()` (the `AuthService`; call it in `boot`/a route, after the app's `panel.auth({...})`): `on('signed_in' | 'sign_in_failed' | 'signed_out' | 'challenge_passed' | 'challenge_failed' | 'session_revoked' | 'token_created' | 'token_revoked', fn)` for audit logs (ids only; the logging plugin uses these), `revokeSessions({ id }, { tokens? })` after a password or email change, `revokeOtherSessions(req, { tokens? })` ("sign out my other devices": every session of the request's user but the request's own, found by its session id; 5.0), `rotateSession(req, reply)` to keep the current browser signed in with a new session id (returns the new CSRF token for the answer), `tokens.create/list/revoke`. `panel.getAuthManager()`, JWTs and `generateTokens` are gone: never read or sign a token yourself.
 - Plugin routes that write with the session cookie need the CSRF token: the admin client's `authenticatedFetch` (from `@maxal_studio/kratosjs-react`) sends it; a bare `fetch` gets `419 csrf_mismatch`.
 - Count guesses of a plugin's own codes in the auth store: `new ChallengeAttemptLimiter(limits, () => panel.auth().getStore().counters, 'my-plugin')` (database-backed, shared by instances).
+- Checking a factor the user already has (current password, TOTP) on core's per-user budget: `const wait = await panel.auth().factors.reserve(method, userSource, userId)` **before** the check (429 when not null), then `factors.succeeded(...)` on a right answer; a wrong one is already counted. `blocked()` + `failed()` races: parallel guesses each pass `blocked` (5.0).
+- A login step (`registerAuthChallenge`) that passes with a fallback (a recovery code) answers `{ passed: true, confirms: 'recovery' }` from `verify` instead of `true`, so the sign-in does not count as a fresh confirmation of the step's confirm method (`false` stamps nothing).
 - Store files with `req.uploadMedia(file, { path, filename, contentType, resourceSlug, fieldName })` (hooks, access check, random name) and accept a key from a later request only with its receipt: `verifyUploadReceipt(panel.getMediaSigner(), receipt, { userId, bucket, key })`.
 - Big JSON bodies need a per-route `{ bodyLimit }` (default 1mb).
 - SQL migrations must run on MySQL, MariaDB, PostgreSQL and SQLite, and run again after a failed MySQL run: branch on `sqlSchema(this).dialect` and guard each `alter` with `hasColumn()` (see `references/entities.md` and gotchas §18). The official plugins' migrations do since 4.0. Export them: an app whose migration scripts run without the panel lists them in its own `migrationsList` too, and the panel skips names already listed.

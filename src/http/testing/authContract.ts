@@ -11,6 +11,7 @@
  *
  * Like the rest of the suite it must NOT import vitest: the caller injects the test tools.
  */
+import net from 'node:net';
 import { createHash, createHmac } from 'node:crypto';
 import { Panel } from '../../Panel';
 import { sessionGuard, tokenGuard } from '../../auth/guards';
@@ -94,7 +95,8 @@ export function runAuthContractSection(
 			const adapter = createAdapter();
 			panel = Panel.make('contract-auth').httpAdapter(adapter).adminClient(false);
 			// X-Forwarded-Proto decides Secure/__Host- (only the https case sends it)
-			panel.http({ trustProxy: true });
+			// Loopback: the client connects to 127.0.0.1 (a wildcard bind can be shadowed on macOS)
+			panel.http({ trustProxy: true, host: '127.0.0.1' });
 			panel.auth({
 				secret: SECRET,
 				users: { admins, players },
@@ -302,6 +304,42 @@ export function runAuthContractSection(
 			} finally {
 				challengeOn = false;
 			}
+		});
+
+		it('keeps a pending sign-in across GET /auth/me (no 419 on the challenge after it)', async () => {
+			challengeOn = true;
+			try {
+				const client = createTestClient(panel);
+				const session = await client.login({ email: 'second@example.com', password: 'second-password' });
+				expect(session.body).toMatchObject({ status: 'challenge' });
+				const pending = client.cookie('kratos_admin_session_pending');
+				const me = await client.get<{ details?: { csrfToken?: string } }>('/auth/me');
+				expect(me.status).toBe(401);
+				// The pending cookie is neither cleared nor replaced by the signed-out answer
+				expect(me.headers.getSetCookie().some(line => line.startsWith('kratos_admin_session_pending='))).toBe(
+					false,
+				);
+				expect(client.cookie('kratos_admin_session_pending')).toBe(pending);
+				const done = await client.post<{ status: string }>('/auth/challenge', {
+					type: 'otp',
+					payload: { code: '111111' },
+				});
+				expect(done.status).toBe(200);
+				expect(done.body.status).toBe('authenticated');
+			} finally {
+				challengeOn = false;
+			}
+		});
+
+		it('listens on 127.0.0.1, where another server cannot shadow the port (macOS flake)', async () => {
+			const port = Number(new URL(baseUrl).port);
+			const shadow = net.createServer();
+			const outcome = await new Promise<string>(resolve => {
+				shadow.once('error', (error: NodeJS.ErrnoException) => resolve(error.code ?? 'error'));
+				shadow.listen(port, '127.0.0.1', () => resolve('bound'));
+			});
+			if (outcome === 'bound') shadow.close();
+			expect(outcome).toBe('EADDRINUSE');
 		});
 
 		it('logs out everywhere: every session of the user ends', async () => {

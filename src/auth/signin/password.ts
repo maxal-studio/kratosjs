@@ -134,7 +134,8 @@ export function password(options: PasswordOptions = {}): SignInMethod {
 				// `factorAttempts.max`, a 429 must not tell which addresses have an account
 				const budget = limits ? factors : undefined;
 				const budgetId = user ? users.idOf(user) : `unknown:${identity}`;
-				const blocked = budget ? await budget.blocked('password', users.name, budgetId) : null;
+				// Reserved before the check: parallel wrong passwords can't each find the budget open
+				const blocked = budget ? await budget.reserve('password', users.name, budgetId) : null;
 				if (blocked !== null) {
 					throw new SignInRefusal(429, t('core:auth.too_many_attempts'), {
 						code: 'too_many_attempts',
@@ -146,10 +147,8 @@ export function password(options: PasswordOptions = {}): SignInMethod {
 				hash = user ? (users.passwordHashOf!(user) ?? undefined) : undefined;
 				const check = users.verifyPassword ?? verifyPassword;
 				ok = hash ? await check(plain, hash) : (await verifyPassword(plain, await dummyHash(cost)), false);
-				if (budget) {
-					if (ok) await budget.succeeded('password', users.name, budgetId);
-					else await budget.failed('password', users.name, budgetId);
-				}
+				// A wrong password was counted by the reservation
+				if (budget && ok) await budget.succeeded('password', users.name, budgetId);
 			}
 			if (!user || !ok) {
 				throw new SignInRefusal(401, t('core:auth.invalid_credentials'), {

@@ -1,10 +1,9 @@
-import { Action } from './Action';
+import { Action, type ActionCallback, type ActionHandler } from './Action';
 import { SerializedAction } from '../../types';
 
-export type BulkActionHandler = (
-	rows: any[],
-) => Promise<{ redirect?: string; success: boolean; message?: string; data?: any }>;
-export type BulkActionCallback = (selectedRecords: any[]) => void | Promise<void>;
+/** A bulk action's inline handler: the same as a row action's (`data.records` are the selected rows). */
+export type BulkActionHandler = ActionHandler;
+export type BulkActionCallback = ActionCallback;
 
 /**
  * BulkAction for actions on multiple selected rows

@@ -74,6 +74,7 @@ const sq = {
 	'auth.invalid_redirect': 'Adresë ridrejtimi e pavlefshme',
 	'auth.oauth_failed': 'Autentifikimi OAuth dështoi',
 	'auth.unauthorized_no_token': 'I paautorizuar: identifikohuni më parë',
+	'auth.session_rotated': 'Ky sesion sapo u rinovua: provoni përsëri',
 	'auth.unauthorized_invalid_token': 'I paautorizuar: sesioni ose token-i është i pavlefshëm ose ka skaduar',
 	'auth.csrf_mismatch': 'Mospërputhje e token-it CSRF',
 	'auth.unknown_guard': 'Roje e panjohur "{guard}"',

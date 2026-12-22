@@ -114,6 +114,9 @@ export function createTestClient(
 	};
 	const jar = new Map<string, string>();
 	let csrf: string | undefined;
+	// The pending sign-in's token (a challenge step): POST /auth/challenge needs it, and a
+	// signed-out answer in between (GET /auth/me's 401 carries the flow token) must not lose it
+	let pendingCsrf: string | undefined;
 	let guard = options.guard;
 
 	const storeCookies = (headers: Headers): void => {
@@ -153,6 +156,11 @@ export function createTestClient(
 			(body as { csrfToken?: unknown }).csrfToken ??
 			(body as { details?: { csrfToken?: unknown } }).details?.csrfToken;
 		if (typeof value === 'string' && value !== '') csrf = value;
+		const status = (body as { status?: unknown }).status;
+		if (status === 'challenge' && typeof value === 'string' && value !== '') pendingCsrf = value;
+		else if (status === 'authenticated') pendingCsrf = undefined;
+		const pending = (body as { pendingCsrfToken?: unknown }).pendingCsrfToken;
+		if (typeof pending === 'string' && pending !== '') pendingCsrf = pending;
 	};
 
 	const send = async <T>(
@@ -179,8 +187,9 @@ export function createTestClient(
 				payload = JSON.stringify(body);
 			}
 		}
-		if (!SAFE.has(method) && !options.token && requestOptions.csrf !== false && csrf) {
-			headers['X-Kratos-CSRF'] = csrf;
+		const token = /\/auth\/challenge$/.test(url.pathname) ? (pendingCsrf ?? csrf) : csrf;
+		if (!SAFE.has(method) && !options.token && requestOptions.csrf !== false && token) {
+			headers['X-Kratos-CSRF'] = token;
 		}
 		const raw = await fetch(url, {
 			method,
@@ -213,6 +222,8 @@ export function createTestClient(
 			throw new Error(`createTestClient: could not get a CSRF token (${res.status})`);
 		}
 		csrf = res.body.csrfToken;
+		// No sign-in half done any more (finished, expired): forget its token
+		if (typeof (res.body as { pendingCsrfToken?: unknown }).pendingCsrfToken !== 'string') pendingCsrf = undefined;
 		return csrf;
 	};
 
@@ -245,6 +256,7 @@ export function createTestClient(
 			const { provider = 'password', guard: loginGuard, ...rest } = credentials;
 			guard = loginGuard;
 			csrf = undefined;
+			pendingCsrf = undefined;
 			await fetchCsrf();
 			const res = await send<Record<string, unknown>>(
 				'POST',
@@ -273,6 +285,7 @@ export function createTestClient(
 			});
 			jar.set(session.cookieName, session.value);
 			csrf = session.csrfToken;
+			pendingCsrf = undefined;
 			return this as never;
 		},
 		withToken(token) {
@@ -281,6 +294,7 @@ export function createTestClient(
 		logout() {
 			jar.clear();
 			csrf = undefined;
+			pendingCsrf = undefined;
 		},
 		cookie: name => jar.get(name),
 		csrfToken: async () => csrf ?? fetchCsrf(),
