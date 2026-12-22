@@ -41,7 +41,7 @@
 	"dependencies": {
 		"@koa/bodyparser": "^6.1.0",
 		"@koa/router": "^15.7.0",
-		"koa": "^3.2.1"
+		"koa": "^3.3.1"
 	},
 	"devDependencies": {
 		"@maxal_studio/kratosjs": "^5.0.0",

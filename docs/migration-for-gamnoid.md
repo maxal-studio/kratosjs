@@ -76,6 +76,9 @@ export_action_required` when the table has an `exportsTo()` action for that form
 - **`InMemoryHttpAdapter` listens on `127.0.0.1`** (it listened on every address): a test server reached from another
   container needs `panel.http({ host: '0.0.0.0' })`.
 - **`engines.node` is `>=22.17.0`** in every package: Gamnoid's Node 24.11 satisfies it; nothing to change.
+- **A malformed `Host` header leaves `req.host` undefined** (URL delimiters such as `\` `/` `?` `#` `@`), on every
+  adapter; `kratosjs-koa` needs `koa` `^3.3.1` (GHSA-hmmp-q352-cg4j). Nothing to change unless Gamnoid code reads
+  `req.host` and assumed it is always set: set `redirectUri` on OAuth methods in production (gotcha #23).
 
 ---
 

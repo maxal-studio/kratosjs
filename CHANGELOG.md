@@ -296,6 +296,10 @@ Fixed:
   every spelling the router matches.
 - `allowIps` checks the panel's not-found answer on a shared app with the address the adapters check (the socket,
   through the panel's `trustProxy`), not the framework's `req.ip`.
+- The request's own `Host` header is held to the pattern `X-Forwarded-Host` already had (letters, digits, `.`, `-`,
+  `:`, IPv6 brackets): a value with `\` `/` `?` `#` `@` or spaces leaves `req.host` undefined, on every adapter, so
+  the OAuth callback built without `redirectUri`, relation API URLs and `reply.back()` can't be pointed at another
+  site by a crafted Host. Test: `test/requestHost.test.ts`.
 
 **npm audit** (lockfile of this release, before the 5.0.0 bump). Every range that pulls the fixed versions already
 allowed them, so no `package.json` changed and fresh installs of the published packages get them too.
@@ -309,6 +313,12 @@ allowed them, so no `package.json` changed and fresh installs of the published p
 | `esbuild` (under `vitepress`) | 0.21.5                                                                                                  | GHSA-67mh-4wv8-2f99 (moderate, dev server)                                                 | the same                                                                                                                                                                                                    | left: as above                                            |
 
 KratosJs's own `vite` (7.3.8) and `esbuild` (0.28.1) are not affected.
+
+After that triage `npm audit --omit=dev` reported `koa` (GHSA-hmmp-q352-cg4j, low: a Host header with URL
+delimiters passes `ctx.host`/`ctx.hostname` checks while URLs built from it point elsewhere; `<= 3.3.0`).
+`@maxal_studio/kratosjs-koa` now needs `koa` `^3.3.1` (lockfile 3.2.1 → 3.3.1, with `cookies` 0.9.1 → 0.9.2 and
+`on-finished` 2.4.1 → 2.4.2), and core itself no longer trusts such a header on any adapter (see Fixed below):
+`npm audit --omit=dev` finds 0 vulnerabilities again.
 
 ### Plugins
 
@@ -372,6 +382,8 @@ Moved:
 
 - `@aws-sdk/client-s3` and `@aws-sdk/s3-request-presigner` from `dependencies` to `devDependencies` of
   `@maxal_studio/kratosjs`; they stay optional peers (see "Action needed"). (Gamnoid #26)
+
+Raised: `koa` `^3.2.1` → `^3.3.1` in `@maxal_studio/kratosjs-koa` (MIT, 71 KB unpacked; GHSA-hmmp-q352-cg4j).
 
 Lockfile only, no `package.json` change (see Security): `semver` 6.3.1 → 6.3.2 and 7.8.5/7.8.4 → 7.8.6 (ISC),
 `parse5` 8.0.1 → 8.1.1 (MIT, dev) and `entities` 8.0.0 → 9.0.0 (BSD-2-Clause, dev).

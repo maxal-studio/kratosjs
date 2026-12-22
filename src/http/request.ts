@@ -97,6 +97,9 @@ export function buildKratosRequest(init: KratosRequestInit): KratosRequest {
 	return request;
 }
 
+/** A host name or address with an optional port: letters, digits, `.`, `-`, `:` and IPv6 brackets. */
+const VALID_HOST = /^[a-z0-9.\-:[\]]+$/i;
+
 /**
  * `req.protocol` and `req.host`: the connection's own, or `X-Forwarded-Proto` /
  * `X-Forwarded-Host` when the connecting address is a trusted proxy
@@ -107,9 +110,13 @@ function forwardedOrigin(
 	init: KratosRequestInit,
 	headers: Record<string, string | string[] | undefined>,
 ): { protocol: string; host: string | undefined } {
+	// The request's own Host is held to the same pattern as X-Forwarded-Host: a value with
+	// URL delimiters (`\` `/` `?` `#` `@`, spaces) could make an absolute URL built from it (the
+	// OAuth callback without `redirectUri`, relation URLs) point at another site.
+	const rawHost = init.host ?? (typeof headers['host'] === 'string' ? (headers['host'] as string) : undefined);
 	const own = {
 		protocol: init.protocol,
-		host: init.host ?? (typeof headers['host'] === 'string' ? (headers['host'] as string) : undefined),
+		host: rawHost && VALID_HOST.test(rawHost) ? rawHost : undefined,
 	};
 	const trust = (init.panel as { getTrustProxyFn?: () => TrustProxyFn | undefined }).getTrustProxyFn?.();
 	const socket = init.remoteAddress ?? init.ip;
@@ -124,7 +131,7 @@ function forwardedOrigin(
 	const host = first(headers['x-forwarded-host']);
 	return {
 		protocol: proto === 'https' || proto === 'http' ? proto : own.protocol,
-		host: host && /^[a-z0-9.\-:[\]]+$/i.test(host) ? host : own.host,
+		host: host && VALID_HOST.test(host) ? host : own.host,
 	};
 }
 

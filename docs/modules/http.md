@@ -99,7 +99,7 @@ Per request, in reference-adapter order (`InMemoryHttpAdapter.ts:117-195, 292-34
 7. The body is read up to the route limit (413 `payload_too_large`). JSON is parsed (400 `invalid_json`); a form is parsed flat (`parseFormBody`).
 8. `buildKratosRequest` (`request.ts:41-97`):
     - Header names are lowercased and `path`/`url` are split.
-    - `protocol`/`host` come from `X-Forwarded-Proto`/`-Host` only when the socket is a trusted proxy (`:105-128`).
+    - `protocol`/`host` come from `X-Forwarded-Proto`/`-Host` only when the socket is a trusted proxy (`forwardedOrigin`). Both the forwarded and the request's own Host must match `VALID_HOST` (letters, digits, `.`, `-`, `:`, IPv6 brackets); a Host with URL delimiters leaves `req.host` undefined (koa GHSA-hmmp-q352-cg4j, all adapters; `test/requestHost.test.ts`).
     - `ip` is resolved via `trustProxy` (`:154-158`).
     - Prototype keys are stripped from the body (`:136-151`).
     - Cookies are parsed and `id` is set from the trusted request-id header or a UUID (`:10-32`). `log` is created lazily.
