@@ -50,10 +50,10 @@ CLI scaffold needed the database default).
 
 Found while reviewing the themes, after the entries below were first written:
 
-- **Exports name their action.** `POST /:slug/export` without `action` answers `400 export_action_required` when the
-  table has an export action for that format, and `table().exportable(false)` is refused by core (`403
-export_disabled`). The admin client sends the name. Gamnoid installs no exporter today; tests or scripts that post
-  to `/export` send `{ action: '<name>' }`.
+- **Exports name their action** (custom clients only). `POST /:slug/export` without `action` answers `400
+export_action_required` when the table has an `exportsTo()` action for that format; the admin client always sends
+  `action`, so only Gamnoid's own callers (pg tests, scripts) change: they send `{ action: '<name>' }` in the body.
+  `table().exportable(false)` is also refused by core (`403 export_disabled`). Gamnoid installs no exporter today.
 - **Row and bulk actions need records**: `POST /:slug/actions` for a row or bulk action without `recordIds` (or with
   `[]`) answers `400 records_required`. Check the pg tests that post support or publishing actions directly.
 - **Inline action handlers run**: `Action.make(…).action(fn)` is run when the resource's `static actions()` has no
