@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Panel } from '../Panel';
 import { hasAdminClientEntry, resolveAppViteConfig, scaffoldAdminClient } from '../scaffold/adminClient';
 import { getLogger } from './logger';
+import { runtimeMode } from './mode';
 import { NO_CACHE_CONTROL } from './staticFiles';
 
 /**
@@ -85,7 +86,7 @@ export class AdminSpaService {
 		this.documentHeaders = options.documentHeaders ?? panel.getSecurityHeaderSet?.()?.admin ?? {};
 		this.appRoot = options.appRoot ?? process.cwd();
 		this.panelPath = normalizePanelPath(options.panelPath ?? panel.getPanelPath());
-		this.mode = options.mode ?? (process.env.NODE_ENV === 'production' ? 'production' : 'development');
+		this.mode = options.mode ?? runtimeMode();
 		this.spaEnabled = options.spaEnabled ?? true;
 
 		if (this.mode === 'production' && this.spaEnabled) {

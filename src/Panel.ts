@@ -29,6 +29,7 @@ import type {
 } from './http/types';
 import { KratosHttpAdapter } from './http/KratosHttpAdapter';
 import { AdminSpaService, normalizePanelPath } from './http/adminSpa';
+import { runtimeMode } from './http/mode';
 import { buildPanelRouteTable } from './http/pipeline';
 import { parseByteSize } from './http/request';
 import { DEFAULT_BODY_LIMIT, DEFAULT_UPLOAD_BODY_LIMIT, assertPortableRoutePath } from './http/bodyLimits';
@@ -314,6 +315,8 @@ export class Panel {
 	/** Folder of the production admin bundle (`adminClient({ distDir })`) */
 	private _adminClientDistDir?: string;
 	private _adminSpa?: AdminSpaService;
+	/** Whether start() runs the Vite dev server (admin client or views in development). */
+	private _devServer = false;
 	/** Views system config (optional; views are enabled by default) */
 	private _viewsConfig?: ViewsConfig;
 	/** Cached resolved views config (defaults applied), invalidated when views() is called */
@@ -1045,8 +1048,13 @@ export class Panel {
 			const imgOrigins = this.media.getAdapters().flatMap(adapter => adapter.getContentOrigins());
 			this._securityHeaderSet = {
 				api: resolveSecurityHeaders(option),
-				document: resolveDocumentSecurityHeaders(option, { imgOrigins }),
-				admin: resolveDocumentSecurityHeaders(option, { imgOrigins, adminClient: true }),
+				// Relaxed for Vite exactly while its dev server serves the pages (set by start())
+				document: resolveDocumentSecurityHeaders(option, { imgOrigins, development: this._devServer }),
+				admin: resolveDocumentSecurityHeaders(option, {
+					imgOrigins,
+					adminClient: true,
+					development: this._devServer,
+				}),
 			};
 		}
 		return this._securityHeaderSet;
@@ -1856,7 +1864,7 @@ export class Panel {
 		// Views: enabled by default, but the machinery only boots when the app actually
 		// has the client present (or views() was called explicitly) — so API-only apps
 		// neither crash in prod nor get scaffolded noise in dev.
-		const viewsMode = process.env.NODE_ENV === 'production' ? 'production' : 'development';
+		const viewsMode = runtimeMode();
 		if (this.shouldActivateViews(viewsMode)) {
 			const viewsConfig = this.getResolvedViewsConfig();
 			this._viewService = new ViewService(this, viewsConfig, { mode: viewsMode });
@@ -1894,6 +1902,15 @@ export class Panel {
 		this.assertMediaBucketsExist();
 		this.configureLocalPrivateFiles();
 		const allowIps = this._httpOptions.allowIps; // http() refused it with trustProxy: true
+		// The admin SPA is served when enabled; in development an ACTIVATED Views system
+		// also needs the shared Vite dev server, so create it (with the SPA fallback off)
+		// even when the admin client is disabled.
+		const viewsNeedDevServer = this._viewService !== undefined && viewsMode === 'development';
+		// viewsOnly(): never the admin client (no shell, no catch-all), only the views dev server
+		const serveAdminClient = this._serveAdminClient && !this._viewsOnly;
+		// The document CSP lets Vite's scripts, websocket and worker through exactly when its
+		// dev server serves the pages: the same rule (runtimeMode) the admin SPA and views use
+		this._devServer = (serveAdminClient && viewsMode === 'development') || viewsNeedDevServer;
 		this._securityHeaderSet = undefined; // NODE_ENV and the media adapters as they are now
 		const securityHeaders = this.getSecurityHeaderSet();
 		this._routeTable = this.getRouteTable();
@@ -1924,14 +1941,9 @@ export class Panel {
 			adapter.registerRoute(route);
 		}
 
-		// The admin SPA is served when enabled; in development an ACTIVATED Views system
-		// also needs the shared Vite dev server, so create it (with the SPA fallback off)
-		// even when the admin client is disabled.
-		const viewsNeedDevServer = this._viewService !== undefined && viewsMode === 'development';
-		// viewsOnly(): never the admin client (no shell, no catch-all), only the views dev server
-		const serveAdminClient = this._serveAdminClient && !this._viewsOnly;
 		if (serveAdminClient || viewsNeedDevServer) {
 			this._adminSpa = new AdminSpaService(this, {
+				mode: viewsMode,
 				spaEnabled: serveAdminClient,
 				distDir: this._adminClientDistDir,
 				documentHeaders: securityHeaders.admin,

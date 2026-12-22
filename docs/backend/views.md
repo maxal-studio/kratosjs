@@ -423,8 +423,8 @@ base-uri 'none'; form-action 'self'
 So in production a page runs only scripts from this origin (no inline `<script>`; the page
 data travels as JSON, which is not run), loads images from here and from your media
 adapters, calls only this origin's API, posts forms only here, and no site may frame it
-(`X-Frame-Options: DENY`). In development Vite's inline scripts and HMR websocket are let
-through. A page that needs more (a CDN, web fonts, an analytics script, an embed) widens the
+(`X-Frame-Options: DENY`). In development (any `NODE_ENV` but `production`) Vite's inline
+scripts, HMR websocket and reconnect worker are let through. A page that needs more (a CDN, web fonts, an analytics script, an embed) widens the
 policy for every page, or for one route:
 
 ```typescript

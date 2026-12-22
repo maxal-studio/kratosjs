@@ -1,5 +1,23 @@
 # Changelog
 
+## 5.1.2 (unreleased)
+
+No action needed. Apps made by `kratosjs new` can drop a `NODE_ENV=development` added to their `dev` script as a
+workaround.
+
+### Fixed
+
+- The admin client and views work under `npm run dev` again. The panel runs the Vite dev server whenever `NODE_ENV`
+  is not `production`, but the HTML pages' Content-Security-Policy let Vite through only with
+  `NODE_ENV=development`. With `NODE_ENV` unset (what `tsx watch src/index.ts` gives every scaffolded app and the
+  examples) the HMR websocket and the React refresh preamble were refused: an admin entry with its own components
+  (slots) rendered a blank page (`@vitejs/plugin-react can't detect preamble`) and views pages did not hydrate. The
+  policy now follows the dev server: relaxed exactly while it serves the admin client or views, strict in production
+  and when there is no dev server. The development policy also gets `worker-src 'self' blob:`, for the worker
+  Vite's client starts to wait for a restarted server (`Creating a worker from 'blob:…' violates … script-src`).
+  `resolveDocumentSecurityHeaders()` takes `development` to say whether the dev server serves; without it, any
+  `env` but `production` counts.
+
 ## 5.1.1 (2026-12-22)
 
 From Gamnoid's staging stack. No action needed. The plugins keep their versions (`kratosjs-plugin-2fa` 5.0.1,

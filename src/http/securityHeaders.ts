@@ -1,3 +1,5 @@
+import { runtimeMode } from './mode';
+
 /**
  * Security headers sent with every response the panel's server answers (API, views,
  * admin client, static files, errors, 404s). On by default; `panel.http({ securityHeaders })`
@@ -63,8 +65,10 @@ export const API_CSP = "default-src 'none'; frame-ancestors 'none'";
  * img-src 'self' data: blob: <imgOrigins>; media-src (the same); connect-src 'self'; frame-ancestors 'none';
  * base-uri 'none'; form-action 'self'`.
  *
- * `development` (NODE_ENV=development) lets the Vite dev server's inline scripts and
- * HMR websocket through: `script-src 'self' 'unsafe-inline'` and `connect-src 'self' ws: wss:`.
+ * `development` (the Vite dev server serves the pages) lets its inline scripts (the React
+ * refresh preamble), HMR websocket and blob: reconnect-ping worker through:
+ * `script-src 'self' 'unsafe-inline'`, `connect-src 'self' ws: wss:` and
+ * `worker-src 'self' blob:`.
  *
  * `adminClient` (the admin shell only) adds `'unsafe-eval'` to `script-src`: the admin
  * client compiles the functions resources serialize (`visible(record => ...)`, column
@@ -91,6 +95,8 @@ export function documentCsp(
 		// Videos and audio from the same places (VideoColumn, media previews)
 		`media-src ${img}`,
 		options.development ? "connect-src 'self' ws: wss:" : "connect-src 'self'",
+		// Vite's client pings the restarted server from a SharedWorker made from a blob: URL
+		...(options.development ? ["worker-src 'self' blob:"] : []),
 		...(options.frameAncestors === false ? [] : [`frame-ancestors ${options.frameAncestors ?? "'none'"}`]),
 		"base-uri 'none'",
 		"form-action 'self'",
@@ -157,17 +163,19 @@ export function resolveSecurityHeaders(
  * The headers HTML documents get on top of {@link resolveSecurityHeaders}: the document
  * `Content-Security-Policy` (`adminCsp(base)` when set). Empty when security headers are off.
  * `adminClient`: the admin shell's policy (see {@link documentCsp}).
+ * `development`: whether the Vite dev server serves the pages (the panel passes it at
+ * start()); default: NODE_ENV (`env`) is anything but `production`, when the dev server runs.
  */
 export function resolveDocumentSecurityHeaders(
 	option: SecurityHeadersOptions | false | undefined,
-	options: { imgOrigins?: string[]; env?: string; adminClient?: boolean } = {},
+	options: { imgOrigins?: string[]; env?: string; adminClient?: boolean; development?: boolean } = {},
 ): Record<string, string> {
 	if (option === false) return {};
-	const env = options.env ?? process.env.NODE_ENV;
+	const development = options.development ?? runtimeMode(options.env ?? process.env.NODE_ENV) === 'development';
 	const frame = option?.frameOptions === undefined ? 'DENY' : option.frameOptions;
 	const base = documentCsp({
 		imgOrigins: options.imgOrigins,
-		development: env === 'development',
+		development,
 		frameAncestors: frameAncestorsFor(frame),
 		adminClient: options.adminClient,
 	});

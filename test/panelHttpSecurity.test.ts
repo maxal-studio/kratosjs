@@ -4,7 +4,7 @@ import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Panel, S3MediaAdapter } from '../src';
 import { InMemoryHttpAdapter } from '../src/http/testing';
-import { transformAdminIndexHtml } from '../src/http/adminSpa';
+import { AdminSpaService, transformAdminIndexHtml } from '../src/http/adminSpa';
 import { classifyRequestBody, parseFormBody } from '../src/http/bodies';
 import { compileClientFilter } from '../src/http/clientIp';
 import { withRequestLifecycle } from '../src/http/lifecycle';
@@ -144,6 +144,73 @@ describe('document security headers (#20, #39)', () => {
 		expect(documentCsp({ development: true })).toContain("script-src 'self' 'unsafe-inline'");
 		expect(documentCsp({ development: true })).toContain("connect-src 'self' ws: wss:");
 		expect(documentCsp()).toContain("script-src 'self';");
+	});
+
+	it("lets Vite's blob: ping worker run in development (worker-src), never in production", () => {
+		expect(documentCsp({ development: true })).toContain("worker-src 'self' blob:");
+		expect(documentCsp()).not.toContain('worker-src');
+	});
+
+	// 5.1.2: `npm run dev` (tsx watch, NODE_ENV unset) ran the Vite dev server but sent the
+	// strict policy, so the HMR websocket and the React refresh preamble were refused and an
+	// admin entry with its own components rendered a blank page.
+	describe('follows the Vite dev server, not NODE_ENV=development', () => {
+		const adapters: InMemoryHttpAdapter[] = [];
+		afterEach(async () => {
+			await Promise.all(adapters.splice(0).map(adapter => adapter.close()));
+			vi.restoreAllMocks();
+		});
+
+		const stubDevServer = () =>
+			vi.spyOn(AdminSpaService.prototype, 'createDevServer').mockResolvedValue({
+				middlewares: (_req, _res, next) => next(),
+				renderIndexHtml: async () => '<html>dev shell</html>',
+				ssrLoadModule: async () => ({}),
+				transformIndexHtml: async (_url, html) => html,
+				ssrFixStacktrace: () => undefined,
+				close: async () => undefined,
+			});
+
+		const startPanel = async (configure: (panel: Panel) => Panel = panel => panel) => {
+			const adapter = new InMemoryHttpAdapter();
+			adapters.push(adapter);
+			const panel = configure(Panel.make('admin').httpAdapter(adapter));
+			panel.route('get', '/page', (_req, reply) => reply.html('<p>page</p>'));
+			await panel.start(0);
+			const base = `http://127.0.0.1:${adapter.getPort()}`;
+			const csp = async (url: string) => (await fetch(`${base}${url}`)).headers.get('content-security-policy');
+			return { shell: await csp('/'), page: await csp('/page'), api: await csp('/kratosjs/api/nope') };
+		};
+
+		it('relaxes the admin shell and HTML pages while the dev server serves (NODE_ENV unset)', async () => {
+			vi.stubEnv('NODE_ENV', undefined);
+			const devServer = stubDevServer();
+			const { shell, page } = await startPanel();
+			expect(devServer).toHaveBeenCalled();
+			for (const csp of [shell, page]) {
+				expect(csp).toContain("script-src 'self' 'unsafe-inline'");
+				expect(csp).toContain("connect-src 'self' ws: wss:");
+				expect(csp).toContain("worker-src 'self' blob:");
+			}
+			expect(shell).toContain("'unsafe-eval'");
+		});
+
+		it('stays strict with no dev server (admin client off, no views) outside production', async () => {
+			vi.stubEnv('NODE_ENV', 'test');
+			const devServer = stubDevServer();
+			const { page } = await startPanel(panel => panel.adminClient(false));
+			expect(devServer).not.toHaveBeenCalled();
+			expect(page).toBe(documentCsp());
+		});
+
+		it('stays strict in production', async () => {
+			vi.stubEnv('NODE_ENV', 'production');
+			const devServer = stubDevServer();
+			const { page, api } = await startPanel(panel => panel.adminClient(false).auth(false));
+			expect(devServer).not.toHaveBeenCalled();
+			expect(page).toBe(documentCsp());
+			expect(api).toBe("default-src 'none'; frame-ancestors 'none'");
+		});
 	});
 
 	it("allows 'unsafe-eval' on the admin shell only (serialized resource functions)", () => {

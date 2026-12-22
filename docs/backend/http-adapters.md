@@ -294,8 +294,10 @@ base-uri 'none'; form-action 'self'
   `.hidden(fn)` on a table column. A function that the policy refuses fails in the browser
   with a CSP error, and its condition counts as absent (the field shows and is enabled; the
   server still refuses to save a field it locks).
-- With `NODE_ENV=development`, `script-src` adds `'unsafe-inline'` and `connect-src` adds
-  `ws: wss:`, for Vite's inline scripts and its HMR websocket.
+- While the Vite dev server serves the admin client or views (any `NODE_ENV` but
+  `production`, unset included), `script-src` adds `'unsafe-inline'`, `connect-src` adds
+  `ws: wss:` and `worker-src 'self' blob:` is added, for Vite's inline scripts, its HMR
+  websocket and its reconnect worker. In production the policy stays strict.
 - `form-action 'self'`: forms post to this origin only. OAuth sign-in starts with a link
   (a GET), so it works.
 

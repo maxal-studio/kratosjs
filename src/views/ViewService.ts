@@ -5,6 +5,7 @@ import { pathToFileURL } from 'url';
 import type { KratosReply, KratosRequest } from '../http/types';
 import type { Panel } from '../Panel';
 import type { AdminSpaDevServer } from '../http/adminSpa';
+import { runtimeMode } from '../http/mode';
 import type { ResolvedViewsConfig, ViewReplyOptions } from './types';
 import { applyHtmlLang, isLanguageTag } from './htmlLang';
 import {
@@ -117,7 +118,7 @@ export class ViewService {
 		this.panel = panel;
 		this.config = config;
 		this.appRoot = options.appRoot ?? process.cwd();
-		this.mode = options.mode ?? (process.env.NODE_ENV === 'production' ? 'production' : 'development');
+		this.mode = options.mode ?? runtimeMode();
 	}
 
 	/** PROD: load the built SSR entry, HTML shell, and asset-manifest version. */
