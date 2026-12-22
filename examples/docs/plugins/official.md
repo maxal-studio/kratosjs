@@ -137,10 +137,13 @@ reads and writes only those fields; the password hash never leaves the server. A
 change gives this session a new id and ends every other session and personal access token of
 the user (core's `revokeOtherSessions`, which knows this session by its id; with
 `auth({ cacheMs })` the ended sessions stop at once). Wrong current passwords count on the
-user's sign-in budget, and of many sent at once at most the budget's worth are checked. The
+user's sign-in budget, and of many sent at once at most the budget's worth are checked. If
+another request of the same browser renewed this session's id at that moment, every session
+ends, this one too (`signedOut: true`; the new password is saved, sign in with it). The
 **Security** tab lists where the user is signed in (with **Sign out other
-sessions**), their tokens (with **Revoke**) and, when the panel offers OAuth sign-in, the
-linked accounts.
+sessions**; this session is marked by its sign-in time, so two sign-ins in the same
+millisecond mark neither), their tokens (with **Revoke**) and, when the panel offers OAuth
+sign-in, the linked accounts.
 
 ```bash
 npm install @maxal_studio/kratosjs-plugin-profile
@@ -195,9 +198,8 @@ or for every row matching the current search and filters (at most 10,000). Text 
 spreadsheet would run as a formula (starting with `=`, `+`, `-`, `@`, also after spaces or in
 full-width form) is prefixed with `'`.
 Server-only, no configuration. `table().exportable(false)` removes the buttons and makes
-the table impossible to export as CSV (`403 export_disabled`; core does not refuse other
-formats' exporters); with the permissions plugin, a role exports with the resource's
-`export: true` grant.
+the table impossible to export (`403 export_disabled`; core refuses every format for such a
+table); with the permissions plugin, a role exports with the resource's `export: true` grant.
 
 ```bash
 npm install @maxal_studio/kratosjs-plugin-csv-export

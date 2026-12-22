@@ -49,7 +49,7 @@ Registration order is the order core evaluates them at login (core `AuthService.
 
 **Confirm method** (`:281`): `panel.registerConfirmMethod({ name: 'totp', challengeTypes: ['2fa-totp'], isAvailable, verify })`. `isAvailable` = an enabled row; `verify` = `useCode(..., { recovery: false })` — **recovery codes are refused for step-up**. Because `challengeTypes` lists `2fa-totp`, core counts that sign-in step on the same factor budget and stamps the session fresh for `totp` when it passes with an authenticator code. A sign-in with a recovery code is stamped `recovery` instead (the verdict above): `requireFreshAuth({ methods: ['totp'] })` answers 403 `fresh_auth_required` until the user confirms with a code (taken as recommended, owner to confirm; `test/followUps.test.ts`).
 
-**Attempt budget** (Gamnoid #38): one per user per factor, core's `panel.auth().factors` (`factor:totp:<source>:<id>` on `store.counters`, `auth({ factorAttempts })`, default 10 / 15 min), shared by the `2fa-totp` sign-in step, `POST /auth/confirm` and the settings routes (`checkManageCode` `:820`: `factors.reserve()` → `useCode` → `succeeded` on a right code; a wrong code is already counted; no `release`: every reserved attempt is checked). The reservation is one atomic count before the check, so of parallel wrong codes at most `max` are checked (E3; before, `blocked` → `useCode` → `failed` let every parallel guess through). The sign-in step also keeps core's per-challenge limit (`challengeAttempts`).
+**Attempt budget** (Gamnoid #38): one per user per factor, core's `panel.auth().factors` (`factor:totp:<source>:<id>` on `store.counters`, `auth({ factorAttempts })`, default 10 / 15 min), shared by the `2fa-totp` sign-in step, `POST /auth/confirm` and the settings routes (`checkManageCode` `:820`: `factors.reserve()` → `useCode` → `succeeded` on a right code; a wrong code is already counted; no `release`: every reserved attempt is checked). The reservation is one atomic count before the check, so of parallel wrong codes at most `max` are checked (E3; before, `blocked` → `useCode` → `failed` let every parallel guess through). The fresh-auth check of disable and regenerate comes first: a request refused 403 spends no attempt. The `2fa-totp` sign-in step's `verify` does not count (core reserves the attempt before calling it), so a wrong code there counts once. The sign-in step also keeps core's per-challenge limit (`challengeAttempts`).
 
 ## Routes (all `adminRoute(panel)` = base path + ORM context + auth; `src/TwoFactorPlugin.ts:355-377`)
 
@@ -124,6 +124,7 @@ npm run build        # rm -rf dist && tsc -p tsconfig.server.json && tsc -p tsco
 npm test             # vitest run (src/**/*.test.ts(x) and test/**/*.test.ts)
 npx vitest run test/realFlow.test.ts               # real Panel: sign-in, confirm, budget, fresh auth, events, 4.x keys, reset action
 npx vitest run test/followUps.test.ts              # recovery-code sign-in is not a totp confirmation; parallel wrong codes (reserve)
+npx vitest run test/e3Review.test.ts               # lost phone: recovery sign-in then disable with a recovery code; 403 fresh auth spends no attempt; one count per sign-in step
 npx vitest run src/TwoFactorPlugin.test.ts          # one file
 npx vitest run src/migrations/sql/migrations.test.ts # SQLite always; set TEST_POSTGRES_URL / TEST_MYSQL_URL for others
 ```
