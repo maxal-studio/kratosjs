@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.1.2 (unreleased)
+## 5.1.2 (2026-12-22)
 
 No action needed. Apps made by `kratosjs new` can drop a `NODE_ENV=development` added to their `dev` script as a
 workaround.
