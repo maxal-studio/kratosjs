@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.1.0 (unreleased)
+## 5.1.0 (2026-12-22)
 
 Four entries from Gamnoid's upgrade to 5.0.0 (milestone E0). No action needed: every change is opt-in or a fix.
 The official plugins move with it: `kratosjs-plugin-2fa` 5.0.1 (works with core `^5.0.0`) and

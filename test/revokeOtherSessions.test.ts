@@ -68,7 +68,8 @@ describe('revokeOtherSessions(req)', () => {
 
 	it('tells sessions apart by id, not by when they were made', async () => {
 		vi.useFakeTimers({ toFake: ['Date'] });
-		vi.setSystemTime(new Date('2026-12-22T10:00:00.000Z'));
+		// Freeze at the real time: a fixed date goes past the 2h idle limit and the sessions end.
+		vi.setSystemTime(new Date());
 		const mine = await signedIn(1);
 		const twin = await signedIn(1); // the same createdAt to the millisecond
 		vi.useRealTimers();
