@@ -22,6 +22,9 @@ const totp: AuthChallengeProvider = {
 		if (code === 'RECOVERY-1') return { passed: true, confirms: 'recovery' }; // a recovery code
 		if (code === 'QUIET-1') return { passed: true, confirms: false };
 		if (code === 'NOPE') return { passed: false };
+		// Claims a confirm method it did not check: not stamped
+		if (code === 'CLAIM-EMAIL') return { passed: true, confirms: 'emailCode' };
+		if (code === 'CLAIM-OWN') return { passed: true, confirms: 'totp' };
 		return false;
 	},
 };
@@ -36,6 +39,17 @@ beforeAll(async () => {
 				isAvailable: () => true,
 				verify: (_user, payload) => (payload as { code?: string })?.code === '123456',
 			});
+			panel.registerConfirmMethod({
+				name: 'emailCode',
+				isAvailable: () => true,
+				verify: () => false,
+			});
+			panel.route(
+				'post',
+				'/danger-email',
+				{ auth: 'required', freshAuth: { within: '5m', methods: ['emailCode'] } },
+				(_req, reply) => reply.json({ ok: true }),
+			);
 			panel.route(
 				'post',
 				'/danger-totp',
@@ -90,5 +104,14 @@ describe('what a passed sign-in challenge stamps as fresh', () => {
 	it('{ passed: false } is a wrong answer', async () => {
 		const { res } = await signInWith('NOPE');
 		expect(res.status).toBe(401);
+	});
+
+	it('a verdict cannot stamp another confirm method (only its own, or a name that is none)', async () => {
+		const claimed = await signInWith('CLAIM-EMAIL');
+		expect(claimed.res.body.status).toBe('authenticated');
+		expect((await claimed.client.get('/confirmations', { root: true })).body).toEqual(['password']);
+		expect((await claimed.client.post('/danger-email', {}, { root: true })).status).toBe(403);
+		const own = await signInWith('CLAIM-OWN');
+		expect((await own.client.get('/confirmations', { root: true })).body).toEqual(['password', 'totp']);
 	});
 });

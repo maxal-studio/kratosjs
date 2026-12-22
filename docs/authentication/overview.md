@@ -154,7 +154,9 @@ forgets their sessions by itself. The admin client signs out of every browser wi
 `revokeOtherSessions(req)` keeps the request's own session (found by its id, never by when it
 was created) and ends the user's other sessions of every guard, sign-ins half done included. It
 answers `401` for a request without a session (a token) and `409 session_rotated` when the
-request came with an id another request renewed a moment ago.
+request came with an id another request renewed a moment ago. Call it from a `POST` route
+(the session's CSRF token is checked there); it asks for no fresh sign-in itself, so add
+`freshAuth` to the route if ending the other sessions should need one.
 
 `revokeSessions` ends the current browser's session too. After a privilege change of the
 signed-in user themself (a role change), `rotateSession` is enough: the old id keeps working

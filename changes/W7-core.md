@@ -7,13 +7,16 @@
 ### Added
 
 - `panel.auth().revokeOtherSessions(req, { tokens? })`: ends every session of the request's user (every guard, sign-ins half done included) except the request's own, found by the session id hash the request presented, never by when it was created; tokens too with `{ tokens: true }`; `401 missing_credentials` without a session, `409 session_rotated` for an id in its rotation grace; emits `session_revoked`. The profile plugin's "sign out other sessions" and password change can use it (they matched sessions by `createdAt`, so two sign-ins in one millisecond ended every session). (E2 review)
-- `ChallengeVerdict`: an `AuthChallengeProvider.verify` may answer `{ passed, confirms }`. A passed sign-in step of a confirm method's factor stamps that method as freshly confirmed; `confirms: 'recovery'` stamps that name instead and `false` stamps nothing, so a sign-in with a 2FA recovery code no longer counts as a fresh `totp` confirmation (actions that require `totp` ask for a code). Taken as recommended, owner to confirm; the 2FA plugin must answer `{ passed: true, confirms: 'recovery' }` for a recovery code. (E2 review, Gamnoid #38)
+- `ChallengeVerdict`: an `AuthChallengeProvider.verify` may answer `{ passed, confirms }`. A passed sign-in step of a confirm method's factor stamps that method as freshly confirmed; `confirms: 'recovery'` stamps that name instead and `false` stamps nothing (a verdict can only narrow what the step proves: the name of another registered confirm method, such as `password` or `emailCode`, is not stamped), so a sign-in with a 2FA recovery code no longer counts as a fresh `totp` confirmation (actions that require `totp` ask for a code). Taken as recommended, owner to confirm; the 2FA plugin must answer `{ passed: true, confirms: 'recovery' }` for a recovery code. (E2 review, Gamnoid #38)
 - `FactorBudget.reserve(method, userSource, userId)` and `release(...)` on `panel.auth().factors` (and a sign-in method's `ctx.factors`): see Security.
 
 ### Fixed
 
 - `createTestClient`: after `login()` answered a challenge, a `GET /auth/me` (a `401` carrying the sign-in flow token) made the next `POST /auth/challenge` answer `419` twice (the retry fetched `csrfToken`, not `pendingCsrfToken`). The client keeps the pending sign-in's token for `/auth/challenge`. The server never changed the pending sign-in; the admin client already retried with `pendingCsrfToken`. A contract-suite test covers every adapter. (E2 review)
 - Test servers could be answered by another test's server on macOS ("createTestClient: could not get a CSRF token (404)"): `InMemoryHttpAdapter` and the adapter contract suite listen on `127.0.0.1`, where a second bind on the same port fails with `EADDRINUSE`. (W6 merge flake)
+
+- `createTestClient(panel).actingAs(user)` failed under MikroORM's default `allowGlobalContext: false` ("Using global EntityManager instance methods for context specific actions is disallowed"): it runs outside a request and the user source looked the user up on the global EntityManager. Outside a request a user source now gets a fork (inside one, the request's EntityManager as before). Test: `test/actingAsGlobalContext.test.ts`. (E2 review: every `actingAs` of the 2FA plugin's real-flow tests)
+- The NestJS package's integration test listens on `127.0.0.1` like the contract suite (W6 merge flake).
 
 ### Security
 

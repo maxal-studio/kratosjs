@@ -558,6 +558,11 @@ await panel.start(0); // ephemeral port
 const url = `http://127.0.0.1:${adapter.getPort()}`;
 ```
 
+It listens on `127.0.0.1` only (5.0), unless `panel.http({ host })` names another address: a
+test server reached from another container or host needs `panel.http({ host: '0.0.0.0' })`. It
+is for tests: serve real traffic with one of the adapters above, which keep their framework's
+default (every address).
+
 To sign in and call the API from tests, use `createTestClient(panel)`; see [Testing](/backend/testing).
 
 ## Next steps

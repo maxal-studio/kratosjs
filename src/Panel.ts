@@ -2345,7 +2345,8 @@ export class Panel {
 		for (const [name, source] of Object.entries(resolved.users)) {
 			users[name] = source.bind({
 				name,
-				getEm: () => this.getEm(),
+				// The request's EntityManager, a fork outside requests (`actingAs`, scripts)
+				getEm: () => this._ormManager.getContextEm(),
 				getDriverKind: () => this.getDriverKind(),
 				resolveMediaUrl: value => this.resolveMediaUrl(value),
 			});

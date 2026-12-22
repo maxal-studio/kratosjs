@@ -2,7 +2,8 @@ import { MikroORM } from '@mikro-orm/core';
 import { SqliteDriver } from '@mikro-orm/sqlite';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { authEntities, MikroOrmAuthStore, password, type AuthChallengeProvider, type AuthStore } from '../src';
-import { MemoryAuthStore, createTestClient } from '../src/http/testing';
+import { MemoryAuthStore, createTestClient, memoryUsers } from '../src/http/testing';
+import { verifyPassword } from '../src/auth/password';
 import { ALICE, BOB, startAuthPanel } from './authPanel';
 
 const CAROL = { id: 3, email: 'carol@example.com', name: 'Carol', password: 'carol-password' };
@@ -49,6 +50,21 @@ describe.each(stores)('the factor budget under parallel guesses on $name', ({ ma
 	let verifyCalls = 0;
 	let challengeChecks = 0;
 	let challengeOn = false;
+	let passwordChecks = 0;
+
+	// A password check that takes a while (a real bcrypt cost): parallel sign-ins overlap in it
+	const base = memoryUsers([ALICE, BOB, CAROL]);
+	const admins = {
+		...base,
+		bind: (bindCtx: Parameters<typeof base.bind>[0]) => ({
+			...base.bind(bindCtx),
+			verifyPassword: async (plain: string, hash: string | undefined | null) => {
+				passwordChecks++;
+				await sleep(15);
+				return verifyPassword(plain, hash);
+			},
+		}),
+	};
 
 	const totpChallenge: AuthChallengeProvider = {
 		type: '2fa-totp',
@@ -64,8 +80,8 @@ describe.each(stores)('the factor budget under parallel guesses on $name', ({ ma
 	beforeAll(async () => {
 		ctx = await startAuthPanel({
 			store: (await make()) as MemoryAuthStore,
-			users: [ALICE, BOB, CAROL],
 			auth: {
+				users: { admins },
 				methods: [password({ cost: 4 })],
 				// Wide sign-in and challenge limits: the factor budget is the limit under test
 				loginAttempts: { perIdentifier: 1000, perIp: 1000 },
@@ -98,6 +114,7 @@ describe.each(stores)('the factor budget under parallel guesses on $name', ({ ma
 	beforeEach(() => {
 		verifyCalls = 0;
 		challengeChecks = 0;
+		passwordChecks = 0;
 		challengeOn = false;
 	});
 
@@ -131,6 +148,7 @@ describe.each(stores)('the factor budget under parallel guesses on $name', ({ ma
 				),
 			)
 		).map(res => res.status);
+		expect(passwordChecks).toBeLessThanOrEqual(MAX);
 		expect(count(statuses, 401)).toBeLessThanOrEqual(MAX);
 		expect(count(statuses, 429)).toBeGreaterThanOrEqual(PARALLEL - MAX);
 	});

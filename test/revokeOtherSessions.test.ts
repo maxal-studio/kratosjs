@@ -27,6 +27,9 @@ beforeAll(async () => {
 			panel.route('post', '/api/others', { guard: ['api'] }, async (req, reply) => {
 				reply.json(await panel.auth().revokeOtherSessions(req));
 			});
+			panel.route('post', '/rotate', { auth: 'required' }, async (req, reply) => {
+				reply.json({ csrfToken: await panel.auth().rotateSession(req, reply) });
+			});
 			panel.auth().on('session_revoked', event => void revoked.push(event));
 		},
 	});
@@ -99,5 +102,43 @@ describe('revokeOtherSessions(req)', () => {
 			.post<{ code: string }>('/api/others', {}, { root: true });
 		expect(res.status).toBe(401);
 		expect(res.body.code).toBe('missing_credentials');
+	});
+
+	it('answers 409 session_rotated for an id in its rotation grace, and ends nothing', async () => {
+		const client = createTestClient(ctx.panel);
+		await client.login({ email: 'alice@example.com', password: 'alice-password' });
+		const old = client.cookie('kratos_admin_session')!;
+		const oldCsrf = await client.csrfToken();
+		const other = await signedIn(1);
+		expect((await client.post('/rotate', {}, { root: true })).status).toBe(200);
+		// The old id still works for the grace: a request with it must not end its successor
+		const res = await fetch(ctx.url('/others'), {
+			method: 'POST',
+			headers: {
+				Cookie: `kratos_admin_session=${old}`,
+				Origin: new URL(ctx.url('/')).origin,
+				'X-Kratos-CSRF': oldCsrf,
+				'Content-Type': 'application/json',
+			},
+			body: '{}',
+		});
+		const body = (await res.json()) as { code: string };
+		expect([res.status, body]).toEqual([409, expect.objectContaining({ code: 'session_rotated' })]);
+		expect((await client.get('/whoami', { root: true })).status).toBe(200);
+		expect((await other.get('/whoami', { root: true })).status).toBe(200);
+		expect(revoked).toEqual([]);
+	});
+
+	it("ends the current session's own rotated predecessor (its old id stops working)", async () => {
+		const client = createTestClient(ctx.panel);
+		await client.login({ email: 'alice@example.com', password: 'alice-password' });
+		const old = client.cookie('kratos_admin_session')!;
+		expect((await client.post('/rotate', {}, { root: true })).status).toBe(200);
+		const graced = await fetch(ctx.url('/whoami'), { headers: { Cookie: `kratos_admin_session=${old}` } });
+		expect(graced.status).toBe(200);
+		expect((await client.post('/others', {}, { root: true })).status).toBe(200);
+		const after = await fetch(ctx.url('/whoami'), { headers: { Cookie: `kratos_admin_session=${old}` } });
+		expect(after.status).toBe(401);
+		expect((await client.get('/whoami', { root: true })).status).toBe(200);
 	});
 });

@@ -1,4 +1,10 @@
-import { MikroORM, RequestContext as OrmRequestContext, EntityManager, EntitySchema } from '@mikro-orm/core';
+import {
+	MikroORM,
+	RequestContext as OrmRequestContext,
+	TransactionContext,
+	EntityManager,
+	EntitySchema,
+} from '@mikro-orm/core';
 import type { KratosMiddleware } from '../http/types';
 import { getLogger } from '../http/logger';
 
@@ -226,6 +232,20 @@ export class OrmManager {
 	 */
 	getEm(): EntityManager {
 		return this.getOrm().em;
+	}
+
+	/**
+	 * The EntityManager for core's own lookups (user sources): the request's (or an enclosing
+	 * transaction's) inside one, else a fresh fork. Outside a request (the test client's
+	 * `actingAs`, a script) the global EntityManager is refused under MikroORM's default
+	 * `allowGlobalContext: false`.
+	 */
+	getContextEm(): EntityManager {
+		const em = this.getOrm().em;
+		const inContext =
+			TransactionContext.getEntityManager(em.name) !== undefined ||
+			OrmRequestContext.getEntityManager(em.name) !== undefined;
+		return inContext ? em : em.fork();
 	}
 
 	/**

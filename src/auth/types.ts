@@ -143,7 +143,8 @@ export interface AuthHooks {
  * method whose `challengeTypes` include the step's type) stamps that method as freshly
  * confirmed on the new session; `confirms` changes that: a name stamps that name instead
  * (`'recovery'`: a recovery code signs the user in but is not a fresh `totp`), `false` stamps
- * nothing.
+ * nothing. A verdict only narrows what the step proves: the name of another registered confirm
+ * method (`'password'`, `'emailCode'`) is not stamped.
  */
 export interface ChallengeVerdict {
 	passed: boolean;

@@ -40,6 +40,20 @@ class NoteResource extends BaseResource {
 					return { success: true };
 				}),
 				Action.make('nothing'),
+				// The same checks as a static handler: hidden, disabled per record, refused by a hook
+				Action.make('secret')
+					.hidden()
+					.action(async () => {
+						ran.push({ name: 'secret', records: [] });
+					}),
+				Action.make('onlyOne')
+					.disabled(({ record }) => record?.title !== 'one')
+					.action(async () => {
+						ran.push({ name: 'onlyOne', records: [] });
+					}),
+				Action.make('gated').action(async () => {
+					ran.push({ name: 'gated', records: [] });
+				}),
 			])
 			.bulkActions([
 				BulkAction.make('tagMany')
@@ -72,7 +86,9 @@ let first: number;
 let second: number;
 
 beforeAll(async () => {
-	ctx = await startSqlitePanel([Note], [NoteResource]);
+	ctx = await startSqlitePanel([Note], [NoteResource], panel => {
+		panel.registerActionAccessCheckHook(async action => action !== 'gated');
+	});
 	first = ((await (await ctx.post('/inline-notes', { title: 'one' })).json()) as any).data.id;
 	second = ((await (await ctx.post('/inline-notes', { title: 'two' })).json()) as any).data.id;
 	expect(first).toBeGreaterThan(0);
@@ -126,5 +142,19 @@ describe('Action.action(handler): inline handlers run', () => {
 
 	it('still answers 404 for an action without any handler', async () => {
 		expect((await run('nothing', { recordIds: [first] })).status).toBe(404);
+	});
+
+	it('an inline handler gets the checks a static one gets: hidden, disabled, the access hook, records', async () => {
+		expect((await run('secret', { recordIds: [first] })).status).toBe(403);
+		expect((await run('onlyOne', { recordIds: [second] })).status).toBe(403);
+		expect((await run('onlyOne', { recordIds: [first, second] })).status).toBe(403);
+		expect((await run('gated', { recordIds: [first] })).status).toBe(403);
+		// A row action without records is refused before its handler
+		const none = await run('pin', {});
+		expect(none.status).toBe(400);
+		expect(((await none.json()) as any).code).toBe('records_required');
+		expect(ran).toEqual([]);
+		expect((await run('onlyOne', { recordIds: [first] })).status).toBe(200);
+		expect(ran.map(r => r.name)).toEqual(['onlyOne']);
 	});
 });

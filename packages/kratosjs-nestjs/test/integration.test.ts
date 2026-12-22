@@ -65,7 +65,7 @@ beforeAll(async () => {
 		.resources([TodoResource]);
 
 	await mountKratos(app, panel);
-	await app.listen(0);
+	await app.listen(0, '127.0.0.1'); // loopback: a wildcard bind can be shadowed on macOS
 	baseUrl = await app.getUrl();
 });
 

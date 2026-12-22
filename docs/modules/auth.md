@@ -178,17 +178,23 @@ secret)`; abilities default to none, `'*'` only when given; creation limited to 
   (W7: every session of the request's user, all guards and stages, but the one whose id hash
   the request presented, `deleteForUser(…, { exceptIdHash })`; tokens only with `tokens: true`;
   401 `missing_credentials` without a session, 409 `session_rotated` for an id in its rotation
-  grace; drops the user's cache entries, emits `session_revoked`), `forgetUser(user)` (also called
+  grace; the current session's own rotated predecessor (its old id, in grace) ends too; drops
+  the user's cache entries, emits `session_revoked`; no CSRF or fresh-auth check of its own: the
+  calling route has them), `forgetUser(user)` (also called
   when a resource deletes an entity of an `entityUsers` source), `rotateSession(req, reply)`,
   `listSessions(user)`, `tokens.create({ guard, user, name, abilities, expiresIn })` /
   `tokens.list(user)` / `tokens.revoke(id, user?)`, `deriveKey(purpose)` / `deriveKeys(purpose)`,
-  `getStore()`, `createSessionFor(guard, userId)` (test client `actingAs`), `assertFreshAuth(req,
+  `getStore()`, `createSessionFor(guard, userId)` (test client `actingAs`; outside a request, so user sources
+  get a fork from `OrmManager.getContextEm()`, never the global EntityManager that
+  `allowGlobalContext: false` refuses), `assertFreshAuth(req,
 options | name)`, `isFresh`, `registerConfirmMethod`, `listConfirmMethods`, `startConfirm`,
   `confirm`. `forgetUser` is one `store.deleteUser()` (one transaction on SQL).
 - **Fresh auth (#8, #38).** `session.confirmations` maps a method name to when it was last
   proved: sign-in stamps the method and every confirm method whose `challengeTypes` include a
   passed challenge, unless the challenge's `verify` answered a `ChallengeVerdict` `{ passed,
-confirms }` (W7: `confirms: 'recovery'` stamps that name instead, `false` stamps nothing;
+confirms }` (W7: `confirms: 'recovery'` stamps that name instead, `false` stamps nothing; a name of
+  another registered confirm method (`password`, `emailCode`) is not stamped, only the step's own
+  method or a name that is no confirm method;
   kept per pending row in `data.stamps`; an object is judged by `passed`, never by being truthy;
   `acting_as` is never stamped). The 2FA plugin should answer `{ passed: true, confirms:
 'recovery' }` for a recovery code (taken as recommended, owner to confirm); `POST /auth/confirm` stamps one and rotates the session. `acting_as` never
@@ -283,8 +289,9 @@ redirect, redirectUri, initiator? }`), raw id in the HttpOnly Lax `kratos_oauth_
 
 ## Tests
 
-- Core (W7): `factorBudgetRace` (parallel guesses on Memory and SQLite stores), `revokeOtherSessions`,
-  `challengeConfirms` (recovery-code verdicts), `challengeAfterMe` (and the contract suite's
+- Core (W7): `factorBudgetRace` (parallel guesses on Memory and SQLite stores), `revokeOtherSessions`
+  (409 for a graced id, the rotated predecessor ends), `challengeConfirms` (recovery-code verdicts, no
+  stamping another method), `actingAsGlobalContext` (`actingAs` under `allowGlobalContext: false`), `challengeAfterMe` (and the contract suite's
   "keeps a pending sign-in across GET /auth/me").
 - Core (G2): `emailCode`, `passwordReset`, `freshAuth`, `oauthGoogle`, `oauthGithub`,
   `identityLinking`; `memoryAuthStore`/`authStore.sqlite` (`deleteUser`). Wave 6: `oauthGoogle`

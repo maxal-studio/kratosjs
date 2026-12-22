@@ -1100,15 +1100,19 @@ export class AuthService {
 		const passed = [...passedBefore, type];
 		// What the step counts as fresh: its factor's confirm method, unless the verdict says
 		// otherwise (a recovery code is a way back in, not a TOTP confirmation)
+		// A verdict can only narrow what the step proves: it may name its own factor's method or a
+		// name that is no confirm method ('recovery'), never another confirm method (a challenge
+		// must not stamp `password` or `emailCode` it did not check)
 		const confirms = typeof verdict === 'object' && verdict !== null ? verdict.confirms : undefined;
+		const own = this.confirmMethodForChallenge(type)?.name;
 		const stamp =
 			confirms === false
 				? undefined
 				: typeof confirms === 'string' && confirms !== ''
-					? NOT_A_CONFIRMATION.has(confirms)
+					? NOT_A_CONFIRMATION.has(confirms) || (confirms !== own && this.confirmMethods.has(confirms))
 						? undefined
 						: confirms
-					: this.confirmMethodForChallenge(type)?.name;
+					: own;
 		const stamps = [
 			...(Array.isArray(row.data.stamps)
 				? (row.data.stamps as string[])
