@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.0.0 (unreleased)
+## 5.0.0 (2026-12-22)
 
 Every theme of the 5.0 plan is built and merged on `main`: packaging (A), fail-closed resources and data (B),
 actions, blocks and widgets (C), HTTP, admin and views security (D), the auth store (G1a), session and token guards
@@ -388,7 +388,7 @@ Raised: `koa` `^3.2.1` → `^3.3.1` in `@maxal_studio/kratosjs-koa` (MIT, 71 KB 
 Lockfile only, no `package.json` change (see Security): `semver` 6.3.1 → 6.3.2 and 7.8.5/7.8.4 → 7.8.6 (ISC),
 `parse5` 8.0.1 → 8.1.1 (MIT, dev) and `entities` 8.0.0 → 9.0.0 (BSD-2-Clause, dev).
 
-## 4.0.0 — Hardening (unreleased)
+## 4.0.0 — Hardening (2026-12-19)
 
 A security and consistency release driven by running KratosJs in production. All
 `@maxal_studio/kratosjs-*` packages move to `4.0.0`. Upgrade guide:

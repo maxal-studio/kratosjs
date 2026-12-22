@@ -4,10 +4,8 @@ title: Migrating to v5
 
 # Migrating from v4 to v5
 
-::: warning Not published yet
-5.0.0 is built but not yet on npm. This guide describes the release as it will be published; the
+5.0.0 was published on 2026-12-22, with the official plugins at 5.0.0. The
 [CHANGELOG](https://github.com/maxal-studio/kratosjs/blob/main/CHANGELOG.md) lists every change.
-:::
 
 v5 makes KratosJs **fail closed**. Row scoping gets one channel that every read honours,
 filters that cannot be applied refuse instead of matching every row, hooks see the rows as

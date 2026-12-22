@@ -13,7 +13,7 @@ the backend serves a JSON API, an auth router and a React admin SPA
 (Inertia-style `panel.route()` + `reply.view()`). HTTP is pluggable: core defines a contract
 (`src/http`), adapters implement it for Express, Fastify, Hapi, Koa and NestJS.
 
-Current version: **5.0.0** (bumped 2026-12-22, not yet published; 4.0.0 published 2026-12-19). All packages share one version
+Current version: **5.0.0** (published 2026-12-22). All packages share one version
 (`scripts/version.mjs` bumps them in lockstep).
 
 ## Package layout
@@ -33,7 +33,7 @@ Current version: **5.0.0** (bumped 2026-12-22, not yet published; 4.0.0 publishe
 
 **Plugins are separate git repos**, siblings of this one: `~/Sites/kratosjs-plugin-2fa`,
 `-logging`, `-permissions` (also `-csv-export`, `-profile`; `-cms` is not git and not on npm).
-Their 5.0.0 versions (on each repo's `v5` branch) peer-depend on `@maxal_studio/kratosjs@^5.0.0`. Their docs: `docs/modules/plugin-*.md`.
+Their 5.0.0 versions peer-depend on `@maxal_studio/kratosjs@^5.0.0`. Their docs: `docs/modules/plugin-*.md`.
 
 ## Commands
 
@@ -111,6 +111,11 @@ or they test the old build.
 3. `npm run release` (audit, build, publish all nine packages), then each plugin repo:
    `npm run build && npm publish --access public`. Tag `v<x.y.z>` in each repo.
    A past release script is kept locally at `.claude/release-4.0.0.sh`.
+   The npm account asks for a one-time code on every publish, so an agent's run stops at `EOTP`
+   (nothing is published). The owner publishes from their own terminal; after a green
+   `npm run release` up to the publish, `npm run publish:packages --ignore-scripts` skips the
+   repeated lint and tests. Check `npm pack --dry-run` file lists first (5.0.0 caught a plugin
+   shipping a compiled test).
 
 ## Commit messages
 
