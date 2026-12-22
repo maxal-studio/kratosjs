@@ -81,8 +81,12 @@ Key rules:
   or confirmation: call `panel.auth().assertFreshAuth(req, '2fa.setup')` (or `'2fa.disable'`,
   `'2fa.regenerate'`) before checking the code, so a refused request does not use the code up.
 - Count wrong codes on core's budget, one per user per factor, shared with sign-in and
-  `POST /auth/confirm`: `panel.auth().factors.blocked(...)`, then `failed(...)` or
-  `succeeded(...)` (`'totp'`, the user source, the user id).
+  `POST /auth/confirm`: `panel.auth().factors.reserve(...)` **before** checking the code (it
+  answers the seconds to wait, or null), then `succeeded(...)` on a right code (`'totp'`, the
+  user source, the user id); a wrong code is already counted. `reserve` is one atomic count, so
+  of many requests sent at once at most the budget's worth are checked; `blocked(...)` then
+  `failed(...)` lets every parallel guess through. `release(...)` gives an attempt back only when
+  the code was not checked after all.
 - Store challenge state on a side entity keyed by user id — the same convention the
   permissions plugin uses for its role relation. Do not patch the host `User` entity.
 
@@ -174,6 +178,21 @@ The admin panel's confirm dialog renders the challenge's client component (the o
 `'2fa-totp'`) **without `data`**: show backup or recovery options only when the sign-in step
 sends them in its data (the 2FA plugin sends `{ recovery: true }`), and refuse them in
 `verify`: a one-time recovery code is a way back in, not proof for step-up.
+
+For the same reason, a sign-in step answered with a recovery code should not make the session
+fresh for the factor. The step's `verify` can answer a `ChallengeVerdict` instead of `true`:
+
+```ts
+verify: async (user, payload, ctx) => {
+	const code = (payload as { code?: string })?.code ?? '';
+	if (await useRecoveryCode(user.id, code)) return { passed: true, confirms: 'recovery' }; // stamps 'recovery', not 'totp'
+	return checkTotpOnly(user.id, code); // true stamps the confirm method ('totp')
+},
+```
+
+`confirms: false` stamps nothing; the name of another confirm method (`'password'`) is never
+stamped. The 2FA plugin does this: after a recovery-code sign-in,
+`requireFreshAuth(panel, { methods: ['totp'] })` still asks for a code.
 
 ## Wiring it into an app
 

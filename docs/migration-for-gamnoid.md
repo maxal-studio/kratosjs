@@ -404,9 +404,8 @@ fresh_auth_required` with a "Confirm it is you" dialog and resends the request. 
 
 - 5.0: one budget per user and factor (10 wrong answers in 15 minutes, `auth({ factorAttempts })`), in
   `kratos_auth_counters`, shared by sign-in, `POST /auth/confirm`, the `2fa-totp` sign-in step and the 2FA settings
-  routes, and reserved before each check in core (parallel guesses cannot all be checked). The 2FA settings routes'
-  own check moves to `reserve()` in a plugin follow-up being finished now (until it lands, parallel wrong codes on
-  those routes can each be checked).
+  routes, and reserved before each check in core (parallel guesses cannot all be checked). The 2FA settings routes
+  and the profile plugin's current-password check reserve the same way (2fa b7e23a2, profile 3dcbff4).
 - Remove: `STEP_UP_FAILURES` in `apps/backend/src/admin/run.ts` (with the step-up code of #8).
 
 ## Theme E1: plugin-permissions and plugin-csv-export 5.0 (fixed)
