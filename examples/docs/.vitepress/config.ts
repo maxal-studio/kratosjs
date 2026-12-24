@@ -224,11 +224,17 @@ export default defineConfig({
 			{ text: 'Forms', link: '/forms/overview' },
 			{ text: 'Tables', link: '/tables/overview' },
 			{ text: 'Auth', link: '/authentication/overview' },
-			{ text: 'Media', link: '/media/overview' },
 			{ text: 'Jobs', link: '/jobs/overview' },
-			{ text: 'i18n', link: '/i18n/overview' },
-			{ text: 'Slots', link: '/customization/slots' },
 			{ text: 'Plugins', link: '/plugins/overview' },
+			// Grouped so the bar still fits a 1280 px window
+			{
+				text: 'More',
+				items: [
+					{ text: 'Media', link: '/media/overview' },
+					{ text: 'Internationalization', link: '/i18n/overview' },
+					{ text: 'Slots', link: '/customization/slots' },
+				],
+			},
 		],
 		sidebar,
 		socialLinks: [{ icon: 'github', link: 'https://github.com/maxal-studio/kratosjs' }],
