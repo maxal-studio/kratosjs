@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- **CLI:** the README of a new SQL app explains background jobs (`make job`, `npm run worker`, `JOBS_IN_PROCESS`).
+- **CLI:** a new app's README, `.env.example` and Dockerfile cover background jobs: `make job`, `npm run worker`,
+  `JOBS_IN_PROCESS` and `JOBS_CONCURRENCY` with SQL, `REDIS_URL` with MongoDB.
 - **Skill:** its description names background jobs, workers and schedules, so assistants load it for them.
 
 ## 5.2.0 (2026-12-24)

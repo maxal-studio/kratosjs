@@ -156,6 +156,9 @@ describe('migrations for app entities', () => {
 			expect(read('README.md')).toContain('kratos_*');
 			expect(read('README.md')).toContain('kratosjs-cli make job');
 			expect(read('README.md')).toContain('npm run worker');
+			expect(read('.env.example')).toContain('# JOBS_IN_PROCESS="false"');
+			expect(read('.env.example')).toContain('# JOBS_CONCURRENCY="5"');
+			expect(read('Dockerfile')).toContain('node dist/worker.js');
 		});
 	}
 
@@ -163,6 +166,9 @@ describe('migrations for app entities', () => {
 		await scaffold({ driver: 'mongo' });
 		expect(exists('src', 'mikro-orm.config.ts')).toBe(false);
 		expect(read('README.md')).not.toContain('npm run worker'); // the scaffold has none on MongoDB
+		expect(read('.env.example')).toContain('# REDIS_URL=');
+		expect(read('.env.example')).not.toContain('JOBS_IN_PROCESS');
+		expect(read('Dockerfile')).not.toContain('worker.js');
 		expect(exists('src', 'migrations', 'index.ts')).toBe(false);
 		expect(read('src', 'panel.ts')).toContain('updateSchema: true');
 		const { scripts, devDependencies } = pkg();

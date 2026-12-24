@@ -103,8 +103,14 @@ or they test the old build.
 - **Docs**: user docs live in `docs/<topic>/` and are served by `examples/docs` through
   symlinks; `examples/docs/plugins/`, `index.md` and the migration guides live only there.
   Agent docs live in `docs/modules/`. Keep the module doc current in the same change as the code.
-- The skill (`packages/kratosjs-skill/skill/kratosjs/references/*.md`) is what AI users read:
-  update it when public API or a recommended pattern changes.
+- **Every code change, new feature or docs edit checks all three, in the same change** (owner's rule):
+    - **Docs website**: the page, its sidebar entry in `examples/docs/.vitepress/config.ts` (for a big feature also the
+      top bar and `index.md`), links from related pages. Build it and look at it in a browser. The live site
+      (docs.kratosjs.com) changes only when it is rebuilt and deployed.
+    - **Skill** (`packages/kratosjs-skill/skill/kratosjs`), which AI users read: the reference file, the table and the
+      `description` in `SKILL.md`, the README.
+    - **CLI** (`packages/kratosjs-cli`): new or changed packages and versions (`src/drivers.ts`, `new.ts`), app
+      templates (`panel.ts`, `.env.example`, Dockerfile, README), `make` commands, its README.
 - `.claude/`: only `.claude/skills/kratosjs` (a symlink to the skill package) is tracked. Agent
   worktrees go in `.claude/worktrees/` (excluded in `.git/info/exclude`); keep local notes untracked.
 

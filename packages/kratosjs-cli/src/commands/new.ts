@@ -300,6 +300,16 @@ https://docs.kratosjs.com/jobs/overview.`
 			: `## Database
 
 MongoDB collections and indexes are synced from your entities on every boot (\`updateSchema\`).`,
+		jobsEnv: sql
+			? `# The web process also runs the jobs. Set JOBS_IN_PROCESS to "false" to leave them to worker
+# processes (npm run worker), which run JOBS_CONCURRENCY jobs at a time each (default 5).
+# JOBS_IN_PROCESS="false"
+# JOBS_CONCURRENCY="5"`
+			: `# Jobs need Redis with MongoDB: npm install @redis/client, then add .jobs() in src/panel.ts.
+# REDIS_URL="redis://localhost:6379"`,
+		dockerWorkerNote: sql
+			? '# A worker for background jobs runs from the same image: docker run ... node dist/worker.js\n'
+			: '',
 		dockerVolumeNote: driver.key === 'sqlite' ? ' and the SQLite file to /app' : '',
 		testEnv:
 			driver.key === 'sqlite'
