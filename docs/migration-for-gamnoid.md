@@ -66,12 +66,12 @@ and call a fresh-auth route, so it waits for 6.0.
 
 ## Status counts
 
-| Status          | Count | Entries                                                                                                                                                                      |
-| --------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| fixed           | 45    | #1 #3 #4 #5 #6 #7 #8 #10 #11 #12 #13 #14 #16 #17 #18 #19 #20 #21 #22 #23 #24 #25 #26 #27 #28 #29 #30 #31 #32 #33 #34 #36 #37 #38 #39 #40 #41 #42 #43 #44 #45 #46 #47 #48 #49 |
-| partly          | 1     | #35 (views-only mount and session-bound CSRF in 5.0; no-hydration views in 5.1)                                                                                              |
-| deferred to 5.1 | 3     | #2 #9 #15                                                                                                                                                                    |
-| won't fix       | 0     |                                                                                                                                                                              |
+| Status          | Count | Entries                                                                                                                                                                          |
+| --------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| fixed           | 46    | #1 #3 #4 #5 #6 #7 #8 #10 #11 #12 #13 #14 #15 #16 #17 #18 #19 #20 #21 #22 #23 #24 #25 #26 #27 #28 #29 #30 #31 #32 #33 #34 #36 #37 #38 #39 #40 #41 #42 #43 #44 #45 #46 #47 #48 #49 |
+| partly          | 1     | #35 (views-only mount and session-bound CSRF in 5.0; no-hydration views in 5.1)                                                                                                  |
+| deferred to 5.1 | 2     | #2 #9                                                                                                                                                                            |
+| won't fix       | 0     |                                                                                                                                                                                  |
 
 In part works as designed: #12 per table (`exportable(false)`, now also enforced by core), #23 core inserts (only the
 CLI scaffold needed the database default).
@@ -564,6 +564,41 @@ role_not_found`), a body role other than the query's and super admin roles, enco
 - Keep: the `revealEmail` row action in `apps/backend/src/admin/resources/support.ts`. 5.1
   needs masking in forms, exports, search, relations and logs first.
 
-### #15 No background jobs — **deferred to 5.1**
+### #15 No background jobs — **fixed in 5.2**
 
-- Keep: the worker process (`node src/main.ts worker`, `apps/backend/src/services/jobs.ts`).
+KratosJs 5.2 has durable jobs and schedules (`docs/jobs/overview.md`, `docs/jobs/drivers.md`). Gamnoid's worker
+(`apps/backend/src/services/jobs.ts`) is a list of sweeps run every 30 s, plus `daily()`/`hourly()` gates on
+`platform_settings` rows under an advisory lock. It maps onto schedules, one per entry, with no change to the
+service functions. Moving is optional: the current worker keeps working on 5.2.
+
+| Gamnoid today                                                  | On 5.2                                                                                                                                                |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{ name, run }` in `JOBS`, every pass (30 s)                   | `schedule(name, defineJob({ name, attempts: 1, handle: (_, ctx) => run(ctxOf(ctx)) })).every('30s')`                                                  |
+| `daily(name, run)` / `hourly(name, run)` (`platform_settings`) | `.every('1d')` / `.every('1h')` (or `.cron('0 4 * * *', { tz: 'Europe/Tirane' })`): the store decides once per tick, no advisory lock or settings row |
+| a failed `daily` waits a day                                   | `attempts: 1` keeps that; `attempts: 3` retries after 1 and 4 minutes instead                                                                         |
+| every job runs even when one fails                             | each schedule is its own job                                                                                                                          |
+| a pass never overlaps the next                                 | `overlap: false` (the default) per schedule                                                                                                           |
+| `hold-release` before `prices` (order matters)                 | one job that runs both in order: `handle: async (_, c) => { await releaseDueHolds(x(c)); await applyDuePrices(x(c), makeFree) }`                      |
+| `restorePending()` pauses the whole worker                     | a guard at the top of a shared wrapper: `if (await restorePending(ctx.em)) return` (or `ctx.retryLater('1m')`)                                        |
+| `{ ...deps, em: deps.orm.em.fork() }`                          | `ctx.em` is that fork; close over `deps` for the rest: `const ctxOf = (ctx) => ({ ...deps, em: ctx.em })`                                             |
+| errors logged by name only                                     | the same in KratosJs's logs; add `jobs({ storeErrorMessages: false })` so the `kratos_jobs` table keeps names only too                                |
+| `node src/main.ts worker` → `startWorker(deps)`                | the same command calls `panel.work({ concurrency: 4 })`; the web processes run `jobs({ runInProcess: false })`                                        |
+| the worker's own database role                                 | works: the worker needs read/write on `kratos_jobs`, `kratos_job_schedules`, `kratos_job_workers` and what its jobs touch                             |
+| the mail outbox (`sendOutbox`, `services/mail.ts`)             | keep it as a 30 s schedule; later, a `sendMail` job dispatched inside the same transaction does the same per mail (rolled back with it)               |
+| the report (`counts`)                                          | the Jobs page (state, tries, start and finish times) and `getJobs().on('job.completed', …)`                                                           |
+
+Steps:
+
+1. Upgrade to 5.2; the database driver needs nothing new. With KratosJs's migrations on, the three tables come
+   with them; with your own (`migrate: false`), add `jobsMigrations('database')` to the list (start checks the
+   tables exist and runs no DDL).
+2. `panel.jobs({ jobs, schedules, runInProcess: false, storeErrorMessages: false, admin: { access: isOwner } })`
+   (or grant `kratos-jobs` and friends through the permissions plugin), then `panel.work()` in the worker command.
+3. Move entries one at a time: an entry moved to a schedule is deleted from `JOBS`. Both workers can run side by
+   side meanwhile (Gamnoid's entries are safe to run twice).
+4. The `job:<name>` rows in `platform_settings` can go once their entries moved.
+
+What 5.2 does not do that Gamnoid's lessons asked about: nothing open. A crash counts as a try, two workers never
+run one job at once or spend each other's tries, a slow job keeps its lease, an outage spends no tries on waiting jobs (jobs running then are retried like a crash), one failing
+job blocks no other, a dispatch in a rolled-back transaction is dropped, and web processes can only queue
+(`runInProcess: false`) while separate workers run under another role.

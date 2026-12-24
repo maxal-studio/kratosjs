@@ -105,6 +105,17 @@ beforeEach(() => {
 const run = (action: string, data: Record<string, unknown>) => ctx.post('/inline-notes/actions', { action, data });
 
 describe('Action.action(handler): inline handlers run', () => {
+	it('the schemas say an action with an inline handler has one, so the admin sends it', async () => {
+		// The admin's buttons do nothing for an action whose `hasHandler` is false
+		const flags = (actions: any[]) => Object.fromEntries(actions.map(a => [a.name, a.hasHandler]));
+		const table = ((await (await ctx.get('/inline-notes/schema/table')).json()) as any).schema;
+		expect(flags(table.actions)).toMatchObject({ pin: true, archive: true, nothing: false });
+		expect(flags(table.bulkActions)).toMatchObject({ tagMany: true });
+		expect(flags(table.headerActions)).toMatchObject({ refresh: true, fail: true });
+		const form = ((await (await ctx.get('/inline-notes/schema/form')).json()) as any).schema;
+		expect(flags(form.actions)).toMatchObject({ pin: true, nothing: false });
+	});
+
 	it('runs a row action’s inline handler with the loaded records', async () => {
 		const res = await run('pin', { recordIds: [first] });
 		expect(res.status).toBe(200);

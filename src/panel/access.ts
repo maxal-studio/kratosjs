@@ -8,11 +8,30 @@ import { t } from '../i18n/serverT';
  * Get filtered capabilities for a resource.
  * Combines the resource-level flags with the plugin capabilities filter hook.
  */
+/** Whether a resource's own `authorize` lets the user in (true when it has none). */
+export async function isResourceAuthorized(
+	panel: Panel,
+	resourceClass: RegisteredResource['resourceClass'],
+	user?: AuthUser,
+): Promise<boolean> {
+	const authorize = (resourceClass as { authorize?: (user: any, panel: Panel) => boolean | Promise<boolean> })
+		.authorize;
+	if (typeof authorize !== 'function') return true;
+	try {
+		return (await authorize.call(resourceClass, user, panel)) === true;
+	} catch {
+		return false; // fail closed
+	}
+}
+
 export async function getFilteredCapabilities(
 	panel: Panel,
 	resource: RegisteredResource,
 	user?: AuthUser,
 ): Promise<ResourceCapabilities> {
+	if (!(await isResourceAuthorized(panel, resource.resourceClass, user))) {
+		return { canCreate: false, canEdit: false, canDelete: false, canView: false };
+	}
 	// Get base capabilities from resource
 	let capabilities: ResourceCapabilities = {
 		canCreate: resource.resourceClass.getCanCreate(),

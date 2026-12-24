@@ -71,6 +71,11 @@ export function t(key: string, params?: Record<string, unknown>, opts?: { locale
  *
  * @example await withLocale('sq', async () => { logger.info(t('jobs.summary', { n })); });
  */
+/** The locale set by `withLocale` or the request, if any (not the panel default). @internal */
+export function scopedLocale(): string | undefined {
+	return localeScope.getStore() ?? getRequestContext()?.activeLocale;
+}
+
 export function withLocale<T>(locale: string, fn: () => T): T {
 	return localeScope.run(locale, fn);
 }

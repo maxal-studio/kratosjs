@@ -1,6 +1,7 @@
 import { FormBuilder } from './formbuilder';
 import { TableBuilder } from './tablebuilder';
 import type { Panel } from './Panel';
+import type { DataAdapter } from './adapters/database/DataAdapter';
 import type { ActionHandler, NavigationBadge } from './panel/types';
 import type { RelationConfig, SerializedRelation, ResourceHooks, ResourceHandlers } from './resource/types';
 import type { Widget } from './widgets/Widget';
@@ -168,6 +169,20 @@ export abstract class BaseResource {
 	 * Set to false to disable view functionality
 	 */
 	static canView?: boolean;
+
+	/**
+	 * Who may use this resource at all. When defined and it answers false, the resource is
+	 * out of the user's navigation, its schemas answer 403 and every operation is refused,
+	 * whatever `canView`/`canEdit` or a plugin's capabilitiesFilter say. Leave it out to keep
+	 * today's behaviour (everyone signed in, filtered by plugins).
+	 */
+	static authorize?: (user: any, panel: Panel) => boolean | Promise<boolean>;
+
+	/**
+	 * Serve this resource from its own data instead of a MikroORM entity (the jobs pages).
+	 * When defined, `entity` may be left out. @internal for now: the adapter contract may change.
+	 */
+	static dataAdapter?: (panel: Panel) => DataAdapter;
 
 	/**
 	 * Define the form schema for create/edit operations

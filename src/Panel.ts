@@ -126,6 +126,13 @@ import { applyFormConfiguration, applyTableConfiguration } from './panel/applyGl
 import type { FormBuilder } from './formbuilder';
 import type { TableBuilder } from './tablebuilder';
 import { Exporter } from './panel/export';
+import { JobManager, type JobsConfig } from './jobs/JobManager.js';
+import type { Worker, WorkerOptions } from './jobs/Worker.js';
+import { JOBS_SCHEMA, jobsSchema } from './jobs/register.js';
+import { createJobsResources } from './jobs/admin/jobsAdmin.js';
+import type { JobStore } from './jobs/store/JobStore.js';
+import { SqlJobStore } from './jobs/store/sql/SqlJobStore.js';
+import { MemoryJobStore } from './jobs/store/MemoryJobStore.js';
 
 /** Default panel favicon path — served from bundled assets or app `assets/` via `useStatic`. */
 export const DEFAULT_PANEL_FAVICON = '/assets/icon.png';
@@ -279,6 +286,13 @@ export class Panel {
 	private _anonymousCsrf?: FlowCsrf;
 	/** Prunes the auth store while the panel runs */
 	private _authPrune?: AuthStorePruneSchedule;
+	/** Background jobs (`jobs()`), their worker in this process and the redis outbox relay. */
+	private _jobs?: JobManager;
+	private _jobWorker?: Worker;
+	private _jobRelay?: { stop(): Promise<void> };
+	private _permissionsProviders = new Set<string>();
+	private _pluginsRegistered = false;
+	private _jobsPrepared = false;
 	private _rateLimitStore: RateLimitStore = new MemoryRateLimitStore();
 	private _mediaSigner?: MediaSigner;
 	private _privateFileSigner?: MediaSigner;
@@ -1765,16 +1779,10 @@ export class Panel {
 		return this;
 	}
 
-	/**
-	 * Start the HTTP server
-	 * @param port - Port number to listen on
-	 * @param callback - Optional callback function called when server starts
-	 */
-	async start(port: number, callback?: () => void): Promise<void> {
-		const adapter = this.requireHttpAdapter();
-		this._shuttingDown = false;
-
-		// 1. Register all plugins (after all configuration is complete, before ORM init)
+	/** Run every plugin's `register()` once (start() and work() both need it). */
+	private async registerPlugins(): Promise<void> {
+		if (this._pluginsRegistered) return;
+		this._pluginsRegistered = true;
 		// Plugins can register resources, entities, migrations, and routes at this point.
 		// The flag routes plugin `registerTranslations` calls into the plugin bucket
 		// so app-level translations always win over them.
@@ -1801,6 +1809,20 @@ export class Panel {
 			}
 		}
 		this._registeringPlugins = false;
+	}
+
+	/**
+	 * Start the HTTP server
+	 * @param port - Port number to listen on
+	 * @param callback - Optional callback function called when server starts
+	 */
+	async start(port: number, callback?: () => void): Promise<void> {
+		const adapter = this.requireHttpAdapter();
+		this._shuttingDown = false;
+
+		// 1. Register all plugins (after all configuration is complete, before ORM init)
+		await this.registerPlugins();
+		this.prepareJobs();
 
 		// The OpenAPI document, built once on first request (every route is known by then)
 		const openApi = this._openApi;
@@ -1853,6 +1875,7 @@ export class Panel {
 		// 2. Initialize the ORM with all entities (resources + plugins), run migrations,
 		// create adapters, and run plugin boot hooks (seeding)
 		await this.initializeOrm();
+		await this.bootJobs();
 
 		// Expired sessions, tokens and codes leave the auth store at start and every 24 hours
 		if (authStore && !this._authPrune) this._authPrune = scheduleAuthStorePrune(authStore);
@@ -1955,6 +1978,12 @@ export class Panel {
 		}
 
 		await adapter.listen(port, callback);
+
+		// jobs({ runInProcess }): this process also runs jobs (small apps, development)
+		const inProcess = this._jobs?.config.runInProcess;
+		if (inProcess && this._jobs?.driverName() !== 'sync') {
+			await this.startJobWorker(typeof inProcess === 'object' ? inProcess : {});
+		}
 	}
 
 	/**
@@ -1982,6 +2011,8 @@ export class Panel {
 		await this._viewService?.close();
 		await this._adminSpa?.close();
 		await this._httpAdapter?.close();
+		// Running jobs finish (or go back to the queue) before the database closes
+		await this.stopJobs();
 		// A prune that is running finishes before the database closes
 		await this._authPrune?.stop();
 		this._authPrune = undefined;
@@ -2011,6 +2042,178 @@ export class Panel {
 		};
 		for (const signal of signals) process.once(signal, onSignal);
 		return this;
+	}
+
+	// ============================================================================
+	// Background jobs
+	// ============================================================================
+
+	/**
+	 * Background jobs: jobs defined with `defineJob()`, schedules, and the driver that stores
+	 * them (`'database'`, the default: the app's SQL database; `{ driver: 'redis', url }`;
+	 * `'sync'`: run at dispatch, for development and tests). Web processes dispatch; workers
+	 * run jobs (`panel.work()` in a process of its own, or `runInProcess: true`).
+	 * Any number of web and worker processes share one store.
+	 */
+	jobs(config: JobsConfig = {}): this {
+		if (this._jobs) throw new Error('[kratosjs] panel.jobs() is configured already: add jobs with getJobs().add()');
+		this._jobs = new JobManager(
+			{
+				getOrm: () => (this._ormManager.isInitialized() ? this._ormManager.getOrm() : undefined),
+				getLogger: () => this.getLogger(),
+				panel: this,
+			},
+			config,
+		);
+		return this;
+	}
+
+	/** The panel's jobs (`panel.jobs()` first): dispatch, list, cancel, retry, events, `fake()`. */
+	getJobs(): JobManager {
+		if (!this._jobs) {
+			throw new Error('[kratosjs] Background jobs are not configured: call panel.jobs({ jobs: [...] }) first.');
+		}
+		return this._jobs;
+	}
+
+	/** Whether `panel.jobs()` was called. */
+	hasJobs(): boolean {
+		return this._jobs !== undefined;
+	}
+
+	/**
+	 * A plugin that decides who may use each resource (role permissions) says so here, in its
+	 * `register()`. Core's closed-by-default pages (the jobs pages) then let it decide.
+	 */
+	permissionsProvider(name: string): this {
+		this._permissionsProviders.add(name);
+		return this;
+	}
+
+	/** Whether a permissions plugin decides resource access (declared, or the official one). */
+	hasPermissionsProvider(): boolean {
+		return (
+			this._permissionsProviders.size > 0 ||
+			this._pluginInstances.some(plugin => plugin.getName?.() === 'permissions')
+		);
+	}
+
+	/** After plugins registered: the jobs tables and the jobs pages. */
+	private prepareJobs(): void {
+		const jobs = this._jobs;
+		if (!jobs || this._jobsPrepared) return;
+		this._jobsPrepared = true;
+		const driver = jobs.driverName();
+		if (driver === 'database') this._ormManager.registerSchema(jobsSchema('database'));
+		// Redis on a SQL app: the outbox keeps jobs dispatched inside a transaction until it commits
+		if (driver === 'redis' && this._ormManager.isConfigured() && this._ormManager.getDriverKind?.() !== 'mongo') {
+			this._ormManager.registerSchema(jobsSchema('redis'));
+		}
+		const admin = jobs.config.admin;
+		if (admin !== false) {
+			for (const resource of createJobsResources(jobs, admin ?? {}, () => this.hasPermissionsProvider())) {
+				this._registerResource(resource);
+			}
+		}
+		if (driver === 'sync' && process.env.NODE_ENV === 'production') {
+			this.getLogger().warn(
+				"[kratosjs] jobs({ driver: 'sync' }) in production: jobs run inside the request that dispatches them, " +
+					'with no retries. Use the database or redis driver and a worker.',
+			);
+		}
+	}
+
+	/** After the ORM is up: the store, the clock, and (redis) the outbox relay. */
+	private async bootJobs(): Promise<void> {
+		const jobs = this._jobs;
+		if (!jobs || jobs.isBooted()) return;
+		const driver = jobs.driverName();
+		let store: JobStore;
+		if (driver === 'database') {
+			store = new SqlJobStore(() => this._ormManager.getOrm());
+		} else if (driver === 'sync') {
+			store = new MemoryJobStore();
+		} else {
+			const { createRedisJobStore } = await import('./jobs/store/redis/index.js');
+			store = await createRedisJobStore(jobs.redisConfig()!, this.getLogger());
+		}
+		await jobs.boot(store);
+		if (
+			driver === 'redis' &&
+			this._ormManager.isInitialized() &&
+			this._ormManager.getSchemaContributions().includes(JOBS_SCHEMA)
+		) {
+			const { startOutboxRelay } = await import('./jobs/store/redis/outbox.js');
+			this._jobRelay = startOutboxRelay(jobs, () => this._ormManager.getOrm());
+		}
+	}
+
+	private async startJobWorker(options: WorkerOptions): Promise<Worker> {
+		const { Worker } = await import('./jobs/Worker.js');
+		const worker = new Worker(this.getJobs(), options);
+		await worker.start();
+		this._jobWorker = worker;
+		return worker;
+	}
+
+	private async stopJobs(): Promise<void> {
+		await this._jobWorker?.stop();
+		this._jobWorker = undefined;
+		await this._jobRelay?.stop();
+		this._jobRelay = undefined;
+		if (this._jobs?.isBooted()) await this._jobs.store().close();
+	}
+
+	/**
+	 * Run this panel as a worker: plugins register, the ORM starts (migrations, as `start()`),
+	 * then jobs are claimed and run until `SIGTERM`/`SIGINT` (or `worker.stop()`). No HTTP
+	 * server. Run as many worker processes as you like, on as many machines.
+	 *
+	 * ```ts
+	 * // worker.ts
+	 * import { panel } from './panel.js';
+	 * await panel.work({ concurrency: 10, queues: ['default', 'mail'] });
+	 * ```
+	 */
+	async work(options: WorkerOptions & { shutdownHooks?: boolean } = {}): Promise<Worker> {
+		const jobs = this.getJobs();
+		if (jobs.driverName() === 'sync') {
+			throw new Error(
+				"[kratosjs] panel.work(): the 'sync' driver runs jobs at dispatch; there is nothing to work on.",
+			);
+		}
+		await this.registerPlugins();
+		this.prepareJobs();
+		this.buildServerI18n();
+		await this.initializeOrm();
+		await this.bootJobs();
+		const { shutdownHooks = true, ...workerOptions } = options;
+		const worker = await this.startJobWorker(workerOptions);
+		if (shutdownHooks) {
+			let stopping = false;
+			const onSignal = (signal: NodeJS.Signals) => {
+				if (stopping) return;
+				stopping = true;
+				this.getLogger().info(`${signal} received: stopping the worker`);
+				this.stopWorking().then(
+					() => process.exit(0),
+					error => {
+						this.getLogger().error('Stopping the worker failed', { error });
+						process.exit(1);
+					},
+				);
+			};
+			for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, onSignal);
+		}
+		return worker;
+	}
+
+	/** Stop a `work()` process: running jobs finish or go back to the queue, then the database closes. */
+	async stopWorking(options: { closeDatabase?: boolean } = {}): Promise<void> {
+		await this.stopJobs();
+		if ((options.closeDatabase ?? true) && this._ormManager.isInitialized()) {
+			await this._ormManager.getOrm().close();
+		}
 	}
 
 	/**
@@ -2181,14 +2384,20 @@ export class Panel {
 	/** What in this panel needs a database (empty when it can start without one). */
 	private describeOrmNeeds(): string[] {
 		const needs: string[] = [];
-		const resources = [...this._resources.values()].map(r => r.resourceClass.getSlug());
+		const resources = [...this._resources.values()]
+			.filter(r => typeof (r.resourceClass as { dataAdapter?: unknown }).dataAdapter !== 'function')
+			.map(r => r.resourceClass.getSlug());
 		if (resources.length > 0) needs.push(`resources (${resources.join(', ')})`);
 		const plugin = this._ormManager.getPluginNeeds();
 		if (plugin.entities > 0) needs.push(`${plugin.entities} plugin entit${plugin.entities === 1 ? 'y' : 'ies'}`);
 		if (plugin.migrations > 0) needs.push(`${plugin.migrations} plugin migration(s)`);
 		for (const name of this._ormManager.getSchemaContributions()) {
 			needs.push(
-				name === AUTH_STORE_SCHEMA ? 'panel.auth() (its sessions and tokens tables)' : `the "${name}" tables`,
+				name === AUTH_STORE_SCHEMA
+					? 'panel.auth() (its sessions and tokens tables)'
+					: name === JOBS_SCHEMA
+						? 'panel.jobs() (its jobs tables; use the redis driver to keep jobs out of the database)'
+						: `the "${name}" tables`,
 			);
 		}
 		if (this._auth && this._authOrmSources.length > 0) {
@@ -2606,18 +2815,22 @@ export class Panel {
 			throw new Error(`Resource ${ResourceClass.name} must have a static 'slug' property`);
 		}
 
-		if (!ResourceClass.entity) {
+		const ownAdapter = (ResourceClass as { dataAdapter?: (panel: Panel) => DataAdapter }).dataAdapter;
+		if (!ResourceClass.entity && typeof ownAdapter !== 'function') {
 			throw new Error(`Resource ${ResourceClass.name} must have a static 'entity' property`);
 		}
 
 		// Set panel reference on resource class
 		ResourceClass.setPanel(this);
 
-		// Create the adapter immediately when the ORM is already initialized,
-		// otherwise it is created during start() after MikroORM.init()
-		const adapter = this._ormManager.isInitialized()
-			? this.createAdapter(ResourceClass)
-			: (undefined as unknown as DataAdapter);
+		// A resource with its own data adapter has it now. Otherwise the adapter is created
+		// immediately when the ORM is already initialized, or during start() after MikroORM.init()
+		const adapter =
+			typeof ownAdapter === 'function'
+				? ownAdapter.call(ResourceClass, this)
+				: this._ormManager.isInitialized()
+					? this.createAdapter(ResourceClass)
+					: (undefined as unknown as DataAdapter);
 
 		// Get action handlers
 		const actions = ResourceClass.actions();

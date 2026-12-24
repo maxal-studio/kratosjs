@@ -1,6 +1,6 @@
 {
 	"name": "@maxal_studio/kratosjs",
-	"version": "5.1.2",
+	"version": "5.2.0",
 	"description": "KratosJs - A powerful admin panel builder for Node.js.",
 	"main": "dist/index.js",
 	"types": "dist/index.d.ts",
@@ -77,14 +77,15 @@
 	"peerDependencies": {
 		"@aws-sdk/client-s3": "^3.0.0",
 		"@aws-sdk/s3-request-presigner": "^3.0.0",
-		"@maxal_studio/kratosjs-react": "^5.1.2",
+		"@maxal_studio/kratosjs-react": "^5.2.0",
 		"@mikro-orm/mariadb": "^7.0.0",
 		"@mikro-orm/migrations": "^7.0.0",
 		"@mikro-orm/migrations-mongodb": "^7.0.0",
 		"@mikro-orm/mongodb": "^7.0.0",
 		"@mikro-orm/mysql": "^7.0.0",
 		"@mikro-orm/postgresql": "^7.0.0",
-		"@mikro-orm/sqlite": "^7.0.0"
+		"@mikro-orm/sqlite": "^7.0.0",
+		"@redis/client": "^6.0.0"
 	},
 	"peerDependenciesMeta": {
 		"@aws-sdk/client-s3": {
@@ -116,6 +117,9 @@
 		},
 		"@maxal_studio/kratosjs-react": {
 			"optional": true
+		},
+		"@redis/client": {
+			"optional": true
 		}
 	},
 	"dependencies": {
@@ -132,7 +136,9 @@
 		"@eslint/js": "^9.39.4",
 		"@mikro-orm/migrations": "^7.2.14",
 		"@mikro-orm/mongodb": "^7.2.14",
+		"@mikro-orm/postgresql": "7.2.14",
 		"@mikro-orm/sqlite": "^7.2.14",
+		"@redis/client": "6.4.0",
 		"@swc/core": "^1.15.41",
 		"@types/node": "^25.9.3",
 		"@types/react": "^19.2.17",

@@ -1,5 +1,48 @@
 # Changelog
 
+## 5.2.0 (unreleased)
+
+Background jobs (issue #15). No action needed: an app that doesn't call `panel.jobs()` gets no tables, pages,
+timers or Redis client. The official plugins keep their versions and work unchanged.
+
+### Added
+
+- **Background jobs and schedules.** `defineJob({ name, schema?, attempts, backoff, timeout, unique, handle })`,
+  `job.dispatch(data, { delay | at, queue, priority, unique })`, `schedule(name, job).cron(expr, { tz })` /
+  `.every(duration)`, registered with `panel.jobs({ jobs, schedules })`. Workers run in the web process
+  (`runInProcess`) or in separate processes (`panel.work()`, graceful on `SIGTERM`). Any number of web and worker
+  processes on any number of machines share one store, and every decision (who runs a job, retries, unique keys,
+  schedule ticks) is made atomically there:
+    - a claim spends a try, so a crashed worker's job is retried (after backoff) and can't run forever;
+    - one claim at a time, fenced by a claim token: a worker that lost its claim writes nothing;
+    - leases are renewed while a job runs (a slow job is not taken for a dead one), and a worker that cannot renew
+      in time aborts the job itself before anyone else can claim it;
+    - a store outage spends no tries on waiting jobs; `RetryLater` / `ctx.retryLater()` re-queues without spending one;
+    - dispatch inside a MikroORM transaction is rolled back with it;
+    - schedules fire once per tick across all workers, with DST handled the way cron does.
+- **Drivers**, chosen in config only: `'database'` (default; the app's PostgreSQL, MySQL or SQLite, three
+  `kratos_job*` tables created by KratosJs's migrations), `{ driver: 'redis', url }` (Lua scripts on the optional
+  peer `@redis/client`; SQL apps get a transactional outbox table), `'sync'` (runs at dispatch, for tests and
+  development). `panel.getJobs().fake()` records dispatches in tests. See `docs/jobs/drivers.md`.
+- **Jobs pages** in the admin: Jobs (filter by state, retry, cancel), Schedules (pause, resume, run now), Workers.
+  Closed by default: open them with `jobs({ admin: { access: user => … } })` or the permissions plugin (resources
+  `kratos-jobs`, `kratos-job-schedules`, `kratos-job-workers`). Job data is never shown; error names are, messages
+  only with `admin: { errorMessages: true }`; `jobs({ storeErrorMessages: false })` keeps them out of the store too.
+- Events on `panel.getJobs()`: `job.started`, `job.completed`, `job.retrying`, `job.failed` (`final`),
+  `job.cancelled`, `worker.started`, `worker.stopped`. A job runs in the locale it was dispatched in.
+- `jobsMigrations(driver)` and `jobsEntities(driver)` for apps with their own migrations or their own ORM.
+- CLI: `kratosjs new` scaffolds `src/jobs/index.ts`, `src/worker.ts` and `npm run worker` for SQL apps;
+  `kratosjs make job <Name>`.
+- Resources: `static authorize(user, panel)` refuses a resource to a user (navigation, schema, list, record and
+  action routes), and `panel.permissionsProvider(name)` tells core a plugin decides access. Used by the jobs pages;
+  open to any resource.
+
+### Fixed
+
+- The admin's button for an action with an inline handler (`Action.make('pin').action(fn)`) did nothing: the schema
+  said the action had no handler, so nothing was sent. The server has run inline handlers since 5.0. Row, bulk and
+  header actions are fixed.
+
 ## 5.1.2 (2026-12-22)
 
 No action needed. Apps made by `kratosjs new` can drop a `NODE_ENV=development` added to their `dev` script as a

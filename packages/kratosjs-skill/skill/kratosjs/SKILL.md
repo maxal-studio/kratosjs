@@ -46,6 +46,7 @@ The CLI scaffolds all of this: `npx @maxal_studio/kratosjs-cli new my-app --driv
 | Authoring plugins + the React client (`mountAdminPanel`, slots)                         | `references/plugins.md`         |
 | Public SSR pages (Views): `panel.route()` + `reply.view()`                              | `references/views.md`           |
 | Custom API routes: schemas, rate limits, OpenAPI, errors, logs, health, shutdown, tests | `references/api.md`             |
+| Background jobs, workers, schedules, drivers (database / Redis), testing jobs           | `references/jobs.md`            |
 | Any non-obvious bug — READ THIS when a relation/deeplink/total misbehaves               | `references/gotchas.md`         |
 
 ## Top gotchas (full list in `references/gotchas.md`)

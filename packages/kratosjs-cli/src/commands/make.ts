@@ -95,3 +95,51 @@ export async function runMakeResource(rawName: string, options: MakeResourceOpti
 		console.log(pc.dim('  In development the table is also created on the next boot (updateSchema).'));
 	}
 }
+
+/**
+ * `kratosjs make job <name>`: write src/jobs/<name>.ts (a job with typed data) and print how to
+ * list and dispatch it. Never overwrites a file.
+ */
+export async function runMakeJob(rawName: string): Promise<void> {
+	const cwd = process.cwd();
+	if (!fs.existsSync(path.join(cwd, 'package.json'))) {
+		fail('No package.json here: run `kratosjs make job` in the root of a KratosJs app.');
+	}
+	const Name = toPascalCase(rawName);
+	if (!/^[A-Z][A-Za-z0-9]*$/.test(Name)) fail(`"${rawName}" is not a valid job name.`);
+	const name = toKebabCase(Name);
+	const camel = Name.charAt(0).toLowerCase() + Name.slice(1);
+	const file = `src/jobs/${camel}.ts`;
+	const target = path.join(cwd, file);
+	if (fs.existsSync(target)) fail(`${file} exists already: nothing was written.`);
+	fs.mkdirSync(path.dirname(target), { recursive: true });
+	fs.writeFileSync(
+		target,
+		[
+			"import { defineJob } from '@maxal_studio/kratosjs';",
+			'',
+			`export interface ${Name}Data {`,
+			'\t// The data the job needs (JSON: ids rather than whole records)',
+			'\tid: number;',
+			'}',
+			'',
+			'/**',
+			' * Runs at least once: a worker that stops mid-job means it runs again, so make it safe',
+			' * to repeat (check whether the work is done before doing it).',
+			' */',
+			`export const ${camel} = defineJob<${Name}Data>({`,
+			`\tname: '${name}',`,
+			'\tattempts: 3,',
+			'\thandle: async (data, ctx) => {',
+			`\t\tctx.log.info(\`${name} for \${data.id}\`);`,
+			'\t},',
+			'});',
+			'',
+		].join('\n'),
+	);
+	console.log(pc.green(`✔ Created ${file}`));
+	console.log('');
+	console.log('Next:');
+	console.log(`  1. List it in src/jobs/index.ts:  export const jobs = [..., ${camel}];`);
+	console.log(`  2. Dispatch it:                    await ${camel}.dispatch({ id: 1 });`);
+}

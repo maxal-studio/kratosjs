@@ -26,7 +26,8 @@ export type AuthMigrationClass = new (driver: any, config: any) => any;
  * `@mikro-orm/migrations` 7): queries collected by `up()`/`down()` with `addSql`, then run in
  * the transaction it set.
  */
-abstract class KratosSqlMigration {
+/** @internal Shared with the jobs store's migration. */
+export abstract class KratosSqlMigration {
 	private readonly queries: string[] = [];
 	ctx: unknown;
 	private em: any;
@@ -73,7 +74,8 @@ abstract class KratosSqlMigration {
 	}
 }
 
-function quote(dialect: SqlDialect, name: string): string {
+/** @internal */
+export function quote(dialect: SqlDialect, name: string): string {
 	return dialect === 'postgresql' ? `"${name}"` : `\`${name}\``;
 }
 
@@ -83,8 +85,12 @@ function columnType(dialect: SqlDialect, column: AuthColumn): string {
 			return dialect === 'sqlite' ? 'text' : `varchar(${column.length})`;
 		case 'text':
 			return 'text';
+		case 'mediumtext':
+			return dialect === 'mysql' ? 'mediumtext' : 'text';
 		case 'int':
 			return dialect === 'sqlite' ? 'integer' : 'int';
+		case 'bigint':
+			return dialect === 'sqlite' ? 'integer' : 'bigint';
 		case 'datetime':
 			return dialect === 'sqlite' ? 'datetime' : dialect === 'postgresql' ? 'timestamptz(3)' : 'datetime(3)';
 	}

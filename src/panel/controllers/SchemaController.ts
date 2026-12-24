@@ -1,9 +1,13 @@
 import type { KratosRequest, KratosReply } from '../../http/types';
 import type { Panel } from '../../Panel';
-import { getFilteredCapabilities } from '../access';
+import type { RegisteredResource } from '../types';
+import { getFilteredCapabilities, isResourceAuthorized } from '../access';
+import { sendError } from '../../http/errors';
+import { ForbiddenError } from '../../http/HttpError';
+import { t } from '../../i18n/serverT';
 import { enrichFormSchemaRelationships } from '../enrichFormSchema';
 import { getPanelResource } from './utils';
-import { applyHeaderActionStates, withoutWritingActions } from '../actionState';
+import { actionsNamed, applyHeaderActionStates, inlineActionHandler, withoutWritingActions } from '../actionState';
 import { optionsContextOf, resolveActionForm, resolveTableOptions } from '../perRequestOptions';
 import { resolveFormOptions } from '../../formbuilder/perRequestOptions';
 
@@ -14,22 +18,38 @@ export class SchemaController {
 	constructor(private panel: Panel) {}
 
 	/**
+	 * Whether the server has something to run for an action: a handler in the resource's static
+	 * `actions()`, or one given inline with `Action.action(fn)`. The admin only sends actions
+	 * that have one.
+	 */
+	private handlerLookup(resource: RegisteredResource): (name: string) => boolean {
+		const handlers = resource.resourceClass.actions();
+		const table = this.panel.resourceTable(resource);
+		return name => !!handlers[name] || !!inlineActionHandler(actionsNamed(table, name));
+	}
+
+	/**
 	 * Get form schema for a resource
 	 */
 	async handleFormSchema(req: KratosRequest, reply: KratosReply): Promise<void> {
 		const resource = getPanelResource(req);
+		// A resource with its own authorize(): nothing about it for a user it refuses
+		if (!(await isResourceAuthorized(this.panel, resource.resourceClass, req.authUser))) {
+			sendError(reply, new ForbiddenError(t('core:access.resource_forbidden')));
+			return;
+		}
 		const resourceInstance = this.panel.createResourceInstance(resource);
 		let schema = resourceInstance.getFormSchema();
-		const actionHandlers = resource.resourceClass.actions();
+		const hasHandler = this.handlerLookup(resource);
 
 		// Get table schema to extract actions
 		const tableSchema = resourceInstance.getTableSchema();
 
-		// Enrich actions with hasHandler flag based on defined action handlers
+		// Enrich actions with hasHandler flag based on the handlers the server would run
 		if (tableSchema.actions) {
 			tableSchema.actions = tableSchema.actions.map(action => ({
 				...action,
-				hasHandler: !!actionHandlers[action.name],
+				hasHandler: hasHandler(action.name),
 			}));
 
 			// Add actions to form schema
@@ -86,16 +106,21 @@ export class SchemaController {
 	 */
 	async handleTableSchema(req: KratosRequest, reply: KratosReply): Promise<void> {
 		const resource = getPanelResource(req);
+		// A resource with its own authorize(): nothing about it for a user it refuses
+		if (!(await isResourceAuthorized(this.panel, resource.resourceClass, req.authUser))) {
+			sendError(reply, new ForbiddenError(t('core:access.resource_forbidden')));
+			return;
+		}
 		const resourceInstance = this.panel.createResourceInstance(resource);
 
 		let schema = resourceInstance.getTableSchema();
-		const actionHandlers = resource.resourceClass.actions();
+		const hasHandler = this.handlerLookup(resource);
 
-		// Enrich actions with hasHandler flag based on defined action handlers
+		// Enrich actions with hasHandler flag based on the handlers the server would run
 		if (schema.actions) {
 			schema.actions = schema.actions.map(action => ({
 				...action,
-				hasHandler: !!actionHandlers[action.name],
+				hasHandler: hasHandler(action.name),
 			}));
 		}
 
@@ -103,7 +128,7 @@ export class SchemaController {
 		if (schema.bulkActions) {
 			schema.bulkActions = schema.bulkActions.map(action => ({
 				...action,
-				hasHandler: !!actionHandlers[action.name],
+				hasHandler: hasHandler(action.name),
 			}));
 		}
 
@@ -111,7 +136,7 @@ export class SchemaController {
 		if (schema.headerActions) {
 			schema.headerActions = schema.headerActions.map(action => ({
 				...action,
-				hasHandler: !!actionHandlers[action.name],
+				hasHandler: hasHandler(action.name),
 			}));
 		}
 

@@ -82,6 +82,9 @@ function buildScripts(driver: DriverDescriptor, views: boolean): Record<string, 
 				}
 			: {}),
 		start: 'NODE_ENV=production node dist/index.js',
+		...(driver.kind === 'sql'
+			? { worker: 'tsx src/worker.ts', 'start:worker': 'NODE_ENV=production node dist/worker.js' }
+			: {}),
 		test: 'vitest run',
 		lint: 'eslint .',
 		...(driver.kind === 'sql'
@@ -141,6 +144,36 @@ function ormTokens(driver: DriverDescriptor): Pick<TokenMap, 'ormImports' | 'orm
 			'\t\t)',
 		].join('\n'),
 		migrationWarning: '',
+	};
+}
+
+/** Background jobs in src/panel.ts: the database driver on SQL; a pointer to Redis on MongoDB. */
+function jobsTokens(driver: DriverDescriptor): Pick<TokenMap, 'jobsImport' | 'jobsChain'> {
+	if (driver.kind === 'sql') {
+		return {
+			jobsImport: "import { jobs, schedules } from './jobs';",
+			jobsChain: [
+				'\t\t// Background jobs (src/jobs): stored in this database. The web process also runs them',
+				'\t\t// unless JOBS_IN_PROCESS=false; then run `npm run worker` (as many as you like).',
+				'\t\t// The Jobs pages are closed by default; `access` opens them to every signed-in admin.',
+				'\t\t// With the permissions plugin, drop `admin` and grant the kratos-jobs resources instead.',
+				'\t\t.jobs({',
+				'\t\t\tjobs,',
+				'\t\t\tschedules,',
+				"\t\t\trunInProcess: process.env.JOBS_IN_PROCESS !== 'false',",
+				'\t\t\tadmin: { access: () => true },',
+				'\t\t})',
+				'',
+			].join('\n'),
+		};
+	}
+	return {
+		jobsImport: '',
+		jobsChain: [
+			"\t\t// Background jobs need SQL or Redis: .jobs({ driver: { driver: 'redis', url: process.env.REDIS_URL }, jobs })",
+			'\t\t// (npm install @redis/client). See https://docs.kratosjs.com/jobs/overview',
+			'',
+		].join('\n'),
 	};
 }
 
@@ -218,6 +251,12 @@ function driverTokens(driver: DriverDescriptor): TokenMap {
 			'  resources/UserResource.ts  # Admin resource (form + table) for users',
 			...(sql ? ['  migrations/index.ts      # Migrations run on boot (register new ones here)'] : []),
 			'  seedAdminUser.ts         # Seeds the admin user (ADMIN_SEED_EMAIL / ADMIN_SEED_PASSWORD)',
+			...(sql
+				? [
+						'  jobs/index.ts            # Background jobs and schedules (defineJob, schedule)',
+						'  worker.ts                # A worker process (npm run worker)',
+					]
+				: []),
 			'  admin/main.tsx           # Admin client entry (plugins are auto-wired via virtual:kratos-client)',
 			'',
 		].join('\n'),
@@ -364,11 +403,19 @@ export async function runNew(nameArg: string | undefined, options: NewCommandOpt
 		devDependencies: jsonBlock(buildDevDependencies(driver, local)),
 		...idTokens(driver, idKind),
 		...ormTokens(driver),
+		...jobsTokens(driver),
 		...viewsTokens(views, appTitle),
 		...driverTokens(driver),
 	};
 
-	const sqlOnly = ['src/mikro-orm.config.ts', 'src/entities/index.ts', 'src/migrations', 'test/migrations.test.ts'];
+	const sqlOnly = [
+		'src/mikro-orm.config.ts',
+		'src/entities/index.ts',
+		'src/migrations',
+		'test/migrations.test.ts',
+		'src/jobs',
+		'src/worker.ts',
+	];
 	const viewsOnly = ['views.html', 'vite.views.config.mts', 'src/views'];
 	const leftOut = new Set([...(driver.kind === 'sql' ? [] : sqlOnly), ...(views ? [] : viewsOnly)]);
 

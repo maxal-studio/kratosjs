@@ -498,3 +498,35 @@ export type { Configurator } from './utils/configurable';
 // Admin client scaffolding
 export { scaffoldAdminClient } from './scaffold/adminClient.js';
 export type { ScaffoldAdminClientResult } from './scaffold/adminClient.js';
+
+// Background jobs (the Redis driver loads @redis/client lazily, only when configured)
+export { defineJob } from './jobs/defineJob.js';
+export type { JobDefinition, JobDispatcher } from './jobs/defineJob.js';
+export { schedule, Schedule } from './jobs/schedule.js';
+export type { ScheduleOptions } from './jobs/schedule.js';
+export { RetryLater, UnrecoverableError, JobTimeoutError, JobDataError } from './jobs/errors.js';
+export { JobManager } from './jobs/JobManager.js';
+export type {
+	JobsConfig,
+	JobsDriver,
+	RedisDriverConfig,
+	JobsAdminOptions,
+	JobEventMap,
+	JobSummary,
+	JobsFake,
+} from './jobs/JobManager.js';
+export { Worker } from './jobs/Worker.js';
+export type { WorkerOptions } from './jobs/Worker.js';
+export type {
+	JobState,
+	JobRecord,
+	JobContext,
+	JobOptions,
+	Backoff,
+	DispatchOptions,
+	DispatchResult,
+	UniqueOptions,
+} from './jobs/types.js';
+export type { JobStore, StoredSchedule, WorkerInfo } from './jobs/store/JobStore.js';
+export { jobsMigrations } from './jobs/store/sql/migrations.js';
+export { jobsEntities } from './jobs/register.js';

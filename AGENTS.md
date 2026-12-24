@@ -13,7 +13,7 @@ the backend serves a JSON API, an auth router and a React admin SPA
 (Inertia-style `panel.route()` + `reply.view()`). HTTP is pluggable: core defines a contract
 (`src/http`), adapters implement it for Express, Fastify, Hapi, Koa and NestJS.
 
-Current version: **5.1.2** (published 2026-12-22). All packages share one version
+Current version: **5.2.0** (bumped, not published; npm has 5.1.2). All packages share one version
 (`scripts/version.mjs` bumps them in lockstep).
 
 ## Package layout
@@ -91,6 +91,10 @@ or they test the old build.
   opaque sessions and personal access tokens in a persistent auth store (the app's database;
   `MemoryAuthStore` is for tests and refused in production). No JWTs. Attempt limits reserve
   before checking (`factors.reserve()`).
+- **Several instances behind a load balancer must behave like one.** State that has to hold across processes
+  (sessions, tokens, attempt counters, jobs, schedules, unique keys) lives in a shared store and changes in one
+  atomic operation there (a conditional update, `skip locked`, a Lua script), never in process memory or timers.
+  Background work goes through `panel.jobs()` (`docs/modules/jobs.md`), not `setInterval`.
 - **`role` is not part of the core user.** Base apps are role-free; the permissions plugin adds
   the `role` relation. Core only normalises a role when present (`src/auth/normalizeRole.ts`).
 - **kratosjs-react**: plugin CSS contract is the `.k-*` classes (plugins ship precompiled JS

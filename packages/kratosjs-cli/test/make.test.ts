@@ -4,7 +4,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runNew } from '../src/commands/new';
-import { runMakeResource } from '../src/commands/make';
+import { runMakeJob, runMakeResource } from '../src/commands/make';
 
 // `kratosjs make resource <Name>` writes an entity + resource pair in the app's conventions.
 
@@ -132,5 +132,50 @@ describe('kratosjs make resource', () => {
 	it('refuses outside an app', async () => {
 		await expect(runMakeResource('Tag')).rejects.toThrow(ExitError);
 		expect(errors.join('\n')).toMatch(/package\.json/);
+	});
+});
+
+describe('kratosjs make job', () => {
+	it('writes src/jobs/<name>.ts, never over a file, and the scaffold jobs type-check against core', async () => {
+		await app({ driver: 'sqlite' });
+		expect(read('src', 'panel.ts')).toContain("import { jobs, schedules } from './jobs';");
+		const panel = read('src', 'panel.ts');
+		expect(panel).toContain("runInProcess: process.env.JOBS_IN_PROCESS !== 'false',");
+		expect(panel).toContain('admin: { access: () => true },');
+		expect(JSON.parse(read('package.json')).scripts.worker).toBe('tsx src/worker.ts');
+		await runMakeJob('send invoice');
+		const job = read('src', 'jobs', 'sendInvoice.ts');
+		expect(job).toContain("name: 'send-invoice'");
+		expect(job).toContain('export const sendInvoice = defineJob<SendInvoiceData>({');
+		expect(logs.join('\n')).toContain('await sendInvoice.dispatch(');
+		await expect(runMakeJob('send invoice')).rejects.toThrow(ExitError);
+		expect(errors.join('\n')).toMatch(/exists already/);
+
+		const repoModules = path.resolve(__dirname, '..', '..', '..', 'node_modules');
+		fs.symlinkSync(repoModules, path.join(cwd, 'node_modules'), 'dir');
+		const files = ['src/jobs/index.ts', 'src/jobs/sendInvoice.ts'];
+		execFileSync(
+			path.join(repoModules, '.bin', 'tsc'),
+			[
+				'--noEmit',
+				'--strict',
+				'--skipLibCheck',
+				'--module',
+				'NodeNext',
+				'--moduleResolution',
+				'NodeNext',
+				'--target',
+				'ES2022',
+				...files,
+			],
+			{ cwd },
+		);
+	}, 60_000);
+
+	it('a MongoDB app gets no jobs files (jobs need SQL or Redis)', async () => {
+		await app({ driver: 'mongo' });
+		expect(fs.existsSync(path.join(cwd, 'src', 'jobs'))).toBe(false);
+		expect(fs.existsSync(path.join(cwd, 'src', 'worker.ts'))).toBe(false);
+		expect(read('src', 'panel.ts')).toContain("driver: 'redis'");
 	});
 });

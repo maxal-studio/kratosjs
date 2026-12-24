@@ -1,7 +1,7 @@
 import type { Panel } from '../Panel';
 import { NavigationBadge, PanelMetadata, ResourceMetadata } from './types';
 import { AuthUser } from '../auth/types';
-import { checkOperationAccess } from './access';
+import { checkOperationAccess, isResourceAuthorized } from './access';
 
 /**
  * Build panel metadata for frontend consumption.
@@ -104,12 +104,24 @@ export function buildPanelMetadata(panel: Panel, user?: AuthUser): PanelMetadata
 		...(customWidgets.length > 0 ? { customWidgets } : {}),
 	};
 
-	// Apply metadata filter hook if registered
-	if (panel.hooks.metadataFilter) {
-		return panel.hooks.metadataFilter(metadata, user);
+	const finish = (result: PanelMetadata) =>
+		panel.hooks.metadataFilter ? panel.hooks.metadataFilter(result, user) : result;
+	// Resources with their own authorize(): out of the navigation of users it refuses
+	const guarded = [...panel.getResources().values()].filter(
+		r => typeof (r.resourceClass as any).authorize === 'function',
+	);
+	if (guarded.length > 0) {
+		return Promise.all(
+			guarded.map(
+				async r =>
+					[r.resourceClass.getSlug(), await isResourceAuthorized(panel, r.resourceClass, user)] as const,
+			),
+		).then(results => {
+			const refused = new Set(results.filter(([, ok]) => !ok).map(([slug]) => slug));
+			return finish({ ...metadata, resources: metadata.resources.filter(r => !refused.has(r.slug)) });
+		});
 	}
-
-	return metadata;
+	return finish(metadata);
 }
 
 /** A boolean metadata flag computed on first read (an enumerable property, so JSON has it). */

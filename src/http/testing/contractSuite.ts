@@ -11,6 +11,7 @@ import type { KratosHandler, KratosMiddleware, KratosRequest } from '../types';
 import { composeHandler } from '../pipeline';
 import { AdminSpaService } from '../adminSpa';
 import { runAuthContractSection } from './authContract';
+import { runJobsContractSection } from './jobsContract';
 import { ValidationError } from '../../resource/types';
 import { ConflictError, ForbiddenError, HttpError, NotFoundError } from '../HttpError';
 import { buildErrorResponse, defaultErrorBody, type ErrorFormatter } from '../errorFormat';
@@ -1591,6 +1592,7 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 	});
 
 	runAuthContractSection(config.name, config.createAdapter, config.test);
+	runJobsContractSection(config.name, config.createAdapter, config.test);
 
 	describe(`HTTP adapter contract: ${config.name} — viewsOnly() (#35)`, () => {
 		let panel: Panel;

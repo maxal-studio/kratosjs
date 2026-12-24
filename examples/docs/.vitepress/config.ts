@@ -121,6 +121,14 @@ const sidebar: DefaultTheme.Sidebar = [
 		],
 	},
 	{
+		text: 'Background Jobs',
+		collapsed: true,
+		items: [
+			{ text: 'Overview', link: '/jobs/overview' },
+			{ text: 'Choosing a Driver', link: '/jobs/drivers' },
+		],
+	},
+	{
 		text: 'Views (SSR)',
 		collapsed: true,
 		items: [{ text: 'Overview', link: '/backend/views' }],

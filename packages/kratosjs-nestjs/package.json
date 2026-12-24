@@ -1,6 +1,6 @@
 {
 	"name": "@maxal_studio/kratosjs-nestjs",
-	"version": "5.1.2",
+	"version": "5.2.0",
 	"description": "NestJS integration for KratosJs admin panels (mounts onto an existing Nest app — express or fastify)",
 	"main": "dist/index.js",
 	"types": "dist/index.d.ts",
@@ -38,9 +38,9 @@
 		"url": "git+ssh://git@github.com/maxal-studio/kratosjs.git"
 	},
 	"peerDependencies": {
-		"@maxal_studio/kratosjs": "^5.1.2",
-		"@maxal_studio/kratosjs-express": "^5.1.2",
-		"@maxal_studio/kratosjs-fastify": "^5.1.2",
+		"@maxal_studio/kratosjs": "^5.2.0",
+		"@maxal_studio/kratosjs-express": "^5.2.0",
+		"@maxal_studio/kratosjs-fastify": "^5.2.0",
 		"@nestjs/common": "^10.0.0 || ^11.0.0",
 		"@nestjs/core": "^10.0.0 || ^11.0.0"
 	},
@@ -53,9 +53,9 @@
 		}
 	},
 	"devDependencies": {
-		"@maxal_studio/kratosjs": "^5.1.2",
-		"@maxal_studio/kratosjs-express": "^5.1.2",
-		"@maxal_studio/kratosjs-fastify": "^5.1.2",
+		"@maxal_studio/kratosjs": "^5.2.0",
+		"@maxal_studio/kratosjs-express": "^5.2.0",
+		"@maxal_studio/kratosjs-fastify": "^5.2.0",
 		"@mikro-orm/sqlite": "^7.2.14",
 		"@nestjs/common": "^11.0.0",
 		"@nestjs/core": "^11.0.0",

@@ -8,7 +8,7 @@ import { EntitySchema } from '@mikro-orm/core';
 import type { DriverKind } from '../../../panel/OrmManager.js';
 
 /** Column kinds, mapped to a MikroORM type and to each dialect's SQL type. */
-export type AuthColumnKind = 'string' | 'text' | 'int' | 'datetime';
+export type AuthColumnKind = 'string' | 'text' | 'mediumtext' | 'int' | 'bigint' | 'datetime';
 
 export interface AuthColumn {
 	/** Entity property name (the store's field name). */
@@ -172,7 +172,14 @@ export function fieldOf(column: AuthColumn, kind: DriverKind): string {
 }
 
 function propertyOf(column: AuthColumn, kind: DriverKind, primary: boolean): Record<string, unknown> {
-	const type = { string: 'string', text: 'text', int: 'integer', datetime: 'Date' }[column.kind];
+	const type = {
+		string: 'string',
+		text: 'text',
+		mediumtext: 'text',
+		int: 'integer',
+		bigint: 'bigint',
+		datetime: 'Date',
+	}[column.kind];
 	const prop: Record<string, unknown> = { type, fieldName: fieldOf(column, kind) };
 	if (column.kind === 'string') prop.length = column.length;
 	if (column.kind === 'datetime') prop.length = 3; // milliseconds (MySQL: datetime(3))
@@ -182,7 +189,8 @@ function propertyOf(column: AuthColumn, kind: DriverKind, primary: boolean): Rec
 	return prop;
 }
 
-function buildEntity(table: AuthTable, kind: DriverKind): EntitySchema<any> {
+/** The MikroORM entity of a table description (also used by the jobs store). @internal */
+export function buildEntity(table: AuthTable, kind: DriverKind): EntitySchema<any> {
 	const properties: Record<string, unknown> = {};
 	if (kind === 'mongo') {
 		properties._id = { type: 'ObjectId', primary: true };

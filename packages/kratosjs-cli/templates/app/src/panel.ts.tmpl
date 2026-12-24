@@ -6,6 +6,7 @@ import { Panel, LocalMediaAdapter, entityUsers } from '@maxal_studio/kratosjs';
 {{ormImports}}
 import { UserResource } from './resources/UserResource';
 import { User } from './entities/User';
+{{jobsImport}}
 
 const isProduction = process.env.NODE_ENV === 'production';
 
@@ -63,7 +64,7 @@ export function createPanel(): Panel {
 			}),
 		])
 		.resources([UserResource])
-		// GET /healthz (alive) and /readyz (database reachable) for your load balancer
+{{jobsChain}}		// GET /healthz (alive) and /readyz (database reachable) for your load balancer
 		.health()
 {{viewsChain}}		.plugins([]);
 {{migrationWarning}}

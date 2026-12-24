@@ -4,7 +4,7 @@ import pc from 'picocolors';
 import { runNew } from './commands/new';
 import { runPlugin } from './commands/plugin';
 import { runInit } from './commands/init';
-import { runMakeResource } from './commands/make';
+import { runMakeJob, runMakeResource } from './commands/make';
 import { runBuildAdmin } from './commands/buildAdmin';
 import { DRIVER_KEYS } from './drivers';
 import { ADAPTER_KEYS } from './adapters';
@@ -69,6 +69,13 @@ make.command('resource')
 	.option('--id <kind>', `primary key (${ID_KINDS.join('|')}; default: the same as src/entities/User.ts)`)
 	.action(async (name, options) => {
 		await runMakeResource(name, options);
+	});
+
+make.command('job')
+	.argument('<name>', 'job name, e.g. SendInvoice or "send invoice"')
+	.description('Create a background job (src/jobs/<name>.ts)')
+	.action(async name => {
+		await runMakeJob(name);
 	});
 
 program.parseAsync(process.argv).catch((error: unknown) => {
