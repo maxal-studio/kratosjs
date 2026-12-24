@@ -4,6 +4,7 @@
  */
 import type { KratosLogger } from '../../../http/logger.js';
 import type { RedisDriverConfig } from '../../JobManager.js';
+import { RedisConnection, type RawRedisClient } from './connection.js';
 import { RedisJobStore, type RedisCommander } from './RedisJobStore.js';
 
 export { RedisJobStore } from './RedisJobStore.js';
@@ -25,44 +26,33 @@ export async function createRedisJobStore(config: RedisDriverConfig, logger: Kra
 	const { createClient } = await loadClient();
 	const url = config.url ?? process.env.REDIS_URL;
 	let lastError = 0;
-	const client = createClient({
-		...(url ? { url } : {}),
-		...(config.options ?? {}),
-		// A command during an outage fails at once (the worker backs off) instead of piling up
-		disableOfflineQueue: true,
-	} as any);
-	client.on('error', (error: Error) => {
-		const now = Date.now();
-		if (now - lastError > 30_000) {
-			lastError = now;
-			logger.warn('[kratosjs] jobs: Redis connection error (retrying)', { error: error?.message });
-		}
-	});
-	const connecting = client.connect();
-	let timer: NodeJS.Timeout | undefined;
+	const connection = new RedisConnection(() => {
+		const client = createClient({
+			...(url ? { url } : {}),
+			...(config.options ?? {}),
+			// A command during an outage fails at once (the worker backs off) instead of piling up
+			disableOfflineQueue: true,
+		} as any);
+		client.on('error', (error: Error) => {
+			const now = Date.now();
+			if (now - lastError > 30_000) {
+				lastError = now;
+				logger.warn('[kratosjs] jobs: Redis connection error (retrying)', { error: error?.message });
+			}
+		});
+		return client as unknown as RawRedisClient;
+	}, logger);
 	try {
-		await Promise.race([
-			connecting,
-			new Promise((_, reject) => {
-				timer = setTimeout(
-					() =>
-						reject(
-							new Error(
-								`[kratosjs] jobs: could not connect to Redis${url ? ` at ${redact(url)}` : ''} within 10 s`,
-							),
-						),
-					10_000,
-				);
-			}),
-		]);
+		await connection.connect();
 	} catch (error) {
-		client.destroy?.();
-		throw error;
-	} finally {
-		if (timer) clearTimeout(timer);
+		const failure = new Error(
+			`[kratosjs] jobs: could not connect to Redis${url ? ` at ${redact(url)}` : ''} within 10 s`,
+		);
+		(failure as { cause?: unknown }).cause = error;
+		throw failure;
 	}
-	await checkServer(client as unknown as RedisCommander, logger);
-	return new RedisJobStore(client as unknown as RedisCommander, { prefix: config.prefix });
+	await checkServer(connection, logger);
+	return new RedisJobStore(connection, { prefix: config.prefix });
 }
 
 function redact(url: string): string {

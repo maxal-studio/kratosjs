@@ -6,6 +6,7 @@ import { InMemoryHttpAdapter } from '../../src/http/testing';
 import { defineJob } from '../../src/jobs/defineJob';
 import { schedule } from '../../src/jobs/schedule';
 import { RetryLater, UnrecoverableError } from '../../src/jobs/errors';
+import { newJob } from './storeContract';
 
 const until = async (check: () => boolean | Promise<boolean>, ms = 10_000) => {
 	const end = Date.now() + ms;
@@ -226,5 +227,36 @@ describe.runIf(redisUrl)('the Redis outbox', () => {
 		await until(() => ran.includes('behind'));
 		const left = await orm.em.fork().execute('select count(*) as n from kratos_job_outbox');
 		expect(Number(left[0].n)).toBe(0);
+	});
+
+	it('puts a job Redis refuses behind the others, and keeps it', async () => {
+		const ran: string[] = [];
+		const job = defineJob<{ tag: string }>({ name: 'after-refused', handle: async d => void ran.push(d.tag) });
+		const panel = Panel.make('admin')
+			.httpAdapter(new InMemoryHttpAdapter())
+			.adminClient(false)
+			.orm(
+				{ driver: SqliteDriver, dbName: ':memory:', entities: [], allowGlobalContext: true },
+				{ migrate: false, updateSchema: true },
+			)
+			.jobs({
+				driver: { driver: 'redis', url: redisUrl, prefix: `kratos-test:${randomBytes(4).toString('hex')}` },
+				jobs: [job],
+				runInProcess: { pollInterval: 50, lease: '15s' },
+			});
+		await panel.start(0);
+		panels.push(panel);
+		const orm = (panel as any)._ormManager.getOrm();
+		const bad = JSON.stringify({
+			...newJob({ id: 'refused', name: 'after-refused' }),
+			runAt: '+099999-01-01T00:00:00.000Z',
+		});
+		await orm.em
+			.fork()
+			.execute(`insert into kratos_job_outbox (id, payload, created_at) values ('refused', ?, 0)`, [bad]);
+		await orm.em.fork().transactional(async () => job.dispatch({ tag: 'behind' }));
+		await until(() => ran.includes('behind'));
+		const left = await orm.em.fork().execute('select id from kratos_job_outbox');
+		expect(left.map((r: any) => r.id)).toEqual(['refused']);
 	});
 });

@@ -9,10 +9,19 @@
 import type { MikroORM } from '@mikro-orm/core';
 import { sqlDialect } from '../../../orm/sqlSchema.js';
 import type { JobManager } from '../../JobManager.js';
+import { withTimeout } from '../../timing.js';
 import type { NewJob } from '../../types.js';
 import type { RedisJobStore } from './RedisJobStore.js';
 
 const BATCH = 100;
+/** How far behind the others a row that Redis refused is put before it is tried again. */
+const REFUSED_DELAY = 60_000;
+
+/** The job itself was refused by the script: not an outage, a full Redis or a missing permission. */
+function isRefused(error: unknown): boolean {
+	const message = String((error as Error)?.message ?? error);
+	return /^ERR\b/.test(message) && /script/i.test(message);
+}
 
 /** A job as the outbox keeps it (JSON), back to a NewJob. */
 export function reviveOutboxJob(payload: string): NewJob {
@@ -36,6 +45,7 @@ export function startOutboxRelay(
 	let wake: (() => void) | undefined;
 	let pending = false;
 	let failures = 0;
+	const refused = new Set<string>();
 
 	const orm = getOrm();
 	const dialect = sqlDialect(orm.em.getPlatform() as any);
@@ -65,6 +75,8 @@ export function startOutboxRelay(
 					'all',
 				);
 				if (rows.length === 0) return 0;
+				const done: string[] = [];
+				const later: string[] = [];
 				for (const row of rows) {
 					let job: NewJob;
 					try {
@@ -75,17 +87,40 @@ export function startOutboxRelay(
 						log.error(`[kratosjs] jobs: outbox row ${row.id} is not a readable job; dropping it`, {
 							error: (error as Error)?.message,
 						});
+						done.push(row.id);
 						continue;
 					}
-					const result = await store.enqueue(job, manager.now(), { seen: true });
-					if (!result.duplicate) manager.onDispatch?.(job.queue);
+					try {
+						const result = await store.enqueue(job, manager.now(), { seen: true });
+						done.push(row.id);
+						if (!result.duplicate) manager.onDispatch?.(job.queue);
+					} catch (error) {
+						if (!isRefused(error)) throw error;
+						// Kept, behind the others: one job Redis can't take holds up no other
+						later.push(row.id);
+						if (!refused.has(row.id)) {
+							refused.add(row.id);
+							log.error(
+								`[kratosjs] jobs: Redis refused outbox job ${row.id} (${job.name}); it is tried again later`,
+								{
+									error: (error as Error)?.message,
+								},
+							);
+						}
+					}
 				}
-				await tx.execute(
-					`delete from kratos_job_outbox where id in (${rows.map(() => '?').join(', ')})`,
-					rows.map(r => r.id),
-					'run',
-				);
-				return rows.length;
+				const list = (ids: string[]) => ids.map(() => '?').join(', ');
+				if (done.length) {
+					await tx.execute(`delete from kratos_job_outbox where id in (${list(done)})`, done, 'run');
+				}
+				if (later.length) {
+					await tx.execute(
+						`update kratos_job_outbox set created_at = ? where id in (${list(later)})`,
+						[manager.now() + REFUSED_DELAY, ...later],
+						'run',
+					);
+				}
+				return done.length;
 			},
 			dialect === 'sqlite' ? {} : { isolationLevel: 'read committed' },
 		);
@@ -96,7 +131,8 @@ export function startOutboxRelay(
 			let moved = 0;
 			try {
 				pending = false;
-				moved = await drain();
+				// Time-boxed: a hung database connection must not stop the relay (rows are locked, or moved once)
+				moved = await withTimeout(drain(), 60_000, 'relaying the outbox');
 				failures = 0;
 			} catch (error) {
 				failures++;
@@ -107,7 +143,7 @@ export function startOutboxRelay(
 				}
 			}
 			if (stopped) break;
-			if (moved === BATCH || pending) continue;
+			if (moved >= BATCH / 2 || pending) continue;
 			await new Promise<void>(resolve => {
 				const timer = setTimeout(done, failures ? Math.min(30_000, 1000 * 2 ** failures) : 1000);
 				function done() {

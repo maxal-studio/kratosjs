@@ -82,7 +82,8 @@ export interface JobStore {
 	/**
 	 * Claim up to `limit` due, queued jobs of `queues`: each moves to `running`, its `attempts`
 	 * raised by one (so a crash counts as a try), with a fresh claim token and
-	 * `leaseUntil = now + leaseMs`.
+	 * `leaseUntil = now + leaseMs`. `token`: the claim token to use, so a claim whose answer was
+	 * lost can be undone.
 	 */
 	claim(
 		workerId: string,
@@ -90,7 +91,14 @@ export interface JobStore {
 		limit: number,
 		now: number,
 		leaseMs: number,
+		token?: string,
 	): Promise<ClaimedJob[]>;
+
+	/**
+	 * Undo a claim whose answer never arrived: its jobs, which nobody runs, go back to `queued`
+	 * (at their own run time) with their try refunded. Returns how many.
+	 */
+	unclaim(workerId: string, token: string, now: number): Promise<number>;
 
 	/**
 	 * Jobs whose lease ran out (their worker stopped or lost them): cancel requested →
@@ -140,11 +148,13 @@ export interface JobStore {
 	scheduleActive(schedule: string): Promise<boolean>;
 	/**
 	 * Write this process's schedules: create missing ones; one whose stored spec or job differs
-	 * takes the given spec and `nextRunAt` (the newest code wins).
+	 * takes the given spec and `nextRunAt` (the newest code wins). `onlyMissing`: existing ones
+	 * are left as they are.
 	 */
 	syncSchedules(
 		schedules: Array<{ name: string; job: string; spec: string; nextRunAt: number }>,
 		now: number,
+		options?: { onlyMissing?: boolean },
 	): Promise<void>;
 	listSchedules(): Promise<StoredSchedule[]>;
 	/** Schedules due at `now` (not paused). */

@@ -60,11 +60,11 @@ await sendInvoice.dispatch({ invoiceId: 12 }, { delay: '10m', queue: 'mail', pri
 
 ## Drivers
 
-| Driver                     | Use                                                                                                                        |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `'database'` (default)     | SQL apps. PostgreSQL/MySQL: many machines. SQLite: one machine.                                                            |
-| `{ driver: 'redis', url }` | high volume, MongoDB apps. `npm install @redis/client`. Redis must have `noeviction` + `appendonly yes`. No Redis Cluster. |
-| `'sync'`                   | tests/dev: runs at dispatch, errors reach the caller. Never production.                                                    |
+| Driver                     | Use                                                                                                                                                                                                                      |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `'database'` (default)     | SQL apps. PostgreSQL/MySQL: many machines. SQLite: one machine.                                                                                                                                                          |
+| `{ driver: 'redis', url }` | high volume, MongoDB apps. `npm install @redis/client`. Redis must have `noeviction` + `appendonly yes`. The default `appendfsync everysec` can lose the last moments in a crash; `always` loses none. No Redis Cluster. |
+| `'sync'`                   | tests/dev: runs at dispatch, errors reach the caller. Never production.                                                                                                                                                  |
 
 Own migrations (`migrate: false`): add `jobsMigrations('database')`. Own ORM: add
 `...jobsEntities('database')` to entities. MongoDB + database driver throws at start: use Redis.

@@ -1,6 +1,12 @@
 /** Durations in job options: a number of milliseconds, or `'30s'`, `'10m'`, `'2h'`, `'7d'`, `'500ms'`. */
 export type Duration = number | string;
 
+/**
+ * The latest instant a job may carry (2100-01-01): within what a Date, the stores' columns and the
+ * Redis queue scores hold.
+ */
+export const LAST_INSTANT = Date.UTC(2100, 0, 1);
+
 const UNIT_MS: Record<string, number> = {
 	ms: 1,
 	s: 1000,

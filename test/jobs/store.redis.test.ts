@@ -65,3 +65,67 @@ describe.runIf(process.env.TEST_REDIS_URL)('RedisJobStore prune', () => {
 		}
 	});
 });
+
+describe.runIf(url)('RedisJobStore, what Lua cannot roll back', () => {
+	const T0 = 1_800_000_000_000;
+	async function withStore(fn: (store: RedisJobStore, keys: () => Promise<string[]>) => Promise<void>) {
+		const client = createClient({ url });
+		await client.connect();
+		const prefix = `kratos-test:${randomBytes(4).toString('hex')}`;
+		const keys = () => client.keys(`{${prefix}}*`);
+		try {
+			await fn(new RedisJobStore(client as any, { prefix }), keys);
+		} finally {
+			const left = await keys();
+			if (left.length) await client.del(left);
+			await client.close();
+		}
+	}
+
+	it('refuses a retry date that is not a number before it writes: the claim still holds', () =>
+		withStore(async store => {
+			const job = newJob();
+			await store.enqueue(job, T0);
+			const [c] = await store.claim('A', ['default'], 1, T0, 30_000);
+			for (const bad of [NaN, Infinity]) {
+				await expect(store.fail(job.id, c.claimToken, T0, { name: 'E', message: '' }, bad)).rejects.toThrow(
+					/invalid run time/,
+				);
+			}
+			expect(
+				(await store.heartbeat('A', [{ id: job.id, token: c.claimToken }], T0, 30_000)).get(job.id)?.held,
+			).toBe(true);
+			expect(await store.complete(job.id, c.claimToken, T0)).toBe(true);
+		}));
+
+	it('refuses a job without a run date before it writes anything', () =>
+		withStore(async (store, keys) => {
+			const job = newJob({ runAt: new Date(NaN), uniqueKey: 'u', uniqueWhile: 'active' });
+			await expect(store.enqueue(job, T0, { seen: true })).rejects.toThrow(/invalid run time/);
+			expect(await keys()).toEqual([]);
+		}));
+
+	it('stores text with half an emoji', () =>
+		withStore(async store => {
+			const job = newJob({ description: 'cut \ud83d' } as any);
+			await store.enqueue(job, T0);
+			expect((await store.get(job.id))?.description).toBe('cut \ufffd');
+		}));
+
+	it('takes the highest priority first with more than 1000 delayed jobs due at once', () =>
+		withStore(async store => {
+			for (let i = 0; i < 1500; i += 100) {
+				await Promise.all(
+					Array.from({ length: 100 }, (_, k) =>
+						store.enqueue(newJob({ runAt: new Date(T0 + i + k) }), T0 - 1),
+					),
+				);
+			}
+			const urgent = newJob({ priority: 100, runAt: new Date(T0 + 5000) });
+			const mail = newJob({ queue: 'mail', runAt: new Date(T0 + 5000) });
+			await store.enqueue(urgent, T0 - 1);
+			await store.enqueue(mail, T0 - 1);
+			expect((await store.claim('M', ['mail'], 1, T0 + 6000, 30_000)).map(j => j.id)).toEqual([mail.id]);
+			expect((await store.claim('A', ['default'], 1, T0 + 6000, 30_000)).map(j => j.id)).toEqual([urgent.id]);
+		}));
+});

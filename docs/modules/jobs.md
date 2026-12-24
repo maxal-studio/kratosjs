@@ -26,7 +26,8 @@ every rule: `docs/plans/2026-12-23-background-jobs-plan.md` (section 5 overrides
   `UnknownJobError`.
 - `backoff.ts`: default 1 min × 4 per try, max 1 h, equal jitter.
 - `clock.ts`: `storeClock()` (the store's time, resynced; offsets cached), `manualClock()` (tests).
-- `duration.ts`, `ids.ts` (time-ordered ids).
+- `duration.ts` (`LAST_INSTANT`: no job date after 2100), `ids.ts` (time-ordered ids), `text.ts` (`storableText`:
+  no half surrogate pairs or NUL), `timing.ts` (`withTimeout`, `monotonic`).
 - `JobManager.ts`: config, `dispatch()` (fake → sync → Redis-in-transaction → outbox → store),
   `build()` (validation, unique hash, 512 KB JSON limit, locale), events, page operations
   (`list`, `counts`, `cancel`, `retry`, schedules, workers), `fake()`.
@@ -40,6 +41,7 @@ every rule: `docs/plans/2026-12-23-background-jobs-plan.md` (section 5 overrides
   the auth store; `jobsMigrations(driver)`, `jobsEntities(driver)`. Claims use
   `for update skip locked` (PostgreSQL/SQLite: one `update … returning`, PostgreSQL picking in a materialized CTE;
   MySQL: select, update by id, read back by token).
+- `store/redis/connection.ts`: a 10 s limit on every command; a silent or never-ready connection is replaced.
 - `store/redis/{scripts,RedisJobStore,index,outbox}.ts`: one Lua script per operation, all keys
   under `{prefix}`; `createRedisJobStore` lazy-imports `@redis/client`, `disableOfflineQueue`,
   warns on `maxmemory-policy` ≠ noeviction and `appendonly no`; `startOutboxRelay` moves
@@ -85,7 +87,13 @@ every rule: `docs/plans/2026-12-23-background-jobs-plan.md` (section 5 overrides
 9. Dispatch in a transaction is rolled back with it (database: same `em`; Redis: outbox row).
 10. Job data never leaves the store through the admin pages.
 11. Jobs pages closed by default: `admin.access(user)` or a permissions provider must open them.
-12. An app without `jobs()` gets no tables, pages, timers or Redis import.
+12. A claim whose answer was lost is undone by its token (`unclaim`, try refunded), only between claims.
+    An outcome that can't be written is retried while the lease holds.
+13. Lua has no rollback: a script checks everything that can raise an error before its first write. On a
+    full Redis, scripts that must go through start with a harmless `HDEL` (`writeWhenFull`).
+14. A running worker only adds schedules the store lost (`onlyMissing`); it takes over another version's
+    schedule only after a minute due and unfired.
+15. An app without `jobs()` gets no tables, pages, timers or Redis import.
 
 ## Gotchas
 
@@ -115,7 +123,10 @@ every rule: `docs/plans/2026-12-23-background-jobs-plan.md` (section 5 overrides
 - `processes.test.ts` (`TEST_JOBS_PROCESSES=1`): separate worker processes (fixture
   `test/jobs/fixtures/app.ts`): two workers exactly once, kill -9 mid-job, job longer than lease,
   SIGTERM, one schedule with three workers.
+- `worker.recovery.test.ts`: dropped connections, lost answers, bad backoffs, pruning, schedule takeover.
 - `worker.lease.test.ts`, `robustness.test.ts`, `errorMessages.test.ts`, `schedules.clock.test.ts`, `noJobs.test.ts`,
   `admin.text.test.ts`: self-abort and stop, bad definitions, stored errors, clock changes, an app without jobs, page texts.
+- `redis.failure.test.ts` (`TEST_REDIS_FAILURES=local|docker`): SIGKILL under load, a restart without persistence,
+  a full Redis, evicted keys, a connection that goes silent.
 - `outage.test.ts` (`TEST_JOBS_DOCKER=1`, Docker): Redis/PostgreSQL/MySQL restart mid-run.
 - HTTP: `src/http/testing/jobsContract.ts`, part of `runHttpAdapterContractSuite` (every adapter).

@@ -64,4 +64,22 @@ describe('schedules', () => {
 		const broken = (await store.listSchedules()).find(s => s.name === 'a-broken')!;
 		expect(broken.nextRunAt).toBeGreaterThan(Date.now() - 1_500); // it moves on
 	}, 20_000);
+
+	it('a running worker writes back schedules the store lost, and leaves the others alone', async () => {
+		const job = defineJob({ name: 'j', handle: async () => undefined });
+		const manager = new JobManager(
+			{ getOrm: () => undefined, getLogger: () => getLogger(), panel: null },
+			{ jobs: [job], schedules: [schedule('lost', job).every('1h'), schedule('newer', job).every('1h')] },
+		);
+		const store = new MemoryJobStore();
+		await manager.boot(store);
+		worker = new Worker(manager, { pollInterval: 20, lease: '15s' });
+		await worker.start();
+		// Redis restarted without persistence; a newer version of the app then wrote 'newer'
+		(store as any).schedules.clear();
+		await store.syncSchedules([{ name: 'newer', job: 'j', spec: 'every:60000', nextRunAt: 5 }], Date.now());
+		await (worker as any).syncSchedules(true); // what the worker does every 30 s
+		const stored = Object.fromEntries((await store.listSchedules()).map(s => [s.name, s.spec]));
+		expect(stored).toEqual({ lost: 'every:3600000', newer: 'every:60000' });
+	});
 });

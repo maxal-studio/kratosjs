@@ -9,6 +9,7 @@
  */
 import { createHash } from 'node:crypto';
 import { newClaimToken } from '../../ids.js';
+import { storableText } from '../../text.js';
 import type { ClaimedJob, JobRecord, JobState, NewJob } from '../../types.js';
 import { JOB_STATES } from '../../types.js';
 import type {
@@ -34,6 +35,8 @@ export interface RedisCommander {
 const SCAN_LIMIT = 10_000;
 const PRUNE_BATCH = 500;
 const PRUNE_MAX_BATCHES = 20;
+/** Rounds of 1000 delayed jobs made ready before a claim takes jobs anyway. */
+const CLAIM_MAX_ROUNDS = 100;
 
 type Meta = Omit<
 	JobRecord,
@@ -168,7 +171,8 @@ export class RedisJobStore implements JobStore {
 		const [id, duplicate] = await this.run<[string, number]>(S.ENQUEUE, [
 			now,
 			options.seen ? '1' : '0',
-			JSON.stringify(newMeta(job)),
+			// Lua decodes this, and refuses half a surrogate pair
+			JSON.stringify(newMeta(job), (_key, value) => (typeof value === 'string' ? storableText(value) : value)),
 			dataJson(job.data),
 		]);
 		return { id, duplicate: Number(duplicate) === 1 };
@@ -180,19 +184,28 @@ export class RedisJobStore implements JobStore {
 		limit: number,
 		now: number,
 		leaseMs: number,
+		token = newClaimToken(),
 	): Promise<ClaimedJob[]> {
 		if (limit < 1 || queues.length === 0) return [];
-		const tokens = Array.from({ length: limit }, () => newClaimToken());
-		const rows = await this.run<Array<[string, string, string]>>(S.CLAIM, [
-			now,
-			limit,
-			leaseMs,
-			workerId,
-			queues.length,
-			...queues,
-			...tokens,
-		]);
-		return (rows ?? []).map(([m, d, token]) => ({ ...toRecord(m, d), claimToken: token }));
+		for (let round = 0; ; round++) {
+			const force = round >= CLAIM_MAX_ROUNDS;
+			const [more, rows] = await this.run<[number, Array<[string, string, string]>]>(S.CLAIM, [
+				now,
+				limit,
+				leaseMs,
+				workerId,
+				token,
+				force ? '1' : '0',
+				queues.length,
+				...queues,
+			]);
+			if (Number(more) === 1) continue;
+			return (rows ?? []).map(([m, d, t]) => ({ ...toRecord(m, d), claimToken: t }));
+		}
+	}
+
+	async unclaim(workerId: string, token: string, now: number): Promise<number> {
+		return Number(await this.run<number>(S.UNCLAIM, [now, workerId, token]));
 	}
 
 	async reap(now: number, retryDelay: (job: JobRecord) => number): Promise<ReapedJob[]> {
@@ -330,17 +343,19 @@ export class RedisJobStore implements JobStore {
 	}
 
 	async scheduleActive(schedule: string): Promise<boolean> {
-		return Number(await this.cmd<number>('SCARD', `${this.base}:sa:${schedule}`)) > 0;
+		return Number(await this.run<number>(S.SCHEDULE_ACTIVE, [schedule])) > 0;
 	}
 
 	async syncSchedules(
 		schedules: Array<{ name: string; job: string; spec: string; nextRunAt: number }>,
 		now: number,
+		options: { onlyMissing?: boolean } = {},
 	): Promise<void> {
 		if (schedules.length === 0) return;
 		await this.run(S.SYNC_SCHEDULES, [
 			now,
 			schedules.length,
+			options.onlyMissing ? '1' : '0',
 			...schedules.flatMap(s => [s.name, s.job, s.spec, s.nextRunAt]),
 		]);
 	}
@@ -390,7 +405,7 @@ export class RedisJobStore implements JobStore {
 	}
 
 	async touchWorker(worker: WorkerInfo): Promise<void> {
-		await this.cmd('HSET', `${this.base}:workers`, worker.id, JSON.stringify(worker));
+		await this.run(S.TOUCH_WORKER, [worker.id, JSON.stringify(worker)]);
 	}
 
 	async removeWorker(id: string): Promise<void> {

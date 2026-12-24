@@ -86,6 +86,7 @@ export class MemoryJobStore implements JobStore {
 		limit: number,
 		now: number,
 		leaseMs: number,
+		token = newClaimToken(),
 	): Promise<ClaimedJob[]> {
 		const candidates = [...this.rows.values()]
 			.filter(row => queues.includes(row.queue) && row.state === 'queued' && row.runAt.getTime() <= now)
@@ -95,7 +96,7 @@ export class MemoryJobStore implements JobStore {
 		for (const row of candidates) {
 			row.state = 'running';
 			row.attempts += 1;
-			row.claimToken = newClaimToken();
+			row.claimToken = token;
 			row.workerId = workerId;
 			row.startedAt = new Date(now);
 			row.leaseUntil = new Date(now + leaseMs);
@@ -103,6 +104,12 @@ export class MemoryJobStore implements JobStore {
 			jobs.push({ ...toRecord(row), claimToken: row.claimToken });
 		}
 		return jobs;
+	}
+
+	async unclaim(workerId: string, token: string, now: number): Promise<number> {
+		const lost = [...this.rows.values()].filter(r => r.workerId === workerId && this.fenced(r.id, token));
+		for (const row of lost) await this.release(row.id, token, now, row.runAt.getTime(), true, false);
+		return lost.length;
 	}
 
 	async reap(now: number, retryDelay: (job: JobRecord) => number): Promise<ReapedJob[]> {
@@ -286,12 +293,13 @@ export class MemoryJobStore implements JobStore {
 	async syncSchedules(
 		schedules: Array<{ name: string; job: string; spec: string; nextRunAt: number }>,
 		_now: number,
+		options: { onlyMissing?: boolean } = {},
 	): Promise<void> {
 		for (const s of schedules) {
 			const stored = this.schedules.get(s.name);
 			if (!stored) {
 				this.schedules.set(s.name, { ...s, lastRunAt: null, lastJobId: null, paused: false, version: 0 });
-			} else if (stored.spec !== s.spec || stored.job !== s.job) {
+			} else if (!options.onlyMissing && (stored.spec !== s.spec || stored.job !== s.job)) {
 				Object.assign(stored, {
 					spec: s.spec,
 					job: s.job,

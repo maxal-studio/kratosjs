@@ -116,6 +116,32 @@ export function jobStoreContract(name: string, make: () => Promise<StoreHarness>
 			for (const r of results) for (const j of r.jobs) expect(j.attempts).toBe(1);
 		});
 
+		it('undoes a claim whose answer was lost: its jobs wait again with their try back', async () => {
+			const lost = newJob({ maxAttempts: 1, runAt: new Date(T0 - 5) });
+			const other = newJob();
+			await store.enqueue(lost, T0);
+			await store.claim('A', ['default'], 1, T0, LEASE, 'lost-token');
+			await store.enqueue(other, T0);
+			const [kept] = await store.claim('A', ['default'], 1, T0, LEASE, 'kept-token');
+			expect(await store.unclaim('B', 'lost-token', T0)).toBe(0); // another worker's
+			expect(await store.unclaim('A', 'lost-token', T0)).toBe(1);
+			expect(await store.unclaim('A', 'lost-token', T0)).toBe(0);
+			expect(await store.get(lost.id)).toMatchObject({ state: 'queued', attempts: 0, runAt: new Date(T0 - 5) });
+			expect(await store.complete(kept.id, kept.claimToken, T0)).toBe(true);
+			const [again] = await store.claim('B', ['default'], 5, T0, LEASE);
+			expect(again).toMatchObject({ id: lost.id, attempts: 1 });
+		});
+
+		it('adds only missing schedules when asked to', async () => {
+			await store.syncSchedules([{ name: 'a', job: 'j', spec: 'every:2000', nextRunAt: T0 }], T0);
+			const mine = ['a', 'b'].map(name => ({ name, job: 'j', spec: 'every:1000', nextRunAt: T0 + 9 }));
+			await store.syncSchedules(mine, T0, { onlyMissing: true });
+			expect((await store.listSchedules()).map(s => [s.name, s.spec])).toEqual([
+				['a', 'every:2000'],
+				['b', 'every:1000'],
+			]);
+		});
+
 		it('fences a claim whose lease ran out: the old worker can no longer write', async () => {
 			const job = newJob();
 			await store.enqueue(job, T0);

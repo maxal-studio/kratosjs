@@ -250,9 +250,9 @@ export class SqlJobStore implements JobStore {
 		limit: number,
 		now: number,
 		leaseMs: number,
+		token = newClaimToken(),
 	): Promise<ClaimedJob[]> {
 		if (queues.length === 0 || limit < 1) return [];
-		const token = newClaimToken();
 		const inQueues = `queue in (${this.placeholders(queues.length)})`;
 		const pick =
 			`select id from kratos_jobs where state = 'queued' and run_at <= ? and ${inQueues} ` +
@@ -294,6 +294,17 @@ export class SqlJobStore implements JobStore {
 		return rows
 			.map(row => ({ ...rowToRecord(row), claimToken: row.claim_token as string }))
 			.sort((a, b) => b.priority - a.priority || a.runAt.getTime() - b.runAt.getTime() || (a.id < b.id ? -1 : 1));
+	}
+
+	async unclaim(workerId: string, token: string, now: number): Promise<number> {
+		const result = await this.em().execute(
+			`update kratos_jobs set ${CANCEL_WINS}lease_until = null, claim_token = null, ` +
+				`attempts = case when attempts > 0 then attempts - 1 else 0 end ` +
+				`where state = 'running' and worker_id = ? and claim_token = ?`,
+			[now, workerId, token],
+			'run',
+		);
+		return affected(result);
 	}
 
 	async reap(now: number, retryDelay: (job: JobRecord) => number): Promise<ReapedJob[]> {
@@ -533,6 +544,7 @@ export class SqlJobStore implements JobStore {
 	async syncSchedules(
 		schedules: Array<{ name: string; job: string; spec: string; nextRunAt: number }>,
 		now: number,
+		options: { onlyMissing?: boolean } = {},
 	): Promise<void> {
 		const em = this.em();
 		const conflict = this.dialect === 'mysql' ? 'on duplicate key update name = name' : 'on conflict do nothing';
@@ -542,6 +554,7 @@ export class SqlJobStore implements JobStore {
 				[s.name, s.job, s.spec, s.nextRunAt, now],
 				'run',
 			);
+			if (options.onlyMissing) continue;
 			// A changed schedule in code starts over from its new spec
 			await em.execute(
 				`update kratos_job_schedules set spec = ?, job = ?, next_run_at = ?, updated_at = ?, version = version + 1 where name = ? and (spec <> ? or job <> ?)`,

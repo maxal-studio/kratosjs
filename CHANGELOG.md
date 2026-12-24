@@ -28,6 +28,9 @@ timers or Redis client. The official plugins keep their versions and work unchan
   Closed by default: open them with `jobs({ admin: { access: user => … } })` or the permissions plugin (resources
   `kratos-jobs`, `kratos-job-schedules`, `kratos-job-workers`). Job data is never shown; error names are, messages
   only with `admin: { errorMessages: true }`; `jobs({ storeErrorMessages: false })` keeps them out of the store too.
+- Packages: `@redis/client` (`^6.0.0`, tested with 6.4.0) is a new **optional** peer, loaded only by the Redis driver;
+  an app on the database driver installs and starts without it. No new runtime dependency. KratosJs's own tests use
+  `@redis/client` 6.4.0 and `@mikro-orm/postgresql` 7.2.14 as dev dependencies.
 - Events on `panel.getJobs()`: `job.started`, `job.completed`, `job.retrying`, `job.failed` (`final`),
   `job.cancelled`, `worker.started`, `worker.stopped`. A job runs in the locale it was dispatched in.
 - `jobsMigrations(driver)` and `jobsEntities(driver)` for apps with their own migrations or their own ORM.

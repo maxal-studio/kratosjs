@@ -32,6 +32,12 @@ local function load(id)
 end
 local function save(id, r) redis.call('HSET', jkey(id), 'm', cjson.encode(r)) end
 
+-- Call before a script's first HSET/ZADD/SET when the change must go through on a full Redis
+-- (noeviction): Redis refuses commands that need memory only until a script's first write, and
+-- this one (a field no job has) frees memory as far as Redis knows. A running job keeps its
+-- lease and can be settled; only new jobs are refused.
+local function writeWhenFull(id) redis.call('HDEL', jkey(id), '-') end
+
 local function moveState(id, from, to, createdAt)
   if from then redis.call('ZREM', base .. ':s:' .. from, id) end
   redis.call('ZADD', base .. ':s:' .. to, createdAt, id)
@@ -43,6 +49,11 @@ local function releaseUnique(id, r)
     if redis.call('GET', base .. ':u:' .. key) == id then redis.call('DEL', base .. ':u:' .. key) end
   end
   r.uniqueKey = NULL
+end
+
+-- Lua has no rollback: a bad instant must be refused before a script's first write.
+local function checkInstant(x)
+  if type(x) ~= 'number' or x ~= x or x < 0 or x > 4102444800000 then error('invalid run time') end
 end
 
 local function toQueue(id, r, now)
@@ -78,6 +89,7 @@ local function requeue(id, r, runAt, now)
     finish(id, r, 'cancelled', now)
     return
   end
+  checkInstant(runAt)
   local from = r.state
   r.state = 'queued'
   r.runAt = runAt
@@ -100,6 +112,8 @@ end
 local function enqueue(m, d, now, seen)
   local r = cjson.decode(m)
   local id = r.id
+  checkInstant(r.runAt)
+  checkInstant(r.createdAt)
   if seen == '1' then
     if not redis.call('SET', base .. ':seen:' .. id, '1', 'NX', 'PX', 604800000) then return { id, 0 } end
   end
@@ -140,22 +154,29 @@ export const ENQUEUE = script(/* lua */ `
 return enqueue(ARGV[4], ARGV[5], tonumber(ARGV[2]), ARGV[3])
 `);
 
-/** ARGV: base, now, limit, leaseMs, workerId, nQueues, queues..., tokens... */
+/**
+ * ARGV: base, now, limit, leaseMs, workerId, token, force, nQueues, queues... → { more, jobs }
+ * `more` = 1: a full batch of delayed jobs became due and nothing was claimed; call again, or a
+ * job of a higher priority or another queue could still be waiting behind them. `force` = '1'
+ * claims anyway.
+ */
 export const CLAIM = script(/* lua */ `
 local now = tonumber(ARGV[2])
 local limit = tonumber(ARGV[3])
 local lease = tonumber(ARGV[4])
 local worker = ARGV[5]
-local nq = tonumber(ARGV[6])
+local token = ARGV[6]
+local nq = tonumber(ARGV[8])
 local due = redis.call('ZRANGEBYSCORE', base .. ':delayed', '-inf', now, 'LIMIT', 0, 1000)
 for _, id in ipairs(due) do
   redis.call('ZREM', base .. ':delayed', id)
   local r = load(id)
   if r and r.state == 'queued' then redis.call('ZADD', base .. ':q:' .. r.queue, readyScore(r), id) end
 end
+if #due == 1000 and ARGV[7] ~= '1' then return { 1, {} } end
 local candidates = {}
 for i = 1, nq do
-  local q = ARGV[6 + i]
+  local q = ARGV[8 + i]
   local items = redis.call('ZRANGE', base .. ':q:' .. q, 0, limit - 1, 'WITHSCORES')
   for k = 1, #items, 2 do
     table.insert(candidates, { id = items[k], s = tonumber(items[k + 1]), q = q })
@@ -171,7 +192,6 @@ for i = 1, math.min(limit, #candidates) do
   redis.call('ZREM', base .. ':q:' .. c.q, c.id)
   local r = load(c.id)
   if r and r.state == 'queued' then
-    local token = ARGV[6 + nq + #out + 1]
     r.state = 'running'
     r.attempts = r.attempts + 1
     r.workerId = worker
@@ -185,7 +205,30 @@ for i = 1, math.min(limit, #candidates) do
     table.insert(out, { cjson.encode(r), redis.call('HGET', jkey(c.id), 'd'), token })
   end
 end
-return out
+return { 0, out }
+`);
+
+/** ARGV: base, now, workerId, token → the number of jobs put back */
+export const UNCLAIM = script(/* lua */ `
+local now = tonumber(ARGV[2])
+local undone = 0
+for _, id in ipairs(redis.call('ZRANGE', base .. ':leases', 0, -1)) do
+  local r = fenced(id, ARGV[4])
+  if r and r.workerId == ARGV[3] then
+    r.attempts = math.max(0, r.attempts - 1)
+    requeue(id, r, r.runAt, now)
+    save(id, r)
+    undone = undone + 1
+  end
+end
+return undone
+`);
+
+/** ARGV: base, id, info: recorded even when Redis is full, so a new worker can start and drain it */
+export const TOUCH_WORKER = script(/* lua */ `
+redis.call('HDEL', base .. ':workers', '-')
+redis.call('HSET', base .. ':workers', ARGV[2], ARGV[3])
+return 1
 `);
 
 /** ARGV: base, now, limit → expired running jobs: { m, d, token } */
@@ -241,6 +284,7 @@ for i = 1, n do
   local r = fenced(id, ARGV[5 + i * 2])
   local held = 0
   if r and r.workerId == worker then
+    writeWhenFull(id)
     r.leaseUntil = now + lease
     save(id, r)
     redis.call('ZADD', base .. ':leases', r.leaseUntil, id)
@@ -291,6 +335,7 @@ if r.state == 'queued' then
   finish(id, r, 'cancelled', now)
   save(id, r)
 elseif r.state == 'running' then
+  writeWhenFull(id)
   r.cancelRequested = true
   save(id, r)
 end
@@ -315,19 +360,33 @@ save(id, r)
 return 1
 `);
 
-/** ARGV: base, now, n, then n × (name, job, spec, nextRunAt) */
+/**
+ * ARGV: base, schedule → the number of its queued and running jobs. A job Redis lost (evicted)
+ * is dropped here, or a schedule without overlap would wait for it forever.
+ */
+export const SCHEDULE_ACTIVE = script(/* lua */ `
+local key = base .. ':sa:' .. ARGV[2]
+local active = 0
+for _, id in ipairs(redis.call('SMEMBERS', key)) do
+  if redis.call('EXISTS', jkey(id)) == 1 then active = active + 1 else redis.call('SREM', key, id) end
+end
+return active
+`);
+
+/** ARGV: base, now, n, onlyMissing, then n × (name, job, spec, nextRunAt). Goes through on a full Redis. */
 export const SYNC_SCHEDULES = script(/* lua */ `
 local n = tonumber(ARGV[3])
+redis.call('HDEL', base .. ':sched', '')
 for i = 0, n - 1 do
-  local name = ARGV[4 + i * 4]
-  local job = ARGV[5 + i * 4]
-  local spec = ARGV[6 + i * 4]
-  local nextRunAt = tonumber(ARGV[7 + i * 4])
+  local name = ARGV[5 + i * 4]
+  local job = ARGV[6 + i * 4]
+  local spec = ARGV[7 + i * 4]
+  local nextRunAt = tonumber(ARGV[8 + i * 4])
   local raw = redis.call('HGET', base .. ':sched', name)
   if not raw then
     redis.call('HSET', base .. ':sched', name, cjson.encode({ name = name, job = job, spec = spec, nextRunAt = nextRunAt,
       lastRunAt = NULL, lastJobId = NULL, paused = false, version = 0 }))
-  else
+  elseif ARGV[4] ~= '1' then
     local s = cjson.decode(raw)
     if s.spec ~= spec or s.job ~= job then
       s.spec = spec

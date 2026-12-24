@@ -7,7 +7,8 @@ import { issuePath } from '../http/standardSchema.js';
 import { scopedLocale } from '../i18n/serverT.js';
 import { storeClock, type JobClock } from './clock.js';
 import type { JobDefinition, JobDispatcher } from './defineJob.js';
-import { toMs, type Duration } from './duration.js';
+import { LAST_INSTANT, toMs, type Duration } from './duration.js';
+import { storableText } from './text.js';
 import { JobDataError } from './errors.js';
 import { newJobId } from './ids.js';
 import type { Schedule } from './schedule.js';
@@ -313,7 +314,9 @@ export class JobManager implements JobDispatcher {
 		let runAt = now;
 		if (options.at !== undefined) runAt = options.at.getTime();
 		else if (options.delay !== undefined) runAt = now + toMs(options.delay, `dispatch(${job.name}) delay`);
-		if (!Number.isFinite(runAt)) throw new Error(`[kratosjs] dispatch(${job.name}): invalid run time`);
+		if (!Number.isFinite(runAt) || runAt > LAST_INSTANT)
+			throw new Error(`[kratosjs] dispatch(${job.name}): invalid run time (it must be before the year 2100)`);
+		runAt = Math.max(0, runAt);
 		const queue = options.queue ?? job.options.queue ?? 'default';
 		if (!QUEUE.test(queue))
 			throw new Error(
@@ -337,13 +340,13 @@ export class JobManager implements JobDispatcher {
 			uniqueKey = uniqueKeyHash(job.name, spec.key);
 			if (spec.for !== undefined) {
 				uniqueWhile = 'window';
-				uniqueUntil = new Date(now + toMs(spec.for, 'unique.for'));
+				uniqueUntil = new Date(Math.min(LAST_INSTANT, now + toMs(spec.for, 'unique.for')));
 			} else uniqueWhile = spec.while ?? 'active';
 		}
 		let description: string | null = null;
 		if (job.options.describe) {
 			try {
-				description = String(job.options.describe(valid)).slice(0, 255);
+				description = storableText(String(job.options.describe(valid)).slice(0, 255));
 			} catch {
 				description = null;
 			}
@@ -362,7 +365,9 @@ export class JobManager implements JobDispatcher {
 			uniqueWhile,
 			locale: options.locale ?? scopedLocale() ?? null,
 			schedule,
-			giveUpAt: job.options.giveUpAfter ? new Date(now + toMs(job.options.giveUpAfter, 'giveUpAfter')) : null,
+			giveUpAt: job.options.giveUpAfter
+				? new Date(Math.min(LAST_INSTANT, now + toMs(job.options.giveUpAfter, 'giveUpAfter')))
+				: null,
 			description,
 		};
 		return record;

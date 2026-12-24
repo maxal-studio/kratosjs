@@ -14,11 +14,14 @@ import { RequestContext as OrmRequestContext } from '@mikro-orm/core';
 import { childLogger } from '../http/logger.js';
 import { withLocale } from '../i18n/serverT.js';
 import { backoffDelay } from './backoff.js';
-import { toMs, type Duration } from './duration.js';
+import { LAST_INSTANT, toMs, type Duration } from './duration.js';
 import { JobTimeoutError, RetryLater, UnrecoverableError } from './errors.js';
+import { newClaimToken } from './ids.js';
 import { summarize, validateJobData, type JobManager } from './JobManager.js';
 import type { Schedule } from './schedule.js';
-import type { ClaimedJob, JobContext, JobRecord } from './types.js';
+import { storableText } from './text.js';
+import { monotonic, withTimeout } from './timing.js';
+import type { ClaimedJob, JobContext, JobRecord, JobState } from './types.js';
 
 export interface WorkerOptions {
 	/** Jobs run at once by this worker (default 5). */
@@ -49,32 +52,29 @@ interface Running {
 	deadline?: ReturnType<typeof setTimeout>;
 	/** Stop heartbeating: the handler ignored its abort and the lease is left to run out. */
 	abandoned: boolean;
+	/** The handler has returned; only its outcome is still being written. */
+	finished: boolean;
 	settled: Promise<void>;
 }
 
 const MARGIN = 5_000;
+/** How often a worker looks for schedules the store lost (a Redis restart without persistence). */
+const RESTORE_SCHEDULES_MS = 30_000;
+/** How long one store call of a loop may take: a hung connection stops no loop. */
+const CALL_MS = 60_000;
+const CLAIM_MS = 30_000;
+/** A claim that got no answer may still reach the store late: undo it for this long. */
+const UNDO_CLAIM_MS = 30_000;
+/** Pruned this many: there may be more than one pass takes, so go on at once. */
+const PRUNE_MORE = 1_000;
 const MAX_RELEASES = 100;
 const UNKNOWN_JOB_DELAY = 30_000;
-
-/** Reject when `promise` takes longer than `ms` (the call itself is left to finish). */
-function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	const timeout = new Promise<never>((_, reject) => {
-		timer = setTimeout(() => reject(new Error(`${what} took longer than ${ms} ms`)), ms);
-		timer.unref?.();
-	});
-	return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
-}
-
-function monotonic(): number {
-	return Number(process.hrtime.bigint() / 1_000_000n);
-}
 
 function errorOf(error: unknown): { name: string; message: string } {
 	const e = error as { name?: unknown; message?: unknown } | null;
 	const name = typeof e?.name === 'string' && e.name ? e.name : 'Error';
 	const message = typeof e?.message === 'string' ? e.message : String(error);
-	return { name: name.slice(0, 191), message: message.slice(0, 2000) };
+	return { name: storableText(name.slice(0, 191)), message: storableText(message.slice(0, 2000)) };
 }
 
 const sleep = (ms: number, signal?: AbortSignal) =>
@@ -147,6 +147,12 @@ export class Worker {
 	private stopping?: Promise<void>;
 	private readonly startedAt: number;
 	private readonly warnedSchedules = new Set<string>();
+	/** Tokens of claims that got no answer → when that was, when an undo first went through (monotonic ms). */
+	private readonly lostClaims = new Map<string, { at: number; undoneAt?: number }>();
+	private lastUndo = 0;
+	/** Due schedules of another version of the app that nobody fires → since when (monotonic ms). */
+	private readonly orphans = new Map<string, { version: number; since: number }>();
+	private readonly takeOverMs = 60_000;
 	private readonly log;
 
 	constructor(
@@ -191,8 +197,18 @@ export class Worker {
 		this.loops = [
 			this.claimLoop(signal),
 			this.every(Math.floor(this.leaseMs / 3), () => this.heartbeat(), this.heartbeatController.signal),
-			this.every(5_000, () => this.reap(), signal, true),
-			...(this.runSchedules ? [this.every(1_000, () => this.fireSchedules(), signal)] : []),
+			this.every(5_000, () => withTimeout(this.reap(), CALL_MS, 'reaping'), signal, true),
+			...(this.runSchedules
+				? [
+						this.every(1_000, () => withTimeout(this.fireSchedules(), CALL_MS, 'schedules'), signal),
+						this.every(
+							RESTORE_SCHEDULES_MS,
+							() => withTimeout(this.syncSchedules(true), CALL_MS, 'restoring schedules'),
+							signal,
+							true,
+						),
+					]
+				: []),
 			this.every(3_600_000, () => this.prune(), signal, true),
 		];
 		this.log.info(`Worker started (queues: ${this.queues.join(', ')}, concurrency ${this.concurrency})`);
@@ -220,6 +236,7 @@ export class Worker {
 		// A loop stuck on a store call that never answers must not hold up the stop
 		await Promise.race([Promise.all(this.loops), sleep(Math.min(this.settleMs, 5_000))]);
 		if (this.manager.onDispatch) this.manager.onDispatch = undefined;
+		await this.undoLostClaims(true);
 		await withTimeout(this.store.removeWorker(this.id), 5_000, 'removing the worker').catch(() => undefined);
 		this.log.info('Worker stopped');
 		await this.manager.emit('worker.stopped', { workerId: this.id });
@@ -247,12 +264,13 @@ export class Worker {
 	private async claimLoop(signal: AbortSignal): Promise<void> {
 		let failures = 0;
 		while (!signal.aborted) {
+			await this.undoLostClaims();
 			const free = this.concurrency - this.running.size;
 			let claimed = 0;
 			if (free > 0) {
 				try {
 					const sentAt = monotonic();
-					const jobs = await this.store.claim(this.id, this.queues, free, this.now(), this.leaseMs);
+					const jobs = await this.claim(free);
 					failures = 0;
 					claimed = jobs.length;
 					if (signal.aborted) {
@@ -282,6 +300,52 @@ export class Worker {
 				signal.addEventListener('abort', done, { once: true });
 			});
 			this.wake = undefined;
+		}
+	}
+
+	/** Claim jobs; a claim that fails or gets no answer is remembered, and undone if it did happen. */
+	private async claim(limit: number): Promise<ClaimedJob[]> {
+		const token = newClaimToken();
+		const call = this.store.claim(this.id, this.queues, limit, this.now(), this.leaseMs, token);
+		try {
+			return await withTimeout(call, CLAIM_MS, 'claiming jobs');
+		} catch (error) {
+			this.lostClaims.set(token, { at: monotonic() });
+			// Answered after all, too late: undo it from now on
+			call.then(
+				() => this.lostClaims.set(token, { at: monotonic() }),
+				() => undefined,
+			);
+			throw error;
+		}
+	}
+
+	/**
+	 * Put back the jobs of claims whose answer was lost: nobody runs them, and a try spent on them
+	 * would be a run that never happened. Only between claims, so no claim in flight is undone.
+	 */
+	private async undoLostClaims(last = false): Promise<void> {
+		if (this.lostClaims.size === 0 || (!last && monotonic() - this.lastUndo < 1_000)) return;
+		this.lastUndo = monotonic();
+		for (const [token, lost] of [...this.lostClaims]) {
+			// Its lease has run out long ago, so the reaper took its jobs (a long outage leaves many)
+			if (monotonic() - lost.at > 2 * this.leaseMs) {
+				this.lostClaims.delete(token);
+				continue;
+			}
+			try {
+				const undone = await withTimeout(
+					this.store.unclaim(this.id, token, this.now()),
+					5_000,
+					'undoing a claim',
+				);
+				if (undone > 0) this.log.info(`Put back ${undone} job(s) of a claim whose answer was lost`);
+				lost.undoneAt ??= monotonic();
+				if (monotonic() - lost.undoneAt > UNDO_CLAIM_MS) this.lostClaims.delete(token);
+			} catch (error) {
+				this.log.warn('Could not undo a claim yet', { error: errorOf(error).message });
+				return;
+			}
 		}
 	}
 
@@ -326,7 +390,7 @@ export class Worker {
 	): void {
 		if (this.running.get(run.job.id) !== run) return;
 		if (!state?.held) {
-			if (!run.reason) {
+			if (!run.reason && !run.finished) {
 				this.log.warn(`Job ${run.job.id} (${run.job.name}): its lease was lost; aborting it`);
 				this.abort(run, 'lease');
 			}
@@ -344,7 +408,7 @@ export class Worker {
 		if (run.deadline) clearTimeout(run.deadline);
 		const wait = Math.max(0, run.renewedAt + this.leaseMs - MARGIN - monotonic());
 		run.deadline = setTimeout(() => {
-			if (this.running.get(run.job.id) !== run || run.abandoned || run.reason) return;
+			if (this.running.get(run.job.id) !== run || run.abandoned || run.finished || run.reason) return;
 			this.log.warn(`Job ${run.job.id} (${run.job.name}): its lease could not be renewed in time; aborting it`);
 			this.abort(run, 'lease');
 		}, wait);
@@ -365,15 +429,39 @@ export class Worker {
 	}
 
 	private async prune(): Promise<void> {
-		const removed = await this.store.prune(this.manager.retentionPolicy(), this.now());
-		if (removed > 0) this.log.debug(`Pruned ${removed} finished job(s)`);
+		const signal = this.stopController.signal;
+		while (!signal.aborted) {
+			const removed = await withTimeout(
+				this.store.prune(this.manager.retentionPolicy(), this.now()),
+				CALL_MS,
+				'pruning',
+			);
+			if (removed > 0) this.log.debug(`Pruned ${removed} finished job(s)`);
+			if (removed < PRUNE_MORE) return;
+			await sleep(1_000, signal);
+		}
 	}
 
 	// --- schedules --------------------------------------------------------------------
 
-	private async syncSchedules(): Promise<void> {
+	/**
+	 * Write the code's schedules to the store. `onlyMissing`: just those the store doesn't have,
+	 * because a running worker must not take a schedule back from a newer version of the app.
+	 */
+	private async syncSchedules(onlyMissing = false, only?: Schedule): Promise<void> {
 		const now = this.now();
-		const items = this.manager.schedules().map(s => {
+		let schedules = only ? [only] : this.manager.schedules();
+		if (onlyMissing) {
+			if (schedules.length === 0) return;
+			const stored = new Set((await this.store.listSchedules()).map(s => s.name));
+			schedules = schedules.filter(s => !stored.has(s.name));
+			if (schedules.length) {
+				this.log.warn(
+					`Schedules missing from the store, writing them again: ${schedules.map(s => s.name).join(', ')}`,
+				);
+			}
+		}
+		const items = schedules.map(s => {
 			const next = s.nextAfter(now - 1, now) ?? Number.MAX_SAFE_INTEGER;
 			return {
 				name: s.name,
@@ -382,7 +470,7 @@ export class Worker {
 				nextRunAt: s.cronSpec ? next : now + s.intervalMs!,
 			};
 		});
-		if (items.length) await this.store.syncSchedules(items, now);
+		if (items.length) await this.store.syncSchedules(items, now, { onlyMissing });
 	}
 
 	private async fireSchedules(): Promise<void> {
@@ -401,6 +489,7 @@ export class Worker {
 							'another version of the app owns it, so this worker leaves it alone',
 					);
 				}
+				await this.adoptOrphan(s, stored.version);
 				continue;
 			}
 			try {
@@ -409,6 +498,22 @@ export class Worker {
 				// One schedule's trouble holds up no other
 				this.log.error(`Schedule "${s.name}" could not fire`, { error: errorOf(error).message });
 			}
+		}
+	}
+
+	/**
+	 * A due schedule of another version of the app: its workers fire it within a second or two. When
+	 * nobody has for a minute, that version is gone (an old worker wrote its schedule back after
+	 * Redis lost it, then stopped): this version takes the schedule over.
+	 */
+	private async adoptOrphan(s: Schedule, version: number): Promise<void> {
+		const seen = this.orphans.get(s.name);
+		if (seen?.version !== version) {
+			this.orphans.set(s.name, { version, since: monotonic() });
+		} else if (monotonic() - seen.since >= this.takeOverMs) {
+			this.orphans.delete(s.name);
+			this.log.warn(`Schedule "${s.name}": no worker of the version that owns it is left; taking it over`);
+			await this.syncSchedules(false, s);
 		}
 	}
 
@@ -442,16 +547,25 @@ export class Worker {
 
 	private retryDelay(job: JobRecord, error: unknown): number {
 		const definition = this.manager.definition(job.name);
-		return backoffDelay(definition?.options.backoff, job.attempts, error);
+		try {
+			return backoffDelay(definition?.options.backoff, job.attempts, error);
+		} catch (thrown) {
+			// The app's backoff function threw (it gets no error for a lost worker): the job, and the
+			// lost jobs behind it, must still move
+			this.log.error(`The backoff of job "${job.name}" threw; using the default delay`, {
+				error: errorOf(thrown).message,
+			});
+			return backoffDelay(undefined, job.attempts, error);
+		}
 	}
 
 	private abort(run: Running, reason: AbortReason): void {
-		if (run.reason) return;
+		if (run.reason || run.finished) return;
 		run.reason = reason;
 		run.controller.abort(new Error(`Job aborted: ${reason}`));
 		// A handler that ignores its signal is left to its lease: stop renewing it after settleMs
 		const timer = setTimeout(() => {
-			if (this.running.get(run.job.id) === run) {
+			if (this.running.get(run.job.id) === run && !run.finished) {
 				run.abandoned = true;
 				this.log.error(
 					`Job ${run.job.id} (${run.job.name}) did not stop ${this.settleMs} ms after it was aborted (${reason}); ` +
@@ -468,6 +582,7 @@ export class Worker {
 			controller: new AbortController(),
 			renewedAt: claimSentAt,
 			abandoned: false,
+			finished: false,
 			settled: Promise.resolve(),
 		};
 		this.running.set(job.id, run);
@@ -533,6 +648,7 @@ export class Worker {
 			if (timer) clearTimeout(timer);
 		}
 		// The handler has settled: only now may the job change hands
+		run.finished = true;
 		await this.settle(run, ok, error, timeoutMs, startedMono, log).catch(e =>
 			log.error('Could not record the outcome of a job; its lease will run out and it is retried', {
 				error: errorOf(e).message,
@@ -556,6 +672,33 @@ export class Worker {
 		});
 	}
 
+	/**
+	 * Write a run's outcome. A write that fails (the connection dropped) is tried again while the
+	 * lease holds, or a job that finished would run again. The claim token fences every try. Not
+	 * held after a failed try: that try may have been recorded and only its answer lost.
+	 */
+	private async record(run: Running, state: JobState, write: () => Promise<boolean>, log: any): Promise<boolean> {
+		const lease = this.leaseMs - MARGIN;
+		const giveUpAt = monotonic() + lease;
+		for (let tries = 0; ; tries++) {
+			try {
+				const held = await withTimeout(write(), Math.floor(this.leaseMs / 3), 'recording the outcome');
+				if (held || tries === 0) return held;
+				const stored = await withTimeout(this.store.get(run.job.id), 5_000, 'reading the job');
+				return stored?.workerId === this.id && stored.state === state && stored.attempts === run.job.attempts;
+			} catch (error) {
+				const left = Math.min(giveUpAt, run.renewedAt + lease) - monotonic();
+				if (left <= 0) throw error;
+				if (tries === 0) {
+					log.warn('Could not record the outcome of a job; trying again while its lease holds', {
+						error: errorOf(error).message,
+					});
+				}
+				await sleep(Math.min(left, 250 * 2 ** Math.min(tries, 4)));
+			}
+		}
+	}
+
 	private async settle(
 		run: Running,
 		ok: boolean,
@@ -574,7 +717,7 @@ export class Worker {
 		}
 		// Finished, even after a cancel, shutdown or timeout asked it to stop: it is done
 		if (ok) {
-			if (await store.complete(job.id, job.claimToken, now)) {
+			if (await this.record(run, 'completed', () => store.complete(job.id, job.claimToken, now), log)) {
 				await this.manager.emit('job.completed', {
 					job: { ...summary(), state: 'completed' },
 					workerId: this.id,
@@ -584,7 +727,8 @@ export class Worker {
 			return;
 		}
 		if (run.reason === 'cancel') {
-			if (await store.finishCancelled(job.id, job.claimToken, now)) {
+			const cancelled = () => store.finishCancelled(job.id, job.claimToken, now);
+			if (await this.record(run, 'cancelled', cancelled, log)) {
 				log.info('Job cancelled');
 				await this.manager.emit('job.cancelled', { job: { ...summary(), state: 'cancelled' } });
 			}
@@ -592,14 +736,15 @@ export class Worker {
 		}
 		if (run.reason === 'shutdown') {
 			// Not the job's fault: give the try back
-			await store.release(job.id, job.claimToken, now, now, true, true);
+			await this.record(run, 'queued', () => store.release(job.id, job.claimToken, now, now, true, true), log);
 			return;
 		}
 		if (run.reason === 'timeout') error = new JobTimeoutError(timeoutMs!);
 		if (error instanceof RetryLater) {
 			const giveUp = job.giveUpAt && job.giveUpAt.getTime() <= now + error.delayMs;
 			if (job.releases + 1 < MAX_RELEASES && !giveUp) {
-				await store.release(job.id, job.claimToken, now, now + error.delayMs, true, true);
+				const at = Math.min(LAST_INSTANT, now + error.delayMs);
+				await this.record(run, 'queued', () => store.release(job.id, job.claimToken, now, at, true, true), log);
 				return;
 			}
 			error = new Error(
@@ -613,7 +758,8 @@ export class Worker {
 			job.attempts >= job.maxAttempts ||
 			(job.giveUpAt !== null && job.giveUpAt.getTime() <= now);
 		const retryAt = final ? null : now + this.retryDelay(job, error);
-		if (!(await store.fail(job.id, job.claimToken, now, this.manager.storedError(e), retryAt))) return;
+		const fail = () => store.fail(job.id, job.claimToken, now, this.manager.storedError(e), retryAt);
+		if (!(await this.record(run, final ? 'failed' : 'queued', fail, log))) return;
 		if (final) {
 			log.warn(`Job failed: ${e.name}`, { attempts: job.attempts });
 			await this.manager.emit('job.failed', {

@@ -43,8 +43,8 @@ panel.jobs({ jobs, driver: { driver: 'redis', url: process.env.REDIS_URL, prefix
   jobs when memory runs out) and `appendonly yes` (otherwise jobs queued since the last snapshot
   are lost when Redis restarts). KratosJs warns at start when it can read either setting.
   Managed Redis: pick a plan with persistence.
-- Tested on Redis 7.4 and 8.6; Valkey speaks the same protocol and Lua but is not covered by the
-  test suite. Standalone Redis (or a primary with replicas). Redis Cluster is not supported yet: all keys
+- Tested on Redis 7.4 and 8.6, killed and restarted under load. Valkey, KeyDB, Dragonfly and
+  managed services speak the same protocol but were **not** tested. Standalone Redis (or a primary with replicas). Redis Cluster is not supported yet: all keys
   share one hash tag, `{prefix}`, so they would all sit on one node anyway.
 - **Transactions**: a dispatch inside a SQL transaction is written to the `kratos_job_outbox`
   table in it, and every process moves committed rows to Redis (within a second, usually at
@@ -54,6 +54,16 @@ panel.jobs({ jobs, driver: { driver: 'redis', url: process.env.REDIS_URL, prefix
 - The Jobs page sorts by creation time only, and its search scans the newest 10,000 jobs.
 - During a Redis outage dispatches fail at once (they don't queue up in memory); workers retry
   with a growing pause.
+
+### When Redis fails
+
+| What happens                                                 | What you see                                                                                                                                                                                                                                                                                |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Redis is killed, with `appendonly yes`                       | Accepted jobs run after the restart, except possibly those of the last moments (up to about 2 s when the disk is slow): with the default `appendfsync everysec` Redis confirms writes before they are on disk. `appendfsync always` loses none, and makes every dispatch wait for the disk. |
+| Redis restarts without persistence                           | Jobs since the last snapshot are gone, and running ones are aborted. Workers write the schedules back within about 30 s; a paused schedule comes back running.                                                                                                                              |
+| The connection goes silent (failover, a NAT that dropped it) | Commands fail after 10 s and a new connection is opened. A `dispatch` that threw may still have stored its job: use `unique` where that matters.                                                                                                                                            |
+| Memory is full, `noeviction`                                 | `dispatch` throws and stores nothing. Running jobs keep their lease and finish, waiting jobs run, and a new worker can start.                                                                                                                                                               |
+| Memory is full, any other policy                             | Redis deletes jobs without telling anyone. The others go on, also those with the same unique key or schedule. Use `noeviction`.                                                                                                                                                             |
 
 ## Sync
 
