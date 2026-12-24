@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.2.0 (unreleased)
+## 5.2.0 (2026-12-24)
 
 Background jobs (issue #15). No action needed: an app that doesn't call `panel.jobs()` gets no tables, pages,
 timers or Redis client. The official plugins keep their versions and work unchanged.
