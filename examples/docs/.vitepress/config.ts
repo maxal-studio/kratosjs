@@ -225,6 +225,7 @@ export default defineConfig({
 			{ text: 'Tables', link: '/tables/overview' },
 			{ text: 'Auth', link: '/authentication/overview' },
 			{ text: 'Media', link: '/media/overview' },
+			{ text: 'Jobs', link: '/jobs/overview' },
 			{ text: 'i18n', link: '/i18n/overview' },
 			{ text: 'Slots', link: '/customization/slots' },
 			{ text: 'Plugins', link: '/plugins/overview' },

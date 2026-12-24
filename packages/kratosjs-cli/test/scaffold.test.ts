@@ -154,12 +154,15 @@ describe('migrations for app entities', () => {
 			expect(config).toContain('dropTables: false');
 			expect(read('src', 'entities', 'index.ts')).not.toContain('authEntities');
 			expect(read('README.md')).toContain('kratos_*');
+			expect(read('README.md')).toContain('kratosjs-cli make job');
+			expect(read('README.md')).toContain('npm run worker');
 		});
 	}
 
 	it('mongo: keeps updateSchema and has no SQL migration setup', async () => {
 		await scaffold({ driver: 'mongo' });
 		expect(exists('src', 'mikro-orm.config.ts')).toBe(false);
+		expect(read('README.md')).not.toContain('npm run worker'); // the scaffold has none on MongoDB
 		expect(exists('src', 'migrations', 'index.ts')).toBe(false);
 		expect(read('src', 'panel.ts')).toContain('updateSchema: true');
 		const { scripts, devDependencies } = pkg();

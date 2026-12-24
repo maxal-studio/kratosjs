@@ -1,6 +1,6 @@
 # @maxal_studio/kratosjs-skill
 
-A portable **[Agent Skill](https://agentskills.io)** that teaches AI coding assistants how to build [KratosJs](https://github.com/maxal-studio/kratosjs) admin panels — resources, forms, tables, hooks, actions, widgets, pages, relations, media, auth, i18n, and plugins — using the current, verified API and the non-obvious gotchas that aren't in the reference docs.
+A portable **[Agent Skill](https://agentskills.io)** that teaches AI coding assistants how to build [KratosJs](https://github.com/maxal-studio/kratosjs) admin panels — resources, forms, tables, hooks, actions, widgets, pages, relations, background jobs, media, auth, i18n, and plugins — using the current, verified API and the non-obvious gotchas that aren't in the reference docs.
 
 Agent Skills are an **open standard** supported by 40+ tools (Claude Code, Cursor, VS Code / GitHub Copilot, OpenAI Codex, Gemini CLI, opencode, Roo Code, Kiro, Junie, Amp, and more). The same skill folder works everywhere — only the install location differs.
 
@@ -78,6 +78,6 @@ skill/kratosjs/
     ├── tables.md            filters.md    cells.md       hooks.md
     ├── actions.md           widgets.md    pages.md       relations.md
     ├── media.md             auth.md       i18n.md        plugins.md
-    ├── views.md             api.md
+    ├── views.md             api.md        jobs.md
     └── gotchas.md        # starts with the 4.0 upgrade checklist
 ```

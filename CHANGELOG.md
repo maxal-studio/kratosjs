@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **CLI:** the README of a new SQL app explains background jobs (`make job`, `npm run worker`, `JOBS_IN_PROCESS`).
+- **Skill:** its description names background jobs, workers and schedules, so assistants load it for them.
+
 ## 5.2.0 (2026-12-24)
 
 Background jobs (issue #15). No action needed: an app that doesn't call `panel.jobs()` gets no tables, pages,

@@ -37,6 +37,9 @@ features:
       details: Rules declared on fields run on both client and server with the same isomorphic engine — no drift, and no way to bypass them via the API.
     - title: Plugin System
       details: Extend with plugins that register entities, migrations, resources, pages, routes, and lifecycle hooks.
+    - title: Background Jobs
+      details: Durable jobs, retries and cron schedules on your own database or Redis, safe with several instances behind a load balancer. Follow and retry them from the admin panel.
+      link: /jobs/overview
     - title: Media Management
       details: Integrated file uploads with local and S3 storage backends. Attach media to any resource field.
 ---

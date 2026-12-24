@@ -89,6 +89,17 @@ Writes `src/entities/Post.ts` (with the app's driver and primary-key style; `--i
 override) and `src/resources/PostResource.ts`, never overwriting a file, and prints where to
 register them (`src/panel.ts`, `src/entities/index.ts`, and a migration for SQL apps).
 
+## Add a background job to an app
+
+```bash
+npx @maxal_studio/kratosjs-cli make job SendInvoice
+```
+
+Writes `src/jobs/sendInvoice.ts` (a job with typed data), never overwriting a file, and prints
+how to list and dispatch it. New apps with a SQL database come with `src/jobs/index.ts` and a
+worker process (`npm run worker`); on MongoDB, jobs need the Redis driver. See
+[Background jobs](https://docs.kratosjs.com/jobs/overview).
+
 ## Scaffold a plugin
 
 ```bash

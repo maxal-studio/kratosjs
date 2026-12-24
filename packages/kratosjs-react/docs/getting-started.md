@@ -68,7 +68,8 @@ With a SQL database, the schema is synced from your entities on boot in developm
 `npm run migration:create -- --initial`, later ones with `npm run migration:create`, and add
 each to `src/migrations/index.ts`. MongoDB collections and indexes are synced on every boot.
 
-Add an entity and its resource with `npx @maxal_studio/kratosjs-cli make resource Post`.
+Add an entity and its resource with `npx @maxal_studio/kratosjs-cli make resource Post`, and a
+background job with `npx @maxal_studio/kratosjs-cli make job SendInvoice`.
 
 ## Next Steps
 
@@ -76,6 +77,7 @@ Add an entity and its resource with `npx @maxal_studio/kratosjs-cli make resourc
 - [Creating Resources](/resources/overview) — build complete resources
 - [Form Fields](/forms/overview) — all available field types
 - [Authentication](/authentication/overview) — sessions, guards and sign-in methods
+- [Background Jobs](/jobs/overview) — jobs, workers and schedules
 - [Internationalization](/i18n/overview) — multilingual panels and plugins
 - [Creating Plugins](/plugins/creating-plugins) — scaffold and build custom plugins
 

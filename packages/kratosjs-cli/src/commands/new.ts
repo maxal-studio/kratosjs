@@ -284,7 +284,19 @@ database has KratosJs's own migration recorded and MikroORM refuses \`--initial\
 The \`kratos_*\` tables (sessions, API tokens, sign-in counters) belong to KratosJs: its own
 migration creates them on boot, before yours. Leave them out of \`src/entities/index.ts\`, or
 \`migration:create\` writes them into your migration a second time; \`dropTables: false\` in
-\`src/mikro-orm.config.ts\` keeps generated migrations from dropping them.`
+\`src/mikro-orm.config.ts\` keeps generated migrations from dropping them.
+
+## Background jobs
+
+Jobs and schedules live in \`src/jobs/index.ts\` and are stored in this database. Add one with:
+
+\`\`\`bash
+npx @maxal_studio/kratosjs-cli make job SendInvoice
+\`\`\`
+
+The web process also runs them. To run them in their own process, set \`JOBS_IN_PROCESS=false\`
+and start \`npm run worker\` (\`npm run start:worker\` in production), as many as you need. See
+https://docs.kratosjs.com/jobs/overview.`
 			: `## Database
 
 MongoDB collections and indexes are synced from your entities on every boot (\`updateSchema\`).`,

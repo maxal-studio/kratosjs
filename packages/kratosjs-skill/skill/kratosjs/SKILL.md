@@ -1,6 +1,6 @@
 ---
 name: kratosjs
-description: Build admin panels with the KratosJs framework (@maxal_studio/kratosjs + @maxal_studio/kratosjs-react, MikroORM, pluggable HTTP adapters with Express as the default). Use when creating or editing a KratosJs resource, entity, FormBuilder form, TableBuilder table, hook, custom/bulk action, dashboard widget, page, relation, media adapter, auth config, i18n, or plugin — or when scaffolding a new KratosJs app.
+description: Build admin panels with the KratosJs framework (@maxal_studio/kratosjs + @maxal_studio/kratosjs-react, MikroORM, pluggable HTTP adapters with Express as the default). Use when creating or editing a KratosJs resource, entity, FormBuilder form, TableBuilder table, hook, custom/bulk action, dashboard widget, page, relation, background job, worker, schedule, media adapter, auth config, i18n, or plugin — or when scaffolding a new KratosJs app.
 ---
 
 # KratosJs
