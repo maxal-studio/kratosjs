@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.3.0 (unreleased)
+## 5.3.0 (2026-12-25)
 
 Three findings from the first app on 5.2.0. No action needed, but look at the second fix if your app calls
 `registerActionAccessCheckHook()`. The official plugins keep their versions and work unchanged.
