@@ -291,7 +291,8 @@ export class Panel {
 	private _jobWorker?: Worker;
 	private _jobRelay?: { stop(): Promise<void> };
 	private _permissionsProviders = new Set<string>();
-	private _pluginsRegistered = false;
+	/** The one run of every plugin's `register()`: later calls get its outcome, a failure included. */
+	private _pluginsRegistered?: Promise<void>;
 	private _jobsPrepared = false;
 	private _rateLimitStore: RateLimitStore = new MemoryRateLimitStore();
 	private _mediaSigner?: MediaSigner;
@@ -1779,10 +1780,18 @@ export class Panel {
 		return this;
 	}
 
-	/** Run every plugin's `register()` once (start() and work() both need it). */
-	private async registerPlugins(): Promise<void> {
-		if (this._pluginsRegistered) return;
-		this._pluginsRegistered = true;
+	/**
+	 * Run every plugin's `register()` once (start() and work() both need it). When one failed, every
+	 * later call fails with the same error: the panel never runs without that plugin and those after
+	 * it. They can't register a second time (resources, routes and hooks of the first run are in
+	 * place), so a panel that failed here has to be built anew.
+	 */
+	private registerPlugins(): Promise<void> {
+		this._pluginsRegistered ??= this.runPluginRegistration();
+		return this._pluginsRegistered;
+	}
+
+	private async runPluginRegistration(): Promise<void> {
 		// Plugins can register resources, entities, migrations, and routes at this point.
 		// The flag routes plugin `registerTranslations` calls into the plugin bucket
 		// so app-level translations always win over them.
@@ -2102,7 +2111,6 @@ export class Panel {
 	private prepareJobs(): void {
 		const jobs = this._jobs;
 		if (!jobs || this._jobsPrepared) return;
-		this._jobsPrepared = true;
 		const driver = jobs.driverName();
 		if (driver === 'database') this._ormManager.registerSchema(jobsSchema('database'));
 		// Redis on a SQL app: the outbox keeps jobs dispatched inside a transaction until it commits
@@ -2115,6 +2123,7 @@ export class Panel {
 				this._registerResource(resource);
 			}
 		}
+		this._jobsPrepared = true;
 		if (driver === 'sync' && process.env.NODE_ENV === 'production') {
 			this.getLogger().warn(
 				"[kratosjs] jobs({ driver: 'sync' }) in production: jobs run inside the request that dispatches them, " +
@@ -3065,10 +3074,14 @@ export class Panel {
 	 * Register a hook to authorize execution of custom/bulk/header actions and exports.
 	 * Called by the action and export controllers before running an action; returning
 	 * false yields a 403. Lets plugins gate execution (not just hide buttons).
+	 * Hooks add up: with several (the app's and the permissions plugin's), all must allow the action.
 	 * @param hook - Function that receives the action name, resource slug, and user, returns whether it is allowed
 	 */
 	registerActionAccessCheckHook(hook: ActionAccessCheckHook): this {
-		this._hooks.actionAccessCheck = hook;
+		const earlier = this._hooks.actionAccessCheck;
+		this._hooks.actionAccessCheck = earlier
+			? async (action, slug, user) => (await earlier(action, slug, user)) && (await hook(action, slug, user))
+			: hook;
 		return this;
 	}
 

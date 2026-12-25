@@ -67,7 +67,9 @@ frame-ancestors 'none'` on API answers and files, and on HTML (the admin client,
 - **Who may do what.** Resource flags (`canCreate`, `canDelete`, …) and the access hooks
   (`registerCapabilitiesFilterHook`, `registerActionAccessCheckHook`,
   `registerPageAccessCheckHook`, `registerDataFilterHook`) or the
-  [permissions plugin](/plugins/official) decide what each user may see and change.
+  [permissions plugin](/plugins/official) decide what each user may see and change. Several action
+  access hooks add up (yours and the plugin's): all must allow the action. Of the other hooks a
+  panel holds one each, and the last one registered wins.
 - **Rate limits on your own routes**: `panel.route(..., { rateLimit: { limit, windowSeconds } })`
   ([API Routes](/backend/api-routes)).
 - **What your pages load from elsewhere**: the default policy allows this origin and your

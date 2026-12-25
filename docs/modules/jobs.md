@@ -61,7 +61,7 @@ every rule: `docs/plans/2026-12-23-background-jobs-plan.md` (section 5 overrides
 ## Public API (from `src/index.ts`)
 
 `defineJob`, `schedule`, `RetryLater`, `UnrecoverableError`, `JobTimeoutError`, `JobDataError`,
-`JobManager`, `Worker`, `jobsMigrations`, `jobsEntities`, and types (`JobsConfig`, `JobsDriver`,
+`JobManager`, `Worker`, `jobsMigrations`, `jobsEntities`, and types (`JobsConfig`, `JobsGateContext`, `JobsDriver`,
 `RedisDriverConfig`, `JobsAdminOptions`, `JobDefinition`, `JobContext`, `JobRecord`,
 `DispatchOptions`, `DispatchResult`, `WorkerOptions`, `JobStore`, …). Panel: `jobs(config)`,
 `getJobs()`, `hasJobs()`, `work(options)`, `stopWorking()`, `permissionsProvider(name)`.
@@ -93,7 +93,10 @@ every rule: `docs/plans/2026-12-23-background-jobs-plan.md` (section 5 overrides
     full Redis, scripts that must go through start with a harmless `HDEL` (`writeWhenFull`).
 14. A running worker only adds schedules the store lost (`onlyMissing`); it takes over another version's
     schedule only after a minute due and unfired.
-15. An app without `jobs()` gets no tables, pages, timers or Redis import.
+15. `jobs({ canRun })` is asked before every claim, reap, schedule tick and prune, and again between a claim
+    and its jobs' start (closed then: `unclaim`). Only `true` opens it; an error or 10 s without an answer
+    holds the worker (`Worker.mayRun()`).
+16. An app without `jobs()` gets no tables, pages, timers or Redis import.
 
 ## Gotchas
 
@@ -105,8 +108,8 @@ every rule: `docs/plans/2026-12-23-background-jobs-plan.md` (section 5 overrides
 - Redis list sort is creation time only; search scans the newest 10,000.
 - Redis Cluster is not supported (single hash tag). Valkey untested.
 - The permissions plugin is detected by plugin name `'permissions'`; other providers call
-  `panel.permissionsProvider(name)`. A role with view access to `kratos-jobs` can run retry and
-  cancel unless an action access hook (`panel.registerActionAccessCheckHook`) refuses it.
+  `panel.permissionsProvider(name)`. The plugin grants the pages' actions by name; a role that only
+  views can run none (`test/actionAccessHooks.test.ts`). `admin.freshAuth` puts `requireFreshAuth()` on all five.
 - A unique dispatch inside the caller's REPEATABLE READ / SERIALIZABLE transaction (PostgreSQL) can't
   see a holder that committed after the transaction began; after 5 tries `enqueue` throws
   "kept changing hands" instead of answering `duplicate`. READ COMMITTED (the default) is fine.
@@ -124,6 +127,7 @@ every rule: `docs/plans/2026-12-23-background-jobs-plan.md` (section 5 overrides
   `test/jobs/fixtures/app.ts`): two workers exactly once, kill -9 mid-job, job longer than lease,
   SIGTERM, one schedule with three workers.
 - `worker.recovery.test.ts`: dropped connections, lost answers, bad backoffs, pruning, schedule takeover.
+- `gate.test.ts`: `canRun`. `freshAuth.test.ts`: `admin.freshAuth`.
 - `worker.lease.test.ts`, `robustness.test.ts`, `errorMessages.test.ts`, `schedules.clock.test.ts`, `noJobs.test.ts`,
   `admin.text.test.ts`: self-abort and stop, bad definitions, stored errors, clock changes, an app without jobs, page texts.
 - `redis.failure.test.ts` (`TEST_REDIS_FAILURES=local|docker`): SIGKILL under load, a restart without persistence,

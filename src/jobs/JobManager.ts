@@ -5,6 +5,7 @@ import { TransactionContext } from '@mikro-orm/core';
 import type { KratosLogger } from '../http/logger.js';
 import { issuePath } from '../http/standardSchema.js';
 import { scopedLocale } from '../i18n/serverT.js';
+import type { FreshAuthOptions } from '../auth/freshAuth.js';
 import { storeClock, type JobClock } from './clock.js';
 import type { JobDefinition, JobDispatcher } from './defineJob.js';
 import { LAST_INSTANT, toMs, type Duration } from './duration.js';
@@ -37,6 +38,11 @@ export interface JobsAdminOptions {
 	access?: (user: any) => boolean | Promise<boolean>;
 	/** Show error messages on the pages (default false: they can hold personal data). */
 	errorMessages?: boolean;
+	/**
+	 * The pages' actions (retry, cancel, pause, resume, run now) need a recent sign-in or
+	 * confirmation, like `Action.requireFreshAuth()`: `true` for the panel's defaults, or options.
+	 */
+	freshAuth?: boolean | FreshAuthOptions;
 	/** Navigation group of the pages (default `'System'`). */
 	navigationGroup?: string;
 }
@@ -50,6 +56,15 @@ export interface JobsConfig {
 	runInProcess?: boolean | WorkerOptions;
 	/** Defaults for `panel.work()`. */
 	worker?: WorkerOptions;
+	/**
+	 * A gate every worker asks before it takes jobs, and again before it starts those it took.
+	 * Unless it answers `true` (an error, or no answer in 10 s, counts as no) the worker holds: it
+	 * claims nothing, fires no schedule and leaves the store's jobs as they are, until the gate opens.
+	 * Jobs running already go on. Read the answer from where every worker sees it (the database, Redis),
+	 * for example a "restore pending" mark. Asked about once a second or more, so keep it cheap.
+	 * The sync driver doesn't ask.
+	 */
+	canRun?: (ctx: JobsGateContext) => boolean | Promise<boolean>;
 	/** How long finished jobs stay (defaults: completed 24 h, cancelled 7 d, failed 30 d). */
 	retention?: { completed?: Duration; cancelled?: Duration; failed?: Duration };
 	/** The admin pages (Jobs, Schedules, Workers). `false`: none. */
@@ -61,6 +76,14 @@ export interface JobsConfig {
 	 * name only, for apps whose error messages may carry personal data.
 	 */
 	storeErrorMessages?: boolean;
+}
+
+/** What `jobs({ canRun })` gets. */
+export interface JobsGateContext {
+	/** A fresh EntityManager (undefined in an app without a database). */
+	em: any;
+	/** The panel. */
+	panel: any;
 }
 
 /** Events, each with the job (never its data). */
@@ -166,6 +189,9 @@ export class JobManager implements JobDispatcher {
 		this.driverName(); // validate early
 		if (config.attempts !== undefined && (!Number.isInteger(config.attempts) || config.attempts < 1)) {
 			throw new Error('[kratosjs] jobs({ attempts }) must be a whole number of at least 1');
+		}
+		if (config.canRun !== undefined && typeof config.canRun !== 'function') {
+			throw new Error('[kratosjs] jobs({ canRun }) must be a function');
 		}
 		this.add({ jobs: config.jobs, schedules: config.schedules });
 	}

@@ -69,10 +69,20 @@ await sendInvoice.dispatch({ invoiceId: 12 }, { delay: '10m', queue: 'mail', pri
 Own migrations (`migrate: false`): add `jobsMigrations('database')`. Own ORM: add
 `...jobsEntities('database')` to entities. MongoDB + database driver throws at start: use Redis.
 
+## Holding the workers, restored backups (5.3+)
+
+`jobs({ canRun: async ({ em }) => (await em.count(AppFlag, { name: 'jobs-held' })) === 0 })`: every
+worker asks it before it takes jobs or fires schedules. Only `true` lets it go on; an error holds it.
+Read shared state (database, Redis), never process memory. A restored database backup brings back
+jobs that ran since: put the mark in the restored database before the app uses it, cancel what was
+done already, then remove the mark.
+
 ## Admin pages
 
 `kratos-jobs`, `kratos-job-schedules`, `kratos-job-workers`: **closed by default**. Open with
-`jobs({ admin: { access: user => isOps(user) } })` or the permissions plugin (grant those slugs).
+`jobs({ admin: { access: user => isOps(user) } })` or the permissions plugin (grant those slugs, and
+the actions by name: `retry`, `cancel`; `pause`, `resume`, `runNow`; viewing alone grants none).
+`admin: { freshAuth: true }` (5.3+) asks for a recent sign-in before these actions.
 `admin: false` adds no pages. Error messages show only with `admin: { errorMessages: true }`.
 
 ## Testing

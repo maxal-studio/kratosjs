@@ -1,6 +1,6 @@
 {
 	"name": "@maxal_studio/kratosjs",
-	"version": "5.2.0",
+	"version": "5.3.0",
 	"description": "KratosJs - A powerful admin panel builder for Node.js.",
 	"main": "dist/index.js",
 	"types": "dist/index.d.ts",
@@ -77,7 +77,7 @@
 	"peerDependencies": {
 		"@aws-sdk/client-s3": "^3.0.0",
 		"@aws-sdk/s3-request-presigner": "^3.0.0",
-		"@maxal_studio/kratosjs-react": "^5.2.0",
+		"@maxal_studio/kratosjs-react": "^5.3.0",
 		"@mikro-orm/mariadb": "^7.0.0",
 		"@mikro-orm/migrations": "^7.0.0",
 		"@mikro-orm/migrations-mongodb": "^7.0.0",

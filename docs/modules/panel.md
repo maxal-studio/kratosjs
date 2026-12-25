@@ -45,7 +45,7 @@
 ## `start()` sequence (Panel.ts:1683-1844)
 
 1. `requireHttpAdapter()` — throws with install hint if none (:1093).
-2. Plugins: `_registeringPlugins = true`; each plugin (class → `new`) pushed to `_pluginInstances` and `register(this)` awaited **serially in array order**; a throw aborts `start()` with `Plugin "<name>" failed to register` (:1614-1636).
+2. Plugins: `_registeringPlugins = true`; each plugin (class → `new`) pushed to `_pluginInstances` and `register(this)` awaited **serially in array order**; a throw aborts `start()` with `Plugin "<name>" failed to register`, and every later `start()`/`work()` with the same error (`registerPlugins()` keeps the promise of its one run).
 3. OpenAPI route `GET /openapi.json` added if `openapi()` was called (:1639-1647).
 4. Production warning when no `auth()` but resources exist (:1651).
 5. `buildServerI18n()` — core → plugin → app catalogs, registers global server `t()` (:1660, :495-523).

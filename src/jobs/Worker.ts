@@ -63,6 +63,8 @@ const RESTORE_SCHEDULES_MS = 30_000;
 /** How long one store call of a loop may take: a hung connection stops no loop. */
 const CALL_MS = 60_000;
 const CLAIM_MS = 30_000;
+/** How long `jobs({ canRun })` may take to answer; after that the answer is no. */
+const GATE_MS = 10_000;
 /** A claim that got no answer may still reach the store late: undo it for this long. */
 const UNDO_CLAIM_MS = 30_000;
 /** Pruned this many: there may be more than one pass takes, so go on at once. */
@@ -153,6 +155,8 @@ export class Worker {
 	/** Due schedules of another version of the app that nobody fires → since when (monotonic ms). */
 	private readonly orphans = new Map<string, { version: number; since: number }>();
 	private readonly takeOverMs = 60_000;
+	/** Why the gate (`jobs({ canRun })`) holds this worker, when it does. */
+	private held?: string;
 	private readonly log;
 
 	constructor(
@@ -197,10 +201,14 @@ export class Worker {
 		this.loops = [
 			this.claimLoop(signal),
 			this.every(Math.floor(this.leaseMs / 3), () => this.heartbeat(), this.heartbeatController.signal),
-			this.every(5_000, () => withTimeout(this.reap(), CALL_MS, 'reaping'), signal, true),
+			this.every(5_000, () => this.ifOpen(() => withTimeout(this.reap(), CALL_MS, 'reaping')), signal, true),
 			...(this.runSchedules
 				? [
-						this.every(1_000, () => withTimeout(this.fireSchedules(), CALL_MS, 'schedules'), signal),
+						this.every(
+							1_000,
+							() => this.ifOpen(() => withTimeout(this.fireSchedules(), CALL_MS, 'schedules')),
+							signal,
+						),
 						this.every(
 							RESTORE_SCHEDULES_MS,
 							() => withTimeout(this.syncSchedules(true), CALL_MS, 'restoring schedules'),
@@ -209,7 +217,7 @@ export class Worker {
 						),
 					]
 				: []),
-			this.every(3_600_000, () => this.prune(), signal, true),
+			this.every(3_600_000, () => this.ifOpen(() => this.prune()), signal, true),
 		];
 		this.log.info(`Worker started (queues: ${this.queues.join(', ')}, concurrency ${this.concurrency})`);
 		await this.manager.emit('worker.started', { workerId: this.id });
@@ -261,24 +269,56 @@ export class Worker {
 		}
 	}
 
+	/**
+	 * Ask `jobs({ canRun })`. Only `true` opens the gate: a worker that can't tell must not run jobs
+	 * that a restored database may have brought back.
+	 */
+	private async mayRun(): Promise<boolean> {
+		const { canRun } = this.manager.config;
+		if (!canRun) return true;
+		const host = this.manager.host_();
+		let reason: string | undefined;
+		try {
+			const ask = async () => canRun({ em: host.getOrm()?.em.fork(), panel: host.panel });
+			if ((await withTimeout(ask(), GATE_MS, 'jobs({ canRun })')) !== true) reason = 'canRun() said no';
+		} catch (error) {
+			reason = `canRun() failed: ${errorOf(error).message}`;
+		}
+		if (reason !== this.held) {
+			if (reason) this.log.warn(`Worker held, it takes no jobs and fires no schedules: ${reason}`);
+			else this.log.info('Worker no longer held');
+			this.held = reason;
+		}
+		return reason === undefined;
+	}
+
+	private async ifOpen(fn: () => Promise<void>): Promise<void> {
+		if (await this.mayRun()) await fn();
+	}
+
 	private async claimLoop(signal: AbortSignal): Promise<void> {
 		let failures = 0;
 		while (!signal.aborted) {
 			await this.undoLostClaims();
 			const free = this.concurrency - this.running.size;
 			let claimed = 0;
-			if (free > 0) {
+			if (free > 0 && (await this.mayRun()) && !signal.aborted) {
 				try {
 					const sentAt = monotonic();
 					const jobs = await this.claim(free);
 					failures = 0;
 					claimed = jobs.length;
+					// The gate may have closed between its answer and the claim (a database restored just then)
+					const open = jobs.length === 0 || (await this.mayRun());
 					if (signal.aborted) {
 						// Stopping: these were claimed after the stop began; give them back untouched
 						await Promise.all(jobs.map(job => this.giveBack(job)));
 						break;
 					}
-					for (const job of jobs) this.start_(job, sentAt);
+					if (!open) {
+						claimed = 0;
+						await this.putBack(jobs[0].claimToken);
+					} else for (const job of jobs) this.start_(job, sentAt);
 				} catch (error) {
 					failures++;
 					this.log.warn('Claiming jobs failed; retrying', { error: errorOf(error).message });
@@ -317,6 +357,16 @@ export class Worker {
 				() => undefined,
 			);
 			throw error;
+		}
+	}
+
+	/** Undo a claim whose jobs may not start: their try and run time stay as they were. */
+	private async putBack(token: string): Promise<void> {
+		try {
+			await withTimeout(this.store.unclaim(this.id, token, this.now()), 5_000, 'undoing a claim');
+		} catch (error) {
+			this.log.warn('Could not put claimed jobs back yet', { error: errorOf(error).message });
+			this.lostClaims.set(token, { at: monotonic() });
 		}
 	}
 

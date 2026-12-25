@@ -511,6 +511,7 @@ export type {
 	JobsDriver,
 	RedisDriverConfig,
 	JobsAdminOptions,
+	JobsGateContext,
 	JobEventMap,
 	JobSummary,
 	JobsFake,

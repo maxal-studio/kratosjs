@@ -177,6 +177,49 @@ schedule('poll-feed', pollFeed, { feed: 'news' }).every('5m');
   worker whose code has another expression leaves the schedule alone. During a rolling deploy an
   old worker that restarts writes the old expression back, until the last old one is gone.
 
+## Holding the workers
+
+`canRun` is a gate that every worker asks before it takes jobs. Only `true` lets it go on:
+
+```ts
+panel.jobs({
+	jobs,
+	canRun: async ({ em }) => (await em.count(AppFlag, { name: 'jobs-held' })) === 0,
+});
+```
+
+While the gate is closed, a worker claims nothing, fires no schedule and leaves the jobs in the
+store as they are, also those of workers that died. Jobs that are running already go on. Requests
+can still dispatch: those jobs wait. When the gate opens, work goes on within a second or two.
+
+- Read the answer from a place every worker sees (the database, Redis), not from memory or an
+  environment variable: then one change holds the workers on every machine.
+- An error, or no answer within 10 seconds, counts as no. The worker logs when it is held, why, and
+  when it goes on.
+- It is asked about once a second or more by each worker, so keep it to a small query. `em` is a
+  fresh EntityManager each time.
+- It is asked again after a claim, before the jobs start. If it closed in between, they go back
+  without spending a try.
+- The sync driver doesn't ask it.
+
+### Restoring a database backup
+
+A backup brings back jobs that have run since it was made, and they would **run again**: mails,
+payments, deletions. Hold the workers until you have looked:
+
+1. Restore into a **new** database and add the mark that `canRun` looks for there. Then point the
+   app at that database. If you restore over the live one, the restore overwrites a mark kept in it:
+   keep the mark somewhere else (Redis, for example) and set it before you start.
+2. Start the app and look at the queued and running jobs on the Jobs page, or with
+   `panel.getJobs().list({ state: 'queued' })`. Cancel those whose work was done after the backup.
+   Jobs that were running when the backup was made are retried like after a crash.
+3. A schedule whose tick is overdue runs once, unless it says `missed: 'skip'`. Pause those that
+   should wait.
+4. Remove the mark.
+
+With the Redis driver the jobs are in Redis, so this is about restoring Redis; a database backup
+only brings back dispatches that were waiting in `kratos_job_outbox`.
+
 ## The admin pages
 
 `jobs()` adds three pages to the admin: **Jobs** (filter by state, retry, cancel), **Schedules**
@@ -190,9 +233,19 @@ panel.jobs({ jobs, admin: { access: user => user.email === 'ops@example.com' } }
 
 or let the permissions plugin decide (it then lists `kratos-jobs`, `kratos-job-schedules` and
 `kratos-job-workers` like any resource). `admin: false` adds no pages.
-The pages are read-only, so with the permissions plugin a role that may view `kratos-jobs` may
-also use its Retry and Cancel actions (and Pause, Resume and Run now on the Schedules page);
-refuse them to a role with `panel.registerActionAccessCheckHook(...)` if it should only look.
+
+With the permissions plugin the actions are granted by name, as for every resource: `retry` and
+`cancel` on `kratos-jobs`; `pause`, `resume` and `runNow` on `kratos-job-schedules`. A role that
+may only view a page sees no action there and can't run one. Without the plugin, whoever `admin.access` lets
+in may use the actions too. Either way, `panel.registerActionAccessCheckHook(...)` can refuse more:
+every such hook has a say, and all must allow the action.
+
+Ask for a recent sign-in (or a confirmation) before any of these actions with `freshAuth`:
+
+```ts
+panel.jobs({ jobs, admin: { freshAuth: true } }); // the panel's defaults
+panel.jobs({ jobs, admin: { freshAuth: { within: '2m', methods: ['totp'] } } });
+```
 
 Job data is never shown: only its name, state, tries, times and `describe(data)`. Error names
 are shown; error messages only with `admin: { errorMessages: true }` (messages can carry data).

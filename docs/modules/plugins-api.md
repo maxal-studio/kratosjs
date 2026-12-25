@@ -78,7 +78,7 @@ Not read by `Panel`. A plugin package declares `"kratosjs": { "client": "<specif
 - Server: `panel.plugins([...])` array order for both `register()` and `boot()` (Panel.ts:1615, :1914). The call **replaces** any previous list (:1597).
 - App configuration made before `start()` happens before every plugin's `register()`: app resources are already registered, app `auth()` already exists, app routes are earlier in `_routes` (so they win route matching over plugin routes with the same path).
 - Translations: app always beats plugins regardless of call order (separate buckets, merged core → plugin → app, Panel.ts:497-499).
-- Single-slot hooks: the **last** registration wins (plain assignment, Panel.ts:2654-2746).
+- Single-slot hooks: the **last** registration wins (plain assignment). `registerActionAccessCheckHook` is the exception (5.3): hooks add up, asked in registration order, and all must allow (`test/actionAccessHooks.test.ts`).
 - Stacked hooks: resource hooks and media hooks concatenate in registration order (`mergeHooks` panelHelpers.ts:16-25, `mergeMediaHooks` :31-40).
 - `configureUsing` callbacks run in registration order (configurable.ts:24-28), form/table container callbacks before leaf callbacks (applyGlobalConfiguration.ts:29-43).
 - Client manifests: package.json dependency order, independent of the server `plugins()` order (kratosClient.mjs:53-66).
@@ -95,12 +95,12 @@ Not read by `Panel`. A plugin package declares `"kratosjs": { "client": "<specif
 ## Gotchas
 
 - **Hooks duplicate across plugins**: a second `registerResourceHooks` on an already-registered resource re-adds the first call's handlers (merges the accumulated set onto the already-merged one, Panel.ts:2578-2587). Typical trigger: two plugins hooking the same app resource during `start()`.
-- **Single-slot permission hooks clobber each other** (Panel.ts:2654-2746): two plugins that both call e.g. `registerDataFilterHook` → only the last one is active, silently.
+- **Single-slot permission hooks clobber each other** (Panel.ts:2654-2746): two plugins that both call e.g. `registerDataFilterHook` → only the last one is active, silently. So an app's own page or media access hook is replaced by the permissions plugin's, which registers later (in `start()`). Not `registerActionAccessCheckHook` (5.3).
 - **Plugin resources overwrite app resources with the same slug** without error (Panel.ts:2498); duplicate pages throw (:2456).
 - **Migration names must be globally unique**: dedupe is by `Class.name` (OrmManager.ts:351) — two plugins shipping a class named `Migration20240101000000` → the second never runs. Minified/bundled class names break this too.
 - **Plugin migrations disable file-based app migrations**: once `migrationsList` is set (:345), MikroORM stops discovering `migrations.path`/`glob` (node_modules/@mikro-orm/core/utils/AbstractMigrator.js:410). Conversely a path-only app config with no plugin migrations is never auto-run (OrmManager.ts:366).
 - **Pre-initialised ORM**: with `panel.orm(mikroOrmInstance)`, `registerEntities`/`registerMigrations` throw ("Cannot register … after the ORM has been initialized", OrmManager.ts:225-227, :237-239) because `configure()` stores the instance as `_orm` (:153-154). Such plugins fail `register()` → `start()` rejects.
-- **`register()` fails closed, `boot()` fails open** (Panel.ts:1624-1634 vs :1918-1920). A seeding/boot failure leaves the panel running.
+- **`register()` fails closed, `boot()` fails open** (Panel.ts:1624-1634 vs :1918-1920). A seeding/boot failure leaves the panel running. A failed `register()` stays failed: every later `start()`/`work()` on that panel rejects with the same error (`_pluginsRegistered` keeps the promise; 5.2.0 ran on without the plugin). Build a new panel to try again.
 - **Entities/migrations must be registered in `register()`**, not `boot()` (ORM already initialised → throw). Resources registered in `boot()` get an adapter immediately (:2482-2484) but their entity was never in the ORM config.
 - **Routes registered in `boot()` are tagged `source: 'app'`** (the flag is reset at :1636) — they still mount, after earlier plugin routes.
 - **Default translation namespace is `'app'`** even from a plugin (Panel.ts:480): `panel.registerTranslations({...})` inside `register()` lands in the plugin bucket under `app`, where any app key of the same name beats it. Always pass the plugin name as namespace.
@@ -108,7 +108,7 @@ Not read by `Panel`. A plugin package declares `"kratosjs": { "client": "<specif
 - **`registerAuthHook`/`registerAuthChallenge` throw without `panel.auth()`** (Panel.ts:2370, :2385) → the plugin fails `register()` and `start()` rejects. Same for `deriveKey()` (:964-966).
 - **Process-global registrations**: `registerValidationRule` (static `ValidationEngine`, Panel.ts:1539) and `configureUsing` (module-level arrays, configurable.ts:19) are shared by every panel in the process and persist across tests unless `clear()`ed.
 - `register()` returning a non-native thenable is not awaited (`instanceof Promise`, Panel.ts:1621).
-- Instances are pushed to `_pluginInstances` before `register()` and never removed (:1618); calling `start()` twice registers every plugin again.
+- Plugins register once per panel: a second `start()` (after `stop()`) or a `work()` reuses the first run.
 - `registerCustom*` names are informational metadata only; the React component must come from the client manifest (metadata.ts:83-85).
 
 ## Tests

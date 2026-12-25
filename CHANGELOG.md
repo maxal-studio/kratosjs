@@ -1,7 +1,29 @@
 # Changelog
 
-## Unreleased
+## 5.3.0 (unreleased)
 
+Three findings from the first app on 5.2.0. No action needed, but look at the second fix if your app calls
+`registerActionAccessCheckHook()`. The official plugins keep their versions and work unchanged.
+
+### Fixed
+
+- **A panel whose plugin failed to register started without it at the second `start()`** (new in 5.2.0). The first
+  `start()` failed as it should; a second one, or `work()`, on the same panel skipped that plugin and every one after
+  it: without the permissions or the two-factor plugin, for example. Every later call now fails with the same error, and
+  a call made while plugins still register waits for them. To try again, build a new panel.
+- **Every `registerActionAccessCheckHook()` hook has a say.** A panel held one, so the permissions plugin's silently
+  replaced the app's. Now all of them must allow an action or export. An app hook that had no effect beside the plugin
+  starts to refuse what it says it refuses.
+- **Docs:** the jobs guide said that a role which may view the Jobs page may also use Retry and Cancel. With the
+  permissions plugin it may not: the actions are granted by name, as for every resource.
+
+### Added
+
+- **`jobs({ canRun })`**: a gate every worker asks before it takes jobs or fires schedules, on every machine. Until it
+  answers `true`, workers leave the store's jobs as they are. For a database restored from a backup, whose jobs would run
+  again; the jobs guide has the steps.
+- **`jobs({ admin: { freshAuth } })`**: retry, cancel, pause, resume and run now ask for a recent sign-in or
+  confirmation, with the options of `requireFreshAuth()`.
 - **CLI:** a new app's README, `.env.example` and Dockerfile cover background jobs: `make job`, `npm run worker`,
   `JOBS_IN_PROCESS` and `JOBS_CONCURRENCY` with SQL, `REDIS_URL` with MongoDB.
 - **Skill:** its description names background jobs, workers and schedules, so assistants load it for them.

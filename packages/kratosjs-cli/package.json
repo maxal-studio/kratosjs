@@ -1,6 +1,6 @@
 {
 	"name": "@maxal_studio/kratosjs-cli",
-	"version": "5.2.0",
+	"version": "5.3.0",
 	"description": "Command-line interface for scaffolding KratosJs apps and plugins",
 	"bin": {
 		"kratosjs": "dist/index.js"

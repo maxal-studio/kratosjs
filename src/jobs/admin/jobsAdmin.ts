@@ -4,6 +4,7 @@
  * when `jobs({ admin: { access } })` says so, or a declared permissions provider decides; job
  * data never leaves the server, error messages only with `admin: { errorMessages: true }`.
  */
+import { assertFreshAuthOptions } from '../../auth/freshAuth.js';
 import { DataAdapter, type AdapterReadOptions } from '../../adapters/database/DataAdapter.js';
 import { BaseResource, type ResourceClass } from '../../BaseResource.js';
 import { FormBuilder, TextInput } from '../../formbuilder/index.js';
@@ -264,6 +265,13 @@ export function createJobsResources(
 		// A declared permissions provider decides through its capabilitiesFilter; nobody otherwise
 		return hasPermissionsProvider();
 	};
+	const freshAuth = options.freshAuth === true ? {} : options.freshAuth || undefined;
+	assertFreshAuthOptions(freshAuth); // a typo fails at start
+	/** An action of these pages, asking for fresh auth when `admin.freshAuth` says so. */
+	const pageAction = (name: string) => {
+		const action = Action.make(name);
+		return freshAuth ? action.requireFreshAuth(freshAuth) : action;
+	};
 	const group = () => options.navigationGroup ?? t('core:jobs.nav_group');
 
 	const jobsAdapter = new JobsAdapter(manager, options);
@@ -337,7 +345,7 @@ export function createJobsResources(
 						})),
 					)
 					.actions([
-						Action.make('retry')
+						pageAction('retry')
 							.label(t('core:jobs.action.retry'))
 							.icon('RotateCcw')
 							.visible(({ record }) => record?.state === 'failed' || record?.state === 'cancelled')
@@ -347,7 +355,7 @@ export function createJobsResources(
 									? { success: true, message: t('core:jobs.action.retried') }
 									: { success: false, message: t('core:jobs.action.not_retried') };
 							}),
-						Action.make('cancel')
+						pageAction('cancel')
 							.label(t('core:jobs.action.cancel'))
 							.icon('Ban')
 							.color('text-danger')
@@ -412,7 +420,7 @@ export function createJobsResources(
 				])
 				.exportable(false)
 				.actions([
-					Action.make('pause')
+					pageAction('pause')
 						.label(t('core:jobs.action.pause'))
 						.icon('Pause')
 						.visible(({ record }) => record?.paused === false)
@@ -420,7 +428,7 @@ export function createJobsResources(
 							await manager.pauseSchedule(String(data.records?.[0]?.id), true);
 							return { success: true, message: t('core:jobs.action.done') };
 						}),
-					Action.make('resume')
+					pageAction('resume')
 						.label(t('core:jobs.action.resume'))
 						.icon('Play')
 						.visible(({ record }) => record?.paused === true)
@@ -428,7 +436,7 @@ export function createJobsResources(
 							await manager.pauseSchedule(String(data.records?.[0]?.id), false);
 							return { success: true, message: t('core:jobs.action.done') };
 						}),
-					Action.make('runNow')
+					pageAction('runNow')
 						.label(t('core:jobs.action.run_now'))
 						.icon('Zap')
 						.modalDescription(t('core:jobs.action.run_now_confirm'))
