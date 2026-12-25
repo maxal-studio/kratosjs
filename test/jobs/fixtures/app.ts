@@ -82,6 +82,13 @@ export function createPanel(role: 'web' | 'worker'): Panel {
 		jobs: [record, hang, long, tick],
 		schedules: process.env.JOBS_SCHEDULE ? [schedule('tick', tick).every('1s')] : [],
 		admin: false,
+		// JOBS_GATE: workers hold while the web process's mark is there
+		...(process.env.JOBS_GATE
+			? {
+					canRun: async ({ em }: any) =>
+						(await em.execute('select name from kratos_test_marks')).length === 0,
+				}
+			: {}),
 	});
 	return panel;
 }

@@ -1,6 +1,8 @@
-/** jobs({ canRun }): workers that already run take nothing while the gate is closed. */
+/**
+ * jobs({ canRun }): workers that already run take nothing while the gate is closed. The mark in the
+ * database: on SQLite, and on PostgreSQL and MySQL with TEST_POSTGRES_URL / TEST_MYSQL_URL.
+ */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SqliteDriver } from '@mikro-orm/sqlite';
 import { Panel } from '../../src';
 import { InMemoryHttpAdapter } from '../../src/http/testing';
 import { getLogger } from '../../src/http/logger';
@@ -34,52 +36,164 @@ async function start(store: MemoryJobStore, config: any) {
 	return { manager, worker };
 }
 
-describe('jobs({ canRun })', () => {
-	it('holds every running worker, schedules too, until the shared mark is gone', async () => {
-		let ran = 0;
-		const job = defineJob({ name: 'mail', handle: async () => void ran++ });
-		const tick = defineJob({ name: 'tick', handle: async () => void ran++ });
+const databases: Array<[string, () => Promise<any>]> = [
+	['sqlite', async () => ({ driver: (await import('@mikro-orm/sqlite')).SqliteDriver, dbName: ':memory:' })],
+	...(process.env.TEST_POSTGRES_URL
+		? ([
+				[
+					'postgresql',
+					async () => ({
+						driver: (await import('@mikro-orm/postgresql')).PostgreSqlDriver,
+						clientUrl: process.env.TEST_POSTGRES_URL,
+					}),
+				],
+			] as Array<[string, () => Promise<any>]>)
+		: []),
+	...(process.env.TEST_MYSQL_URL
+		? ([
+				[
+					'mysql',
+					async () => ({
+						driver: (await import('@mikro-orm/mysql')).MySqlDriver,
+						clientUrl: process.env.TEST_MYSQL_URL,
+					}),
+				],
+			] as Array<[string, () => Promise<any>]>)
+		: []),
+];
+
+describe.each(databases)('jobs({ canRun }) with a mark in the database, two workers: %s', (_name, config) => {
+	/** A panel whose workers hold while `kratos_test_marks` has a row; `sql` runs a statement of its own. */
+	async function app(jobs: any[], schedules: any[] = []) {
 		const panel = Panel.make('admin')
 			.httpAdapter(new InMemoryHttpAdapter())
 			.adminClient(false)
 			.orm(
-				{ driver: SqliteDriver, dbName: ':memory:', entities: [], allowGlobalContext: true },
+				{ ...(await config()), entities: [], allowGlobalContext: true },
 				{ migrate: false, updateSchema: true },
 			)
 			.jobs({
-				jobs: [job, tick],
-				schedules: [schedule('every-second', tick).every('1s')],
-				canRun: async ({ em }) =>
-					(await em.getConnection().execute("select 1 from marks where name = 'restore'")).length === 0,
+				jobs,
+				schedules,
+				canRun: async ({ em }) => (await em.execute('select name from kratos_test_marks')).length === 0,
 			});
 		await panel.start(0);
 		cleanup.push(() => panel.stop({ closeDatabase: true }));
-		const db = panel.getEm().getConnection() as any;
-		await db.execute('create table marks (name varchar(20))');
-		await db.execute("insert into marks values ('restore')");
+		const sql = (text: string) => (panel.getEm().fork() as any).execute(text);
+		for (const table of ['kratos_test_marks', 'kratos_test_backup']) await sql(`drop table if exists ${table}`);
+		for (const table of ['kratos_jobs', 'kratos_job_schedules', 'kratos_job_workers'])
+			await sql(`delete from ${table}`);
+		await sql('create table kratos_test_marks (name varchar(20))');
+		return { panel, sql, hold: () => sql("insert into kratos_test_marks values ('restore')") };
+	}
+	async function workers(panel: Panel) {
 		for (let i = 0; i < 2; i++) {
 			const worker = new Worker(panel.getJobs(), { pollInterval: 20, lease: '15s' });
 			await worker.start();
 			cleanup.push(() => worker.stop());
 		}
+	}
+
+	it('holds every running worker, schedules too, until the mark is gone', async () => {
+		let ran = 0;
+		const job = defineJob({ name: 'mail', handle: async () => void ran++ });
+		const tick = defineJob({ name: 'tick', handle: async () => void ran++ });
+		const { panel, sql, hold } = await app([job, tick], [schedule('every-second', tick).every('1s')]);
+		await hold();
+		await workers(panel);
 		const { id } = await job.dispatch(undefined as any);
 		await sleep(1_500); // past the schedule's first tick
 		expect(ran).toBe(0);
 		expect(await panel.getJobs().get(id)).toMatchObject({ state: 'queued', attempts: 0 });
 		expect((await panel.getJobs().list()).total).toBe(1); // no tick was fired
 
-		await db.execute('delete from marks');
+		await sql('delete from kratos_test_marks');
 		await until(async () => (await panel.getJobs().get(id))?.state === 'completed');
 		await until(async () => (await panel.getJobs().list({ name: 'tick' })).total > 0);
 
 		// Closing it again holds workers that were running jobs a moment ago
-		await db.execute("insert into marks values ('restore')");
+		await hold();
 		await sleep(200);
 		const later = await job.dispatch(undefined as any);
 		await sleep(400);
 		expect(await panel.getJobs().get(later.id)).toMatchObject({ state: 'queued', attempts: 0 });
 	});
 
+	it('jobs that a claim took just as the gate closed go back as they were, then each runs once', async () => {
+		const runs: number[] = [];
+		const job = defineJob<{ n: number }>({ name: 'mail', handle: async data => void runs.push(data.n) });
+		const { panel, sql, hold } = await app([job]);
+		const store = panel.getJobs().store();
+		const claim = store.claim.bind(store);
+		let taken = 0;
+		store.claim = async (...args) => {
+			const jobs = await claim(...args);
+			if (jobs.length > 0 && taken === 0) {
+				taken = jobs.length;
+				await hold(); // between the gate's yes and the start of these jobs
+			}
+			return jobs;
+		};
+		const ids: string[] = [];
+		for (let n = 0; n < 4; n++) ids.push((await job.dispatch({ n })).id);
+		const before = await Promise.all(ids.map(id => panel.getJobs().get(id)));
+		await workers(panel);
+		await until(async () => taken > 0 && (await panel.getJobs().counts()).running === 0);
+		await sleep(300);
+		// The other worker may have started some before the mark was there: those are its own claims
+		const waiting = (await Promise.all(ids.map(id => panel.getJobs().get(id)))).filter(j => j?.state === 'queued');
+		expect(waiting.length).toBeGreaterThanOrEqual(taken);
+		for (const j of waiting) {
+			const was = before.find(b => b?.id === j!.id)!;
+			expect(j).toMatchObject({ attempts: 0, releases: 0, runAt: was.runAt, leaseUntil: null });
+			expect(runs).not.toContain((j!.data as any).n);
+		}
+
+		await sql('delete from kratos_test_marks');
+		await until(async () => (await panel.getJobs().counts()).completed === 4);
+		expect([...runs].sort()).toEqual([0, 1, 2, 3]);
+	});
+
+	it('a restored backup under running workers: jobs that ran already do not run again', async () => {
+		const runs = new Map<number, number>();
+		const job = defineJob<{ n: number }>({
+			name: 'mail',
+			handle: async data => void runs.set(data.n, (runs.get(data.n) ?? 0) + 1),
+		});
+		const { panel, sql, hold } = await app([job]);
+		await workers(panel);
+		for (let round = 0; round < 10; round++) {
+			await hold();
+			await sleep(60);
+			const { id } = await job.dispatch({ n: round });
+			await sql('create table kratos_test_backup as select * from kratos_jobs');
+			await sql('delete from kratos_test_marks');
+			await until(async () => (await panel.getJobs().get(id))?.state === 'completed');
+			// The restore: the old rows and the mark come at once, while the workers keep claiming
+			for (let tries = 0; ; tries++) {
+				try {
+					await (panel.getEm().fork() as any).transactional(async (tx: any) => {
+						await tx.execute('delete from kratos_jobs');
+						await tx.execute('insert into kratos_jobs select * from kratos_test_backup');
+						await tx.execute("insert into kratos_test_marks values ('restore')");
+					});
+					break;
+				} catch (error) {
+					if (tries === 5) throw error; // a deadlock with a claim: again
+				}
+			}
+			await sleep(100);
+			expect(await panel.getJobs().get(id)).toMatchObject({ state: 'queued', attempts: 0 });
+			expect(await panel.getJobs().cancel(id)).toBe('cancelled');
+			await sql('drop table kratos_test_backup');
+			await sql('delete from kratos_test_marks');
+		}
+		await sleep(200);
+		expect([...runs.values()]).toEqual(Array(10).fill(1));
+	}, 30_000);
+});
+
+describe('jobs({ canRun })', () => {
 	it('a gate that closes while a claim is under way: the jobs go back as they were', async () => {
 		let open = true;
 		const store = new MemoryJobStore();

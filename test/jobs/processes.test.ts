@@ -208,6 +208,26 @@ describe.runIf(process.env.TEST_JOBS_PROCESSES).each(backends)('jobs across proc
 		expect(back?.attempts).toBe(0);
 	}, 120_000);
 
+	it('canRun holds the workers of every process until the mark is gone; then each job runs once', async () => {
+		await setup({ JOBS_GATE: '1' });
+		const sql = (text: string) => (web!.getEm().fork() as any).execute(text);
+		await sql('drop table if exists kratos_test_marks');
+		await sql('create table kratos_test_marks (name varchar(20))');
+		await sql("insert into kratos_test_marks values ('restore')");
+		const workers = [worker(), worker()];
+		await Promise.all(workers.map(up));
+		const { record } = await import('./fixtures/app');
+		for (let n = 0; n < 40; n++) await record.dispatch({ n });
+		await new Promise(r => setTimeout(r, 2_000));
+		expect(lines().filter(l => l.startsWith('record '))).toEqual([]);
+		expect((await web!.getJobs().counts()).queued).toBe(40);
+		await sql('delete from kratos_test_marks');
+		await until(async () => (await web!.getJobs().counts()).completed === 40, 30_000, '40 runs');
+		const runs = lines().filter(l => l.startsWith('record '));
+		expect(runs).toHaveLength(40);
+		expect(runs.every(l => l.endsWith(' 1'))).toBe(true); // first try: holding spent none
+	}, 120_000);
+
 	it('one schedule, three workers: it fires once a second, not once per worker', async () => {
 		await setup({ JOBS_SCHEDULE: '1' });
 		const workers = [worker(), worker(), worker()];
