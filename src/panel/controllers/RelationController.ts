@@ -9,6 +9,7 @@ import { checkOperationAccess, getFilteredCapabilitiesBySlug } from '../access';
 import type { RegisteredResource } from '../types';
 import { getPanelResource } from './utils';
 import { applyUserFormSchema, filterRecordFor } from '../recordAccess';
+import { primaryKeyOf, ROW_KEY, rowKeysFor } from '../rowKey';
 import { listedFields, needsSearchAnswer, sanitizeListQuery, searchGiven, searchModesOf } from '../listQuery';
 import { t } from '../../i18n/serverT';
 
@@ -160,7 +161,7 @@ export class RelationController {
 				filters: query.filters ?? {},
 				queryBuilders: query.queryBuilders ?? {},
 				populate: tableSchema.populate,
-				select: listedFields(tableSchema),
+				select: listedFields(tableSchema, this.panel.resourceTable(relatedResource)),
 				...(tableSchema.simplePagination ? { skipCount: true } : {}),
 				grouping: tableSchema.grouping,
 			});
@@ -190,11 +191,15 @@ export class RelationController {
 				req.authUser,
 			);
 
+			// The stored keys, when the rows' `id` will not hold them (a formatted `id`)
+			const primaryKey = primaryKeyOf(relatedResource.adapter);
+			const rowKeys = rowKeysFor(result.data, this.panel.resourceTable(relatedResource), relatedResource.adapter);
+
 			// Apply column formatters and media transform
 			if (tableSchema && result.data.length > 0) {
 				// Apply column formatters if any columns have formatters
 				const tableBuilder = this.panel.resourceTable(relatedResource);
-				result.data = await applyColumnFormatters(result.data, tableBuilder);
+				result.data = await applyColumnFormatters(result.data, tableBuilder, primaryKey);
 
 				// Transform media fields to URLs for the frontend
 				result.data = await Promise.all(
@@ -204,10 +209,11 @@ export class RelationController {
 
 			// Only the related table's columns leave
 			result.data = relatedResourceInstance.tableColumns(result.data);
-			if (actionStates) {
+			if (actionStates || rowKeys) {
 				result.data = result.data.map((row: any, index: number) => ({
 					...row,
-					[ROW_ACTIONS_KEY]: actionStates[index],
+					...(rowKeys ? { [ROW_KEY]: rowKeys[index] } : {}),
+					...(actionStates ? { [ROW_ACTIONS_KEY]: actionStates[index] } : {}),
 				}));
 			}
 

@@ -20,6 +20,7 @@ import { useColumnVisibility } from './hooks/useColumnVisibility';
 import { useTableLayout } from './hooks/useTableLayout';
 import { useTableActions } from './hooks/useTableActions';
 import { buildRowActions } from './defaultRowActions';
+import { rowKeyOf } from './rowKey';
 import { TableProvider, TableContextValue } from './TableContext';
 import { TableToolbar } from './components/TableToolbar';
 import { Slot } from '../slots/Slot';
@@ -275,7 +276,7 @@ export function TableRenderer({
 				<TableBulkActions
 					schema={schema}
 					selectedCount={actions.selectedRows.size}
-					selectedRows={table.data.filter(row => actions.selectedRows.has(row.id || row._id))}
+					selectedRows={table.data.filter(row => actions.selectedRows.has(rowKeyOf(row)))}
 					onBulkAction={actionName => actions.handleBulkAction(actionName, Array.from(actions.selectedRows))}
 					onClearSelection={actions.clearSelection}
 					canDelete={canDelete}

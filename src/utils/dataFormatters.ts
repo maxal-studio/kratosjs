@@ -1,15 +1,22 @@
 import { TableBuilder } from '../tablebuilder';
 import { FormBuilder } from '../formbuilder';
+import { storedKeyOf } from '../panel/rowKey';
 
 /**
  * Apply column formatters to records, column by column (a column sees the values the
  * columns before it produced). A `formatStatesUsing` column is formatted with one call for
- * all records; a `formatStateUsing` column once per record (records in parallel).
+ * all records; a `formatStateUsing` column once per record (records in parallel). A `Map` it
+ * returns is keyed by the stored key, or by `id` as the columns before it left it.
  * @param records - Array of records to format
  * @param tableBuilder - TableBuilder instance with column formatters
+ * @param primaryKey - Name of the records' primary key property
  * @returns Formatted records array
  */
-export async function applyColumnFormatters(records: any[], tableBuilder: TableBuilder): Promise<any[]> {
+export async function applyColumnFormatters(
+	records: any[],
+	tableBuilder: TableBuilder,
+	primaryKey = 'id',
+): Promise<any[]> {
 	if (!records || records.length === 0) {
 		return records;
 	}
@@ -26,10 +33,12 @@ export async function applyColumnFormatters(records: any[], tableBuilder: TableB
 		if (batch) {
 			const values = await batch(formatted);
 			if (values instanceof Map) {
-				for (const row of formatted) {
-					const key = row.id ?? row._id;
-					row[columnName] = values.has(key) ? values.get(key) : values.get(String(key));
-				}
+				formatted.forEach((row, index) => {
+					const stored = storedKeyOf(records[index], primaryKey);
+					const shown = row.id ?? row._id;
+					const key = [stored, String(stored), shown, String(shown)].find(k => values.has(k));
+					row[columnName] = values.get(key);
+				});
 			} else if (Array.isArray(values)) {
 				formatted.forEach((row, index) => {
 					row[columnName] = values[index];

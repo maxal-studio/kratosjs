@@ -30,6 +30,8 @@ static table() {
 
 - `.formatStateUsing((value, row) => ...)` — transform the cell. **May be async.** Return a string/number, or HTML (with `.stripHtml(false)`). Runs **once per row** — a query in it is N queries per page.
 - `.formatStatesUsing(async rows => ...)` — format the column for the whole page in one call (one grouped query for counts/lookups); return an array in row order or a `Map` keyed by row `id`. Replaces `formatStateUsing` on that column.
+- `.needs('gross', 'tax')` (5.4+) — the other fields this column's formatter reads. The row holds only what columns show; `needs` loads more **without sending it to the browser** (unlike `extraFields`). Not for relations: use `populate`.
+- Formatting the `id` column is safe since 5.4 (row buttons keep the stored key). Later formatters see the formatted `row.id`; `row._id` is the stored key. Before 5.4 it broke the row's buttons.
 - `.stripHtml(false)` — render the returned string as HTML (default strips tags). Required for `references/cells.md` identity cells.
 - `.money(currency = 'USD', divideBy?, { decimals?, minimumFractionDigits?, maximumFractionDigits? })` — `1234.56` → `$1,234.56`; `.money('USD', 100)` for cents; `.money('USD', 1_000_000, { maximumFractionDigits: 6 })` shows micros as `$0.002475`. (Before v4 `divideBy` was ignored.)
 - `.date(format?)` / `.dateTime(format?)` — format dates.
@@ -52,14 +54,14 @@ TextColumn.make('brandCard')
 
 ## Projecting extra fields — `extraFields` + `populate`
 
-By default only fields with a column are loaded onto each row. To use raw fields (e.g. a media `image` for a cell) or relation objects (for deeplinks), project them:
+By default only fields with a column are loaded onto each row. For a plain field that only a formatter reads, use the column's `.needs('field')` (5.4+). To use raw fields in the browser (a deeplink's `id` function, a custom column), a media `image` for a cell, or relation objects, project them:
 
 ```ts
 .extraFields(['image'])            // MUST come first — extraFields REPLACES the projection list
 .populate([{ path: 'brand' }, { path: 'category' }])  // populate APPENDS relation paths
 ```
 
-The list **query** selects only these too (columns, `extraFields`, key, populated relations — a relation's key and `select` fields when it has `select`), so a big text column the table doesn't show is never read. A computed column (`persist: false`, formula, embeddable) makes it load the whole row; `lazy` properties are never loaded by a list.
+The list **query** selects only these too (columns, `extraFields`, `needs`, key, populated relations — a relation's key and `select` fields when it has `select`), so a big text column the table doesn't show is never read. A computed column (`persist: false`, formula, embeddable) makes it load the whole row; `lazy` properties are never loaded by a list.
 
 **Order matters:** call `.extraFields()` before `.populate()`. `extraFields()` replaces the internal projection list; `populate()` appends to it. Reversed, `extraFields` wipes the populated relations. (Gotcha #1.)
 

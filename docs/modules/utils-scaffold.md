@@ -38,10 +38,11 @@ is looked for.
   the FormBuilder, then every form component recursively, then the TableBuilder, then columns, then all actions.
   Container callbacks run first, so injected columns and actions also get the leaf callbacks.
 - **dataFormatters**:
-    - `applyColumnFormatters(records, table)` (`dataFormatters.ts:12`) shallow-copies each row and formats column by column, so a
+    - `applyColumnFormatters(records, table, primaryKey = 'id')` (`dataFormatters.ts:12`) shallow-copies each row and formats column by column, so a
       later column sees earlier output.
     - A batch formatter (`formatStatesUsing`, `getBatchFormatter`) is called once with all rows and must return an array (by index)
-      or a `Map` keyed by `row.id ?? row._id` (it tries the raw key, then `String(key)`); anything else throws (`:25-40`).
+      or a `Map`; anything else throws. The `Map` is looked up by the row's stored key, then by the `id` earlier columns left
+      (5.4), each also as a string.
     - A per-row formatter (`formatStateUsing`) runs for all rows in parallel (`:44`).
     - `applyFieldFormatters(record, form)` (`:101`) recurses through layouts (same record level) and array-scope containers
       (each item of `record[name]`) (`:59-93`).

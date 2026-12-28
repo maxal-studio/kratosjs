@@ -334,7 +334,7 @@ export interface SerializedTable {
 	filtersLayout?: FiltersLayout;
 	/**
 	 * Extra fields to include in API response that are not declared as columns.
-	 * Useful for data needed in formatStateUsing functions.
+	 * (A field only a formatter reads: the column's `needs()`, which does not send it.)
 	 */
 	extraFields?: string[];
 	/**

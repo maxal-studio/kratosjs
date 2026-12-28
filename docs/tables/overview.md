@@ -268,9 +268,10 @@ you show with `select`.
 A list (and an export, a relation table) reads only what its answer keeps: the columns,
 `extraFields`, the record's key and the populated relations (only their key and `select`
 fields when `select` is given). Large fields the table does not show are not read. A
-formatter that reads another field of the row (`row.slug`) needs it in `extraFields` (it was
-already removed from the row before formatters ran). The whole row is loaded instead when a
-column or extra field is a computed property (`persist: false`, a formula or an embeddable);
+formatter that reads another field of the row (`row.slug`) names it on its column with
+[`needs('slug')`](./text-column.md#custom-formatting), which loads it without sending it to the
+browser, or finds it in `extraFields`, which are sent. The whole row is loaded instead when one
+of these fields is a computed property (`persist: false`, a formula or an embeddable);
 `lazy` properties are never loaded by a list.
 
 ### Filters

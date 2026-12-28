@@ -16,6 +16,7 @@ import { TableValidator } from '../../validators/TableValidator';
 import { getPanelResource } from './utils';
 import { applyUserFormSchema, authorizeRecordIds, filterRecordFor } from '../recordAccess';
 import { SchemaValidator } from '../../validators/SchemaValidator';
+import { primaryKeyOf, ROW_KEY, rowKeysFor } from '../rowKey';
 import { listedFields, needsSearchAnswer, sanitizeListQuery, searchGiven, searchModesOf } from '../listQuery';
 import { t } from '../../i18n/serverT';
 import { getRequestContext } from '../../RequestContextStorage';
@@ -290,9 +291,13 @@ export class CrudController {
 				authUser,
 			);
 
+			// The stored keys, when the rows' `id` will not hold them (a formatted `id`)
+			const primaryKey = primaryKeyOf(registered.adapter);
+			const rowKeys = rowKeysFor(result.data ?? [], tableBuilder, registered.adapter);
+
 			// Apply column formatters if any columns have formatters
 			if (result.data && result.data.length > 0) {
-				result.data = await applyColumnFormatters(result.data, tableBuilder);
+				result.data = await applyColumnFormatters(result.data, tableBuilder, primaryKey);
 			}
 
 			// Transform media fields to URLs for the frontend
@@ -304,10 +309,11 @@ export class CrudController {
 
 			// Only the table's columns leave (hooks, dataFilter and formatters saw the rows as loaded)
 			result.data = resourceInstance.tableColumns(result.data ?? []);
-			if (actionStates) {
+			if (actionStates || rowKeys) {
 				result.data = result.data.map((row: any, index: number) => ({
 					...row,
-					[ROW_ACTIONS_KEY]: actionStates[index],
+					...(rowKeys ? { [ROW_KEY]: rowKeys[index] } : {}),
+					...(actionStates ? { [ROW_ACTIONS_KEY]: actionStates[index] } : {}),
 				}));
 			}
 
@@ -437,8 +443,9 @@ export class CrudController {
 			filters: query.filters,
 			queryBuilders: Object.keys(finalQueryBuilders).length > 0 ? finalQueryBuilders : undefined,
 			populate: tableSchema.populate,
-			// Only what the answer keeps (TableValidator.filterColumns): columns, extraFields, key
-			select: listedFields(tableSchema),
+			// Only what the answer keeps (TableValidator.filterColumns: columns, extraFields, key)
+			// and what the formatters read (needs())
+			select: listedFields(tableSchema, this.panel.resourceTable(getPanelResource(req))),
 			// No count query for tables that page without totals
 			...(tableSchema.simplePagination ? { skipCount: true } : {}),
 			grouping: tableSchema.grouping,
@@ -607,7 +614,7 @@ export class CrudController {
 			await resourceInstance.runOnRead('export', rows);
 			if (rows.length > 0) {
 				const tableBuilder = this.panel.resourceTable(registered);
-				rows = await applyColumnFormatters(rows, tableBuilder);
+				rows = await applyColumnFormatters(rows, tableBuilder, primaryKeyOf(registered.adapter));
 				rows = await Promise.all(
 					rows.map((row: any) => this.panel.media.transformFieldsToUrls(row, tableSchema, 'table')),
 				);

@@ -6,6 +6,7 @@ import { Spinner } from '../../components/ui/Spinner';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorAlert } from '../../components/ui/ErrorAlert';
 import { useTableContext } from '../TableContext';
+import { rowKeyOf } from '../rowKey';
 import { TableQueryApi } from '../hooks/useTableQuery';
 import { cn } from '../../utils/classNames';
 import { translate } from '../../i18n/activeLocale';
@@ -94,7 +95,7 @@ export function TableView({ query, embedded = false }: TableViewProps) {
 							</tr>
 						) : (
 							data.map((row, rowIndex) => {
-								const rowId = row.id || row._id || rowIndex;
+								const rowId = rowKeyOf(row) || rowIndex;
 								return (
 									<TableRow
 										key={rowId}

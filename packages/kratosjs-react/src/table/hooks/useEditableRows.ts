@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { rowKeyOf } from '../rowKey';
 
 export interface EditableRowsApi {
 	changedRows: Map<any, any>;
@@ -18,8 +19,6 @@ export interface UseEditableRowsOptions {
 	onSaveError?: (error: Error) => void;
 }
 
-const rowIdOf = (row: any) => row.id || row._id;
-
 /**
  * Change tracking for inline-editable columns: per-row dirty state,
  * optimistic cell updates, save and reset.
@@ -30,14 +29,14 @@ export function useEditableRows({ data, setData, saveRecord, onSaveError }: UseE
 
 	const resetTracking = (rows: any[]) => {
 		const originalMap = new Map();
-		rows.forEach(row => originalMap.set(rowIdOf(row), { ...row }));
+		rows.forEach(row => originalMap.set(rowKeyOf(row), { ...row }));
 		setOriginalData(originalMap);
 		setChangedRows(new Map());
 	};
 
 	const handleCellChange = (rowId: any, columnName: string, newValue: any) => {
 		// Optimistic UI update
-		setData(prevData => prevData.map(row => (rowIdOf(row) === rowId ? { ...row, [columnName]: newValue } : row)));
+		setData(prevData => prevData.map(row => (rowKeyOf(row) === rowId ? { ...row, [columnName]: newValue } : row)));
 
 		setChangedRows(prev => {
 			const next = new Map(prev);
@@ -56,7 +55,7 @@ export function useEditableRows({ data, setData, saveRecord, onSaveError }: UseE
 			// The saved row becomes the new original
 			setOriginalData(prev => {
 				const next = new Map(prev);
-				const currentRow = data.find(row => rowIdOf(row) === rowId);
+				const currentRow = data.find(row => rowKeyOf(row) === rowId);
 				if (currentRow) {
 					next.set(rowId, { ...currentRow });
 				}
@@ -77,7 +76,7 @@ export function useEditableRows({ data, setData, saveRecord, onSaveError }: UseE
 		const original = originalData.get(rowId);
 		if (!original) return;
 
-		setData(prevData => prevData.map(row => (rowIdOf(row) === rowId ? { ...original } : row)));
+		setData(prevData => prevData.map(row => (rowKeyOf(row) === rowId ? { ...original } : row)));
 		setChangedRows(prev => {
 			const next = new Map(prev);
 			next.delete(rowId);

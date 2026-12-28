@@ -133,6 +133,18 @@ TextColumn.make('name').formatStateUsing((value, record) => {
 });
 ```
 
+The row holds only the fields the table's columns show. Name any other field the formatter
+reads with `needs()`; the list then loads it, and does not send it to the browser:
+
+```typescript
+TextColumn.make('total')
+	.needs('gross', 'tax')
+	.formatStateUsing((_value, row) => `${row.gross} incl. ${row.tax} tax`);
+```
+
+(A related record comes with the table's `populate()`. The table's `extraFields()` loads fields
+too, and sends them to the browser with every row.)
+
 `formatStateUsing` runs once per row. When a value needs a query (a count of related
 records, a lookup in another table), that is one query per row: a page of 25 rows runs 25.
 Format the column for the whole page at once with `formatStatesUsing`, which receives every
@@ -154,6 +166,10 @@ TextColumn.make('postCount')
 
 Columns are formatted in order, each seeing the values the columns before it produced. A column
 has one or the other: the later call of `formatStateUsing`/`formatStatesUsing` wins.
+
+You can format the `id` column too: the row's buttons, inline edits and selection keep using the
+stored key. In formatters of later columns, `row.id` is then the formatted text and `row._id` the
+stored key.
 
 ## Styling
 

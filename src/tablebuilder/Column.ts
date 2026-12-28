@@ -22,8 +22,8 @@ export type FormatterFn = (value: any, row: Record<string, any>) => any | Promis
 
 /**
  * Formatter for the whole page of rows at once: returns one value per row, in the same
- * order (an array), or a `Map` from a row's key (`id`/`_id`) to its value (rows missing
- * from the map get `undefined`).
+ * order (an array), or a `Map` from a row's stored key to its value (rows missing from the
+ * map get `undefined`).
  */
 export type BatchFormatterFn = (
 	rows: Record<string, any>[],
@@ -36,6 +36,7 @@ class BaseColumn {
 	protected columnType: string = 'column';
 	protected _formatter?: FormatterFn;
 	protected _batchFormatter?: BatchFormatterFn;
+	protected _needs: string[] = [];
 	protected _gridSpanFull: boolean = false;
 
 	protected evaluate<T>(value: Resolvable<T>): T {
@@ -77,7 +78,8 @@ class BaseColumn {
 	 * Format this column for every row of the page in one call, instead of once per row:
 	 * the place for a value that needs a query (a count of related records, a lookup), so
 	 * a page runs one query rather than one per row. Return one value per row, in order,
-	 * or a `Map` keyed by the row's `id`. Replaces `formatStateUsing` on this column.
+	 * or a `Map` keyed by the row's `id` (`_id` holds the stored key when an earlier column
+	 * formats `id`). Replaces `formatStateUsing` on this column.
 	 * @example
 	 * // Posts per author: one grouped query for the page
 	 * TextColumn.make('postCount').formatStatesUsing(async rows => {
@@ -91,6 +93,25 @@ class BaseColumn {
 		this._batchFormatter = fn;
 		this._formatter = undefined;
 		return this;
+	}
+
+	/**
+	 * The record's fields this column's formatter reads besides its own. A list loads only what
+	 * its columns show, so a formatter finds nothing else in the row. Unlike the table's
+	 * `extraFields()`, these fields are not sent to the browser. Calls add up.
+	 * @example
+	 * TextColumn.make('total')
+	 *   .needs('gross', 'tax')
+	 *   .formatStateUsing((_value, row) => `${row.gross} (${row.tax} tax)`)
+	 */
+	needs(...fields: string[]): this {
+		this._needs = [...new Set([...this._needs, ...fields])];
+		return this;
+	}
+
+	/** The fields named with `needs()` (never serialized: the browser does not see them). */
+	getNeeds(): string[] {
+		return this._needs;
 	}
 
 	/**

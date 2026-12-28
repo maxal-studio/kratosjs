@@ -13,7 +13,7 @@ they come from the resource's static `actions()` map.
 
 - `src/tablebuilder/index.ts` — barrel (re-exported from `src/index.ts`).
 - `src/tablebuilder/types.ts` — `SerializedColumn/Filter/Action/Table`, `PopulateOption`, `GroupingConfig`, metric types.
-- `src/tablebuilder/Column.ts` — base `Column` (name/label/state/hidden/disabled/sortable/toggleable/width/wrap/color/deeplink mixins), `formatStateUsing`, `formatStatesUsing`, `gridSpanFull`, `configureUsing`.
+- `src/tablebuilder/Column.ts` — base `Column` (name/label/state/hidden/disabled/sortable/toggleable/width/wrap/color/deeplink mixins), `formatStateUsing`, `formatStatesUsing`, `needs`, `gridSpanFull`, `configureUsing`.
 - `src/tablebuilder/concerns/*.ts` — column mixins (`CanBeSearchable`, `CanBeSortable`, `CanBeToggled`, `CanFormatDate`, `CanFormatMoney`, `CanFormatList`, `CanDisplayAsBadge`, `CanHaveDeeplink`, `CanUpdateState`, `HasColor`, `HasIcon`, `HasSize`, …).
 - `src/tablebuilder/table/TableBuilder.ts` — the table container.
 - `src/tablebuilder/table/columns/*.ts` — `TextColumn` (`text`), `BadgeColumn` (TextColumn + `badge(true)`), `IconColumn` (`icon`, icon/iconColor may be callbacks → `iconFn`/`iconColorFn`), `ImageColumn`, `VideoColumn`, `MediaColumn` (`media`, `mediaTypeFn`/`thumbnailFn`), `ColorColumn`, `TagsColumn`, `ViewColumn` (`view`, custom client view), editable `CheckboxColumn`, `ToggleColumn`, `SelectColumn`, `TextInputColumn`; `lucideIcons.ts` icon/color types.
@@ -33,7 +33,7 @@ Classes: `Column, TableBuilder, TextColumn, IconColumn, ImageColumn, VideoColumn
 ### Columns (`Column.ts`)
 
 `label(str|fn)`, `hidden(cond)`, `visible(cond)`, `disabled/enabled(cond)`, `sortable(cond)` / `sortUsing(dbColumn)`, `toggleable(cond=true, hiddenByDefault=false)`, `width`, `wrap`, `color(c|fn)` / `colors({value: color})`, `deeplink({resource|page, id: str|(value,row)=>id, edit?})` (validated, throws, `concerns/CanHaveDeeplink.ts:25-39`; serialized only by `TextColumn`/`ImageColumn`), `gridSpanFull()`,
-`formatStateUsing((value,row) => any|Promise)` (per row, rows in parallel) / `formatStatesUsing(rows => any[]|Map)` (one call per page; Map keyed by `id ?? _id`, `dataFormatters.ts:26-38`) — mutually exclusive, last one wins (`Column.ts:70-94`).
+`formatStateUsing((value,row) => any|Promise)` (per row, rows in parallel) / `formatStatesUsing(rows => any[]|Map)` (one call per page; Map keyed by the stored key, else by the `id` earlier columns left, `dataFormatters.ts`) — mutually exclusive, last one wins. `needs('gross','tax')` (5.4) — fields the formatter reads: added to the list's `select` (`listedFields`), never serialized, never sent (unlike `extraFields`).
 Searchable columns only: `searchable(cond | { mode: 'contains'|'prefix'|'exact' })` (a non-default mode is serialized as `searchMode`) / `searchUsing(['a','b->c'])` (`concerns/CanBeSearchable.ts`) — on `TextColumn`, `BadgeColumn`, `SelectColumn`, `TagsColumn`, `TextInputColumn`. Other column types have no `searchable` method.
 Editable columns: `beforeStateUpdated/afterStateUpdated((newValue, record) => …)` (`concerns/CanUpdateState.ts`) — serialized with `toString()` and run in the browser (`SelectColumn.ts:60-69`, `CheckboxColumn.ts:17-22`).
 
@@ -102,6 +102,6 @@ Search text is split on whitespace; **every term must match at least one `contai
 - `test/writeAuthorization.test.ts`, `test/controllerErrors.test.ts`, `test/findManyIds.test.ts` — action endpoint authorization/records.
 - `test/exportVisibleColumns.test.ts` — export + hidden columns; `test/relationSearchAccess.test.ts` — search/relations.
 - `test/actionVisibility.test.ts` (visible/disabled per row, record, header; enforcement; `.writes()`), `test/actionDownload.test.ts` (download shape, sanitizing, allowlist, cap; undefined result), `test/asyncSelectOptions.test.ts` (async filter and action-form options), `test/builderConditionFixes.test.ts` (column `visible(fn)`/`enabled(fn)`).
-- `test/perfBatchFormatter.test.ts` (formatStatesUsing), `test/perfListProjection.test.ts` (listedFields/extraFields), `test/perfSimplePagination.test.ts`, `test/perfTableWidgets.test.ts`, `test/moneyColumn.test.ts`, `test/jsonColumns.test.ts`, `test/builderMixinChaining.test.ts`.
+- `test/rowKey.test.ts` (`needs()`, `__key`), `test/perfBatchFormatter.test.ts` (formatStatesUsing), `test/perfListProjection.test.ts` (listedFields/extraFields), `test/perfSimplePagination.test.ts`, `test/perfTableWidgets.test.ts`, `test/moneyColumn.test.ts`, `test/jsonColumns.test.ts`, `test/builderMixinChaining.test.ts`.
 
 Run one: `npx vitest run test/listQuerySecurity.test.ts`.

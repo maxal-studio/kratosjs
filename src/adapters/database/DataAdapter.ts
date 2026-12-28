@@ -48,6 +48,11 @@ export abstract class DataAdapter {
 		return 'id';
 	}
 
+	/** Whether several properties make up the primary key: `getPrimaryKeyName()` is only the first then. */
+	hasCompositeKey(): boolean {
+		return false;
+	}
+
 	/**
 	 * Update a single record
 	 * @param id - The record ID

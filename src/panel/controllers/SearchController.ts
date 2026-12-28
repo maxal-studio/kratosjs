@@ -7,6 +7,7 @@ import { getLogger } from '../../http/logger';
 import { isHttpError } from '../../http/HttpError';
 import { TableValidator } from '../../validators/TableValidator';
 import { searchModesOf } from '../listQuery';
+import { primaryKeyOf, storedKeyOf } from '../rowKey';
 
 /** An `onRead` refusal, kept apart from the errors that only leave a resource out. */
 class ReadRefused {
@@ -138,7 +139,8 @@ export class SearchController {
 			if (visible.length === 0) return null;
 
 			// Full rows for the title and featured image (one query)
-			const idOf = (r: any) => String(r?.id ?? r?._id ?? '');
+			const primaryKey = primaryKeyOf(registered.adapter);
+			const idOf = (r: any) => String(storedKeyOf(r, primaryKey) ?? '');
 			const fullRows = await registered.adapter.findByIds(visible.map(idOf).filter(Boolean));
 			const fullById = new Map(fullRows.map((r: any) => [idOf(r), r]));
 			const formSchema = resourceInstance.getFormSchema();
@@ -159,8 +161,8 @@ export class SearchController {
 						await this.panel.media.transformFieldsToUrls(record, tableSchema, 'table'),
 					]);
 					return {
-						_id: record._id ?? record.id,
-						title: title || record._id || record.id,
+						_id: storedKeyOf(record, primaryKey),
+						title: title || storedKeyOf(record, primaryKey),
 						featuredImage,
 						record: transformedRecord,
 					};

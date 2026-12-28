@@ -13,7 +13,7 @@ before they get here, in `src/panel/listQuery.ts` (`sanitizeListQuery`). See `co
 
 ## Files
 
-- `src/adapters/database/DataAdapter.ts`: abstract contract (8 abstract methods plus `getPrimaryKeyName()`, which defaults to `'id'`).
+- `src/adapters/database/DataAdapter.ts`: abstract contract (8 abstract methods plus `getPrimaryKeyName()`, which defaults to `'id'`, and `hasCompositeKey()`, `false`).
 - `src/adapters/database/MikroOrmAdapter.ts`: the MikroORM implementation (~1340 lines).
 - `src/adapters/database/index.ts`: re-exports both.
 - `src/orm/idProps.ts`: primary-key property definitions per driver kind.
@@ -27,7 +27,7 @@ before they get here, in `src/panel/listQuery.ts` (`sanitizeListQuery`). See `co
   `create(data)`, `findById(id)` (returns `null` when not found), `findByIds(ids)`, `update(id, data)`,
   `delete(ids) → { deleted }`, `list(params: QueryParams) → QueryResult`,
   `buildFiltersQuery(params) → where`, `listRelated(params: RelationQueryParams)`,
-  `globalSearch(query, fields, limit=5)`, plus `getPrimaryKeyName()`.
+  `globalSearch(query, fields, limit=5)`, plus `getPrimaryKeyName()` and `hasCompositeKey()`.
 - `MikroOrmAdapter` (`index.ts:16`): `new MikroOrmAdapter(orm, entity, searchableFields = [])`
   (`MikroOrmAdapter.ts:61`). Extra methods: `getEm()`, `getOrm()`, `getEntityName()`, `setSearchableFields(fields)`.
 - `idProps(driver: 'mongo' | 'sql')` (`index.ts:7`, `idProps.ts:22`). Mongo gives `_id: ObjectId` (primary) and `id: string` (serializedPrimaryKey). SQL gives `id: number` (autoincrement).

@@ -307,7 +307,8 @@ export class TableBuilder {
 
 	/**
 	 * Define extra fields to include in API response that are not declared as columns.
-	 * Useful for data needed in formatStateUsing functions.
+	 * They are sent to the browser; for a field that only a formatter reads, use the
+	 * column's `needs()`, which loads it without sending it.
 	 *
 	 * @example
 	 * TableBuilder.make()

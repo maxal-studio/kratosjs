@@ -1,6 +1,7 @@
 import React from 'react';
 import { SerializedTable } from '@maxal_studio/kratosjs';
 import { GridCard } from './GridCard';
+import { rowKeyOf } from '../../table/rowKey';
 import { cn } from '../../utils/classNames';
 import { Spinner } from '../ui/Spinner';
 import { EmptyState } from '../ui/EmptyState';
@@ -106,7 +107,7 @@ export function GridView({
 	return (
 		<div className={cn(gridClasses, embedded && 'p-4')}>
 			{data.map((row, rowIndex) => {
-				const rowId = row.id || row._id || rowIndex;
+				const rowId = rowKeyOf(row) || rowIndex;
 				const hasChanges = changedRows.has(rowId);
 				const isSelected = selectedRows.has(rowId);
 

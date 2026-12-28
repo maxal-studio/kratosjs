@@ -299,6 +299,10 @@ export class MikroOrmAdapter extends DataAdapter {
 		return this.pk;
 	}
 
+	hasCompositeKey(): boolean {
+		return this.meta.primaryKeys.length > 1;
+	}
+
 	private hasNumericPk(): boolean {
 		const prop = this.meta.properties[this.pk];
 		const type = String(prop?.type ?? '').toLowerCase();

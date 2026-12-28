@@ -4,6 +4,7 @@ import { SerializedForm, SerializedTable } from '@maxal_studio/kratosjs';
 import { TableApiClient } from '../../api/tableApi';
 import { executeAction, executeBulkAction } from '../../api/actionsApi';
 import { downloadExport } from '../../api/exportApi';
+import { rowKeyOf } from '../rowKey';
 import { handleRedirect } from '../../utils/redirectHandler';
 import { useConfirm } from '../../components/ui/ConfirmDialog';
 import { useToast } from '../../components/ui/Toast';
@@ -105,7 +106,7 @@ export function useTableActions(options: UseTableActionsOptions): TableActionsAp
 
 	const handleSelectAll = () => {
 		setSelectedRows(prev =>
-			prev.size === data.length && data.length > 0 ? new Set() : new Set(data.map(row => row.id || row._id)),
+			prev.size === data.length && data.length > 0 ? new Set() : new Set(data.map(rowKeyOf)),
 		);
 	};
 

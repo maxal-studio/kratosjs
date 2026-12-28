@@ -13,7 +13,7 @@ import { formatSelectLabel } from '../utils/formatValue';
 import { authenticatedFetch } from '../api/authenticatedFetch';
 import { translate } from '../i18n/activeLocale';
 
-const recordId = (record: any): string => String(record?._id ?? record?.id);
+const recordId = (record: any): string => String(record?.__key ?? record?._id ?? record?.id);
 
 /**
  * Load related records by primary key in ONE list request (not one GET per id).

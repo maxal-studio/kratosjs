@@ -1,3 +1,4 @@
+import type { TableBuilder } from '../tablebuilder/table/TableBuilder';
 import type { SerializedTable } from '../tablebuilder/types';
 import { ValidationError, type QueryResult, type SearchMode } from '../resource/types';
 
@@ -227,11 +228,15 @@ export function sanitizeListQuery(table: SerializedTable, body: Record<string, a
 	return out;
 }
 
-/** The record fields a table's list answer keeps: its columns and `extraFields`. */
-export function listedFields(tableSchema: any): string[] {
+/**
+ * The record fields a table's list reads: its columns and `extraFields` (what its answer keeps)
+ * and the fields its columns' formatters read (`needs()`, which are not sent).
+ */
+export function listedFields(tableSchema: any, table: TableBuilder): string[] {
 	return [
 		...(tableSchema.columns ?? []).map((column: any) => column?.name),
 		...((tableSchema.extraFields as string[] | undefined) ?? []),
+		...table.getColumns().flatMap((column: any) => column.getNeeds?.() ?? []),
 	].filter((name): name is string => typeof name === 'string' && name !== '');
 }
 

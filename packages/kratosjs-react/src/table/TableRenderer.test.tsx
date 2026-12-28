@@ -144,6 +144,32 @@ describe('TableRenderer', () => {
 		expect(archive.compareDocumentPosition(del) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
 
+	it.each(['table', 'grid'])('sends the stored key, not a formatted id, with a row action (%s)', async layout => {
+		restoreFetch();
+		const row = (key: string) => ({ id: 'No. 7', _id: 'No. 7', __key: key, name: `Row ${key}` });
+		const sent = mockFetch([
+			{
+				match: '/users/list',
+				body: { data: [row('b-1'), row('b-2')], pagination: { page: 1, total: 2, pages: 1 } },
+			},
+			{ match: '/users/actions', body: { message: 'ok' } },
+		]);
+		const user = userEvent.setup();
+		renderTable({
+			schema: {
+				...tableSchema,
+				defaultLayout: layout,
+				actions: [{ type: 'action', name: 'archive', label: 'Archive', hasHandler: true }],
+				bulkActions: [{ type: 'action', name: 'close', label: 'Close all', hasHandler: true }],
+			} as any,
+		});
+		await screen.findAllByText('Row b-2');
+		await user.click(screen.getAllByRole('button', { name: /row actions/i })[1]);
+		await user.click(await screen.findByText('Archive'));
+		await waitFor(() => expect(sent.find(r => r.url.includes('/users/actions'))?.body).toBeDefined());
+		expect(JSON.stringify(sent.find(r => r.url.includes('/users/actions'))!.body)).toContain('"b-2"');
+	});
+
 	it('omits row actions disabled by capability flags', async () => {
 		const user = userEvent.setup();
 		renderTable({ canEdit: false, canDelete: false });

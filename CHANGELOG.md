@@ -1,5 +1,25 @@
 # Changelog
 
+## 5.4.0 (unreleased)
+
+No action needed. The official plugins keep their versions and work unchanged.
+
+### Fixed
+
+- **A formatter on the `id` column broke the row's buttons.** The page sent the formatted text as the record's key, so an
+  action, a delete or an inline edit did not find its record, or answered 500 with a `uuid` key. Rows now carry their
+  stored key beside a formatted `id`, and the page uses it.
+- **Buttons, inline edits and global search for a primary key that is not called `id`.** The list never sent the key when no
+  column showed it, so the page used the row's position as the key: a button could reach another record, if one has that
+  number as its key.
+- **`formatStatesUsing` with a `Map`** finds a row by its stored key also when an earlier column has formatted `id`. In
+  formatters of later columns `row._id` is the stored key.
+
+### Added
+
+- **`column.needs('gross', 'tax')`**: the other fields a column's formatter reads. A list loads only what its columns
+  show, so a formatter found them empty. Unlike the table's `extraFields()`, they are not sent to the browser.
+
 ## 5.3.0 (2026-12-25)
 
 Three findings from the first app on 5.2.0. No action needed, but look at the second fix if your app calls
