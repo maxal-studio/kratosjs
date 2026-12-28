@@ -156,6 +156,8 @@ export type Resolvable<T> = T | (() => T) | ((get: (field: string) => any) => T)
 export interface SerializedColumn {
 	type: string;
 	name: string;
+	/** Cells hold a mask (`static maskedFields`); `reveal` when this user may see a value for `ttl` seconds */
+	masked?: true | { reveal: { ttl: number } };
 	label?: string;
 	hidden?: boolean;
 	hiddenFn?: string;

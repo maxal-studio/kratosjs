@@ -1,6 +1,6 @@
 # plugin-logging — `@maxal_studio/kratosjs-plugin-logging`
 
-Repo: `/Users/dajanvulaj/Sites/kratosjs-plugin-logging` (its own git repo, a sibling of this one). Version 5.0.0 (branch `v5`). Paths are relative to that repo unless prefixed "core".
+Repo: `/Users/dajanvulaj/Sites/kratosjs-plugin-logging` (its own git repo, a sibling of this one). Version 5.1.0 (committed locally, not published; npm has 5.0.0). Paths are relative to that repo unless prefixed "core".
 
 ## Purpose
 
@@ -8,18 +8,18 @@ Audit log of panel operations and auth events written to a `Log` table/collectio
 
 ## Location & layout
 
-| Path                                                                | Role                                                                                                           |
-| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `src/index.ts`                                                      | Barrel                                                                                                         |
-| `src/LoggingPlugin.ts`                                              | Plugin, options, hook wiring, auth-event subscription, retention, redaction/hashing, row writers               |
-| `src/schema.ts`                                                     | `entities(driver)` and `migrations` (the ordered SQL migration list) for apps that run their own migrations    |
-| `src/entities/Log.ts`                                               | `createLogEntity(driver)` → `EntitySchema` `Log` (with its indexes)                                            |
-| `src/LoggerResource.ts`                                             | Resource slug `logs` (`static readOnly = true`, tabs per operation, a **Sign-in** tab for `resource = 'auth'`) |
-| `src/migrations/sql/Migration20250103000001CreateLogTable.ts`       | Creates `log` + 2 indexes (PG / SQLite / MySQL)                                                                |
-| `src/migrations/sql/Migration20261215000001AddLogIp.ts`             | Adds `ip` (re-runnable: `hasColumn` check)                                                                     |
-| `src/migrations/sql/Migration20261221000001AddLogTimestampIndex.ts` | `log_timestamp_index` on `timestamp` (`create index if not exists`; MySQL checks `information_schema` first)   |
-| `src/lang/en.ts`, `src/lang/sq.ts`                                  | Namespace `logging`                                                                                            |
-| `test/panel.ts`, `test/logging5.test.ts`                            | A real core `Panel` (SQLite memory, session + token guards) and the 5.0 tests                                  |
+| Path                                                                | Role                                                                                                                                    |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/index.ts`                                                      | Barrel                                                                                                                                  |
+| `src/LoggingPlugin.ts`                                              | Plugin, options, hook wiring, auth-event subscription, retention, redaction/hashing, row writers                                        |
+| `src/schema.ts`                                                     | `entities(driver)` and `migrations` (the ordered SQL migration list) for apps that run their own migrations                             |
+| `src/entities/Log.ts`                                               | `createLogEntity(driver)` → `EntitySchema` `Log` (with its indexes)                                                                     |
+| `src/LoggerResource.ts`                                             | Resource slug `logs` (`static readOnly = true`, tabs per operation, a **Sign-in** tab for `resource = 'auth'`)                          |
+| `src/migrations/sql/Migration20250103000001CreateLogTable.ts`       | Creates `log` + 2 indexes (PG / SQLite / MySQL)                                                                                         |
+| `src/migrations/sql/Migration20261215000001AddLogIp.ts`             | Adds `ip` (re-runnable: `hasColumn` check)                                                                                              |
+| `src/migrations/sql/Migration20261221000001AddLogTimestampIndex.ts` | `log_timestamp_index` on `timestamp` (`create index if not exists`; MySQL checks `information_schema` first)                            |
+| `src/lang/en.ts`, `src/lang/sq.ts`                                  | Namespace `logging`                                                                                                                     |
+| `test/panel.ts`, `test/logging5.test.ts`                            | A real core `Panel` (SQLite memory, session + token guards) and the 5.0 tests; `test/reveal.test.ts` (skipped on a core without `mask`) |
 
 ## Public API (`src/index.ts`)
 
@@ -29,7 +29,7 @@ Instance methods: `prune({ olderThan?, batchSize? }): Promise<number>` (`src/Log
 
 ## What it hooks
 
-- **Resource hooks** (`hookResources` `:367`) — every resource in `panel.getResources()` except `LoggerResource`, once each (a `hooked` set): at `register()` and again at `boot()`, so resources that plugins listed **after** this one register are logged too. Mapping (`createLoggingHooks` `:563`), each only if its operation is enabled: `create`→`afterCreate`, `update`→`afterUpdate`, `delete`→`afterDelete`, `list`→`afterList`, `listRelated`→`afterListRelated`, `findById`→`afterFindById`, `action`→`afterAction`, `error`→`onError`.
+- **Resource hooks** (`hookResources` `:367`) — every resource in `panel.getResources()` except `LoggerResource`, once each (a `hooked` set): at `register()` and again at `boot()`, so resources that plugins listed **after** this one register are logged too. Mapping (`createLoggingHooks` `:563`), each only if its operation is enabled: `create`→`afterCreate`, `update`→`afterUpdate`, `delete`→`afterDelete`, `list`→`afterList`, `listRelated`→`afterListRelated`, `findById`→`afterFindById`, `action`→`afterAction`, `error`→`onError`, `reveal`→`onReveal` (KratosJs 5.4 masked fields, not in the default operations). `logReveal` is the one writer that **rethrows**: core shows a masked value only after `onReveal` finished, so a row that can't be written means no value.
 - **Media hooks** — only when `'media'` is enabled: `afterMediaUpload`, `afterMediaDelete`, `onMediaError` (`panel.registerMediaHooks`). Operations `media.upload` / `media.delete` / `media.error`.
 - **Auth events** (Gamnoid #11; `subscribeAuthEvents` `:377`) — when `'auth'` is enabled (default), `panel.getAuthService().on(name, …)` for each of `options.authEvents ?? AUTH_EVENTS` (`:142`: core's `signed_in`, `sign_in_failed`, `signed_out`, `challenge_passed/failed`, `session_revoked`, `token_created/revoked`, `identity_linked/unlinked`, `fresh_auth_passed/failed`, `password_reset_*`, `email_change_requested`, `email_changed`, and the 2FA plugin's `two_factor_*`). Row (`logAuthEvent` `:392`): `resource: 'auth'`, `operation: 'auth.<event>'`, `userId` = `actorId ?? userId`, `recordId` = the subject user (or the token id), `ip`, `data` = the payload minus `ip`/`userId`/`actorId`, through `redactValue`, `tokenId` kept as is, numeric counts under a `tokens` name (`session_revoked`'s `tokens`, `two_factor_reset`'s `tokensRevoked`) kept as numbers (their names say "token", so `redactValue` made them `'[redacted]'`; any other sensitive name, a numeric PIN say, stays redacted; E2 review), plus `subjectId`/`actorId` when they differ. `sign_in_failed` adds `identifier`: HMAC-SHA256 (32 hex) of the trimmed, lower-cased `email`/`username`/`identifier` of the request body (`getRequestContext().request.body`; core's auth routes run inside the request context), key `panel.deriveKey('logging:identifier')` (`identifierHash` `:424`).
 
@@ -46,6 +46,7 @@ Common columns (`common()`, `:598`): `resource` (slug), `recordId` (first id), `
 | delete             | `{ ids }`                                       | — (never records)                                                                                             |
 | list / listRelated | `{ count, params: listParams(params) }`         | `records`                                                                                                     |
 | action             | `{ action, ids }`                               | `formData`, `result` (`actionResult` `:508`: `download` → `{ filename, contentType, bytes }`, never the body) |
+| reveal             | `{ field, ids }` (never the value)              | —                                                                                                             |
 | error              | `{ operation, action? }` (the failed operation) | `input` (else `{ ids }`)                                                                                      |
 
 Values in `records`, `changes`, `formData`, `result`, `input` go through `redactValue` (`:451`) and `capped` (> 64 KB JSON → `'[truncated]'`, `MAX_VALUE_BYTES` `:242`).
@@ -57,7 +58,7 @@ Media rows: `recordId` = storage key; `data` = `{ filename, path, contentType, b
 ## Redaction and hashing
 
 - `isSensitiveField(name)`: lower-cased, `-`/`_` stripped; sensitive if exactly `pass|hash|salt`, ends with `otp|pin|cvv|cvc|ssn|iban|jwt`, or contains any of `SENSITIVE_PARTS` (`password`, `secret`, `token`, `apikey`, `cookie`, `authorization`, `totp`, `recoverycode`, `cardnumber`, …).
-- `redact(value)` (exported): deep copy, sensitive keys → `'[redacted]'`, `toJSON()` first, `Date` kept, > 8 levels → `'[truncated]'`. The plugin's own `redactValue` adds `redact.fields` (→ `'[redacted]'`) and `hashFields` (→ `hmac:<16 hex>`, HMAC-SHA256 with `deriveKey('logging:hash-fields')`, strings trimmed and lower-cased; an update's `{ from, to }` hashes both; without an auth secret → `'[redacted]'`). Names are compared without case, `-` and `_`.
+- `redact(value)` (exported): deep copy, sensitive keys → `'[redacted]'`, `toJSON()` first, `Date` kept, > 8 levels → `'[truncated]'`. The plugin's own `redactValue` adds the panel's masked fields (`maskedFieldNames()`, from core's internal `panel.masking.rowNamesOf()`, → `'[redacted]'`, `hashFields` wins), `redact.fields` (→ `'[redacted]'`) and `hashFields` (→ `hmac:<16 hex>`, HMAC-SHA256 with `deriveKey('logging:hash-fields')`, strings trimmed and lower-cased; an update's `{ from, to }` hashes both; without an auth secret → `'[redacted]'`). Names are compared without case, `-` and `_`.
 - `scrubSecrets(text)`: JWTs, `Bearer/Basic` creds, URL passwords, `kjs_…` personal access tokens, `key=value` pairs whose name is or **ends in** a secret word (`password|passwd|pwd|secret|token|api_key`, so `client_secret`, `id_token`, `refresh_token`, `accessToken`, `userPassword` too; plus `code`, `payload`), the same JSON keys with a string, object, array or scalar value (compound names: E2 review), and the duplicate value in Mongo/MySQL/PostgreSQL unique-constraint messages.
 
 ## Retention (Gamnoid #21)

@@ -23,6 +23,8 @@ const sq = {
 	'record.created': 'Regjistrimi u krijua me sukses',
 	'record.updated': 'Regjistrimi u përditësua me sukses',
 	'record.deleted': 'Regjistrimi u fshi me sukses',
+	'record.reveal_denied': 'Nuk keni leje ta shihni këtë vlerë',
+	'record.reveal_limit': 'E keni shfaqur këtë fushë shumë herë. Provoni përsëri më vonë.',
 	'request.ids_required': 'Lista e ids është e detyrueshme',
 
 	// Export.
@@ -143,11 +145,31 @@ const sq = {
 	'validation.type.object': 'Fusha "{label}" duhet të jetë objekt',
 	'validation.type.date': 'Fusha "{label}" duhet të jetë një datë e vlefshme',
 	'validation.readonly': 'Fusha "{label}" është vetëm për lexim',
+	'validation.masked': 'Fusha "{label}" përmban një vlerë të fshehur (••), jo një vlerë të vërtetë',
 	'validation.invalid_option': 'Fusha "{label}" ka një opsion të pavlefshëm',
 	'record.deleted_count': '{count} regjistrim(e) u fshinë me sukses',
 	'auth.provider_not_found': 'Ofruesi "{provider}" nuk u gjet',
 	'auth.provider_no_oauth': 'Ofruesi "{provider}" nuk mbështet OAuth',
 	'auth.provider_no_oauth_callback': 'Ofruesi "{provider}" nuk mbështet OAuth callback',
+	// The pages of auth({ oauthServer })
+	'oauth.consent_title': '{client} dëshiron të përdorë llogarinë tuaj',
+	'oauth.consent_user': 'Jeni identifikuar si {user}. Nëse e lejoni, {client} do të mund të:',
+	'oauth.consent_warning':
+		'Lejojeni vetëm nëse e keni nisur vetë identifikimin nga {client}. Mund ta shkëputni në çdo kohë.',
+	'oauth.allow_button': 'Lejo',
+	'oauth.deny_button': 'Anulo',
+	'oauth.signin_title': 'Identifikohuni përsëri për të lidhur {client}',
+	'oauth.signin_text':
+		'Jeni identifikuar prej një kohe. Për të mbrojtur llogarinë tuaj, identifikohuni përsëri para se të lidhni një aplikacion.',
+	'oauth.signin_button': 'Identifikohu përsëri',
+	'oauth.error_title': 'Ky aplikacion nuk mund të lidhet',
+	'oauth.error_client':
+		'Aplikacioni nuk njihet këtu. Kthehuni te aplikacioni dhe provoni përsëri, ose përditësojeni.',
+	'oauth.error_redirect': 'Aplikacioni kërkoi përgjigje në një adresë që nuk është e regjistruar për të.',
+	'oauth.error_decision': 'Përgjigjja nuk u kuptua. Kthehuni te aplikacioni dhe provoni përsëri.',
+	'oauth.error_too_long': 'Kërkesa e aplikacionit është shumë e gjatë.',
+	'oauth.error_server': 'Diçka shkoi keq këtu. Kthehuni te aplikacioni dhe provoni përsëri më vonë.',
+	'oauth.app_not_connected': 'Ky aplikacion nuk është i lidhur',
 	'search.failed': 'Kërkimi global dështoi',
 
 	// Background jobs.

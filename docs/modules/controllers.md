@@ -19,7 +19,9 @@ These are the HTTP handlers behind the panel's JSON API: resource schemas, CRUD,
 - `src/panel/controllers/utils.ts`: `getPanelResource(req)` throws if `resolveResource` did not run.
 - `src/panel/access.ts`: `getFilteredCapabilities`, `getFilteredCapabilitiesBySlug`, `checkOperationAccess`.
 - `src/panel/recordAccess.ts`: `applyUserFormSchema`, `filterRecordFor`, `authorizeRecordIds`.
-- `src/panel/listQuery.ts`: `sanitizeListQuery`, `listedFields`, `DEFAULT_MAX_PER_PAGE`.
+- `src/panel/listQuery.ts`: `sanitizeListQuery`, `listedFields`, `listSearch` (search fields and modes without the columns hidden from the user and without masked fields; lists and relation lists), `DEFAULT_MAX_PER_PAGE`.
+- `src/panel/masking.ts`: `PanelMasking` (`panel.masking`), `static maskedFields` for every answer, query, write and the start check.
+- `src/panel/controllers/RevealController.ts`: `POST /:resource/reveal`.
 - `src/panel/export.ts`: the `Exporter`, `ExportContext` and `ExportResult` types.
 - `src/panel/request.ts`: deprecated v1 aliases `KratosJsRequest`, `KratosJsResponse` and `KratosJsRequestHandler`.
 - `src/panel/enrichFormSchema.ts`: `enrichFormSchemaRelationships` and `buildEntityResourceSlugMap`.
@@ -70,6 +72,8 @@ Every route runs the same chain (`pipeline.ts:144-171`): ORM context → locale 
 | POST   | `/:resource/bulk-delete`                          | `CrudController.handleDelete` (`{ ids }`)                     | req + resource | `canDelete`, find hooks, `dataFilter('delete')`                                                                                                                                                          |
 | POST   | `/:resource/actions`                              | `CrudController.handleAction`                                 | req + resource | `canView` (+ `canEdit` for `.writes()`), declared in the filtered table, `actionAccessCheck`, `dataFilter('action', { action })` on targets, `visible`/`disabled` per target                             |
 
+`POST /:resource/reveal` → `RevealController.handleReveal` (`{ id, field }`), see "Masked fields".
+
 A "resource" route answers 404 `resource_not_found` for an unknown slug (`pipeline.ts:111-127`).
 
 ## Access layer
@@ -103,6 +107,19 @@ A "resource" route answers 404 `resource_not_found` for an unknown slug (`pipeli
 `DataOperation` also contains `'create'` and `'read'` (`PanelHooks.ts`), but no controller passes either. `'action'` and `'export'` are new in 5.0 (Gamnoid #31, #12).
 
 **`requireSearch()` tables** (Gamnoid #17): list, relation list and export without a `search` (and without a key filter `filters.id`/`_id`, how a relation select loads the records it shows: `searchGiven()` in `listQuery.ts`) answer `needsSearchAnswer(perPage)` (`listQuery.ts`: `{ data: [], pagination: { total: 0, … }, needsSearch: true }`) before any hook or read; export sends an empty file. `buildListParams`, the relation list and global search pass `searchModes` from `searchModesOf(tableSchema)`.
+
+## Masked fields (`src/panel/masking.ts`, 5.4)
+
+`static maskedFields` on a resource; `panel.masking` applies them. A mask belongs to the **entity** (and its inheritance family): other resources on it and related records inside other rows get it; `false` opts a resource out for its own rows only.
+
+- **Where**: the controllers call `masking.rows()` / `row()` after `dataFilter` and `onRead` and **before** formatters, titles and media, so everything computed for the answer sees the mask. A formatter of the masked column itself does not run (`skip` in `dataFormatters.ts`). A new endpoint that sends records must do the same.
+- **Copies**: rows are copied, never changed. Rows carry a property also under MikroORM's `serializedName`. Targets of relations are resolved with `getMetadata().find(target.class)`: `prop.targetMeta` is another object than the storage's.
+- **Queries**: `masking.table()` strips sort, search, filters, constraints and `defaultSort` on masked paths before `sanitizeListQuery`; `search: 'exact'` on the mask allows a whole-value search. `masking.assertFilters()` (after it) refuses a custom filter's object that reaches a masked field (`{ customer: { email } }`). A masked property is known by its name, its `serializedName` and its column name (`rowNames`).
+- **ORM objects**: an entity, Collection or Reference is made plain with its own `toJSON()` before it is copied (a spread would send `hidden` properties), and one a hook attached under any name is masked by its own entity.
+- **Writes**: `guardWrite(registered, data, stored)` drops the field's own mask and refuses any other text with `••` (400, rule `masked`), on create, update, relation create and action form data. `dropUnchanged` is its first half (it also takes the masks out of a related record sent with its key); an action's form data goes through it before validation. `Resource.update` hands the stored values of masked fields left out to `SchemaValidator.validateUpdate(…, unsent)`, for the rules' conditions only.
+- **Start check**: `assertConfiguration()` (in `start()`, after `initializeOrm()`) refuses a mask that would not hold: unknown or non-scalar property, primary key, two different masks, sortable/searchable/filter/grouping on it, a file/rich editor/repeater field, a relation keyed by it, a relation serializer, `reveal` without `onReveal`.
+- **Schemas** carry `masked: true | { reveal: { ttl } }` per user (`describe`).
+- **Reveal** (`RevealController`): signed in → `canView` → the field has a `reveal` → `actionAccessCheck('reveal:<field>')` → the user sees the field in their table or form → fresh auth → counters in the **auth store** (all instances) → `findById` + `dataFilter` → `runOnReveal` → `{ value, expiresIn }`, `no-store`. Codes: `reveal_denied` 403, `reveal_limit` 429 with `Retry-After`.
 
 ## List query parsing (`listQuery.ts:104-179`)
 
@@ -158,3 +175,4 @@ Run one file with `npx vitest run test/<name>.test.ts`.
 - 5.0: `dataOperations`, `onReadHook`, `scopeChannel`, `scopeHook` (every read path + update/delete under the `scope` hook), `hooksSeeStoredRows` (incl. hidden/lazy secrets never reach hooks), `listTotalApproximate`, `readOnlyResource`, `searchModes`.
 - `exportVisibleColumns.test.ts`, `perfBatchRecords.test.ts`, `findManyIds.test.ts`, `perfTableWidgets.test.ts`, `perfSimplePagination.test.ts`, `perfRelationFilters.test.ts`, `perfListProjection.test.ts`, `perfResourceBuilds.test.ts`.
 - `formSchemaRelationships.test.ts` (enrich), `controllerErrors.test.ts`, `panelHttp.test.ts` (the route pipeline, custom-route precedence), `mediaController.test.ts`, `panelUploadMedia.test.ts` (media, see `media.md`).
+- `maskedFields.test.ts` (5.4): no masked value in any endpoint's answer, queries, writes, reveal, limits, the start check; the client half is `packages/kratosjs-react/src/masked/masked.test.tsx`.

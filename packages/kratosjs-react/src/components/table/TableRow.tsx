@@ -6,6 +6,8 @@ import { TableActionsDropdown } from './TableActionsDropdown';
 import { Checkbox } from '../Checkbox';
 import { PillButton } from '../ui/PillButton';
 import { translate } from '../../i18n/activeLocale';
+import { MaskedValue } from '../../masked/MaskedValue';
+import { isMask } from '../../masked/MaskedRecord';
 import { Slot } from '../../slots/Slot';
 
 interface TableRowProps {
@@ -93,6 +95,23 @@ export const TableRow = React.memo(function TableRow({
 					return (
 						<td key={column.name} className="px-4 py-3 text-sm text-fg-secondary" style={widthStyle}>
 							Unknown column type: {column.type}
+						</td>
+					);
+				}
+
+				if (column.masked && isMask(row[column.name])) {
+					return (
+						<td
+							key={column.name}
+							className="px-4 py-3 text-sm text-fg whitespace-nowrap"
+							style={widthStyle}>
+							<MaskedValue
+								mask={row[column.name]}
+								field={column.name}
+								label={column.label}
+								masked={column.masked}
+								recordId={rowId}
+							/>
 						</td>
 					);
 				}

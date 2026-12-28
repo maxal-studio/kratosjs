@@ -263,6 +263,7 @@ export function ViewModal({
 											recordData={view.recordData}
 											apiBaseUrl={apiBaseUrl}
 											resourceSlug={resourceSlug}
+											recordId={recordId}
 										/>
 										<Slot
 											name="detail.afterDetails"

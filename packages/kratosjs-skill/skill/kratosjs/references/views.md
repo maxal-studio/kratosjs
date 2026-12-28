@@ -54,6 +54,8 @@ middleware. Opt into cross-cutting concerns with exported middleware:
 
 **Public site only:** `Panel.make('web').viewsOnly()` serves views, app and plugin routes (+ `/auth/*` when `auth()` is set) — no resource API, no admin client, no catch-all, no bundled `/assets`. `console.log(panel.printRoutes())` after `start()` prints `GET /hello (app)` lines.
 
+**Pages without JavaScript:** `reply.view('Terms', props, { hydrate: false })` answers plain HTML + stylesheets: no page data, module script or preload, so `contentSecurityPolicy: "default-src 'none'; style-src 'self'; form-action 'self'"` works. Forms are plain `<form method="post">` to a `{ body: 'form' }` route with `<input type="hidden" name="_csrf" value={csrfToken}>`; an anonymous form needs `{ hydrate: false, csrf: true }` (a signed-in page has the token anyway). Errors: `reply.back({ errors })`, or re-render with a 422 to keep the typed values; after success `reply.redirect(url, 303)`. No handlers, state, effects, `useForm` or `<Link method="post">` in such a page; no `style={{}}` under a strict `style-src`. Link to it with `<a href>`. Props never leave the server, the page's code does.
+
 ## Client (kratosjs-react `/views` + `/server`)
 
 App owns `views.html` (shell with `<!--kratos-head-->`, `<!--kratos-app-->`,

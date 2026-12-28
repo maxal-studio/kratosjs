@@ -12,6 +12,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 import type { KratosReply, KratosRequest } from '../http/types.js';
 import { HttpError, TooManyRequestsError, BadRequestError, ConflictError } from '../http/HttpError.js';
 import { sendError } from '../http/errors.js';
+import { refuseRequest } from '../http/pageErrors.js';
 import { isUnsafeMethod, writeOrigin } from '../http/crossSite.js';
 import { t } from '../i18n/serverT.js';
 import { getLogger } from '../http/logger.js';
@@ -38,6 +39,9 @@ import { isPasswordMethod, MAX_PASSWORD_BYTES } from './signin/password.js';
 import { emailCodeInternals } from './signin/emailCode.js';
 import { oauthInternals } from './signin/oauth/index.js';
 import { OAuthFlows } from './oauthFlows.js';
+import { OAuthServer, type OAuthGrantInfo } from './oauthServer/OAuthServer.js';
+import type { ResolvedOAuthServer } from './oauthServer/options.js';
+import type { OAuthServerStore } from './oauthServer/store.js';
 import {
 	NOT_A_CONFIRMATION,
 	resolveFreshAuth,
@@ -89,6 +93,8 @@ export interface AuthServiceOptions {
 	freshAuth?: FreshAuthConfig;
 	/** Wrong answers per user per factor (password, totp, ...): default 10 in 15 minutes. */
 	factorAttempts?: { max?: number; windowSeconds?: number };
+	/** `auth({ oauthServer })`, checked, and where it keeps its grants. */
+	oauthServer?: { config: ResolvedOAuthServer; store: OAuthServerStore };
 	now?: () => number;
 	getEm: () => any;
 	getBasePath: () => string;
@@ -119,6 +125,14 @@ export interface CreatedToken {
 	name: string;
 	abilities: string[];
 	expiresAt: Date | null;
+}
+
+/** How many of a user's credentials were ended. */
+export interface RevokedCredentials {
+	sessions: number;
+	tokens: number;
+	/** Apps signed out, with `auth({ oauthServer })`. */
+	connectedApps?: number;
 }
 
 export interface UserRef {
@@ -157,6 +171,8 @@ export class AuthService {
 	private oauthFlowsInstance?: OAuthFlows;
 	/** One attempt budget per user per factor, shared by sign-in, challenges and `/auth/confirm`. */
 	readonly factors: FactorBudget;
+	/** The OAuth server's grants, with `auth({ oauthServer })`. @internal */
+	readonly oauthServer?: OAuthServer;
 
 	constructor(private readonly options: AuthServiceOptions) {
 		this.now = options.now ?? (() => Date.now());
@@ -208,6 +224,19 @@ export class AuthService {
 				);
 			}
 			if (typeof value === 'object') resolveFreshAuth(value, options.freshAuth?.within ?? '5m');
+		}
+		if (options.oauthServer) {
+			const { config, store } = options.oauthServer;
+			const users = options.users[config.guard.users];
+			this.oauthServer = new OAuthServer({
+				config,
+				store,
+				users,
+				keys: options.keys,
+				events: this.events,
+				loadUser: id => this.loadUser(users, id),
+				now: this.now,
+			});
 		}
 		this.challengeLimiter = new ChallengeAttemptLimiter(
 			options.challengeAttempts,
@@ -263,33 +292,29 @@ export class AuthService {
 
 	/**
 	 * End every session of a user (all guards of their source) and, unless `{ tokens: false }`,
-	 * every personal access token. Takes effect on the user's next request.
+	 * every personal access token and connected app. Takes effect on the user's next request.
 	 */
-	async revokeSessions(
-		user: UserRef,
-		options: { tokens?: boolean } = {},
-	): Promise<{ sessions: number; tokens: number }> {
+	async revokeSessions(user: UserRef, options: { tokens?: boolean } = {}): Promise<RevokedCredentials> {
 		const { source, id } = this.ref(user);
 		const sessions = await this.options.store.sessions.deleteForUser(source, id);
 		const tokens = options.tokens === false ? 0 : await this.options.store.tokens.deleteForUser(source, id);
+		// After the sessions: an app being approved now checks its session again
+		const apps = await this.endConnectedApps(source, id, options.tokens !== false);
 		this.dropCachedUser(source, id);
-		await this.events.emit('session_revoked', { userSource: source, userId: id, sessions, tokens });
-		return { sessions, tokens };
+		await this.events.emit('session_revoked', { userSource: source, userId: id, sessions, tokens, ...apps });
+		return { sessions, tokens, ...apps };
 	}
 
 	/**
 	 * End every session of the request's user except the request's own ("sign out my other
 	 * devices", after a password change): the current session is the one whose id the request
 	 * presented, never matched by time. Pending sign-ins and OAuth flows of the user end too.
-	 * Personal access tokens are kept unless `{ tokens: true }`. Takes effect on those sessions'
+	 * Personal access tokens and connected apps are kept unless `{ tokens: true }`. Takes effect on those sessions'
 	 * next request. A request without a session (a token, signed out) answers 401
 	 * `missing_credentials`; a session renewed by another request a moment ago (an id in its
 	 * 10 s grace) answers 409 `session_rotated`, since its successor would otherwise end too.
 	 */
-	async revokeOtherSessions(
-		req: KratosRequest,
-		options: { tokens?: boolean } = {},
-	): Promise<{ sessions: number; tokens: number }> {
+	async revokeOtherSessions(req: KratosRequest, options: { tokens?: boolean } = {}): Promise<RevokedCredentials> {
 		const handle = sessionHandleOf(req);
 		const auth = req.auth;
 		if (!handle || !auth?.session) {
@@ -302,25 +327,32 @@ export class AuthService {
 		const id = String(auth.user.id);
 		const sessions = await this.options.store.sessions.deleteForUser(source, id, { exceptIdHash: handle.idHash });
 		const tokens = options.tokens === true ? await this.options.store.tokens.deleteForUser(source, id) : 0;
+		const apps = await this.endConnectedApps(source, id, options.tokens === true);
 		this.dropCachedUser(source, id);
-		if (sessions + tokens > 0) {
-			await this.events.emit('session_revoked', { userSource: source, userId: id, sessions, tokens });
+		if (sessions + tokens + (apps.connectedApps ?? 0) > 0) {
+			await this.events.emit('session_revoked', { userSource: source, userId: id, sessions, tokens, ...apps });
 		}
-		return { sessions, tokens };
+		return { sessions, tokens, ...apps };
 	}
 
 	/**
-	 * Remove everything the store keeps about a user (sessions, tokens, linked identities), for
-	 * a user your own code deletes. Deleting a user through its resource does this already.
+	 * Remove everything the store keeps about a user (sessions, tokens, connected apps, linked
+	 * identities), for a user your own code deletes. Deleting a user through its resource does this already.
 	 */
 	async forgetUser(user: UserRef): Promise<void> {
 		const { source, id } = this.ref(user);
 		// One store call (one transaction on SQL): a crash never leaves a live session behind
 		const { sessions, tokens } = await this.options.store.deleteUser(source, id);
+		const apps = await this.endConnectedApps(source, id, true);
 		this.dropCachedUser(source, id);
-		if (sessions + tokens > 0) {
-			await this.events.emit('session_revoked', { userSource: source, userId: id, sessions, tokens });
+		if (sessions + tokens + (apps.connectedApps ?? 0) > 0) {
+			await this.events.emit('session_revoked', { userSource: source, userId: id, sessions, tokens, ...apps });
 		}
+	}
+
+	private async endConnectedApps(source: string, id: string, end: boolean): Promise<{ connectedApps?: number }> {
+		if (!this.oauthServer) return {};
+		return { connectedApps: end ? await this.oauthServer.endForUser(source, id) : 0 };
 	}
 
 	/**
@@ -382,7 +414,7 @@ export class AuthService {
 		/** Revoke one token. With `user`, only if it is that user's (a user revoking their own). */
 		revoke: async (tokenId: string, user?: UserRef): Promise<boolean> => {
 			const row = await this.options.store.tokens.find(tokenId);
-			if (!row) return false;
+			if (!row) return this.revokeGrant(tokenId, user);
 			if (user) {
 				const { source, id } = this.ref(user);
 				if (row.userSource !== source || row.userId !== id) return false;
@@ -397,6 +429,33 @@ export class AuthService {
 			return true;
 		},
 	};
+
+	/** The apps users let act for them (`auth({ oauthServer })`). */
+	readonly oauth = {
+		grants: {
+			/** A user's connected apps, newest first. `users` defaults to the source of the access tokens. */
+			list: async (user: UserRef): Promise<OAuthGrantInfo[]> => {
+				const oauth = this.requireOAuthServer();
+				return (user.users ?? oauth.userSource) === oauth.userSource ? oauth.list(String(user.id)) : [];
+			},
+			/** Sign a connected app out. With `user`, only if it is that user's. */
+			revoke: async (grantId: string, user?: UserRef): Promise<boolean> => {
+				this.requireOAuthServer();
+				return this.revokeGrant(grantId, user);
+			},
+		},
+	};
+
+	private requireOAuthServer(): OAuthServer {
+		if (!this.oauthServer) throw new Error('[kratosjs] panel.auth().oauth needs auth({ oauthServer }).');
+		return this.oauthServer;
+	}
+
+	private async revokeGrant(id: string, user?: UserRef): Promise<boolean> {
+		const oauth = this.oauthServer;
+		if (!oauth || (user && (user.users ?? oauth.userSource) !== oauth.userSource)) return false;
+		return oauth.revoke(id, user ? String(user.id) : undefined);
+	}
 
 	// ========================================================================
 	// Extension registries
@@ -500,7 +559,7 @@ export class AuthService {
 				continue;
 			}
 			// A write that a cookie authenticates: same site and the session's CSRF token
-			if (isUnsafeMethod(req.method) && !this.checkCsrf(req, reply, result.handle)) return false;
+			if (isUnsafeMethod(req.method) && !(await this.checkCsrf(req, reply, result.handle))) return false;
 			setSessionHandle(req, result.handle);
 			setAuth(req, result.auth);
 			return this.checkAbilities(req, reply, requirement);
@@ -532,9 +591,9 @@ export class AuthService {
 	 * `cross_site_request` from another site or without `Origin`/`Sec-Fetch-Site`, 419
 	 * `csrf_mismatch` without the right token (`X-Kratos-CSRF`, or `_csrf` on a form route).
 	 */
-	private checkCsrf(req: KratosRequest, reply: KratosReply, handle: SessionHandle | null): boolean {
+	private async checkCsrf(req: KratosRequest, reply: KratosReply, handle: SessionHandle | null): Promise<boolean> {
 		if (writeOrigin(req, this.options.getTrustedOrigins()) !== 'same') {
-			authFailure(
+			await refuseRequest(
 				reply,
 				req,
 				new HttpError(403, t('core:auth.cross_site_request'), { code: 'cross_site_request' }),
@@ -542,7 +601,11 @@ export class AuthService {
 			return false;
 		}
 		if (!this.csrfTokenMatches(req, handle)) {
-			authFailure(reply, req, new HttpError(419, t('core:auth.csrf_mismatch'), { code: 'csrf_mismatch' }));
+			await refuseRequest(
+				reply,
+				req,
+				new HttpError(419, t('core:auth.csrf_mismatch'), { code: 'csrf_mismatch' }),
+			);
 			return false;
 		}
 		return true;
@@ -711,9 +774,12 @@ export class AuthService {
 		const [prefix, id, secret] = parts;
 		const candidates = guards.filter(guard => guard.prefix === prefix);
 		if (candidates.length === 0 || !/^[A-Za-z0-9]{20}$/.test(id) || !/^[A-Za-z0-9]{40}$/.test(secret)) return null;
-		const row = await this.options.store.tokens.find(id);
-		if (!row) return null;
-		const guard = candidates.find(candidate => candidate.name === row.guard);
+		// The OAuth server's guard has its tokens with its grants, and no others
+		const connected = candidates.some(guard => guard.name === this.oauthServer?.guard.name);
+		const personal = candidates.filter(guard => guard.name !== this.oauthServer?.guard.name);
+		const row = personal.length > 0 ? await this.options.store.tokens.find(id) : null;
+		if (!row) return connected ? this.oauthServer!.authenticate(id, secret) : null;
+		const guard = personal.find(candidate => candidate.name === row.guard);
 		if (!guard) return null;
 		if (!this.options.keys.verify('auth:tokens', secret, row.secretHash)) return null;
 		const now = this.now();
@@ -1240,7 +1306,7 @@ export class AuthService {
 		const ctx = this.hookContext(req, guard, 'unknown');
 		const result = await this.authenticateSession(req, guard);
 		const session = typeof result === 'object' ? result : null;
-		if (session && !this.checkCsrf(req, reply, session.handle)) return false;
+		if (session && !(await this.checkCsrf(req, reply, session.handle))) return false;
 		if (!session && writeOrigin(req, this.options.getTrustedOrigins()) === 'cross') {
 			authFailure(
 				reply,
@@ -1377,6 +1443,14 @@ export class AuthService {
 			code: 'fresh_auth_required',
 			details: { methods: available.map(describeConfirmMethod), within },
 		});
+	}
+
+	/** Whether a new sign-in can satisfy an operation (`signInCounts` and the operation's `methods`). @internal */
+	signInCanConfirm(action: string): boolean {
+		const methods = this.freshAuthRequirement(action)?.methods;
+		const counts = this.options.freshAuth?.signInCounts ?? true;
+		if (!methods || counts === true) return true;
+		return counts !== false && methods.some(method => counts.includes(method));
 	}
 
 	private isFresh(confirmations: Record<string, number> | undefined, requirement: ResolvedFreshAuth): boolean {
@@ -1729,8 +1803,15 @@ export class AuthService {
 	// ========================================================================
 
 	private async createToken(input: CreateTokenInput): Promise<CreatedToken> {
+		const reserved = this.oauthServer?.guard.name;
+		if (reserved !== undefined && input.guard === reserved) {
+			throw new Error(
+				`[kratosjs] tokens.create: "${reserved}" is the token guard of auth({ oauthServer }). Its tokens come ` +
+					'from a sign-in only: use another token guard for personal access tokens.',
+			);
+		}
 		const tokenGuards = Object.values(this.options.guards).filter(
-			(guard): guard is ResolvedTokenGuard => guard.kind === 'token',
+			(guard): guard is ResolvedTokenGuard => guard.kind === 'token' && guard.name !== reserved,
 		);
 		const guard = input.guard
 			? tokenGuards.find(candidate => candidate.name === input.guard)
@@ -1749,6 +1830,13 @@ export class AuthService {
 		}
 		const source = this.options.users[guard.users];
 		const reqAuth = input.req?.auth;
+		if (reqAuth?.token?.clientId !== undefined) {
+			// A personal token would go on working after the user disconnected the app
+			throw new HttpError(403, t('core:auth.fresh_auth_required'), {
+				code: 'fresh_auth_required',
+				details: { methods: [], reason: 'token' },
+			});
+		}
 		// Minting a credential from a request needs a recent sign-in or confirmation (Gamnoid #8)
 		if (input.req) await this.assertFreshAuth(input.req, 'tokens.create');
 		if (reqAuth && reqAuth.userSource !== source.name) {
@@ -1879,6 +1967,7 @@ export class AuthService {
 	private clearSessionCookie(req: KratosRequest, reply: KratosReply, guard: ResolvedSessionGuard): void {
 		const name = this.cookieName(req, guard.cookieName, guard);
 		delete req.cookies[name];
+		clearedSessions.add(req);
 		reply.clearCookie(name, { path: '/', ...(guard.domain ? { domain: guard.domain } : {}) });
 	}
 
@@ -1972,6 +2061,13 @@ function stepMs(challenge: AuthChallengeProvider | undefined): number {
 function setAuth(req: KratosRequest, auth: RequestAuth): void {
 	req.auth = auth;
 	req.authUser = auth.user;
+}
+
+const clearedSessions = new WeakSet<KratosRequest>();
+
+/** Whether this request's answer clears a session cookie (no shared cache may keep it). @internal */
+export function clearedSession(req: KratosRequest): boolean {
+	return clearedSessions.has(req);
 }
 
 function setSessionHandle(req: KratosRequest, handle: SessionHandle): void {

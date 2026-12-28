@@ -8,6 +8,7 @@ export { createTestClient } from './testClient';
 export type { TestClient, TestResponse, TestRequestOptions, TestLoginCredentials, TestSession } from './testClient';
 // Auth for tests: a store and a user source that need no database
 export { MemoryAuthStore } from '../../auth/store/memory';
+export { MemoryOAuthServerStore } from '../../auth/oauthServer/memoryStore';
 export { memoryUsers } from '../../auth/users';
 export type { MemoryUser, MemoryUsersOptions, MemoryUserSource } from '../../auth/users';
 export { runAuthStoreContract } from '../../auth/store/contract';

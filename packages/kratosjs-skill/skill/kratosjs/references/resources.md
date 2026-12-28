@@ -64,10 +64,32 @@ Register it on the panel: `.resources([ProductResource])`.
 | `handlers`                                        | `ResourceHandlers`             | v5: `{ create?, update?, delete? }` replace the save, inside `em.transactional`; hooks still run. `create` must return the record. |
 | `globallySearchable`                              | `boolean`                      | v5: `false` keeps the resource out of global search.                                                                               |
 | `navigationBadgeTtl`                              | `number` (seconds)             | Cache `getNavigationBadge()` per user+locale; a write to the resource drops it.                                                    |
+| `maskedFields`                                    | `MaskedFields`                 | v5.4: `{ email: mask.email() }`: the panel sends `j••••••@example.com` instead of the value; see "Masked fields" below.            |
 
 After writes outside the panel (jobs, your own routes) drop cached badges with `panel.invalidateNavigationBadges(slug?)` (no slug = all). Pages take `navigationBadgeTtl` too.
 
 > **Note:** the current search config member is `globallySearchableAttributes`, not `searchableColumns`. Per-column search is enabled with `.searchable()` on a `TextColumn` (see `references/tables.md`). Global search, relation panels and exports apply the same access as the resource routes (capabilities + `dataFilter`); global search returns only table columns, and `POST /:slug/export` runs as one of the table's `exportsTo(format)` actions.
+
+## Masked fields (v5.4)
+
+```ts
+import { mask } from '@maxal_studio/kratosjs';
+
+static maskedFields = {
+	email: mask.email({ reveal: { ttl: '60s' } }), // j••••••@example.com + an eye button
+	iban: mask.last(4), // ••••••1234
+	taxId: mask.all(), // also mask.using(value => `${value.slice(0, 2)}••••`)
+};
+static hooks() {
+	return { onReveal: [async ({ user, field, recordId, em }) => { /* write the audit row, never the value */ }] };
+}
+```
+
+- A mask belongs to the **entity**: every resource on it shows the mask, and related records in other resources' rows too. A resource opts out for its own rows with `{ email: false }`.
+- Formatters, titles, exports and global search get the mask; hooks, actions, widgets, routes and jobs read real values: `mask.apply(CustomerResource, records)` masks copies before you send them.
+- `reveal: true | { ttl, freshAuth, limit }` needs an `onReveal` hook (or `'reveal'` in the logging plugin's `operations`), otherwise the panel refuses to start. The access name is `reveal:<field>` (`registerActionAccessCheckHook`, permissions plugin).
+- **Do not** make a masked column `sortable()`, `searchable()`, a filter, `defaultSort` or part of `groupBy`: the start fails and says so. A search by the whole value: `mask.email({ search: 'exact' })` + `.searchable()`.
+- Only plain values (text, number, date); no primary key, relation, JSON or list. In the edit form the field is sent only after "Change"; never write code that sends a mask back.
 
 ## Static builder methods
 

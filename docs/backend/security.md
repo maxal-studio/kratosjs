@@ -47,6 +47,9 @@ frame-ancestors 'none'` on API answers and files, and on HTML (the admin client,
 - **API tokens only where you open them**: personal access tokens are hashed at rest, carry
   abilities and expire, and only routes with `{ guard: 'api' }` accept them, never the admin
   API. See [API tokens](/authentication/overview#api-tokens).
+- **Your own apps never see a password**: with the [OAuth server](/authentication/oauth-server) they sign in through the
+  browser, only at the addresses you registered, with PKCE and refresh tokens that work once; a stolen one that is used
+  a second time signs the app out.
 - **Only what the form and table declare**: create and update save only the form's fields
   (`disabled()`, `readOnly()` and `hidden()` fields and fields a plugin locks are dropped unless
   `.dehydrated()`), select values must be among the options, lists filter and sort only by
@@ -70,6 +73,8 @@ frame-ancestors 'none'` on API answers and files, and on HTML (the admin client,
   [permissions plugin](/plugins/official) decide what each user may see and change. Several action
   access hooks add up (yours and the plugin's): all must allow the action. Of the other hooks a
   panel holds one each, and the last one registered wins.
+- **Which values staff should not see on every screen**: mask emails, phone numbers and account numbers with
+  [`static maskedFields`](/resources/masked-fields); a permitted user can look at one for a short time, and it is logged.
 - **Rate limits on your own routes**: `panel.route(..., { rateLimit: { limit, windowSeconds } })`
   ([API Routes](/backend/api-routes)).
 - **What your pages load from elsewhere**: the default policy allows this origin and your

@@ -207,7 +207,14 @@ export interface RequestAuth {
 	/** The session, for a session guard (its id is never exposed). */
 	session?: { expiresAt: Date; absoluteExpiresAt: Date; createdAt: Date; confirmations: Record<string, number> };
 	/** The personal access token, for a token guard. */
-	token?: { id: string; name: string; abilities: string[]; expiresAt: Date | null };
+	token?: {
+		id: string;
+		name: string;
+		abilities: string[];
+		expiresAt: Date | null;
+		/** The app the token was issued to, for an access token of the OAuth server. */
+		clientId?: string;
+	};
 	/**
 	 * Whether the request may do `ability`: a session may do everything; a token only what it
 	 * was granted (`'*'` grants everything, only when granted explicitly).

@@ -4,6 +4,7 @@ import type { Panel } from './Panel';
 import type { DataAdapter } from './adapters/database/DataAdapter';
 import type { ActionHandler, NavigationBadge } from './panel/types';
 import type { RelationConfig, SerializedRelation, ResourceHooks, ResourceHandlers } from './resource/types';
+import type { MaskedFields } from './resource/mask';
 import type { Widget } from './widgets/Widget';
 import type { RequestContext } from './RequestContext';
 import { getRequestContext } from './RequestContextStorage';
@@ -95,6 +96,19 @@ export abstract class BaseResource {
 	 * Used in Edit and View modals to display titles like "Editing [title]" or "View [title]"
 	 */
 	static recordTitleAttribute?: string | ((record: any) => string);
+
+	/**
+	 * Fields whose value never leaves the server: every answer of the panel (lists, records,
+	 * titles, search, exports, relations) carries a mask instead, and a user with permission may
+	 * look at one value for a short time, which `onReveal` hooks record. A mask belongs to the
+	 * entity: other resources on it, and records related to it, are masked too (`email: false`
+	 * opts a resource out).
+	 *
+	 * ```ts
+	 * static maskedFields = { email: mask.email({ reveal: true }), iban: mask.last(4) };
+	 * ```
+	 */
+	static maskedFields?: MaskedFields;
 
 	/**
 	 * Array of field names to search globally across all resources

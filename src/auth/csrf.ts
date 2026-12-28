@@ -9,7 +9,7 @@
 import { randomBytes } from 'node:crypto';
 import type { KratosReply, KratosRequest } from '../http/types.js';
 import { HttpError } from '../http/HttpError.js';
-import { sendError } from '../http/errors.js';
+import { refuseRequest } from '../http/pageErrors.js';
 import { isUnsafeMethod, writeOrigin } from '../http/crossSite.js';
 import { t } from '../i18n/serverT.js';
 import { AuthKeys } from './keys.js';
@@ -85,24 +85,23 @@ export class FlowCsrf {
 	 * The Origin check and the flow token on a write (a panel without `auth()`). Answers the
 	 * refusal itself and returns false.
 	 */
-	verify(req: KratosRequest, reply: KratosReply, trustedOrigins: string[] | '*'): boolean {
+	async verify(req: KratosRequest, reply: KratosReply, trustedOrigins: string[] | '*'): Promise<boolean> {
 		if (!isUnsafeMethod(req.method)) return true;
 		if (writeOrigin(req, trustedOrigins) !== 'same') {
-			sendError(
+			await refuseRequest(
 				reply,
-				new HttpError(403, t('core:auth.cross_site_request'), { code: 'cross_site_request' }),
 				req,
-				{
-					legacyErrorField: true,
-				},
+				new HttpError(403, t('core:auth.cross_site_request'), { code: 'cross_site_request' }),
 			);
 			return false;
 		}
 		const submitted = submittedCsrfToken(req);
 		if (!submitted || !this.matches(req, submitted)) {
-			sendError(reply, new HttpError(419, t('core:auth.csrf_mismatch'), { code: 'csrf_mismatch' }), req, {
-				legacyErrorField: true,
-			});
+			await refuseRequest(
+				reply,
+				req,
+				new HttpError(419, t('core:auth.csrf_mismatch'), { code: 'csrf_mismatch' }),
+			);
 			return false;
 		}
 		return true;

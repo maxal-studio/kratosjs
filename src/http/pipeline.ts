@@ -7,10 +7,12 @@ import { requestContextStorage } from '../RequestContextStorage';
 import { buildRequestContext, withEm } from './context';
 import { authStep } from '../auth/middleware';
 import { authRouteDefinitions } from '../auth/routes';
+import { connectedAppsRoutes, oauthServerRoutes, type OAuthRoutesContext } from '../auth/oauthServer/routes';
 import { SchemaController } from '../panel/controllers/SchemaController';
 import { CrudController } from '../panel/controllers/CrudController';
 import { RelationController } from '../panel/controllers/RelationController';
 import { MediaController } from '../panel/controllers/MediaController';
+import { RevealController } from '../panel/controllers/RevealController';
 import { SearchController } from '../panel/controllers/SearchController';
 import { PageController } from '../panel/controllers/PageController';
 import { t } from '../i18n/serverT';
@@ -181,7 +183,27 @@ export function buildPanelRouteTable(panel: Panel): RouteDefinition[] {
 	const relationController = new RelationController(panel);
 	const mediaController = new MediaController(panel);
 	const searchController = new SearchController(panel);
+	const revealController = new RevealController(panel);
 	const pageController = new PageController(panel);
+
+	// OAuth server: at the site's root whatever the base path is, and before the panel's own
+	// routes (`/:resource/:id` would match with an empty base path)
+	const auth = panel.getAuthService();
+	const oauth = auth?.oauthServer;
+	if (auth && oauth) {
+		const loginPath = () => oauth.config.loginPath ?? `${panel.getPanelPath().replace(/\/+$/, '')}/login`;
+		const renderView: OAuthRoutesContext['renderView'] = (req, reply, view, props) =>
+			panel
+				.getViewService()
+				.handleView(req, reply, view, { ...props }, { hydrate: false }, { cacheControl: true });
+		for (const route of oauthServerRoutes({ auth, oauth, loginPath, renderView })) {
+			routes.push({
+				...route,
+				handler: composePanelHandler(panel, route.handler, { auth: 'none' }),
+				source: 'auth',
+			});
+		}
+	}
 
 	const add = (
 		method: RouteDefinition['method'],
@@ -233,12 +255,14 @@ export function buildPanelRouteTable(panel: Panel): RouteDefinition[] {
 
 	// Auth routes (before resource routes). No auth requirement; the ORM/locale
 	// steps and panel middleware still apply. Each route checks its own CSRF.
-	const auth = panel.getAuthService();
 	if (auth) {
 		const defaultGuard = () =>
 			panel.isViewsOnly() ? (panel.getViewGuards()[0] ?? auth.getPanelGuard()) : auth.getPanelGuard();
 		for (const authRoute of authRouteDefinitions(auth, defaultGuard)) {
 			add(authRoute.method, `/auth${authRoute.path}`, authRoute.handler, { auth: 'none' }, 'auth');
+		}
+		for (const route of oauth ? connectedAppsRoutes(auth, oauth) : []) {
+			add(route.method, `/auth${route.path}`, route.handler, { auth: 'none' }, 'auth');
 		}
 	}
 
@@ -308,6 +332,7 @@ export function buildPanelRouteTable(panel: Panel): RouteDefinition[] {
 	add('POST', '/:resource/media/delete', mediaController.handleDelete.bind(mediaController), resource);
 
 	add('GET', '/:resource/:id', crudController.handleFindById.bind(crudController), resource);
+	add('POST', '/:resource/reveal', revealController.handleReveal.bind(revealController), resource);
 	add('POST', '/:resource/list', crudController.handleList.bind(crudController), resource);
 	add('POST', '/:resource/widgets', crudController.handleWidgets.bind(crudController), resource);
 	add('POST', '/:resource/export', crudController.handleExport.bind(crudController), resource);

@@ -10,7 +10,7 @@ import type { RegisteredResource } from '../types';
 import { getPanelResource } from './utils';
 import { applyUserFormSchema, filterRecordFor } from '../recordAccess';
 import { primaryKeyOf, ROW_KEY, rowKeysFor } from '../rowKey';
-import { listedFields, needsSearchAnswer, sanitizeListQuery, searchGiven, searchModesOf } from '../listQuery';
+import { listedFields, listSearch, needsSearchAnswer, sanitizeListQuery, searchGiven } from '../listQuery';
 import { t } from '../../i18n/serverT';
 
 /**
@@ -141,7 +141,11 @@ export class RelationController {
 						req.authUser,
 					)
 				: tableSchema;
-			const query = sanitizeListQuery(visibleSchema, req.body);
+			// (none of them on a masked field)
+			const { masking } = this.panel;
+			masking.assertGrouping(relatedResource, tableSchema.grouping);
+			const query = sanitizeListQuery(masking.table(relatedResource, visibleSchema), req.body);
+			masking.assertFilters(relatedResource, query.filters);
 
 			// A related table that requires a search reads nothing until one is given
 			if ((tableSchema.requireSearch || visibleSchema?.requireSearch) && !searchGiven(query)) {
@@ -155,7 +159,8 @@ export class RelationController {
 				page: query.page ?? 1,
 				perPage: query.perPage ?? 10,
 				search: query.search,
-				...(searchModesOf(tableSchema) ? { searchModes: searchModesOf(tableSchema) } : {}),
+				// Not in a column hidden from this user, nor in a masked one
+				...listSearch(this.panel, relatedResource, tableSchema, visibleSchema),
 				sort: query.sort,
 				sortDirection: query.sortDirection,
 				filters: query.filters ?? {},
@@ -195,11 +200,19 @@ export class RelationController {
 			const primaryKey = primaryKeyOf(relatedResource.adapter);
 			const rowKeys = rowKeysFor(result.data, this.panel.resourceTable(relatedResource), relatedResource.adapter);
 
+			// From here on the answer is built: masked fields hold their mask
+			result.data = masking.rows(relatedResource, result.data);
+
 			// Apply column formatters and media transform
 			if (tableSchema && result.data.length > 0) {
 				// Apply column formatters if any columns have formatters
 				const tableBuilder = this.panel.resourceTable(relatedResource);
-				result.data = await applyColumnFormatters(result.data, tableBuilder, primaryKey);
+				result.data = await applyColumnFormatters(
+					result.data,
+					tableBuilder,
+					primaryKey,
+					masking.rowNamesOf(relatedResource),
+				);
 
 				// Transform media fields to URLs for the frontend
 				result.data = await Promise.all(
@@ -259,6 +272,7 @@ export class RelationController {
 
 			// Transform media fields to DB format
 			const relationValues = { ...relationData };
+			this.panel.masking.guardWrite(relatedResource, relationValues);
 			await this.panel.transformMediaFieldsForStorage(relationValues, resourceInstance.getFormSchema(), {
 				user: req.authUser,
 			});
@@ -272,8 +286,13 @@ export class RelationController {
 			});
 
 			// Field formatters and media URLs apply to the record (not to the result wrapper)
-			const visible = await filterRecordFor(this.panel, relatedResource, created, 'findById', req.authUser);
-			const formattedCreated = visible ? await applyFieldFormatters(visible, formBuilder) : {};
+			const visible = this.panel.masking.row(
+				relatedResource,
+				await filterRecordFor(this.panel, relatedResource, created, 'findById', req.authUser),
+			);
+			const formattedCreated = visible
+				? await applyFieldFormatters(visible, formBuilder, this.panel.masking.rowNamesOf(relatedResource))
+				: {};
 			const shown = await this.panel.media.transformFieldsToUrls(
 				formattedCreated,
 				resourceInstance.getFormSchema(),

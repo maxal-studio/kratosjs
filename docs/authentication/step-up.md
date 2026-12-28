@@ -43,7 +43,7 @@ These operations require a confirmation within `auth({ freshAuth: { within } })`
 `'5m'`) unless you turn them off:
 
 `tokens.create`, `identities.link`, `identities.unlink`, `password.change`, `email.change`,
-`2fa.setup`, `2fa.disable`, `2fa.regenerate`, `2fa.reset`, `permissions.save`.
+`oauth.authorize` (letting [an app of yours](./oauth-server.md) act for the user), `2fa.setup`, `2fa.disable`, `2fa.regenerate`, `2fa.reset`, `permissions.save`.
 
 ```typescript
 panel.auth({

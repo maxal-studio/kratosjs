@@ -24,6 +24,7 @@ import { rowKeyOf } from './rowKey';
 import { TableProvider, TableContextValue } from './TableContext';
 import { TableToolbar } from './components/TableToolbar';
 import { Slot } from '../slots/Slot';
+import { MaskedRecordProvider } from '../masked/MaskedRecord';
 import { TableView } from './components/TableView';
 import { FiltersPanel } from './components/FiltersPanel';
 
@@ -307,29 +308,31 @@ export function TableRenderer({
 
 				{/* Table or Grid view with integrated pagination footer */}
 				<div className="overflow-hidden rounded-xl border border-border bg-surface">
-					{layoutState.layout === 'table' ? (
-						<TableView query={query} embedded />
-					) : (
-						<GridView
-							schema={schema}
-							data={table.data}
-							visibleColumns={columns.visibleColumns}
-							selectedRows={actions.selectedRows}
-							changedRows={editable.changedRows}
-							openActionsRowId={openActionsRowId}
-							onRowSelect={actions.handleRowSelect}
-							onCellChange={editable.handleCellChange}
-							onRowAction={actions.handleRowAction}
-							onSaveRow={editable.handleSaveRow}
-							onResetRow={editable.handleResetRow}
-							onToggleActions={id => setOpenActionsRowId(openActionsRowId === id ? null : id)}
-							isLoading={table.isLoading}
-							needsSearch={table.needsSearch}
-							error={table.error}
-							visibleActions={visibleActions}
-							embedded
-						/>
-					)}
+					<MaskedRecordProvider apiBaseUrl={computedApiBaseUrl} resource={resourceSlug}>
+						{layoutState.layout === 'table' ? (
+							<TableView query={query} embedded />
+						) : (
+							<GridView
+								schema={schema}
+								data={table.data}
+								visibleColumns={columns.visibleColumns}
+								selectedRows={actions.selectedRows}
+								changedRows={editable.changedRows}
+								openActionsRowId={openActionsRowId}
+								onRowSelect={actions.handleRowSelect}
+								onCellChange={editable.handleCellChange}
+								onRowAction={actions.handleRowAction}
+								onSaveRow={editable.handleSaveRow}
+								onResetRow={editable.handleResetRow}
+								onToggleActions={id => setOpenActionsRowId(openActionsRowId === id ? null : id)}
+								isLoading={table.isLoading}
+								needsSearch={table.needsSearch}
+								error={table.error}
+								visibleActions={visibleActions}
+								embedded
+							/>
+						)}
+					</MaskedRecordProvider>
 
 					<TablePagination
 						schema={schema}

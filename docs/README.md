@@ -20,6 +20,7 @@ from the code with file:line citations, so you can change one module without rea
 | Helpers, admin/views client scaffolding                                   | `src/utils/`, `src/scaffold/`                                                                                                 | [utils-scaffold](./modules/utils-scaffold.md)         |
 | Auth: providers, tokens, challenges, sessions                             | `src/auth/`                                                                                                                   | [auth](./modules/auth.md)                             |
 | Auth store (5.0): sessions, tokens, identities, codes, counters in the DB | `src/auth/store/`                                                                                                             | [auth-store](./modules/auth-store.md)                 |
+| OAuth server (5.4): your own apps sign in through the site                | `src/auth/oauthServer/`                                                                                                       | [oauth-server](./modules/oauth-server.md)             |
 | Background jobs, workers, schedules (5.2): database and Redis drivers     | `src/jobs/`                                                                                                                   | [jobs](./modules/jobs.md)                             |
 | Server-rendered views, CSRF, flash                                        | `src/views/`                                                                                                                  | [views](./modules/views.md)                           |
 | i18n                                                                      | `src/i18n/`                                                                                                                   | [i18n](./modules/i18n.md)                             |
@@ -126,6 +127,7 @@ Then ask your assistant to build resources, forms, tables, hooks, actions, widge
 - [Authentication Overview](./authentication/overview.md)
 - [Email & Password Auth](./authentication/email-auth.md)
 - [OAuth Providers](./authentication/oauth.md)
+- [Sign-in for Your Apps (OAuth server)](./authentication/oauth-server.md)
 
 ### Media
 

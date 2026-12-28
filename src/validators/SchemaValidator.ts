@@ -12,6 +12,13 @@ function isPlainRow(row: unknown): row is Record<string, any> {
 
 type FormOperation = 'create' | 'edit' | 'view';
 
+interface RuleOptions {
+	enforceRequired: boolean;
+	operation: FormOperation;
+	/** Values of the form's own scope that were not sent but that conditions may read */
+	unsent?: Record<string, any>;
+}
+
 /**
  * Build a structured type-mismatch ValidationError carrying the i18n `messageKey`
  * + `params` (so the client can localize it) plus a rendered English `message`.
@@ -56,9 +63,15 @@ export class SchemaValidator {
 	}
 
 	/**
-	 * Validate data for update operation
+	 * Validate data for update operation. `unsent`: stored values the client was not shown and so
+	 * did not send (masked fields), which the rules' conditions and cross-field rules still read.
 	 */
-	static validateUpdate(schema: SerializedForm, data: any, existing?: Record<string, any> | null): any {
+	static validateUpdate(
+		schema: SerializedForm,
+		data: any,
+		existing?: Record<string, any> | null,
+		unsent?: Record<string, any>,
+	): any {
 		const validated = { ...data };
 
 		// A client may not change a field the form does not let it edit
@@ -70,7 +83,7 @@ export class SchemaValidator {
 		// For updates, required is enforced only for the fields the payload sends (partial
 		// updates allowed: a field left out keeps its stored value, a field sent empty is
 		// refused); all other declared rules apply to the fields that are present.
-		this.validateRules(schema, validated, { enforceRequired: false, operation: 'edit' });
+		this.validateRules(schema, validated, { enforceRequired: false, operation: 'edit', unsent });
 
 		// Filter fields
 		return this.filterFields(schema, validated);
@@ -340,11 +353,7 @@ export class SchemaValidator {
 	/**
 	 * Validate field rules
 	 */
-	static validateRules(
-		schema: SerializedForm,
-		data: any,
-		opts: { enforceRequired: boolean; operation: FormOperation },
-	): void {
+	static validateRules(schema: SerializedForm, data: any, opts: RuleOptions): void {
 		const components = schema.components || [];
 		for (const component of components) {
 			this.validateComponentRules(component, data, opts);
@@ -356,11 +365,7 @@ export class SchemaValidator {
 	 * ValidationEngine — the SAME engine the React frontend uses, so server and
 	 * client agree on every rule and message.
 	 */
-	private static validateComponentRules(
-		component: SerializedComponent,
-		data: any,
-		opts: { enforceRequired: boolean; operation: FormOperation },
-	): void {
+	private static validateComponentRules(component: SerializedComponent, data: any, opts: RuleOptions): void {
 		// Pure layout container (Section/Group/Tabs/Tab): children share the parent
 		// value scope — recurse with the same data.
 		if (isLayout(component)) {
@@ -385,7 +390,7 @@ export class SchemaValidator {
 				for (const item of items) {
 					const itemScope = item && typeof item === 'object' ? item : {};
 					for (const child of childComponents) {
-						this.validateComponentRules(child, itemScope, opts);
+						this.validateComponentRules(child, itemScope, { ...opts, unsent: undefined });
 					}
 				}
 			}
@@ -401,12 +406,7 @@ export class SchemaValidator {
 	 * resolving conditions against `allValues` (the current value scope), and
 	 * throw the first violation as a ValidationError.
 	 */
-	private static applyRules(
-		component: SerializedComponent,
-		value: any,
-		allValues: any,
-		opts: { enforceRequired: boolean; operation: FormOperation },
-	): void {
+	private static applyRules(component: SerializedComponent, value: any, allValues: any, opts: RuleOptions): void {
 		const ruleStrings = this.extractRuleStrings(component, allValues, opts);
 		if (ruleStrings.length === 0) return;
 
@@ -416,7 +416,7 @@ export class SchemaValidator {
 
 		const messages = (component as any).validation?.messages as Record<string, string> | undefined;
 		const violations = ValidationEngine.validateValue(value, ruleStrings, {
-			allValues,
+			allValues: opts.unsent ? { ...opts.unsent, ...allValues } : allValues,
 			field: component.name,
 			label: component.label as string | undefined,
 			messages,
@@ -440,16 +440,13 @@ export class SchemaValidator {
 	 * also tolerates a flat `rules` array. Conditions are resolved server-side;
 	 * `required` is dropped on update (partial updates allowed).
 	 */
-	private static extractRuleStrings(
-		component: SerializedComponent,
-		data: any,
-		opts: { enforceRequired: boolean; operation: FormOperation },
-	): string[] {
+	private static extractRuleStrings(component: SerializedComponent, data: any, opts: RuleOptions): string[] {
 		const raw =
 			(component as any).validation?.rules ??
 			(Array.isArray((component as any).rules) ? (component as any).rules : []);
 
 		const out: string[] = [];
+		const conditionData = opts.unsent ? { ...opts.unsent, ...data } : data;
 
 		// Honor a flat `required: true` flag (hand-built/plugin schemas) as an
 		// implicit required rule, in addition to any rules under `validation`.
@@ -474,7 +471,7 @@ export class SchemaValidator {
 			// On update, `required` applies to a field the payload sends (an empty value is refused)
 			if (!opts.enforceRequired && rule === 'required' && !(component.name && component.name in (data ?? {})))
 				continue;
-			if (!resolveValidationCondition(condition, { data, operation: opts.operation })) continue;
+			if (!resolveValidationCondition(condition, { data: conditionData, operation: opts.operation })) continue;
 
 			out.push(rule);
 		}

@@ -56,7 +56,14 @@ export interface AuthEventMap {
 			enrolment: boolean;
 			reason: 'verification_failed' | 'challenge_locked' | 'rate_limited';
 		};
-	session_revoked: { userSource: string; userId: string; sessions: number; tokens: number };
+	/** `connectedApps`: the apps signed out with it, with `auth({ oauthServer })`. */
+	session_revoked: {
+		userSource: string;
+		userId: string;
+		sessions: number;
+		tokens: number;
+		connectedApps?: number;
+	};
 	token_created: Who & { userId: string; tokenId: string; name: string; abilities: string[] };
 	token_revoked: Who & { userId: string; tokenId: string };
 	/** An OAuth identity was linked to the user (the link flow, a verified-email link or `onNewIdentity`). */
@@ -74,6 +81,23 @@ export interface AuthEventMap {
 	password_reset_completed: Who & Where & { userId: string };
 	email_change_requested: Who & Where & { userId: string };
 	email_changed: Who & Where & { userId: string };
+	/** `auth({ oauthServer })`: a user let an app act for them (`guard`: the one they signed in with). */
+	oauth_authorized: Who & Where & { userId: string; clientId: string; grantId: string; scopes: string[] };
+	oauth_denied: Who & Where & { userId: string; clientId: string };
+	/** A connected app was signed out (`guard`: the token guard of its access tokens). */
+	oauth_grant_revoked: Who & {
+		userId: string;
+		clientId: string;
+		grantId: string;
+		reason:
+			| 'user' // disconnected by the user or your code
+			| 'client' // the app signed out
+			| 'code_reused' // its code came twice: it may have been stolen
+			| 'refresh_reused' // a used refresh token came again: it may have been stolen
+			| 'signed_out' // with every session and token of the user
+			| 'user_refused' // the user is gone, or canSignIn refuses them
+			| 'too_many'; // the longest unused one, over the limit per user
+	};
 }
 
 export type AuthEventName = keyof AuthEventMap;

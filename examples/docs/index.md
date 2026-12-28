@@ -33,6 +33,9 @@ features:
       details: One adapter for MySQL, PostgreSQL, SQLite, MariaDB, and MongoDB. Swap databases without rewriting your resources.
     - title: Authentication & Permissions
       details: Built-in email auth, OAuth, and granular access control. Protect resources and actions with declarative policies.
+    - title: Sign-in for Your Apps
+      details: Your desktop and phone apps sign their users in through your website (OAuth 2.0 with PKCE), with every sign-in method it has. Users see their connected apps and can disconnect them.
+      link: /authentication/oauth-server
     - title: Shared Validation Engine
       details: Rules declared on fields run on both client and server with the same isomorphic engine — no drift, and no way to bypass them via the API.
     - title: Plugin System
@@ -40,6 +43,9 @@ features:
     - title: Background Jobs
       details: Durable jobs, retries and cron schedules on your own database or Redis, safe with several instances behind a load balancer. Follow and retry them from the admin panel.
       link: /jobs/overview
+    - title: Masked Fields
+      details: Emails, phone numbers and IBANs leave the server as dots. A permitted user looks at one for a minute, and your audit log records it.
+      link: /resources/masked-fields
     - title: Media Management
       details: Integrated file uploads with local and S3 storage backends. Attach media to any resource field.
 ---

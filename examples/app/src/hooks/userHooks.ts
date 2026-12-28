@@ -1,4 +1,4 @@
-import { hashPassword, type ResourceHooks, type HookContext } from '@maxal_studio/kratosjs';
+import { hashPassword, type ResourceHooks, type HookContext, type RevealEvent } from '@maxal_studio/kratosjs';
 
 const capitalize = (str: string | undefined): string => {
 	if (!str || typeof str !== 'string') return str || '';
@@ -46,6 +46,13 @@ export const userHooks: ResourceHooks = {
 			} else {
 				delete data.password;
 			}
+		},
+	],
+	// Runs before a masked value is shown; the answer waits for it. A real app writes a row to
+	// its audit table here (or adds the logging plugin): never the value itself
+	onReveal: [
+		(event: RevealEvent) => {
+			console.log(`👁  ${event.user.email} looked at "${event.field}" of user ${event.recordId} (${event.ip})`);
 		},
 	],
 };

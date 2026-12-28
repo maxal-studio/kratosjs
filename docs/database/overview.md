@@ -254,6 +254,8 @@ unique and TTL indexes). How they get there depends on who owns the schema:
     }
     ```
 
+    With [`auth({ oauthServer })`](/authentication/oauth-server) add `oauthServerMigrations('postgresql')` in the same way.
+
     The migration (`Migration20261221000000KratosAuthStore`) creates tables and indexes only
     when missing, so it can run over tables an earlier `updateSchema` made.
 

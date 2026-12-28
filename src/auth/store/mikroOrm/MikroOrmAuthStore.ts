@@ -35,6 +35,8 @@ export interface AuthStorePruneResult {
 type EntityName = keyof typeof AUTH_TABLE;
 
 /** At most one write a minute for `touch`. */
+/** A read replica can lag: a session or token that just ended must not look alive. */
+const FROM_PRIMARY = { connectionType: 'write' } as const;
 const TOUCH_INTERVAL_MS = 60_000;
 /** Retries of an operation that lost a race (another instance changed the row in between). */
 const RACE_RETRIES = 10;
@@ -174,7 +176,7 @@ export class MikroOrmAuthStore implements AuthStore {
 			});
 		},
 		find: async idHash => {
-			const row: any = await this.em().findOne(this.entity('KratosSession'), { idHash });
+			const row: any = await this.em().findOne(this.entity('KratosSession'), { idHash }, FROM_PRIMARY);
 			return row && row.idHash === idHash ? this.toSession(row) : null;
 		},
 		touch: async (idHash, now, expiresAt) => {
@@ -196,7 +198,7 @@ export class MikroOrmAuthStore implements AuthStore {
 			const refused = () =>
 				new Error('[kratosjs] sessions.rotate: the session does not exist or was already rotated.');
 			const read = async (em: EntityManager): Promise<StoredSession> => {
-				const old: any = await em.findOne(entity, { idHash: oldIdHash });
+				const old: any = await em.findOne(entity, { idHash: oldIdHash }, FROM_PRIMARY);
 				if (!old || old.idHash !== oldIdHash || (old.rotatedAt !== null && old.rotatedAt !== undefined)) {
 					throw refused();
 				}
@@ -293,7 +295,7 @@ export class MikroOrmAuthStore implements AuthStore {
 			});
 		},
 		find: async id => {
-			const row: any = await this.em().findOne(this.entity('KratosAccessToken'), { tokenId: id });
+			const row: any = await this.em().findOne(this.entity('KratosAccessToken'), { tokenId: id }, FROM_PRIMARY);
 			return row && row.tokenId === id ? this.toToken(row) : null;
 		},
 		touch: async (id, now) => {
@@ -325,7 +327,7 @@ export class MikroOrmAuthStore implements AuthStore {
 				.map(row => this.toToken(row));
 		},
 		countForUser: async (userSource, userId) => {
-			return this.em().count(this.entity('KratosAccessToken'), { userSource, userId });
+			return this.em().count(this.entity('KratosAccessToken'), { userSource, userId }, FROM_PRIMARY);
 		},
 	};
 
@@ -344,7 +346,11 @@ export class MikroOrmAuthStore implements AuthStore {
 
 	readonly identities: AuthStore['identities'] = {
 		find: async (userSource, provider, subject) => {
-			const row: any = await this.em().findOne(this.entity('KratosIdentity'), { userSource, provider, subject });
+			const row: any = await this.em().findOne(
+				this.entity('KratosIdentity'),
+				{ userSource, provider, subject },
+				FROM_PRIMARY,
+			);
 			const same = row && row.userSource === userSource && row.provider === provider && row.subject === subject;
 			return same ? this.toIdentity(row) : null;
 		},
@@ -399,7 +405,7 @@ export class MikroOrmAuthStore implements AuthStore {
 			const key = { purpose: c.purpose, keyHash: c.keyHash };
 			for (let attempt = 0; attempt < RACE_RETRIES; attempt++) {
 				const em = this.em();
-				const row: any = await em.findOne(entity, key);
+				const row: any = await em.findOne(entity, key, FROM_PRIMARY);
 				if (!row) {
 					try {
 						await em.insert(entity, { ...c, failures: 0 });
@@ -426,7 +432,7 @@ export class MikroOrmAuthStore implements AuthStore {
 			const key = { purpose, keyHash };
 			for (let attempt = 0; attempt < RACE_RETRIES; attempt++) {
 				const em = this.em();
-				const row: any = await em.findOne(entity, key);
+				const row: any = await em.findOne(entity, key, FROM_PRIMARY);
 				if (!row || row.purpose !== purpose || row.keyHash !== keyHash) return 'missing';
 				if (row.failures >= row.maxAttempts) return 'locked';
 				if (date(row.expiresAt).getTime() <= now.getTime()) return 'expired';
@@ -476,7 +482,7 @@ export class MikroOrmAuthStore implements AuthStore {
 					this.increment(em, 'hits') as any,
 				);
 				if (counted === 1) {
-					const row: any = await this.em().findOne(entity, { key });
+					const row: any = await this.em().findOne(entity, { key }, FROM_PRIMARY);
 					if (row) return { count: row.hits, resetAt: date(row.expiresAt).getTime() };
 					continue; // reset in between
 				}
@@ -499,9 +505,8 @@ export class MikroOrmAuthStore implements AuthStore {
 			throw new Error('[kratosjs] counters.increment: the counter kept changing under this write; try again.');
 		},
 		get: async rawKey => {
-			const row: any = await this.em().findOne(this.entity('KratosAuthCounter'), {
-				key: this.counterKey(rawKey),
-			});
+			const where = { key: this.counterKey(rawKey) };
+			const row: any = await this.em().findOne(this.entity('KratosAuthCounter'), where, FROM_PRIMARY);
 			if (!row) return null;
 			const resetAt = date(row.expiresAt).getTime();
 			if (resetAt <= Date.now() || row.hits <= 0) return null;

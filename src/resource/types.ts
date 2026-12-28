@@ -18,6 +18,11 @@ export interface ResourceConfig {
 	tableSchema: SerializedTable | (() => SerializedTable);
 	hooks?: ResourceHooks;
 	resourceClass: typeof BaseResource;
+	/**
+	 * The names of the fields shown masked. An update that leaves one out keeps its value, and
+	 * the other fields' rule conditions still read it.
+	 */
+	maskedNames?: () => Iterable<string>;
 }
 
 /** Structured initializer for a {@link ValidationError}. */
@@ -435,6 +440,31 @@ export interface ReadEvent {
  */
 export type ReadHookHandler = (event: ReadEvent) => Promise<void> | void;
 
+/** The event of an `onReveal` hook: a user is about to be shown the value behind a mask. */
+export interface RevealEvent {
+	/** The masked property (`static maskedFields`) */
+	field: string;
+	/** The record as stored (every property) */
+	record: any;
+	/** The record's stored key */
+	recordId: string;
+	/** The resource class */
+	resourceClass: typeof BaseResource;
+	/** The signed-in user who asked */
+	user: any;
+	/** The framework-neutral request */
+	request?: KratosRequest;
+	/** The client address */
+	ip?: string;
+	/** The request's entity manager */
+	em?: EntityManager;
+	/** The request context */
+	context?: RequestContext;
+}
+
+/** An `onReveal` handler. The value is sent only after it finished; throw to refuse the reveal. */
+export type RevealHookHandler = (event: RevealEvent) => Promise<void> | void;
+
 /**
  * Resource hooks configuration
  */
@@ -465,6 +495,12 @@ export interface ResourceHooks {
 	 * auditing views; throw to refuse the read.
 	 */
 	onRead?: ReadHookHandler[];
+	/**
+	 * Run before a masked value is revealed (`static maskedFields` with `reveal`): write your
+	 * audit row here. The answer waits for it, and an error means nothing is revealed. A
+	 * resource with a revealable field needs at least one handler to start.
+	 */
+	onReveal?: RevealHookHandler[];
 	/**
 	 * Row scoping, the one channel for it: each handler returns a where object that is ANDed
 	 * into every read of the resource (list and count, findById, findManyById, relation lists,

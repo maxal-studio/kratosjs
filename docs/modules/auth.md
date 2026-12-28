@@ -78,6 +78,7 @@ panel.auth({
 	factorAttempts: { max: 10, windowSeconds: 900 }, // per user per factor: password, confirm, challenge
 	freshAuth: { within: '5m', require: { 'tokens.create': false } }, // the default fresh-auth list
 	oauthRedirectOrigins: ['https://app.example.com'], // OAuth redirects outside this site
+	oauthServer: oauthServer({ ... }), // the owner's native apps sign in here: docs/modules/oauth-server.md
 });
 panel.auth(false); // no sign-in on purpose (production start() otherwise refuses an open admin API)
 const auth = panel.auth(); // the AuthService

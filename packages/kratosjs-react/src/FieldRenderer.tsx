@@ -7,6 +7,11 @@ import { useWatchedValues } from './hooks/useWatchedValues';
 import { useAfterStateUpdated } from './hooks/useAfterStateUpdated';
 import { getColumnClasses } from './components/utils/layoutHelpers';
 import { translate } from './i18n/activeLocale';
+import { ViewFieldWrapper } from './components/utils/ViewFieldWrapper';
+import { isMask, type MaskedFlag } from './masked/MaskedRecord';
+import { MaskedField } from './masked/MaskedField';
+import { useMaskedForm } from './masked/MaskedForm';
+import { MaskedValue } from './masked/MaskedValue';
 
 /**
  * FieldRenderer component
@@ -31,6 +36,8 @@ export const FieldRenderer = React.memo(function FieldRenderer({
 }) {
 	const registry = useFieldRegistry();
 	const FieldComponent = registry[field.type];
+
+	const maskedForm = useMaskedForm();
 
 	const conditionDeps = useMemo(() => fieldConditionDependencies(field as any), [field]);
 
@@ -96,14 +103,18 @@ export const FieldRenderer = React.memo(function FieldRenderer({
 	// Get column layout classes using shared helper
 	const columnClasses = getColumnClasses(fieldWithEvaluatedProps.columnSpan, fieldWithEvaluatedProps.columnStart);
 
-	// Render the field component
-	if (columnClasses) {
-		return (
-			<div className={columnClasses}>
-				<FieldComponent {...fieldWithEvaluatedProps} />
-			</div>
+	let content = <FieldComponent {...fieldWithEvaluatedProps} />;
+	// (a hidden input shows nothing, masked or not)
+	const masked = field.type === 'hidden' ? undefined : (field.masked as MaskedFlag | undefined);
+	if (masked && mode === 'view' && isMask(value)) {
+		content = (
+			<ViewFieldWrapper label={field.label}>
+				<MaskedValue mask={value} field={field.name} label={field.label} masked={masked} />
+			</ViewFieldWrapper>
 		);
+	} else if (masked && mode === 'edit' && maskedForm.masks[field.name] !== undefined) {
+		content = <MaskedField field={fieldWithEvaluatedProps}>{content}</MaskedField>;
 	}
 
-	return <FieldComponent {...fieldWithEvaluatedProps} />;
+	return columnClasses ? <div className={columnClasses}>{content}</div> : content;
 });

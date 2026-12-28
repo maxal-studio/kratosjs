@@ -19,6 +19,7 @@ import type { FreshAuthConfig } from './freshAuth.js';
 import type { AuthUser, ExtendUser, JWTConfig, SerializeUser, UserFieldMap } from './types.js';
 import { entityUsers, isUserSource, type UserSource } from './users.js';
 import { sessionGuard, type GuardDefinition } from './guards.js';
+import type { OAuthServerDefinition } from './oauthServer/options.js';
 import { isSignInMethod, defineSignInMethod, type SignInMethod } from './methods.js';
 import { password, isPasswordMethod } from './signin/password.js';
 import { AuthProvider, EmailAuthProvider, GitHubAuthProvider } from './legacy.js';
@@ -59,12 +60,14 @@ export interface AuthConfig {
 	/**
 	 * Step-up (`requireFreshAuth`): the default `within` (`'5m'`) and the operations of the
 	 * fresh-auth list, each on by default (`tokens.create`, `identities.link`,
-	 * `identities.unlink`, `password.change`, `email.change`, `2fa.setup`, `2fa.disable`,
-	 * `2fa.regenerate`, `2fa.reset`, `permissions.save`): `false` turns one off, options tune it.
+	 * `identities.unlink`, `password.change`, `email.change`, `oauth.authorize`, `2fa.setup`,
+	 * `2fa.disable`, `2fa.regenerate`, `2fa.reset`, `permissions.save`): `false` turns one off, options tune it.
 	 */
 	freshAuth?: FreshAuthConfig;
 	/** Wrong answers per user per factor (password, totp, email code): default `{ max: 10, windowSeconds: 900 }`. */
 	factorAttempts?: { max?: number; windowSeconds?: number };
+	/** Let your own desktop and phone apps sign their users in through this website: `oauthServer({ ... })`. */
+	oauthServer?: OAuthServerDefinition;
 
 	// ---- 4.x (deprecated, mapped by the shim) ----
 	/** @deprecated 5.0: use `secret`. Expiries are ignored (sessions are idle 2h / absolute 12h). */
@@ -100,6 +103,7 @@ export interface ResolvedAuthConfig {
 	oauthRedirectOrigins?: string[];
 	freshAuth?: FreshAuthConfig;
 	factorAttempts?: { max?: number; windowSeconds?: number };
+	oauthServer?: OAuthServerDefinition;
 }
 
 const warned = new Set<string>();
@@ -276,6 +280,7 @@ export function resolveAuthConfig(config: AuthConfig): ResolvedAuthConfig {
 			: {}),
 		...(config.freshAuth ? { freshAuth: config.freshAuth } : {}),
 		...(config.factorAttempts ? { factorAttempts: config.factorAttempts } : {}),
+		...(config.oauthServer !== undefined ? { oauthServer: config.oauthServer } : {}),
 	};
 }
 

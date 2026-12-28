@@ -2,7 +2,8 @@
 
 ## 5.4.0 (unreleased)
 
-No action needed. The official plugins keep their versions and work unchanged.
+No action needed. The official plugins work unchanged. Two have a new version for masked fields: logging 5.1.0
+(`'reveal'` in `operations`) and permissions 5.2.0 (`reveal:<field>` as a permission).
 
 ### Fixed
 
@@ -14,11 +15,32 @@ No action needed. The official plugins keep their versions and work unchanged.
   number as its key.
 - **`formatStatesUsing` with a `Map`** finds a row by its stored key also when an earlier column has formatted `id`. In
   formatters of later columns `row._id` is the stored key.
+- **A plain HTML form with an expired token** showed JSON to the visitor. On a `panel.route()` page route it now gets your
+  error page, with the same status (419, or 403 for a post from another site). API clients still get JSON.
+- **The views router keeps the `#anchor`** when it has to load the page as a document.
+- **Error pages of a page route** are sent with `Cache-Control: no-store`, and `onResponse` hooks get the error.
+- **With MikroORM read replicas**, sessions, tokens and sign-in codes were read from a replica: one that lags kept an ended
+  session working. They are read from the primary database now.
+- **Search in a relation list ignores columns the user's table hides**, as the main list did. Before, a user could find out
+  whether such a column holds a text.
 
 ### Added
 
 - **`column.needs('gross', 'tax')`**: the other fields a column's formatter reads. A list loads only what its columns
   show, so a formatter found them empty. Unlike the table's `extraFields()`, they are not sent to the browser.
+- **Pages without JavaScript: `reply.view('Terms', props, { hydrate: false })`.** Plain HTML and stylesheets, no page data
+  and no script, so sign-in, legal and landing pages work under `default-src 'none'; style-src 'self'`. An anonymous form
+  asks for its token with `csrf: true`. Needs kratosjs-react 5.4.0 too.
+- **Masked fields: `static maskedFields = { email: mask.email({ reveal: true }) }`.** The server sends `j••••••@example.com`
+  instead of the value in lists, records, relations, titles, search, exports and save answers, for every resource on the
+  entity. A user with the `reveal:email` permission can look at one value for 60 seconds; the `onReveal` hook records it
+  first, and the number of looks is limited. See the new Masked Fields page. Needs kratosjs-react 5.4.0 too.
+- **Sign-in for your own apps: `auth({ oauthServer: oauthServer({ ... }) })`.** A desktop or phone app signs its user in
+  through your website, with every sign-in method the site has, and gets tokens for your API (OAuth 2.0 authorization
+  code with PKCE, rotating refresh tokens, revocation, metadata). With a consent page, `GET /auth/connected-apps` for the
+  user, three auth events and one new table, `kratos_oauth_grants`. Without the option there are no routes and no table.
+  See the new "Sign-in for Your Apps" page. With your own migrations add `oauthServerMigrations(dialect)`.
+- `revokeSessions()` and `revokeOtherSessions()` also return `connectedApps` when the option is set.
 
 ## 5.3.0 (2026-12-25)
 

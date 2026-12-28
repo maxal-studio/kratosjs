@@ -104,6 +104,15 @@ const sq = {
 	'common.upload': 'Ngarko',
 	'common.dismiss': 'Mbyll',
 
+	// Masked fields (static maskedFields).
+	'masked.show': 'Shfaq {label}',
+	'masked.hide': 'Fshih {label}',
+	'masked.seconds': '{seconds} s',
+	'masked.failed': 'Vlera nuk mund të shfaqej',
+	'masked.change': 'Ndrysho',
+	'masked.change_label': 'Ndrysho {label}',
+	'masked.keep': 'Mbaj vlerën aktuale',
+
 	'table.create_record': 'Krijo regjistrim',
 	'table.column_settings': 'Cilësimet e kolonave',
 	'table.no_toggleable_columns': 'Nuk ka kolona të ndryshueshme',

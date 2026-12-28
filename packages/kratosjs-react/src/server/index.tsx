@@ -25,10 +25,16 @@ export interface ServerRenderResult {
 	headTags: string;
 }
 
+/** `static`: the page is not hydrated (`reply.view(name, props, { hydrate: false })`). */
+export interface ServerRenderOptions {
+	static?: boolean;
+}
+
 /**
  * Create the SSR render function used by `entry-server.tsx`. Given a page object it
  * resolves the component, renders it to an HTML string (buffered `renderToString`),
- * and serializes any `<Head>` tags collected during render.
+ * and serializes any `<Head>` tags collected during render. With `{ static: true }` (a page
+ * without client JavaScript) the markup carries nothing that only hydration needs.
  *
  * ```tsx
  * export const render = createServerRenderer({
@@ -37,16 +43,19 @@ export interface ServerRenderResult {
  * });
  * ```
  */
-export function createServerRenderer(options: ServerRendererOptions): (page: ViewPage) => Promise<ServerRenderResult> {
+export function createServerRenderer(
+	options: ServerRendererOptions,
+): (page: ViewPage, renderOptions?: ServerRenderOptions) => Promise<ServerRenderResult> {
 	const resolver = buildPageResolver(options);
 	const fallbackLayout = options.layout ?? DefaultLayout;
 
-	return async (page: ViewPage): Promise<ServerRenderResult> => {
+	return async (page: ViewPage, renderOptions?: ServerRenderOptions): Promise<ServerRenderResult> => {
 		const Component = await resolver.resolve(page.component);
 		const Layout = resolveLayout(Component, fallbackLayout);
 		const head = createServerHeadCollector();
 
-		const html = renderToString(<ViewApp head={head} page={page} Component={Component} Layout={Layout} />);
+		const renderPage = renderOptions?.static ? renderToStaticMarkup : renderToString;
+		const html = renderPage(<ViewApp head={head} page={page} Component={Component} Layout={Layout} />);
 
 		const headTags = head.nodes.length
 			? renderToStaticMarkup(

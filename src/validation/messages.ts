@@ -45,6 +45,7 @@ export const defaultValidationMessages: Record<string, string> = {
 	'validation.type.date': 'Field "{label}" must be a valid date',
 	'validation.readonly': 'Field "{label}" is read-only',
 	'validation.invalid_option': 'Field "{label}" has an invalid option',
+	'validation.masked': 'Field "{label}" holds a masked value (••), not a real one',
 };
 
 /**

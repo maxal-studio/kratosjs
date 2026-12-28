@@ -43,6 +43,21 @@ export interface ViewReplyOptions {
 	 * its status.
 	 */
 	status?: number;
+	/**
+	 * `false`: a page without client JavaScript. The HTML has no inline page data, no entry
+	 * script and no `modulepreload`, only its stylesheets, so it works under
+	 * `default-src 'none'; style-src 'self'; form-action 'self'`. The props stay on the server
+	 * (a client-router visit loads the page as a document). Click handlers, state and effects
+	 * do not run; forms are plain posts to `{ body: 'form' }` routes. Default `true`.
+	 */
+	hydrate?: boolean;
+	/**
+	 * Give the page a `csrfToken` prop (the hidden `_csrf` field of a plain form). For a visitor
+	 * without a session this sets the HttpOnly flow cookie. Default `true`; with
+	 * `hydrate: false` only when the visitor is signed in, so an anonymous form needs
+	 * `csrf: true`. No effect with `views({ csrf: false })`.
+	 */
+	csrf?: boolean;
 }
 
 /**

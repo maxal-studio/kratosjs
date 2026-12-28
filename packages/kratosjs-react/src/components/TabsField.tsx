@@ -10,6 +10,7 @@ import { SerializedComponent } from '@maxal_studio/kratosjs';
 import { evaluateCondition } from '../runtime/conditions';
 import { getChildComponents, isArrayScope, someComponent } from '../runtime/formTraversal';
 import { translate } from '../i18n/activeLocale';
+import { useMaskedForm, withMasks } from '../masked/MaskedForm';
 
 const isEmptyValue = (value: any): boolean => value === undefined || value === null || value === '';
 
@@ -170,7 +171,9 @@ export function TabsField({
 	// never nag while the user is still filling the form.
 	const hasSubmitted = submitCount > 0;
 	// Use useWatch to get reactive form values
-	const formValues = mode === 'edit' && formContext ? useWatch({ control: formContext.control }) || {} : {};
+	const maskedForm = useMaskedForm();
+	const formValues =
+		mode === 'edit' && formContext ? withMasks(useWatch({ control: formContext.control }) || {}, maskedForm) : {};
 
 	// Normalize the serialized `tab` child nodes into render-friendly tab descriptors.
 	const tabs = useMemo(

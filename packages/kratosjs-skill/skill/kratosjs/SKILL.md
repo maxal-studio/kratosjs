@@ -1,6 +1,6 @@
 ---
 name: kratosjs
-description: Build admin panels with the KratosJs framework (@maxal_studio/kratosjs + @maxal_studio/kratosjs-react, MikroORM, pluggable HTTP adapters with Express as the default). Use when creating or editing a KratosJs resource, entity, FormBuilder form, TableBuilder table, hook, custom/bulk action, dashboard widget, page, relation, background job, worker, schedule, media adapter, auth config, i18n, or plugin — or when scaffolding a new KratosJs app.
+description: Build admin panels with the KratosJs framework (@maxal_studio/kratosjs + @maxal_studio/kratosjs-react, MikroORM, pluggable HTTP adapters with Express as the default). Use when creating or editing a KratosJs resource, entity, FormBuilder form, TableBuilder table, hook, custom/bulk action, masked personal data, dashboard widget, page, relation, background job, worker, schedule, media adapter, auth config, OAuth server for native apps, i18n, or plugin — or when scaffolding a new KratosJs app.
 ---
 
 # KratosJs
@@ -30,7 +30,7 @@ The CLI scaffolds all of this: `npx @maxal_studio/kratosjs-cli new my-app --driv
 | --------------------------------------------------------------------------------------- | ------------------------------- |
 | Scaffolding an app, project structure, panel bootstrap, running/login                   | `references/getting-started.md` |
 | Entities, primary keys per driver, m:1 / 1:m / self-ref relations, JSON media fields    | `references/entities.md`        |
-| Resource class: static members, navigation, visibility, title/featured image            | `references/resources.md`       |
+| Resource class: static members, navigation, visibility, title/image, masked fields      | `references/resources.md`       |
 | Forms: every input type, validation, conditional required/hidden, custom fields         | `references/forms.md`           |
 | Tables: every column type, formatting, deeplinks, money/badge/date, populate            | `references/tables.md`          |
 | Table filters (select, date, ternary, query builder, custom)                            | `references/filters.md`         |
@@ -42,6 +42,7 @@ The CLI scaffolds all of this: `npx @maxal_studio/kratosjs-cli new my-app --driv
 | Relations: hasMany panels, m:n via join resource, relation create                       | `references/relations.md`       |
 | Media adapters (local / S3), resolving URLs, media hooks                                | `references/media.md`           |
 | Auth: sessions, guards, password sign-in, tokens, CSRF, challenges, events, testing     | `references/auth.md`            |
+| Your own desktop/phone apps signing in through the site (OAuth server, PKCE)            | `references/oauth-server.md`    |
 | Internationalization (backend source of truth)                                          | `references/i18n.md`            |
 | Authoring plugins + the React client (`mountAdminPanel`, slots)                         | `references/plugins.md`         |
 | Public SSR pages (Views): `panel.route()` + `reply.view()`                              | `references/views.md`           |

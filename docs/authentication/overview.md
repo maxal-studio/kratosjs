@@ -137,7 +137,7 @@ entityUsers({ entity: User, canSignIn: user => user.active && !user.deletedAt })
 ```typescript
 const auth = panel.auth(); // the auth API, once panel.auth({ ... }) is configured
 
-await auth.revokeSessions({ id: user.id }); // every session and access token of the user
+await auth.revokeSessions({ id: user.id }); // every session, access token and connected app of the user
 await auth.revokeSessions({ id: user.id }, { tokens: false }); // sessions only
 await auth.revokeOtherSessions(req); // every session of the request's user but this one ("sign out other devices")
 await auth.revokeOtherSessions(req, { tokens: true }); // ... and every access token of the user
@@ -315,7 +315,8 @@ Events: `signed_in`, `sign_in_failed` (`reason`: `invalid_credentials`, `account
 `rate_limited`, …), `signed_out`, `challenge_passed`, `challenge_failed`, `session_revoked`,
 `token_created`, `token_revoked`, `identity_linked`, `identity_unlinked`, `fresh_auth_passed`,
 `fresh_auth_failed`, `password_reset_requested`, `password_reset_failed`,
-`password_reset_completed`, `email_change_requested`, `email_changed`. Listeners are awaited in order; one that throws is logged and
+`password_reset_completed`, `email_change_requested`, `email_changed`, and with an
+[OAuth server](/authentication/oauth-server) `oauth_authorized`, `oauth_denied` and `oauth_grant_revoked`. Listeners are awaited in order; one that throws is logged and
 never fails the request. `on()` returns a function that removes the listener.
 
 ## Multi-step login
@@ -362,3 +363,4 @@ times or the token's name and abilities. See
 - [OAuth](/authentication/oauth) - GitHub and Google sign-in, linked identities
 - [Email codes and password reset](/authentication/email-codes) - `emailCode()`, `passwordReset()`, email change
 - [Step-up](/authentication/step-up) - `requireFreshAuth`, `POST /auth/confirm`
+- [Sign-in for your apps](/authentication/oauth-server) - desktop and phone apps that sign in through your site

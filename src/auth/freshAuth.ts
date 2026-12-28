@@ -41,6 +41,7 @@ export type FreshAuthAction =
 	| 'identities.unlink'
 	| 'password.change'
 	| 'email.change'
+	| 'oauth.authorize'
 	| '2fa.setup'
 	| '2fa.disable'
 	| '2fa.regenerate'
@@ -54,6 +55,7 @@ export const DEFAULT_FRESH_AUTH_ACTIONS: readonly FreshAuthAction[] = [
 	'identities.unlink',
 	'password.change',
 	'email.change',
+	'oauth.authorize',
 	'2fa.setup',
 	'2fa.disable',
 	'2fa.regenerate',

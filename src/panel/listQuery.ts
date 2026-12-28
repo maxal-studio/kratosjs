@@ -1,4 +1,6 @@
 import type { TableBuilder } from '../tablebuilder/table/TableBuilder';
+import type { Panel } from '../Panel';
+import type { RegisteredResource } from './types';
 import type { SerializedTable } from '../tablebuilder/types';
 import { ValidationError, type QueryResult, type SearchMode } from '../resource/types';
 
@@ -278,4 +280,40 @@ export function needsSearchAnswer(perPage = 10): QueryResult {
 		pagination: { page: 1, limit: perPage, total: 0, pages: 0, hasNext: false, hasPrev: false },
 		needsSearch: true,
 	};
+}
+
+/** The searchable fields of a table's columns (`searchUsing` columns, else the name). */
+function searchFieldsOf(schema: any): string[] {
+	const fields: string[] = [];
+	for (const col of (schema?.columns ?? []) as any[]) {
+		if (col.searchable !== true) continue;
+		if (Array.isArray(col.searchColumns) && col.searchColumns.length > 0) fields.push(...col.searchColumns);
+		else fields.push(col.name);
+	}
+	return [...new Set(fields)];
+}
+
+/**
+ * Where and how a list's search looks: `searchFields` without the fields of columns this
+ * user's table hides and without masked fields (left out when nothing is taken away: the
+ * adapter's own searchable fields apply), and the columns' `searchModes`.
+ */
+export function listSearch(
+	panel: Panel,
+	registered: RegisteredResource,
+	tableSchema: any,
+	visibleSchema: any,
+): { searchFields?: string[]; searchModes?: Record<string, SearchMode> } {
+	const visible = new Set(((visibleSchema?.columns ?? []) as any[]).map(col => col.name));
+	const removed = new Set<string>();
+	for (const col of (tableSchema?.columns ?? []) as any[]) {
+		if (visible.has(col.name)) continue;
+		removed.add(col.name);
+		for (const field of col.searchColumns ?? []) removed.add(field);
+	}
+	const own = searchFieldsOf(tableSchema);
+	const base = own.length > 0 ? own : panel.getDefaultSearchableFields();
+	const fields = base.filter(field => !removed.has(field));
+	const search = panel.masking.search(registered, fields, searchModesOf(tableSchema));
+	return fields.length < base.length ? { searchFields: fields, ...search } : search;
 }

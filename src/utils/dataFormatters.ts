@@ -10,18 +10,22 @@ import { storedKeyOf } from '../panel/rowKey';
  * @param records - Array of records to format
  * @param tableBuilder - TableBuilder instance with column formatters
  * @param primaryKey - Name of the records' primary key property
+ * @param skip - Columns whose own formatter does not run (masked fields: the mask is shown as it is)
  * @returns Formatted records array
  */
 export async function applyColumnFormatters(
 	records: any[],
 	tableBuilder: TableBuilder,
 	primaryKey = 'id',
+	skip?: ReadonlySet<string>,
 ): Promise<any[]> {
 	if (!records || records.length === 0) {
 		return records;
 	}
 
-	const columnsWithFormatters = tableBuilder.getColumns().filter((col: any) => col.hasFormatter());
+	const columnsWithFormatters = tableBuilder
+		.getColumns()
+		.filter((col: any) => col.hasFormatter() && !skip?.has(col.getName()));
 	if (columnsWithFormatters.length === 0) {
 		return records;
 	}
@@ -65,7 +69,11 @@ export async function applyColumnFormatters(
  * @param record - Record or sub-record to format (mutated in place)
  * @param components - Form components (may include Section, Group, Tabs, Repeater, or fields)
  */
-async function applyFieldFormattersToComponents(record: any, components: any[]): Promise<void> {
+async function applyFieldFormattersToComponents(
+	record: any,
+	components: any[],
+	skip?: ReadonlySet<string>,
+): Promise<void> {
 	if (!record || !components?.length) return;
 
 	for (const comp of components) {
@@ -86,12 +94,12 @@ async function applyFieldFormattersToComponents(record: any, components: any[]):
 		// Layout containers (Section / Group / Tabs / Tab): inner fields share the record level.
 		const children = comp.getChildComponents?.() ?? [];
 		if (children.length > 0) {
-			await applyFieldFormattersToComponents(record, children);
+			await applyFieldFormattersToComponents(record, children, skip);
 			continue;
 		}
 
 		// Field with formatter
-		if (comp.hasFormatter?.() && comp.getName?.()) {
+		if (comp.hasFormatter?.() && comp.getName?.() && !skip?.has(comp.getName())) {
 			const name = comp.getName();
 			const formatter = comp.getFormatter?.();
 			if (formatter) {
@@ -105,9 +113,14 @@ async function applyFieldFormattersToComponents(record: any, components: any[]):
  * Apply field formatters to a record, including fields inside Section, Group, Tabs, and Repeater.
  * @param record - Record to format
  * @param formBuilder - FormBuilder instance with field formatters
+ * @param skip - Fields whose own formatter does not run (masked fields)
  * @returns Formatted record
  */
-export async function applyFieldFormatters(record: any, formBuilder: FormBuilder): Promise<any> {
+export async function applyFieldFormatters(
+	record: any,
+	formBuilder: FormBuilder,
+	skip?: ReadonlySet<string>,
+): Promise<any> {
 	if (!record) {
 		return record;
 	}
@@ -118,6 +131,6 @@ export async function applyFieldFormatters(record: any, formBuilder: FormBuilder
 	}
 
 	const formattedRecord = { ...record };
-	await applyFieldFormattersToComponents(formattedRecord, components);
+	await applyFieldFormattersToComponents(formattedRecord, components, skip);
 	return formattedRecord;
 }

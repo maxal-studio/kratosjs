@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { useForm, FormProvider } from 'react-hook-form';
 import { FormRendererProps } from './types';
 import { FieldRenderer } from './FieldRenderer';
@@ -9,6 +9,7 @@ import { SerializedComponent } from '@maxal_studio/kratosjs';
 import { getChildComponents, isArrayScope, isLayout } from './runtime/formTraversal';
 import { useTranslation } from './i18n/useTranslation';
 import { Slot } from './slots/Slot';
+import { MaskedFormContext, splitMasks, withoutUnchanged } from './masked/MaskedForm';
 
 /**
  * Extract default values from a schema using the declarative children contract.
@@ -59,6 +60,15 @@ function extractDefaultValues(components: SerializedComponent[]): Record<string,
 	return defaults;
 }
 
+/** The names of the form's masked fields (a Repeater's rows are their own scope). */
+function maskedFieldNames(components: SerializedComponent[], names = new Set<string>()): Set<string> {
+	for (const component of components) {
+		if (component.masked && component.name) names.add(component.name);
+		if (!isArrayScope(component)) maskedFieldNames(getChildComponents(component), names);
+	}
+	return names;
+}
+
 /**
  * FormRenderer component
  * Main component that accepts JSON schema and renders the form
@@ -75,10 +85,22 @@ export function FormRenderer({
 }: FormRendererProps) {
 	const { t } = useTranslation();
 	// Extract default values from schema and merge with user-provided defaults
-	const mergedDefaults = useMemo(() => {
-		const schemaDefaults = extractDefaultValues(schema.components);
-		return { ...schemaDefaults, ...defaultValues };
-	}, [schema.components, defaultValues]);
+	// (a masked value of the edited record is shown, but is no form value: it is never sent back)
+	const { values: mergedDefaults, masks } = useMemo(() => {
+		const values = { ...extractDefaultValues(schema.components), ...defaultValues };
+		const names = operation === 'edit' ? maskedFieldNames(schema.components) : new Set<string>();
+		return splitMasks(values, name => names.has(name));
+	}, [schema.components, defaultValues, operation]);
+	const [changing, setChangingNames] = useState<ReadonlySet<string>>(() => new Set());
+	const setChanging = useCallback((name: string, next: boolean) => {
+		setChangingNames(current => {
+			const names = new Set(current);
+			if (next) names.add(name);
+			else names.delete(name);
+			return names;
+		});
+	}, []);
+	const maskedForm = useMemo(() => ({ masks, changing, setChanging }), [masks, changing, setChanging]);
 
 	const methods = useForm({
 		defaultValues: mergedDefaults,
@@ -87,7 +109,7 @@ export function FormRenderer({
 
 	const handleSubmit = async (data: any) => {
 		try {
-			await onSubmit(data);
+			await onSubmit(withoutUnchanged(data, maskedForm));
 		} catch (error) {
 			console.error('Form submission error:', error);
 		}
@@ -99,42 +121,50 @@ export function FormRenderer({
 
 	return (
 		<FormProvider {...methods}>
-			{children}
-			<form onSubmit={methods.handleSubmit(handleSubmit)} className={cn(className)} noValidate>
-				<Slot
-					name="form.header"
-					context={{ resourceSlug: resource, record: defaultValues, schema }}
-					as="div"
-					className="mb-4 space-y-3 empty:hidden"
-				/>
-				<div className={formGridClasses}>
-					{schema.components.map((field, index) => (
-						<FieldRenderer
-							key={field.name || index}
-							field={field}
-							apiBaseUrl={apiBaseUrl}
-							resource={resource}
-							operation={operation}
-							mode="edit"
-						/>
-					))}
-				</div>
-
-				<div className="flex flex-wrap items-center justify-end gap-3 pt-6">
+			<MaskedFormContext.Provider value={maskedForm}>
+				{children}
+				<form onSubmit={methods.handleSubmit(handleSubmit)} className={cn(className)} noValidate>
 					<Slot
-						name="form.footer"
+						name="form.header"
 						context={{ resourceSlug: resource, record: defaultValues, schema }}
 						as="div"
-						className="mr-auto flex flex-wrap items-center gap-2 empty:hidden"
+						className="mb-4 space-y-3 empty:hidden"
 					/>
-					<Button variant="secondary" onClick={() => methods.reset()}>
-						{t('core:common.reset')}
-					</Button>
-					<Button type="submit" loading={methods.formState.isSubmitting}>
-						{methods.formState.isSubmitting ? t('core:common.submitting') : t('core:common.submit')}
-					</Button>
-				</div>
-			</form>
+					<div className={formGridClasses}>
+						{schema.components.map((field, index) => (
+							<FieldRenderer
+								key={field.name || index}
+								field={field}
+								apiBaseUrl={apiBaseUrl}
+								resource={resource}
+								operation={operation}
+								mode="edit"
+							/>
+						))}
+					</div>
+
+					<div className="flex flex-wrap items-center justify-end gap-3 pt-6">
+						<Slot
+							name="form.footer"
+							context={{ resourceSlug: resource, record: defaultValues, schema }}
+							as="div"
+							className="mr-auto flex flex-wrap items-center gap-2 empty:hidden"
+						/>
+						<Button
+							variant="secondary"
+							onClick={() => {
+								methods.reset();
+								// Every masked field goes back to its mask
+								setChangingNames(new Set());
+							}}>
+							{t('core:common.reset')}
+						</Button>
+						<Button type="submit" loading={methods.formState.isSubmitting}>
+							{methods.formState.isSubmitting ? t('core:common.submitting') : t('core:common.submit')}
+						</Button>
+					</div>
+				</form>
+			</MaskedFormContext.Provider>
 		</FormProvider>
 	);
 }

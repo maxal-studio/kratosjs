@@ -109,13 +109,14 @@ export class SearchController {
 			const hiddenColumns = ((fullTable.columns ?? []) as any[])
 				.map(col => col?.name)
 				.filter((name): name is string => typeof name === 'string' && !tableColumnNames.includes(name));
-			// Only fields the user's table shows may be searched
-			const searchFields = ResourceClass.getGloballySearchableAttributes().filter(field =>
+			// Only fields the user's table shows may be searched, and no masked ones
+			const { masking } = this.panel;
+			const shown = ResourceClass.getGloballySearchableAttributes().filter(field =>
 				tableColumnNames.includes(field),
 			);
+			const { searchFields = shown, searchModes } = masking.search(registered, shown, searchModesOf(tableSchema));
 			if (searchFields.length === 0) return null;
 
-			const searchModes = searchModesOf(tableSchema);
 			const listed = await resourceInstance.list({
 				search: searchQuery,
 				searchFields,
@@ -142,7 +143,9 @@ export class SearchController {
 			const primaryKey = primaryKeyOf(registered.adapter);
 			const idOf = (r: any) => String(storedKeyOf(r, primaryKey) ?? '');
 			const fullRows = await registered.adapter.findByIds(visible.map(idOf).filter(Boolean));
-			const fullById = new Map(fullRows.map((r: any) => [idOf(r), r]));
+			// (from here on the answer is built: masked fields hold their mask)
+			const fullById = new Map(masking.rows(registered, fullRows).map((r: any) => [idOf(r), r]));
+			visible = masking.rows(registered, visible);
 			const formSchema = resourceInstance.getFormSchema();
 
 			const transformedResults = await Promise.all(

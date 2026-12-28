@@ -33,6 +33,7 @@ const sidebar: DefaultTheme.Sidebar = [
 			{ text: 'Actions', link: '/resources/actions' },
 			{ text: 'Hooks', link: '/resources/hooks' },
 			{ text: 'Relations', link: '/resources/relations' },
+			{ text: 'Masked Fields', link: '/resources/masked-fields' },
 			{ text: 'Widgets', link: '/resources/widgets' },
 			{ text: 'Custom Widgets', link: '/resources/custom-widgets' },
 			{ text: 'Navigation Badges', link: '/resources/navigation-badges' },
@@ -108,6 +109,7 @@ const sidebar: DefaultTheme.Sidebar = [
 			{ text: 'Email Codes & Reset', link: '/authentication/email-codes' },
 			{ text: 'Step-up', link: '/authentication/step-up' },
 			{ text: 'Extending Login', link: '/authentication/extending-login' },
+			{ text: 'Sign-in for Your Apps', link: '/authentication/oauth-server' },
 		],
 	},
 	{

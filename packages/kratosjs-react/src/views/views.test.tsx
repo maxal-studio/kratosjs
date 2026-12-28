@@ -39,6 +39,25 @@ describe('createServerRenderer', () => {
 		expect(headTags).toContain('name="description"');
 	});
 
+	it('renders a static page without what only hydration needs', async () => {
+		const Page = () => {
+			const id = React.useId();
+			return (
+				<p id={id}>
+					Hello {'World'}
+					<React.Suspense>!</React.Suspense>
+				</p>
+			);
+		};
+		const render = createServerRenderer({ pages: { Page } });
+		const page = { component: 'Page', props: {}, url: '/', version: null };
+		const hydrated = await render(page);
+		const plain = await render(page, { static: true });
+		expect(hydrated.html).toContain('<!--');
+		expect(plain.html).not.toContain('<!--');
+		expect(plain.html).toContain('Hello World');
+	});
+
 	it('applies a page static layout', async () => {
 		const Layout = ({ children }: { children: React.ReactNode }) => <div className="layout">{children}</div>;
 		const Page: any = () => <span>content</span>;

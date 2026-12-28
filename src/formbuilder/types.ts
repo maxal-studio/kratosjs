@@ -99,6 +99,8 @@ export interface SerializedComponent {
 	isLayout?: boolean;
 	/** 'inherit' = children share parent value scope; 'array' = item template (Repeater). */
 	childScope?: 'inherit' | 'array';
+	/** The value is a mask (`static maskedFields`); `reveal` when this user may see it for `ttl` seconds. */
+	masked?: true | { reveal: { ttl: number } };
 	[key: string]: unknown;
 }
 

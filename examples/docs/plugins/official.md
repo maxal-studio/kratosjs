@@ -53,7 +53,8 @@ panel
 - **Everything is denied unless granted**: resources, fields and columns (per name, or
   `'all'` / `'readonly'` / `'editable'` for all at once), actions, widgets (a denied widget
   answers `403 widget_denied`) and exports (`export: true`, which also covers every action
-  that `exportsTo(format)`). Tabs and page blocks show unless hidden.
+  that `exportsTo(format)`). Revealing a [masked field](/resources/masked-fields) is an action,
+  `reveal:<field>` (5.2). Tabs and page blocks show unless hidden.
 - **Super admins** bypass every check: a role whose slug is `admin`, or ids in
   `{ superAdminRoleIds: [...] }` / `PermissionsPlugin.markSuperAdminRole(id)`.
 - Only a super admin can open the **Permissions** page, create, edit or delete roles, or set a
@@ -175,7 +176,8 @@ secrets, tokens, API keys, auth headers and cookies, 2FA codes, card and identit
 stored as `[redacted]` (also compound names such as `client_secret` or `accessToken`; counts of
 tokens stay numbers), list searches are redacted, secrets in error messages are scrubbed, and
 `redact`, `hashFields`, `logErrors` and `retentionDays` control what is kept and for how long.
-Rows hold IP addresses: they are personal data.
+Rows hold IP addresses: they are personal data. With `'reveal'` in `operations` (5.1) every look at a
+[masked field](/resources/masked-fields) is a row too, written before the value is shown.
 
 ```bash
 npm install @maxal_studio/kratosjs-plugin-logging

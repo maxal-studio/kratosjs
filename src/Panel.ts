@@ -43,6 +43,7 @@ import { assertRateLimit, routeRateLimitStep } from './http/routeRateLimit';
 import { buildOpenApiDocument, type OpenApiOptions, type OpenApiRoute } from './http/openapi';
 import { ViewService } from './views/ViewService';
 import { composeRoute } from './views/pipeline';
+import { markAnsweringError } from './views/staticPage';
 import { scaffoldViewsClient, hasViewsClientEntry } from './scaffold/viewsClient';
 import fs from 'fs';
 import { adminRoute, optionalAuth, readAdminRouteMarker, requireAuth } from './http/routeMiddleware';
@@ -76,6 +77,11 @@ import { oauthInternals } from './auth/signin/oauth/index.js';
 import { scheduleAuthStorePrune, type AuthStorePruneSchedule } from './auth/store/prune.js';
 import { registerAuthStore, AUTH_STORE_SCHEMA } from './auth/store/mikroOrm/register.js';
 import type { MikroOrmAuthStore } from './auth/store/mikroOrm/MikroOrmAuthStore.js';
+import type { AuthStore } from './auth/store/types.js';
+import { resolveOAuthServer, type ResolvedOAuthServer } from './auth/oauthServer/options.js';
+import { MemoryOAuthServerStore } from './auth/oauthServer/memoryStore.js';
+import { OAUTH_SERVER_SCHEMA, registerOAuthServerStore } from './auth/oauthServer/mikroOrmStore.js';
+import type { OAuthServerStore } from './auth/oauthServer/store.js';
 import type { CredentialSpec } from './http/credentials.js';
 import { MediaAdapter } from './adapters/media/MediaAdapter';
 import { MediaSigner } from './adapters/media/signing';
@@ -105,6 +111,7 @@ import { mergeHooks, mergeMediaHooks } from './utils/panelHelpers';
 import { MediaFileInfo } from './utils/mediaHelpers';
 import { OrmManager, OrmOptions, DriverKind } from './panel/OrmManager';
 import { MediaManager } from './panel/MediaManager';
+import { PanelMasking } from './panel/masking';
 import { uploadMedia as uploadMediaFile } from './panel/mediaUpload';
 import type { UploadMediaOptions, UploadMediaResult } from './panel/mediaUpload';
 import {
@@ -230,6 +237,11 @@ interface ResourceBuilds {
 	widgets?: Map<string, Widget>;
 }
 
+/** Stores in this process's memory are for tests and development only. */
+function isMemoryStoreAllowed(): boolean {
+	return ['development', 'test'].includes(process.env.NODE_ENV ?? '');
+}
+
 /**
  * Panel - Central orchestrator for KratosJs admin panels
  *
@@ -286,6 +298,8 @@ export class Panel {
 	private _anonymousCsrf?: FlowCsrf;
 	/** Prunes the auth store while the panel runs */
 	private _authPrune?: AuthStorePruneSchedule;
+	private _oauthServerPrune?: AuthStorePruneSchedule;
+	private _ownOAuthServerStore?: OAuthServerStore;
 	/** Background jobs (`jobs()`), their worker in this process and the redis outbox relay. */
 	private _jobs?: JobManager;
 	private _jobWorker?: Worker;
@@ -366,6 +380,7 @@ export class Panel {
 
 	private readonly _ormManager = new OrmManager();
 	private readonly _mediaManager = new MediaManager();
+	private _masking?: PanelMasking;
 	private readonly _hooks = new PanelHooks();
 
 	/**
@@ -1267,7 +1282,8 @@ export class Panel {
 		if (!this._notFoundRoute) return false;
 		this._notFoundHandler ??= composeRoute(this, this._notFoundRoute, { defaultStatus: 404, notFound: true });
 		await this._notFoundHandler(req, reply);
-		return true;
+		// A static page does not answer a client-router write (see ViewService): the caller does
+		return reply.sent;
 	}
 
 	/** The adapter's last-resort handler (see {@link notFound}). @internal */
@@ -1279,6 +1295,7 @@ export class Panel {
 		const basePath = this._basePath;
 		return withRequestLifecycle(this, async (req, reply) => {
 			const underApi = req.path === basePath || req.path.startsWith(`${basePath}/`);
+			markAnsweringError(req);
 			if (underApi || !(await this.renderNotFound(req, reply))) await apiNotFound(req, reply);
 		});
 	}
@@ -1854,12 +1871,14 @@ export class Panel {
 		}
 		// MemoryAuthStore keeps sessions in this process: tests and development only
 		const authStore = this._auth?.getStore();
-		if (authStore instanceof MemoryAuthStore && !['development', 'test'].includes(process.env.NODE_ENV ?? '')) {
+		if (authStore instanceof MemoryAuthStore && !isMemoryStoreAllowed()) {
 			throw new Error(
 				'[kratosjs] auth({ store: new MemoryAuthStore() }) is for tests and development (NODE_ENV=development or test): ' +
 					'every restart would sign everyone out. Leave `store` out to keep sessions in the database.',
 			);
 		}
+
+		if (this._auth) this.checkOAuthServer(this._auth);
 
 		// OAuth without redirectUri builds the callback URL from the request's Host header:
 		// behind a proxy that rewrites it, or with a forged Host, the provider gets the wrong one
@@ -1884,10 +1903,21 @@ export class Panel {
 		// 2. Initialize the ORM with all entities (resources + plugins), run migrations,
 		// create adapters, and run plugin boot hooks (seeding)
 		await this.initializeOrm();
+		// After the plugins' boot(): they may register the onReveal hook a masked field needs
+		this.masking.assertConfiguration();
 		await this.bootJobs();
 
 		// Expired sessions, tokens and codes leave the auth store at start and every 24 hours
 		if (authStore && !this._authPrune) this._authPrune = scheduleAuthStorePrune(authStore);
+		const grants = this._auth?.oauthServer?.store;
+		if (grants && !this._oauthServerPrune) {
+			this._oauthServerPrune = scheduleAuthStorePrune({
+				prune: async now => {
+					await grants.prune(now);
+					return { sessions: 0, tokens: 0, codes: 0 };
+				},
+			});
+		}
 
 		// 3. Drive the HTTP adapter: init → static mounts → routes → admin SPA → listen.
 		// The route table is built now, after all configuration (including plugins).
@@ -2025,6 +2055,8 @@ export class Panel {
 		// A prune that is running finishes before the database closes
 		await this._authPrune?.stop();
 		this._authPrune = undefined;
+		await this._oauthServerPrune?.stop();
+		this._oauthServerPrune = undefined;
 		if (options.closeDatabase && this._ormManager.isInitialized()) {
 			await this._ormManager.getOrm().close();
 		}
@@ -2404,9 +2436,11 @@ export class Panel {
 			needs.push(
 				name === AUTH_STORE_SCHEMA
 					? 'panel.auth() (its sessions and tokens tables)'
-					: name === JOBS_SCHEMA
-						? 'panel.jobs() (its jobs tables; use the redis driver to keep jobs out of the database)'
-						: `the "${name}" tables`,
+					: name === OAUTH_SERVER_SCHEMA
+						? 'auth({ oauthServer }) (its grants; or pass oauthServer({ store }) with a store of your own)'
+						: name === JOBS_SCHEMA
+							? 'panel.jobs() (its jobs tables; use the redis driver to keep jobs out of the database)'
+							: `the "${name}" tables`,
 			);
 		}
 		if (this._auth && this._authOrmSources.length > 0) {
@@ -2435,6 +2469,14 @@ export class Panel {
 	// ============================================================================
 	// Media
 	// ============================================================================
+
+	/**
+	 * What the panel masks (`static maskedFields` of its resources).
+	 * @internal
+	 */
+	get masking(): PanelMasking {
+		return (this._masking ??= new PanelMasking(this));
+	}
 
 	/**
 	 * Get the media manager (adapter registry + media-field transformations)
@@ -2632,6 +2674,7 @@ export class Panel {
 		}
 		// Core's tables go into the app's database unless the app brings its own store
 		const store = resolved.store ?? (this._ownAuthStore ??= registerAuthStore(this._ormManager));
+		const oauthServer = resolved.oauthServer ? resolveOAuthServer(resolved.oauthServer, guards) : undefined;
 		this._auth = new AuthService({
 			keys,
 			users,
@@ -2644,6 +2687,9 @@ export class Panel {
 			...(resolved.oauthRedirectOrigins ? { oauthRedirectOrigins: resolved.oauthRedirectOrigins } : {}),
 			...(resolved.freshAuth ? { freshAuth: resolved.freshAuth } : {}),
 			...(resolved.factorAttempts ? { factorAttempts: resolved.factorAttempts } : {}),
+			...(oauthServer
+				? { oauthServer: { config: oauthServer, store: this.oauthServerStore(oauthServer, store) } }
+				: {}),
 			getEm: () => this.getEm(),
 			getBasePath: () => this.getBasePath(),
 			getPanelPath: () => this.getPanelPath(),
@@ -2654,6 +2700,49 @@ export class Panel {
 		this._mediaSigner = undefined;
 		this._privateFileSigner = undefined;
 		return this;
+	}
+
+	/** Where the OAuth server keeps its grants: its own store, in memory next to a MemoryAuthStore, or the database. */
+	private oauthServerStore(config: ResolvedOAuthServer, authStore: AuthStore): OAuthServerStore {
+		if (config.store) return config.store;
+		if (authStore instanceof MemoryAuthStore) return new MemoryOAuthServerStore();
+		return (this._ownOAuthServerStore ??= registerOAuthServerStore(this._ormManager));
+	}
+
+	/** What `auth({ oauthServer })` can only check when everything is configured. */
+	private checkOAuthServer(auth: AuthService): void {
+		const oauth = auth.oauthServer;
+		if (!oauth) return;
+		const { signInWith, loginPath, consentView } = oauth.config;
+		if (oauth.store instanceof MemoryOAuthServerStore && !isMemoryStoreAllowed()) {
+			throw new Error(
+				'[kratosjs] oauthServer({ store: new MemoryOAuthServerStore() }) is for tests and development ' +
+					'(NODE_ENV=development or test): every restart would sign the apps out.',
+			);
+		}
+		if (loginPath === undefined && (signInWith !== auth.getPanelGuard() || this._viewsOnly)) {
+			throw new Error(
+				`[kratosjs] oauthServer({ signInWith: '${signInWith}' }) needs loginPath: the page that signs in with ` +
+					"this guard and goes back to ?redirect=. The admin's login page signs in with the panel guard only.",
+			);
+		}
+		if (consentView !== undefined && !this.isViewsEnabled()) {
+			throw new Error('[kratosjs] oauthServer({ consentView }) needs views: panel.views(false) turned them off.');
+		}
+		if (!auth.signInCanConfirm('oauth.authorize')) {
+			throw new Error(
+				"[kratosjs] auth({ freshAuth }): 'oauth.authorize' requires methods that signInCounts does not count, so no " +
+					'user could ever allow an app. Count one of them, or leave the methods out.',
+			);
+		}
+		const guard = auth.getGuard(signInWith);
+		if (guard?.kind === 'session' && guard.sameSite === 'strict') {
+			this.getLogger().warn(
+				`oauthServer({ signInWith: '${signInWith}' }): the cookie of this guard is SameSite=Strict, so ` +
+					'a browser that comes from another site ("Sign in with Google", an app that opens its own page first) ' +
+					"looks signed out at /oauth/authorize. Use sessionGuard({ sameSite: 'lax' }) for a guard your apps sign in with.",
+			);
+		}
 	}
 
 	/** The auth runtime, or undefined without `panel.auth(...)`. @internal */
@@ -2859,6 +2948,7 @@ export class Panel {
 			actions,
 			hooks: mergedHooks,
 		});
+		this._masking?.reset();
 	}
 
 	/**
@@ -2991,6 +3081,7 @@ export class Panel {
 			tableSchema: () => this.resourceTable(registered).toJSON(),
 			hooks: registered.hooks,
 			resourceClass: registered.resourceClass,
+			maskedNames: () => this.masking.rowNamesOf(registered),
 		});
 	}
 

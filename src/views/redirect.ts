@@ -51,3 +51,23 @@ export function intendedPath(req: KratosRequest, fallback = '/'): string {
 export function withRedirectParam(path: string, returnTo: string): string {
 	return `${path}${path.includes('?') ? '&' : '?'}${REDIRECT_PARAM}=${encodeURIComponent(returnTo)}`;
 }
+
+/**
+ * Where `reply.back()` goes: the Referer's path when it is on this site, else the
+ * fallback. A Referer on another origin (or a protocol-relative `//host` value) is never
+ * followed, so a link from another site can't turn `back()` into an open redirect.
+ */
+export function backTarget(req: KratosRequest, fallback = '/'): string {
+	const referer = req.header('referer');
+	if (!referer) return fallback;
+	try {
+		const base = `${req.protocol || 'http'}://${req.host || 'localhost'}`;
+		const url = new URL(referer, base);
+		if (url.origin !== new URL(base).origin) return fallback;
+		// A same-origin path that normalised to `//host` would leave the site
+		if (url.pathname.startsWith('//') || url.pathname.startsWith('/\\')) return fallback;
+		return `${url.pathname}${url.search}` || fallback;
+	} catch {
+		return fallback;
+	}
+}

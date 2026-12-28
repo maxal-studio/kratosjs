@@ -274,13 +274,13 @@ describe('reply.back() target', () => {
 		});
 
 	it('follows a Referer on this site, keeping path and query', async () => {
-		const { backTarget } = await import('../src/views/pipeline');
+		const { backTarget } = await import('../src/views/redirect');
 		expect(backTarget(at('https://site.example/contact?step=2'))).toBe('/contact?step=2');
 		expect(backTarget(at('/pricing'))).toBe('/pricing');
 	});
 
 	it('never follows a Referer on another origin', async () => {
-		const { backTarget } = await import('../src/views/pipeline');
+		const { backTarget } = await import('../src/views/redirect');
 		expect(backTarget(at('https://evil.example/phish'))).toBe('/');
 		expect(backTarget(at('//evil.example/phish'))).toBe('/');
 		expect(backTarget(at('http://site.example/contact'))).toBe('/');

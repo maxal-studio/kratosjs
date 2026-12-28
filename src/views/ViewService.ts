@@ -7,7 +7,11 @@ import type { Panel } from '../Panel';
 import type { AdminSpaDevServer } from '../http/adminSpa';
 import { runtimeMode } from '../http/mode';
 import type { ResolvedViewsConfig, ViewReplyOptions } from './types';
+import { clearedSession, sessionHandleOf } from '../auth/AuthService';
+import { backTarget } from './redirect';
 import { applyHtmlLang, isLanguageTag } from './htmlLang';
+import { isAnsweringError, withoutClientScripts } from './staticPage';
+import { getLogger } from '../http/logger';
 import {
 	FLASH_COOKIE,
 	VIEW_COMPONENT_HEADER,
@@ -34,7 +38,15 @@ export interface ViewRenderResult {
 	headTags: string;
 }
 
-export type ViewRenderFn = (page: ViewPage) => Promise<ViewRenderResult> | ViewRenderResult;
+/** How a page is rendered: `static` leaves out what only hydration needs. */
+export interface ViewRenderOptions {
+	static?: boolean;
+}
+
+export type ViewRenderFn = (
+	page: ViewPage,
+	options?: ViewRenderOptions,
+) => Promise<ViewRenderResult> | ViewRenderResult;
 
 interface ViewServerEntry {
 	render: ViewRenderFn;
@@ -43,6 +55,8 @@ interface ViewServerEntry {
 const HEAD_PLACEHOLDER = '<!--kratos-head-->';
 const APP_PLACEHOLDER = '<!--kratos-app-->';
 const PAGE_PLACEHOLDER = '<!--kratos-page-->';
+
+const PAGE_EXTENSIONS = ['.tsx', '.jsx', '.ts', '.js'];
 
 /** Headers the route set itself before `reply.view()` (tracked by the view reply). */
 export interface ViewHeadersSet {
@@ -104,11 +118,15 @@ export class ViewService {
 
 	// prod (loaded in initProd)
 	private prodTemplate?: string;
+	/** The shell of a page without client JavaScript. */
+	private prodStaticTemplate?: string;
 	private prodServerEntry?: ViewServerEntry;
 	private prodVersion: string | null = null;
 	private prodManifest?: ViteManifest;
 	/** `<link>` tags per page component (computed once from the manifest). */
 	private readonly preloadTags = new Map<string, string>();
+	/** Pages already warned about (development): a form without a CSRF token. */
+	private readonly warnedForms = new Set<string>();
 
 	constructor(
 		panel: Panel,
@@ -141,6 +159,7 @@ export class ViewService {
 		}
 
 		this.prodTemplate = fs.readFileSync(templatePath, 'utf-8');
+		this.prodStaticTemplate = withoutClientScripts(this.prodTemplate);
 
 		const mod = await import(pathToFileURL(serverEntryPath).href);
 		const render = (mod.render ?? mod.default?.render) as ViewRenderFn | undefined;
@@ -172,6 +191,9 @@ export class ViewService {
 	 * merge shared + resolved props (partial-reload aware) → for a client-router
 	 * request return the page JSON (with a version-staleness 409 guard) → otherwise
 	 * SSR the HTML shell, minting the CSRF cookie on the first load.
+	 *
+	 * A page without client JavaScript (`{ hydrate: false }`) never answers its props: a
+	 * client-router request is told to load it as a document.
 	 */
 	async handleView(
 		req: KratosRequest,
@@ -183,15 +205,30 @@ export class ViewService {
 	): Promise<void> {
 		const status = options?.status ?? 200;
 		const isView = req.header(VIEW_HEADER) === 'true';
+		const isStatic = options?.hydrate === false;
+		// Before the session, the props and the flash cookie: the document load needs them all
+		if (isStatic && isView) {
+			this.sendToDocument(req, reply, component, headersSet);
+			return;
+		}
 		// The signed-in user of the views guards (a page without viewAuth shows who is signed
 		// in too), then the CSRF token bound to their session (or, signed out, to the flow cookie)
 		const auth = this.panel.getAuthService();
 		if (auth && !req.auth) await auth.resolveSessionUser(req, reply, this.panel.getViewGuards());
+		const withToken = this.config.csrf && (options?.csrf ?? (isStatic ? sessionHandleOf(req) !== undefined : true));
 		// The page carries `auth.user` and the CSRF token: no cache may keep it
-		const personal = req.authUser !== undefined || this.config.csrf;
-		setViewCacheHeaders(reply, isView ? 'json' : 'html', headersSet, personal);
+		const personal = req.authUser !== undefined || withToken;
+		// A static page is the one a route makes public: never with a visitor's own data in it
+		// (nor an answer that clears a dead session's cookie: a cache would sign others out)
+		const own = (isStatic && (personal || req.cookies[FLASH_COOKIE] !== undefined)) || clearedSession(req);
+		setViewCacheHeaders(
+			reply,
+			isView ? 'json' : 'html',
+			own ? { ...headersSet, cacheControl: false } : headersSet,
+			personal || own,
+		);
 
-		const csrfToken = this.config.csrf ? await this.panel.csrfTokenFor(req, reply) : undefined;
+		const csrfToken = withToken ? await this.panel.csrfTokenFor(req, reply) : undefined;
 
 		// Partial-reload filtering only applies when the target component matches.
 		const only = parseHeaderList(req.header(VIEW_ONLY_HEADER));
@@ -230,6 +267,7 @@ export class ViewService {
 			// Asset version drifted since the client loaded → force a hard navigation.
 			const clientVersion = req.header(VIEW_VERSION_HEADER);
 			if (req.method === 'GET' && page.version && clientVersion && clientVersion !== page.version) {
+				setViewCacheHeaders(reply, 'json', { ...headersSet, cacheControl: false }, personal);
 				reply.status(409).header(VIEW_LOCATION_HEADER, req.url).json({ location: req.url });
 				return;
 			}
@@ -237,8 +275,42 @@ export class ViewService {
 			return;
 		}
 
-		const html = await this.renderHtml(req, page);
+		const html = isStatic ? await this.renderStaticHtml(req, page) : await this.renderHtml(req, page);
+		if (isStatic && this.config.csrf && !withToken) this.warnAboutForm(component, html);
 		reply.status(status).html(html);
+	}
+
+	/** A client-router request for a page without client JavaScript: load it as a document. */
+	private sendToDocument(
+		req: KratosRequest,
+		reply: KratosReply,
+		component: string,
+		headersSet: ViewHeadersSet,
+	): void {
+		const isRead = req.method === 'GET' || req.method === 'HEAD';
+		// A failed write: nothing is sent here, and the caller answers the JSON error
+		if (!isRead && isAnsweringError(req)) return;
+		if (!isRead && this.mode === 'development') {
+			getLogger().warn(
+				`[kratosjs] ${req.method} ${req.path} answered a page of the client router with the static page ` +
+					`"${component}" ({ hydrate: false }), which it cannot show: the browser goes back to the page it ` +
+					'was on. Redirect after the write instead (reply.redirect(url, 303)).',
+			);
+		}
+		const location = isRead ? req.url : backTarget(req);
+		setViewCacheHeaders(reply, 'json', { ...headersSet, cacheControl: false });
+		reply.status(409).header(VIEW_LOCATION_HEADER, location).json({ location });
+	}
+
+	/** Development: an anonymous static page with a form that its CSRF check will refuse. */
+	private warnAboutForm(component: string, html: string): void {
+		if (this.mode !== 'development' || this.warnedForms.has(component)) return;
+		if (!/<form\b[^>]*\smethod="post"/i.test(html)) return;
+		this.warnedForms.add(component);
+		getLogger().warn(
+			`[kratosjs] The page "${component}" ({ hydrate: false }) has a form that posts, but no CSRF token: ` +
+				'render it with { hydrate: false, csrf: true } and post the `csrfToken` prop as a hidden `_csrf` field.',
+		);
 	}
 
 	async close(): Promise<void> {
@@ -308,8 +380,41 @@ export class ViewService {
 		return this.substitute(template, html, headTags, page);
 	}
 
-	private substitute(template: string, appHtml: string, headTags: string, page: ViewPage): string {
-		const pageScript = `<script type="application/json" id="${VIEW_PAGE_ELEMENT_ID}">${serializeViewPage(page)}</script>`;
+	/** The page without client JavaScript: static markup and stylesheet links only. */
+	private async renderStaticHtml(req: KratosRequest, page: ViewPage): Promise<string> {
+		const options: ViewRenderOptions = { static: true };
+		if (this.mode === 'production') {
+			if (!this.prodStaticTemplate || !this.prodServerEntry) {
+				throw new Error('[kratosjs] ViewService.initProd() was not called before rendering.');
+			}
+			const { html, headTags } = await this.prodServerEntry.render(page, options);
+			const css = this.pagePreloadTags(page.component, true);
+			return this.substitute(this.prodStaticTemplate, html, css + headTags, page, true);
+		}
+
+		if (!this.devServer) {
+			throw new Error('[kratosjs] ViewService dev server not bound — call bindDevServer() during start().');
+		}
+		const rawTemplate = fs.readFileSync(path.join(this.appRoot, this.config.template), 'utf-8');
+		const template = withoutClientScripts(await this.devServer.transformIndexHtml(req.url, rawTemplate));
+		const mod = await this.devServer.ssrLoadModule('/src/views/entry-server.tsx');
+		const render = (mod.render ?? mod.default?.render) as ViewRenderFn;
+		const { html, headTags } = await render(page, options);
+		// In development Vite adds the CSS with a script: link the page's stylesheets instead
+		const entries = ['src/views/entry-client.tsx'];
+		if (!page.component.includes('::')) {
+			for (const extension of PAGE_EXTENSIONS) entries.push(`src/views/pages/${page.component}${extension}`);
+		}
+		const existing = entries.filter(file => fs.existsSync(path.join(this.appRoot, file))).map(file => `/${file}`);
+		const css = (await this.devServer.collectCss?.(existing)) ?? [];
+		const links = css.map(url => `<link rel="stylesheet" href="${url.replace(/"/g, '&quot;')}">`).join('');
+		return this.substitute(template, html, links + headTags, page, true);
+	}
+
+	private substitute(template: string, appHtml: string, headTags: string, page: ViewPage, isStatic = false): string {
+		const pageScript = isStatic
+			? ''
+			: `<script type="application/json" id="${VIEW_PAGE_ELEMENT_ID}">${serializeViewPage(page)}</script>`;
 		// Function replacers: the inserted text is used as is ('$&', "$'" and '$`' in a page's
 		// own content are not replacement patterns)
 		const shell = page.lang ? applyHtmlLang(template, page.lang, page.dir) : template;
@@ -332,12 +437,14 @@ export class ViewService {
 	 * the Vite manifest. App pages are lazy chunks (`import.meta.glob`): without these the
 	 * browser learns about them only after the entry script ran (a request waterfall before
 	 * hydration), and the page's CSS arrives after the HTML painted. Chunks the HTML shell
-	 * already loads are skipped; plugin pages (`ns::Key`) are bundled in the entry.
+	 * already loads are skipped; plugin pages (`ns::Key`) are bundled in the entry. With
+	 * `cssOnly` (a page without client JavaScript) only the stylesheets.
 	 */
-	private pagePreloadTags(component: string): string {
+	private pagePreloadTags(component: string, cssOnly = false): string {
 		const manifest = this.prodManifest;
 		if (!manifest || component.includes('::')) return '';
-		const cached = this.preloadTags.get(component);
+		const cacheKey = `${cssOnly ? 'css' : 'all'}:${component}`;
+		const cached = this.preloadTags.get(cacheKey);
 		if (cached !== undefined) return cached;
 
 		const collect = (key: string, js: Set<string>, css: Set<string>, seen: Set<string>) => {
@@ -353,9 +460,9 @@ export class ViewService {
 		const shellCss = new Set<string>();
 		collect(this.config.template, shellJs, shellCss, new Set());
 
-		const pageKey = ['.tsx', '.jsx', '.ts', '.js']
-			.map(ext => `src/views/pages/${component}${ext}`)
-			.find(key => manifest[key] !== undefined);
+		const pageKey = PAGE_EXTENSIONS.map(ext => `src/views/pages/${component}${ext}`).find(
+			key => manifest[key] !== undefined,
+		);
 		const js = new Set<string>();
 		const css = new Set<string>();
 		if (pageKey) collect(pageKey, js, css, new Set());
@@ -366,11 +473,11 @@ export class ViewService {
 			...[...css]
 				.filter(file => !shellCss.has(file))
 				.map(file => `<link rel="stylesheet" crossorigin href="${href(file)}">`),
-			...[...js]
+			...[...(cssOnly ? [] : js)]
 				.filter(file => !shellJs.has(file))
 				.map(file => `<link rel="modulepreload" crossorigin href="${href(file)}">`),
 		].join('');
-		this.preloadTags.set(component, tags);
+		this.preloadTags.set(cacheKey, tags);
 		return tags;
 	}
 

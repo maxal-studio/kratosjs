@@ -228,6 +228,68 @@ export default function Show() {
   later `viewShare()` still wins on a clashing key). Don't make one prop depend on another
   running first, and keep them to reads.
 
+## Pages without JavaScript
+
+A sign-in form, a consent screen or your terms need no client code. With `{ hydrate: false }`
+a page is plain HTML and CSS:
+
+```typescript
+panel.route('get', '/terms', (_req, reply) => reply.view('Terms', {}, { hydrate: false }));
+
+const strict = {
+	securityHeaders: {
+		contentSecurityPolicy:
+			"default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+	},
+};
+panel.route('get', '/contact', strict, (_req, reply) => reply.view('Contact', {}, { hydrate: false, csrf: true }));
+panel.route('post', '/contact', { body: 'form', ...strict }, async (req, reply) => {
+	if (!req.body.email) return reply.back({ errors: { email: 'Enter your email' } });
+	await sendMessage(req.body);
+	reply.redirect('/thanks', 303);
+});
+```
+
+```tsx
+import { useViewProps } from '@maxal_studio/kratosjs-react/views';
+import '../../styles/contact.css';
+
+export default function Contact() {
+	const { csrfToken, errors } = useViewProps<{ csrfToken: string; errors?: Record<string, string> }>();
+	return (
+		<form method="post" action="/contact">
+			<input type="hidden" name="_csrf" value={csrfToken} />
+			<input name="email" />
+			{errors?.email && <p>{errors.email}</p>}
+			<button>Send</button>
+		</form>
+	);
+}
+```
+
+The answer has the page's HTML, its `<Head>` tags and its stylesheets. It has no page data, no
+module script and no `modulepreload`, so it works under the strict policy above. Other scripts
+of your own `views.html` stay.
+
+- **The token.** A form posts the `csrfToken` prop as a hidden `_csrf` field. A signed-in
+  visitor's page always has it. For an anonymous one ask with `csrf: true`, which sets an
+  HttpOnly cookie; without it the page sets no cookie, and your route may let it be cached
+  (`Cache-Control: public`). In development a form without a token is warned about.
+- **Errors.** `reply.back({ errors })` shows the form again with the errors, but not what was
+  typed: to keep that, answer the post with the page itself
+  (`reply.status(422).view('Contact', { values, errors }, { hydrate: false, csrf: true })`). A post
+  with an expired token gets your error page with `419`.
+- **The check needs `panel.auth()`.** A `body: 'form'` route checks the token itself then. On a panel
+  without auth, add `csrfProtection(panel)` to the route.
+- **Props stay on the server.** They are never sent as data, also not to the client router: it
+  loads the page as a document. Link to such a page with a plain `<a href>` to save that extra
+  request. The page's _code_ is not secret: every page is part of the public bundle.
+- **What does not work:** click handlers, state, effects, `useForm`, and `<Link method="post">`.
+  The `style` prop needs `style-src 'unsafe-inline'`, and `<form action={fn}>` makes React add an
+  inline script. In development, reload the page yourself after a change.
+- An error page can be one too: `panel.errorView((_req, reply, error) => reply.view('Failed',
+{ message: error.message }, { hydrate: false }))`.
+
 ## Layouts (shared top menu, footer, chrome)
 
 A layout is a component that wraps every page — the place for your top navigation and
@@ -395,7 +457,7 @@ the other. The defaults:
 | Answer                                                          | `Cache-Control`     | Why                                                             |
 | --------------------------------------------------------------- | ------------------- | --------------------------------------------------------------- |
 | HTML with a CSRF token (the default) or a signed-in `auth.user` | `no-store`          | it is the visitor's own: no cache keeps it; also `Vary: Cookie` |
-| HTML without either (`views({ csrf: false })`, anonymous)       | `private, no-cache` | no shared caches; the browser revalidates                       |
+| HTML without either (`{ hydrate: false }`, `csrf: false`)       | `private, no-cache` | no shared caches; the browser revalidates                       |
 | JSON (client-router visit)                                      | `no-store`          | it never replaces the cached HTML that history navigation shows |
 
 A `Cache-Control` the route sets before `reply.view()` wins, and a `Vary` it sets is merged:
@@ -407,7 +469,8 @@ panel.route('get', '/pricing', (_req, reply) =>
 ```
 
 Only do that for pages that show nothing personal: the HTML embeds the shared props
-(`auth.user`, `csrfToken`).
+(`auth.user`, `csrfToken`). A [page without JavaScript](#pages-without-javascript) ignores a public
+`Cache-Control` when the visitor is signed in, has a token or sees flashed errors.
 
 ## Security headers
 

@@ -28,6 +28,20 @@ export function answeredError(reply: object): unknown {
 	return answeredErrors.get(reply);
 }
 
+/**
+ * Remember the error a reply answers: on the reply and the replies it wraps (a view reply
+ * wraps the raw one). @internal
+ */
+export function recordAnsweredError(reply: object, error: unknown): void {
+	for (
+		let target: object | null = reply;
+		target && target !== Object.prototype;
+		target = Object.getPrototypeOf(target)
+	) {
+		answeredErrors.set(target, error);
+	}
+}
+
 export function sendError(
 	reply: ErrorReplyTarget,
 	error: unknown,
@@ -44,14 +58,7 @@ export function sendError(
 	if (options.legacyErrorField && body && typeof body === 'object' && 'message' in body && !('error' in body)) {
 		body = { ...(body as Record<string, unknown>), error: (body as { message: unknown }).message };
 	}
-	// Recorded on the reply and the replies it wraps (a view reply wraps the raw one)
-	for (
-		let target: object | null = reply;
-		target && target !== Object.prototype;
-		target = Object.getPrototypeOf(target)
-	) {
-		answeredErrors.set(target, error);
-	}
+	recordAnsweredError(reply, error);
 	for (const [name, value] of Object.entries(response.headers)) reply.header?.(name, value);
 	reply.status(response.status).json(body);
 }

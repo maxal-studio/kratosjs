@@ -1529,6 +1529,9 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 				(_req, reply) => reply.html('<p>embeddable</p>'),
 			);
 			panel.route('get', '/view', (_req, reply) => reply.view('Home'));
+			panel.route('get', '/static', (_req, reply) =>
+				reply.view('Terms', { secret: 'server-only' }, { hydrate: false }),
+			);
 			await startWithFakeViews(panel, appRoot);
 			baseUrl = `http://127.0.0.1:${adapter.getPort()}`;
 		});
@@ -1549,6 +1552,21 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			expect(data.headers.get('content-security-policy')).toBe(API_CSP);
 			expect(data.headers.get('cache-control')).toBe('no-store');
 			expect(data.headers.get('referrer-policy')).toBe('same-origin');
+		});
+
+		it('serves a page without client JavaScript, and never its props to the client router', async () => {
+			const page = await fetch(`${baseUrl}/static`, { headers: { Accept: 'text/html' } });
+			const html = await page.text();
+			expect(page.status).toBe(200);
+			expect(html).toContain('data-component="Terms"');
+			expect(html).not.toContain('<script');
+			expect(page.headers.getSetCookie()).toEqual([]);
+
+			const visit = await fetch(`${baseUrl}/static?a=1`, { headers: { 'X-Kratos-View': 'true' } });
+			expect(visit.status).toBe(409);
+			expect(visit.headers.get('x-kratos-location')).toBe('/static?a=1');
+			expect(visit.headers.get('cache-control')).toBe('no-store');
+			expect(await visit.text()).not.toContain('server-only');
 		});
 
 		it("applies a route's own security headers (#20)", async () => {

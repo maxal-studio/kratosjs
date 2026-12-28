@@ -8,6 +8,7 @@ import { useResourceForm, ResourceFormMode } from './useResourceForm';
 import { RecordEnvelope } from '../../api/resourceApi';
 import { translate } from '../../i18n/activeLocale';
 import { withPanelBase } from '../../utils/panelPath';
+import { MaskedRecordProvider } from '../../masked/MaskedRecord';
 
 export interface ResourceFormModalProps {
 	isOpen: boolean;
@@ -116,14 +117,19 @@ export function ResourceFormModal({
 			{form.error && <ErrorAlert className="mb-4" message={form.error} onDismiss={() => form.setError(null)} />}
 
 			{!form.loading && formSchema && (
-				<FormRenderer
-					schema={formSchema}
-					onSubmit={form.handleSubmit}
-					defaultValues={mode === 'edit' ? form.recordData : undefined}
+				<MaskedRecordProvider
 					apiBaseUrl={apiBaseUrl}
 					resource={resourceSlug}
-					operation={operation}
-				/>
+					recordId={mode === 'edit' ? recordId : undefined}>
+					<FormRenderer
+						schema={formSchema}
+						onSubmit={form.handleSubmit}
+						defaultValues={mode === 'edit' ? form.recordData : undefined}
+						apiBaseUrl={apiBaseUrl}
+						resource={resourceSlug}
+						operation={operation}
+					/>
+				</MaskedRecordProvider>
 			)}
 		</ModalDrawer>
 	);

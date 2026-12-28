@@ -6,6 +6,8 @@ import { TableActionsDropdown } from './TableActionsDropdown';
 import { Checkbox } from '../Checkbox';
 import { PillButton } from '../ui/PillButton';
 import { translate } from '../../i18n/activeLocale';
+import { MaskedValue } from '../../masked/MaskedValue';
+import { isMask } from '../../masked/MaskedRecord';
 
 interface GridCardProps {
 	schema: SerializedTable;
@@ -118,16 +120,26 @@ export function GridCard({
 									</div>
 								)}
 								<div className="text-fg">
-									<ColumnComponent
-										column={column}
-										record={row}
-										rowIndex={rowIndex}
-										onCellChange={
-											isEditable
-												? (value: any) => onCellChange(rowId, column.name, value)
-												: undefined
-										}
-									/>
+									{column.masked && isMask(row[column.name]) ? (
+										<MaskedValue
+											mask={row[column.name]}
+											field={column.name}
+											label={column.label}
+											masked={column.masked}
+											recordId={rowId}
+										/>
+									) : (
+										<ColumnComponent
+											column={column}
+											record={row}
+											rowIndex={rowIndex}
+											onCellChange={
+												isEditable
+													? (value: any) => onCellChange(rowId, column.name, value)
+													: undefined
+											}
+										/>
+									)}
 								</div>
 							</div>
 						);

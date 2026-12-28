@@ -32,6 +32,8 @@ const en = {
 	'record.created': 'Record created successfully',
 	'record.updated': 'Record updated successfully',
 	'record.deleted': 'Record deleted successfully',
+	'record.reveal_denied': 'You may not see this value',
+	'record.reveal_limit': 'You have revealed this field too often. Try again later.',
 	'request.ids_required': 'ids array is required',
 
 	// Export.
@@ -131,6 +133,23 @@ const en = {
 	'auth.provider_not_found': 'Provider "{provider}" not found',
 	'auth.provider_no_oauth': 'Provider "{provider}" does not support OAuth',
 	'auth.provider_no_oauth_callback': 'Provider "{provider}" does not support OAuth callback',
+	// The pages of auth({ oauthServer })
+	'oauth.consent_title': '{client} wants to use your account',
+	'oauth.consent_user': 'You are signed in as {user}. If you allow it, {client} will be able to:',
+	'oauth.consent_warning':
+		'Allow this only if you started signing in from {client} yourself. You can disconnect it at any time.',
+	'oauth.allow_button': 'Allow',
+	'oauth.deny_button': 'Cancel',
+	'oauth.signin_title': 'Sign in again to connect {client}',
+	'oauth.signin_text': 'You signed in a while ago. To protect your account, sign in again before you connect an app.',
+	'oauth.signin_button': 'Sign in again',
+	'oauth.error_title': 'This app cannot be connected',
+	'oauth.error_client': 'The app is not known here. Go back to the app and try again, or update it.',
+	'oauth.error_redirect': 'The app asked to be answered at an address that is not registered for it.',
+	'oauth.error_decision': 'The answer was not understood. Go back to the app and try again.',
+	'oauth.error_too_long': 'The request of the app is too long.',
+	'oauth.error_server': 'Something went wrong here. Go back to the app and try again later.',
+	'oauth.app_not_connected': 'This app is not connected',
 	'search.failed': 'Failed to perform global search',
 
 	// Background jobs.

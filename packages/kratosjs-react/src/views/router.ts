@@ -30,6 +30,18 @@ interface RouterState {
 
 type Listener = (state: RouterState) => void;
 
+/** Load a URL as a document. With a #hash on the page the browser already shows, assigning it only scrolls. */
+function loadDocument(url: string): void {
+	const { origin, pathname, search } = window.location;
+	const next = new URL(url, origin);
+	if (next.hash && next.origin === origin && next.pathname === pathname && next.search === search) {
+		window.history.replaceState(window.history.state, '', next.href);
+		window.location.reload();
+		return;
+	}
+	window.location.href = url;
+}
+
 /** decodeURIComponent that keeps the raw text when it is not valid percent-encoding. */
 function safeDecode(value: string): string {
 	try {
@@ -212,7 +224,9 @@ export class Router {
 			if (res.headers.get(VIEW_HEADER) !== 'true') {
 				// Asset version drifted or auth redirect for an XHR request → hard navigate.
 				if (res.status === 409) {
-					window.location.href = res.headers.get(VIEW_LOCATION_HEADER) ?? url;
+					const location = res.headers.get(VIEW_LOCATION_HEADER) ?? url;
+					// The same page, as a document (a static page, a new version): keep the #anchor
+					loadDocument(hash && sameUrl(location, url) ? `${location}${hash}` : location);
 					return;
 				}
 				// Validation errors from a mutating view route.

@@ -70,6 +70,8 @@ export function classifyRequestBody(
 /** Keys a form body never sets: they would reach an object's prototype when merged. */
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
+const REPEATED_KEYS = Symbol('kratosjs.repeatedFormKeys');
+
 /**
  * Parse an `application/x-www-form-urlencoded` body flat: every key maps to a string, the
  * first value of a repeated key wins, brackets are part of the key (`a[b]=1` is the key
@@ -78,11 +80,19 @@ const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
  */
 export function parseFormBody(body: string | Buffer): Record<string, string> {
 	const result: Record<string, string> = {};
+	const repeated = new Set<string>();
 	for (const [key, value] of new URLSearchParams(typeof body === 'string' ? body : body.toString('utf-8'))) {
-		if (UNSAFE_KEYS.has(key) || Object.prototype.hasOwnProperty.call(result, key)) continue;
-		result[key] = value;
+		if (UNSAFE_KEYS.has(key)) continue;
+		if (Object.prototype.hasOwnProperty.call(result, key)) repeated.add(key);
+		else result[key] = value;
 	}
+	if (repeated.size > 0) Object.defineProperty(result, REPEATED_KEYS, { value: [...repeated] });
 	return result;
+}
+
+/** The keys that were more than once in a body {@link parseFormBody} parsed. @internal */
+export function repeatedFormKeys(body: object): string[] {
+	return (body as { [REPEATED_KEYS]?: string[] })[REPEATED_KEYS] ?? [];
 }
 
 /** What {@link readRawBody} returns for a body over the limit (the rest was drained, not kept). */

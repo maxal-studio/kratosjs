@@ -52,6 +52,19 @@ export async function updateRecord(
 	return toEnvelope(await apiPost(`${apiBaseUrl}/${slug}/update/${id}`, payload, apiBaseUrl));
 }
 
+/**
+ * POST /:slug/reveal: the value behind a mask (`static maskedFields`), which may be shown for
+ * `expiresIn` seconds. Every call is recorded by the server; never store the value.
+ */
+export function revealField(
+	apiBaseUrl: string,
+	slug: string,
+	id: string | number,
+	field: string,
+): Promise<{ value: any; expiresIn: number }> {
+	return apiPost(`${apiBaseUrl}/${slug}/reveal`, { id, field }, apiBaseUrl);
+}
+
 /** POST /:slug/bulk-delete */
 export function bulkDelete(
 	apiBaseUrl: string,

@@ -77,6 +77,29 @@ export type {
 export { isEnrolmentChallenge } from './events';
 export type { AuthEventMap, AuthEventName, AuthEventListener, SignInFailureReason, SignInStep } from './events';
 
+// OAuth server: your own apps sign in through this site
+export {
+	oauthServer,
+	oauthServerEntities,
+	oauthServerMigrations,
+	OAUTH_SERVER_MIGRATION_NAME,
+	OAUTH_SERVER_SCHEMA,
+	oauthServerSchema,
+	MikroOrmOAuthServerStore,
+	runOAuthServerStoreContract,
+} from './oauthServer/index';
+export type {
+	OAuthAccessToken,
+	OAuthClientOptions,
+	OAuthConsentProps,
+	OAuthGrantInfo,
+	OAuthGrantPatch,
+	OAuthServerDefinition,
+	OAuthServerOptions,
+	OAuthServerStore,
+	StoredOAuthGrant,
+} from './oauthServer/index';
+
 // Keys and CSRF
 export { AuthKeys, assertStrongSecret, deriveKeyFromSecret } from './keys';
 export { CSRF_HEADER as AUTH_CSRF_HEADER, FLOW_COOKIE, submittedCsrfToken } from './csrf';

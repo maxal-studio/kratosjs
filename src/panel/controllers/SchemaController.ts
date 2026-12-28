@@ -94,6 +94,9 @@ export class SchemaController {
 			};
 		}
 
+		// Which fields are masked, and which of them this user may reveal
+		schema = await this.panel.masking.describe(resource, schema, req.authUser);
+
 		reply.json({
 			resource: resource.resourceClass.getSlug(),
 			schema,
@@ -162,6 +165,10 @@ export class SchemaController {
 		const table = this.panel.resourceTable(resource);
 		schema = await applyHeaderActionStates(table, schema, req.authUser);
 		schema = await resolveTableOptions(table, schema, optionsContextOf(req));
+
+		// Which columns are masked, and which of them this user may reveal; none of them can be
+		// sorted, searched or filtered
+		schema = await this.panel.masking.describe(resource, this.panel.masking.table(resource, schema), req.authUser);
 
 		reply.json({
 			resource: resource.resourceClass.getSlug(),

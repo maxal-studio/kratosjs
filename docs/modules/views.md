@@ -10,6 +10,7 @@ An Inertia-style SSR layer for public pages that live outside the admin SPA. A `
 - `src/views/pipeline.ts` — `composeRoute` (:204): the pipeline for every `panel.route()` route; it applies the route's `securityHeaders` option to the reply (:283, `setRouteSecurityHeaders` in `src/http/reply.ts`) runs the session-bound CSRF step on `body: 'form'` routes when `auth()` is configured and `views({ csrf })` is on (:253); `createViewReply` (:55) adds `view/back/intended`; `handleRouteError` (:126); `backTarget` (:32).
 - `src/views/middleware.ts` — `viewAuth(panel, { guard, onAuthFailure })`, `csrfProtection(panel, { guard })` (both through `src/auth`; the token model is in `docs/modules/auth.md`). `src/views/csrf.ts` (the 4.x double-submit cookie) is gone.
 - `src/views/protocol.ts` — header, cookie and element names; `ViewPage`; `lazyProp`/`resolveProps` (:104); `serializeViewPage` (escapes `<`).
+- `src/views/staticPage.ts` — `withoutClientScripts(shell)` (module scripts, `nomodule` scripts and `modulepreload` links leave the HTML shell; comments are skipped) and the "answering an error" marker. `src/http/devCss.ts` — `collectSsrCss(vite, entries)`: the stylesheets of a page in development, from the SSR module graph, static imports only. `src/http/pageErrors.ts` — `refuseRequest()`: a CSRF refusal on a page's route answers through `handleRouteError`, elsewhere as JSON.
 - `src/views/flash.ts` — base64url JSON flash encode/decode (not signed).
 - `src/views/redirect.ts` — `safeRedirectPath`, `intendedPath`, `withRedirectParam`, `REDIRECT_PARAM='redirect'`.
 - `src/views/htmlLang.ts` — `isLanguageTag`, `applyHtmlLang` (rewrites `<html lang dir>`).
@@ -37,7 +38,7 @@ An Inertia-style SSR layer for public pages that live outside the admin SPA. A `
 - Types: `ViewPage`, `LazyProp`, `KratosViewReply`, `KratosViewHandler`, `KratosRouteFn`, `RouteOptions`, `RouteOpenApi`, `ViewReplyOptions`, `AdminRouteConfig`, `ViewsConfig`, `HtmlLangOption`, `ResolvedViewsConfig`, `ViewShareFn`, `ViewRenderFn`, `ViewRenderResult`, `ViewErrorInfo`, `ErrorViewHandler`.
 - Panel methods: `route(method, path, ...[options|middleware]..., handler)`, `views(cfg|false)`, `viewShare(fn)`, `publicMetadata(data|fn)`, `notFound(...h)`, `errorView(view|fn|false)`, `getViewService()`.
 - `KratosViewReply` (`types.ts:10-34`):
-    - `view(component, props?, {status?})`.
+    - `view(component, props?, {status?, hydrate?, csrf?})`.
     - `back(data?, {fallback?})`: a 303 to a same-site Referer, otherwise to `fallback`.
     - `intended(fallback?)`: a 303 to `intendedPath`.
 
@@ -87,6 +88,13 @@ An Inertia-style SSR layer for public pages that live outside the admin SPA. A `
     - **Prod**: `dist/views/client/<template>` plus `dist/views/server/entry-server.{mjs,js}` `render(page)`. The version is sha256(manifest)[:12].
     - **Dev**: `devServer.transformIndexHtml`, then `ssrLoadModule('/src/views/entry-server.tsx')`.
     - Placeholders: `<!--kratos-head-->`, `<!--kratos-app-->`, `<!--kratos-page-->`. The last becomes `<script type="application/json" id="__KRATOS_VIEW_PAGE__">`.
+
+### `{ hydrate: false }`: pages without client JavaScript
+
+- A client-router request is answered **first** (`sendToDocument`): 409 + `X-Kratos-Location`, always `no-store`, before the session, the flow cookie, the props and the flash cookie are touched. GET/HEAD: `req.url`; a write: the Referer's path (development warns). While an error page is rendered (`markAnsweringError`) a write gets nothing from it, so `handleRouteError` sends the JSON error.
+- The token: `options.csrf ?? (static ? a session exists : true)`. A static page with a user, a token or a flash cookie is `no-store` even when the route set a public `Cache-Control`.
+- `renderStaticHtml`: the shell through `withoutClientScripts` (once in production), `render(page, { static: true })`, stylesheet links only (`pagePreloadTags(component, true)`, cached apart from the hydrated tags); in development `AdminSpaDevServer.collectCss()`, because Vite adds CSS with a script.
+- Tests: `test/staticViews.test.ts` (with a real Vite server for the CSS), one case in the adapter contract suite, `views.test.tsx` and `router.test.tsx` in kratosjs-react.
 
 ## CSRF (5.0, `src/auth/csrf.ts`, `AuthService.verifyCsrf`)
 

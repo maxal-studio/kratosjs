@@ -165,6 +165,44 @@ describe('views router and error statuses', () => {
 		}
 	});
 
+	it('keeps the #hash when a 409 sends it to the same page as a document, not to another one', async () => {
+		router.init(resolver, { Component, page: page('/') });
+		const conflict = (location: string) =>
+			new Response('{}', { status: 409, headers: { 'X-Kratos-Location': location } });
+		const location = { origin: 'http://localhost', pathname: '/', search: '', hash: '', href: 'http://localhost/' };
+		vi.stubGlobal('location', location);
+		try {
+			vi.spyOn(globalThis, 'fetch').mockImplementation(async () => conflict('/terms'));
+			await router.visit('/terms#privacy');
+			expect(location.href).toBe('/terms#privacy');
+			vi.spyOn(globalThis, 'fetch').mockImplementation(async () => conflict('/login?redirect=%2Fterms'));
+			await router.visit('/terms#privacy');
+			expect(location.href).toBe('/login?redirect=%2Fterms');
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it('reloads for a 409 with a #hash on the page already shown (assigning it would only scroll)', async () => {
+		router.init(resolver, { Component, page: page('/') });
+		const location = { ...{ origin: 'http://localhost', pathname: '/contact', search: '' }, reload: vi.fn() };
+		const stub = { ...location, hash: '', href: 'http://localhost/contact' };
+		const replaceState = vi.spyOn(window.history, 'replaceState').mockImplementation(() => {});
+		vi.stubGlobal('location', stub);
+		try {
+			vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+				new Response('{}', { status: 409, headers: { 'X-Kratos-Location': '/contact' } }),
+			);
+			await router.visit('/contact#form');
+			expect(replaceState).toHaveBeenCalledWith(expect.anything(), '', 'http://localhost/contact#form');
+			expect(stub.reload).toHaveBeenCalledTimes(1);
+			expect(stub.href).toBe('http://localhost/contact');
+		} finally {
+			vi.unstubAllGlobals();
+			replaceState.mockRestore();
+		}
+	});
+
 	it('still hands a 422 error bag (no page) to onError', async () => {
 		router.init(resolver, { Component, page: page('/') });
 		vi.spyOn(globalThis, 'fetch').mockResolvedValue(

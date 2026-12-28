@@ -17,7 +17,7 @@ import { getPanelResource } from './utils';
 import { applyUserFormSchema, authorizeRecordIds, filterRecordFor } from '../recordAccess';
 import { SchemaValidator } from '../../validators/SchemaValidator';
 import { primaryKeyOf, ROW_KEY, rowKeysFor } from '../rowKey';
-import { listedFields, needsSearchAnswer, sanitizeListQuery, searchGiven, searchModesOf } from '../listQuery';
+import { listedFields, listSearch, needsSearchAnswer, sanitizeListQuery, searchGiven } from '../listQuery';
 import { t } from '../../i18n/serverT';
 import { getRequestContext } from '../../RequestContextStorage';
 import { getLogger } from '../../http/logger';
@@ -33,39 +33,6 @@ import {
 import { serializeActionDownload } from '../actionDownload';
 import { actionBuilderFor, optionsContextOf } from '../perRequestOptions';
 import { resolveFormOptions } from '../../formbuilder/perRequestOptions';
-
-/** The searchable fields of a table's columns (`searchUsing` columns, else the name). */
-function searchFieldsOf(schema: any): string[] {
-	const fields: string[] = [];
-	for (const col of (schema?.columns ?? []) as any[]) {
-		if (col.searchable !== true) continue;
-		if (Array.isArray(col.searchColumns) && col.searchColumns.length > 0) fields.push(...col.searchColumns);
-		else fields.push(col.name);
-	}
-	return [...new Set(fields)];
-}
-
-/**
- * `{ searchFields }` without the fields of columns the user's table hides, or nothing
- * when no column is hidden (the adapter's own searchable fields apply).
- */
-function hiddenColumnSearchFields(
-	tableSchema: any,
-	visibleSchema: any,
-	defaults: string[],
-): { searchFields?: string[] } {
-	if (visibleSchema === tableSchema) return {};
-	const visible = new Set(((visibleSchema?.columns ?? []) as any[]).map(col => col.name));
-	const removed = new Set<string>();
-	for (const col of (tableSchema?.columns ?? []) as any[]) {
-		if (visible.has(col.name)) continue;
-		removed.add(col.name);
-		for (const field of col.searchColumns ?? []) removed.add(field);
-	}
-	if (removed.size === 0) return {};
-	const base = searchFieldsOf(tableSchema);
-	return { searchFields: (base.length > 0 ? base : defaults).filter(field => !removed.has(field)) };
-}
 
 /**
  * CRUD + custom action endpoints for resources:
@@ -96,6 +63,9 @@ export class CrudController {
 			// Validate against the form this user sees (fields a plugin hides or locks cannot be set)
 			await applyUserFormSchema(this.panel, registered, resourceInstance, req.authUser);
 
+			// A mask is never saved over a value
+			this.panel.masking.guardWrite(registered, data);
+
 			// Transform media fields to DB format
 			await this.panel.transformMediaFieldsForStorage(data, resourceInstance.getFormSchema(), {
 				user: req.authUser,
@@ -105,10 +75,15 @@ export class CrudController {
 			const { data: created, message } = await resourceInstance.create(data);
 
 			// The answer shows only what this user may read
-			const visible = await filterRecordFor(this.panel, registered, created, 'findById', req.authUser);
+			const visible = this.panel.masking.row(
+				registered,
+				await filterRecordFor(this.panel, registered, created, 'findById', req.authUser),
+			);
 
 			// Field formatters and media URLs apply to the record (not to the result wrapper)
-			const formattedRecord = visible ? await applyFieldFormatters(visible, formBuilder) : null;
+			const formattedRecord = visible
+				? await applyFieldFormatters(visible, formBuilder, this.panel.masking.rowNamesOf(registered))
+				: null;
 			const shown = formattedRecord
 				? await this.panel.media.transformFieldsToUrls(
 						formattedRecord,
@@ -196,9 +171,12 @@ export class CrudController {
 						)) ?? [])
 					: [];
 
+			// From here on the answer is built: masked fields hold their mask
+			result = this.panel.masking.row(registered, result);
+
 			// Apply field formatters if any fields have formatters
 			const formBuilder = this.panel.resourceForm(registered);
-			result = await applyFieldFormatters(result, formBuilder);
+			result = await applyFieldFormatters(result, formBuilder, this.panel.masking.rowNamesOf(registered));
 
 			// Transform media fields to URLs for the frontend
 			const transformedResult = await this.panel.media.transformFieldsToUrls(
@@ -295,9 +273,17 @@ export class CrudController {
 			const primaryKey = primaryKeyOf(registered.adapter);
 			const rowKeys = rowKeysFor(result.data ?? [], tableBuilder, registered.adapter);
 
+			// From here on the answer is built: masked fields hold their mask
+			result.data = this.panel.masking.rows(registered, result.data ?? []);
+
 			// Apply column formatters if any columns have formatters
 			if (result.data && result.data.length > 0) {
-				result.data = await applyColumnFormatters(result.data, tableBuilder, primaryKey);
+				result.data = await applyColumnFormatters(
+					result.data,
+					tableBuilder,
+					primaryKey,
+					this.panel.masking.rowNamesOf(registered),
+				);
 			}
 
 			// Transform media fields to URLs for the frontend
@@ -418,8 +404,12 @@ export class CrudController {
 		tableSchema: any,
 		visibleSchema: any = tableSchema,
 	): Record<string, any> {
-		// Only the filters, sorts and tabs the table offers this user (see sanitizeListQuery)
-		const query = sanitizeListQuery(visibleSchema, req.body);
+		const registered = getPanelResource(req);
+		this.panel.masking.assertGrouping(registered, tableSchema.grouping);
+		// Only the filters, sorts and tabs the table offers this user (see sanitizeListQuery),
+		// none of them on a masked field
+		const query = sanitizeListQuery(this.panel.masking.table(registered, visibleSchema), req.body);
+		this.panel.masking.assertFilters(registered, query.filters);
 		const finalQueryBuilders: Record<string, any> = { ...(query.queryBuilders ?? {}) };
 
 		if (
@@ -434,10 +424,9 @@ export class CrudController {
 			page: query.page,
 			perPage: query.perPage,
 			search: query.search,
-			// A column a plugin hides from this user is not searched either
-			...hiddenColumnSearchFields(tableSchema, visibleSchema, this.panel.getDefaultSearchableFields()),
-			// How each column matches (searchable({ mode }))
-			...(searchModesOf(tableSchema) ? { searchModes: searchModesOf(tableSchema) } : {}),
+			// A column a plugin hides from this user is not searched, nor a masked one; and how
+			// each column matches (searchable({ mode }))
+			...listSearch(this.panel, registered, tableSchema, visibleSchema),
 			sort: query.sort,
 			sortDirection: query.sortDirection,
 			filters: query.filters,
@@ -445,7 +434,7 @@ export class CrudController {
 			populate: tableSchema.populate,
 			// Only what the answer keeps (TableValidator.filterColumns: columns, extraFields, key)
 			// and what the formatters read (needs())
-			select: listedFields(tableSchema, this.panel.resourceTable(getPanelResource(req))),
+			select: listedFields(tableSchema, this.panel.resourceTable(registered)),
 			// No count query for tables that page without totals
 			...(tableSchema.simplePagination ? { skipCount: true } : {}),
 			grouping: tableSchema.grouping,
@@ -614,7 +603,13 @@ export class CrudController {
 			await resourceInstance.runOnRead('export', rows);
 			if (rows.length > 0) {
 				const tableBuilder = this.panel.resourceTable(registered);
-				rows = await applyColumnFormatters(rows, tableBuilder, primaryKeyOf(registered.adapter));
+				rows = this.panel.masking.rows(registered, rows);
+				rows = await applyColumnFormatters(
+					rows,
+					tableBuilder,
+					primaryKeyOf(registered.adapter),
+					this.panel.masking.rowNamesOf(registered),
+				);
 				rows = await Promise.all(
 					rows.map((row: any) => this.panel.media.transformFieldsToUrls(row, tableSchema, 'table')),
 				);
@@ -672,6 +667,9 @@ export class CrudController {
 				return;
 			}
 
+			// An unchanged mask is dropped, and a mask is never saved over a value
+			this.panel.masking.guardWrite(registered, formattedData, existingRecord);
+
 			// Detect deleted media files and transform media fields
 			const filesToDelete = detectDeletedMediaFiles(formattedData, existingRecord, fileUploadFields);
 			await this.panel.media.transformFieldsForUpdate(
@@ -693,10 +691,15 @@ export class CrudController {
 			});
 
 			// The answer shows only what this user may read
-			const visible = await filterRecordFor(this.panel, registered, updated, 'findById', req.authUser);
+			const visible = this.panel.masking.row(
+				registered,
+				await filterRecordFor(this.panel, registered, updated, 'findById', req.authUser),
+			);
 
 			// Field formatters and media URLs apply to the record (not to the result wrapper)
-			const formattedRecord = visible ? await applyFieldFormatters(visible, formBuilder) : null;
+			const formattedRecord = visible
+				? await applyFieldFormatters(visible, formBuilder, this.panel.masking.rowNamesOf(registered))
+				: null;
 			const shown = formattedRecord
 				? await this.panel.media.transformFieldsToUrls(formattedRecord, formSchema, 'form')
 				: null;
@@ -870,19 +873,12 @@ export class CrudController {
 				}
 			}
 
-			// The action's form data is validated against its form like any record form:
-			// required fields, rules, types, and only the form's own fields reach the handler.
-			// Selects with per-request options are checked against this request's options.
+			// Selects with per-request options are checked against this request's options
 			const actionForm = await resolveFormOptions(
 				builder?.getFormBuilder(),
 				definition.form,
 				optionsContextOf(req),
 			);
-			const formData =
-				actionForm && Array.isArray(actionForm.components)
-					? SchemaValidator.validateCreate(actionForm, data.formData ?? {})
-					: (data.formData ?? {});
-
 			// The target records: ids the user can open (find hooks) and may run this action on
 			// (dataFilter 'action', with the action's name), loaded whole for the handler.
 			// Header actions have none.
@@ -918,6 +914,18 @@ export class CrudController {
 				sendError(reply, new BadRequestError(t('core:action.records_required'), { code: 'records_required' }));
 				return;
 			}
+
+			// The action's form data is validated against its form like any record form:
+			// required fields, rules, types, and only the form's own fields reach the handler.
+			// An unchanged mask of a prefilled form is dropped first (no rule fits it), and any
+			// other mask is refused.
+			const sentData = { ...(data.formData ?? {}) };
+			this.panel.masking.dropUnchanged(registered, sentData, records);
+			const formData =
+				actionForm && Array.isArray(actionForm.components)
+					? SchemaValidator.validateCreate(actionForm, sentData)
+					: sentData;
+			this.panel.masking.guardWrite(registered, formData, records);
 
 			// visible/disabled conditions hold for every target record (a header action:
 			// without a record), not only in the UI

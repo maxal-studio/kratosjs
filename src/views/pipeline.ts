@@ -2,7 +2,8 @@ import { withResponseSchemas } from '../http/routeSchema';
 import type { KratosHandler, KratosMiddleware, KratosReply, KratosRequest } from '../http/types';
 import type { Panel } from '../Panel';
 import { composeHandler, localeContextStep, contextRunnerStep } from '../http/pipeline';
-import { sendError } from '../http/errors';
+import { recordAnsweredError, sendError } from '../http/errors';
+import { setPageErrorHandler } from '../http/pageErrors';
 import { setRouteSecurityHeaders } from '../http/reply';
 import { authStep } from '../auth/middleware';
 import { isBearer } from '../auth/AuthService';
@@ -12,7 +13,8 @@ import { acceptsHtml, describeViewError, fallbackErrorHtml } from './errors';
 import type { BufferedRoute, KratosViewReply, ViewReplyOptions } from './types';
 import { FLASH_COOKIE, VIEW_HEADER } from './protocol';
 import { encodeFlash } from './flash';
-import { intendedPath } from './redirect';
+import { backTarget, intendedPath } from './redirect';
+import { markAnsweringError } from './staticPage';
 import { setViewCacheHeaders, type ViewHeadersSet } from './ViewService';
 
 /** True when the request came from the client router (expects a JSON page, not HTML). */
@@ -24,26 +26,6 @@ function isViewRequest(req: KratosRequest): boolean {
 function errorBag(error: ValidationError): Record<string, string> {
 	const key = error.field ?? '_error';
 	return { [key]: error.message };
-}
-
-/**
- * Where `reply.back()` goes: the Referer's path when it is on this site, else the
- * fallback. A Referer on another origin (or a protocol-relative `//host` value) is never
- * followed, so a link from another site can't turn `back()` into an open redirect.
- */
-export function backTarget(req: KratosRequest, fallback = '/'): string {
-	const referer = req.header('referer');
-	if (!referer) return fallback;
-	try {
-		const base = `${req.protocol || 'http'}://${req.host || 'localhost'}`;
-		const url = new URL(referer, base);
-		if (url.origin !== new URL(base).origin) return fallback;
-		// A same-origin path that normalised to `//host` would leave the site
-		if (url.pathname.startsWith('//') || url.pathname.startsWith('/\\')) return fallback;
-		return `${url.pathname}${url.search}` || fallback;
-	} catch {
-		return fallback;
-	}
 }
 
 /**
@@ -147,6 +129,10 @@ async function handleRouteError(
 		return;
 	}
 
+	markAnsweringError(req);
+	recordAnsweredError(reply, error);
+	// The route may have made its page public before it failed; an error page can choose its own
+	reply.header('Cache-Control', 'no-store');
 	const info = describeViewError(error, req);
 	if (info.status === 404 && !route.notFound && (await panel.renderNotFound(req, reply))) {
 		return;
@@ -243,6 +229,12 @@ export function composeRoute(
 	// an error page can render with the locale and `t()`)
 	const errorRoute = { admin: route.admin !== undefined, notFound: options.notFound === true };
 	steps.push(async (req, reply, next) => {
+		// A plain form post refused by the CSRF check gets the error page too, not JSON
+		if (!errorRoute.admin && !isViewRequest(req) && acceptsHtml(req)) {
+			setPageErrorHandler(req, error =>
+				handleRouteError(panel, req, reply as KratosViewReply, error, errorRoute),
+			);
+		}
 		try {
 			await next();
 		} catch (error) {

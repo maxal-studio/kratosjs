@@ -97,6 +97,8 @@ export function createPanel(): Panel {
 		// create tokens with panel.auth().tokens.create(...) and protect routes with
 		// panel.route('get', '/api/orders', { guard: 'api', abilities: ['orders:read'] }, handler).
 		// guards: { admin: sessionGuard({ users: 'default' }), api: tokenGuard({ users: 'default' }) },
+		// Your own desktop or phone app signs its users in through this site with oauthServer({ ... }):
+		// https://docs.kratosjs.com/authentication/oauth-server
 	});
 
 	// Serve static assets (including the panel icon)

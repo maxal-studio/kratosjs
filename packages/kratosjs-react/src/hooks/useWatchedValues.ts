@@ -1,4 +1,5 @@
 import { useFormContext, useWatch } from 'react-hook-form';
+import { useMaskedForm, withMasks } from '../masked/MaskedForm';
 
 const EMPTY: Record<string, any> = {};
 
@@ -16,17 +17,22 @@ function setPath(target: Record<string, any>, path: string, value: unknown) {
 /**
  * Form values for condition evaluation, subscribed to only the given field names so
  * the component re-renders when one of them changes — not on every keystroke in the
- * form. `null` means "unknown dependencies": watch the whole form.
+ * form. `null` means "unknown dependencies": watch the whole form. A masked field the user
+ * does not change counts with its mask: it has a value, which the form does not hold.
  */
 export function useWatchedValues(names: string[] | null): Record<string, any> {
 	const { control } = useFormContext();
+	const masked = useMaskedForm();
 	const watchAll = names === null;
 	const watched = useWatch({ control, name: (watchAll ? undefined : names) as any, disabled: names?.length === 0 });
 
-	if (watchAll) return (watched as Record<string, any>) || EMPTY;
+	if (watchAll) return withMasks((watched as Record<string, any>) || EMPTY, masked);
 	if (names.length === 0) return EMPTY;
 	const values = watched as unknown[];
 	const state: Record<string, any> = {};
-	names.forEach((name, i) => setPath(state, name, values?.[i]));
+	names.forEach((name, i) => {
+		const mask = masked.changing.has(name) ? undefined : masked.masks[name];
+		setPath(state, name, mask ?? values?.[i]);
+	});
 	return state;
 }

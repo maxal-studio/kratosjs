@@ -15,6 +15,7 @@ import {
 	HookContext,
 	ReadEvent,
 	ReadOperation,
+	RevealEvent,
 	ResourceHandlers,
 	ScopeEvent,
 	ScopeOperation,
@@ -130,6 +131,7 @@ export class Resource {
 	private tableSchemaSource?: () => SerializedTable;
 	private hooks?: ResourceHooks;
 	private resourceClass: typeof BaseResource;
+	private maskedNames?: () => Iterable<string>;
 	private _context?: RequestContext;
 
 	/**
@@ -144,6 +146,14 @@ export class Resource {
 		else this._tableSchema = config.tableSchema;
 		this.hooks = config.hooks;
 		this.resourceClass = config.resourceClass;
+		this.maskedNames = config.maskedNames;
+	}
+
+	/** The stored values of the masked fields an update leaves out (a form never sends them back). */
+	private unsentMasked(sent: Record<string, any>, stored: any): Record<string, any> | undefined {
+		if (!stored || !this.maskedNames) return undefined;
+		const names = [...this.maskedNames()].filter(name => !(name in (sent ?? {})) && stored[name] !== undefined);
+		return names.length > 0 ? Object.fromEntries(names.map(name => [name, stored[name]])) : undefined;
 	}
 
 	/** The form schema, built on first use when the config gave a function. */
@@ -181,7 +191,7 @@ export class Resource {
 	 * @param context - The hook context
 	 */
 	private async executeHooks(
-		event: Exclude<keyof ResourceHooks, 'onRead' | 'scope'>,
+		event: Exclude<keyof ResourceHooks, 'onRead' | 'onReveal' | 'scope'>,
 		context: HookContext,
 	): Promise<void> {
 		const handlers = this.hooks?.[event];
@@ -361,6 +371,32 @@ export class Resource {
 	}
 
 	/**
+	 * Run the `onReveal` hooks: the user is about to be shown the value of a masked field. An
+	 * error (a refusal, an audit that could not be written) propagates: nothing is revealed.
+	 */
+	async runOnReveal(field: string, record: any, recordId: string): Promise<void> {
+		const requestContext = this.getContext();
+		const event: RevealEvent = {
+			field,
+			record,
+			recordId,
+			resourceClass: this.resourceClass,
+			user: requestContext?.user,
+			request: requestContext?.request,
+			ip: requestContext?.ip,
+			context: requestContext,
+		};
+		Object.defineProperty(event, 'em', {
+			enumerable: false,
+			configurable: true,
+			get: () => requestContext?.em ?? (this.adapter as any).getEm?.(),
+		});
+		for (const handler of this.hooks?.onReveal ?? []) {
+			await handler(event);
+		}
+	}
+
+	/**
 	 * Execute onError hooks
 	 * @param context - The hook context with error
 	 */
@@ -467,7 +503,12 @@ export class Resource {
 				const toValidate = ctx.input.data?.[0] ?? data;
 				let validated: any;
 				if (this.formSchema) {
-					validated = SchemaValidator.validateUpdate(this.formSchema, toValidate, previousRecord);
+					validated = SchemaValidator.validateUpdate(
+						this.formSchema,
+						toValidate,
+						previousRecord,
+						this.unsentMasked(toValidate, previousRecord),
+					);
 				} else {
 					// For table updates, ensure only editable columns are updated
 					validated = TableValidator.validateEditableColumns(this.tableSchema!, toValidate);

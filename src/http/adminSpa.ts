@@ -26,6 +26,11 @@ export interface AdminSpaDevServer {
 	ssrLoadModule(url: string): Promise<Record<string, any>>;
 	/** Run Vite's index.html transform (HMR client + react-refresh preamble) on arbitrary HTML. */
 	transformIndexHtml(url: string, html: string): Promise<string>;
+	/**
+	 * The URLs of the stylesheets that `entries` (and their static imports) load. Vite adds CSS
+	 * with a script, so a page without client JavaScript needs them as `<link>`s.
+	 */
+	collectCss?(entries: string[]): Promise<string[]>;
 	/** Rewrite an error's stack to map back to original source (SSR dev ergonomics). */
 	ssrFixStacktrace(err: Error): void;
 	close(): Promise<void>;
@@ -204,6 +209,10 @@ export class AdminSpaService {
 			},
 			ssrLoadModule: (url: string) => vite.ssrLoadModule(url),
 			transformIndexHtml: (url: string, html: string) => vite.transformIndexHtml(url, html),
+			collectCss: async (entries: string[]) => {
+				const { collectSsrCss } = await import('./devCss.js');
+				return collectSsrCss(vite, entries);
+			},
 			ssrFixStacktrace: (err: Error) => vite.ssrFixStacktrace(err),
 			close: async (): Promise<void> => {
 				await vite.close();

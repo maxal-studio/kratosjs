@@ -31,6 +31,11 @@ export class UserResource extends BaseResource {
 	static recordFeaturedImageAttribute = 'profileMediaImage';
 	static globallySearchableAttributes = ['firstname', 'lastname', 'email'];
 
+	// Send a mask instead of a personal value (import mask), with a button to look at it that
+	// onReveal in the hooks records: https://docs.kratosjs.com/resources/masked-fields
+	// A masked field can't be searched or sorted: take it out of those lists first.
+	// static maskedFields = { email: mask.email({ reveal: true }) };
+
 	static form() {
 		return FormBuilder.make().schema([
 			FileUpload.make('profileMediaImage').label('Profile Image').image(),

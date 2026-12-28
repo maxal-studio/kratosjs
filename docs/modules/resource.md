@@ -31,6 +31,8 @@
 - `handlers` (Gamnoid #25): `{ create?, update?, delete? }` (`ResourceHandlers`, `resource/types.ts`). `Resource.create/update/delete` call it through `runHandler` inside `em.transactional()` (the request EM, else `adapter.getEm()`) instead of the adapter write, with `{ data }` / `{ id, data, previous }` / `{ ids }` plus `{ em, user, request, context, resourceClass }`. After create/update the stored row is read again with `adapter.findById(key, { refresh: true })` (create: the key of what the handler returned; it must return the record). Delete answers `{ deleted: ids }` unless the handler returns `{ deleted }`. On MongoDB transactions need a replica set.
 - `globallySearchable = false` (Gamnoid #17): `getGloballySearchableAttributes()` answers `[]` and `SearchController` skips the resource.
 
+- `maskedFields` (5.4): `Record<property, FieldMask | false>` (`src/resource/mask.ts`: `mask.email/last/all/using/apply`). `src/panel/masking.ts` (`panel.masking`, class `PanelMasking`) is the only place that applies them; see `controllers.md` → "Masked fields".
+
 Write errors from the adapter or a handler pass through `writeError`: a database permission error (PostgreSQL `42501`, MySQL `1142` / `ER_TABLEACCESS_DENIED_ERROR`, also in `cause`/`previous`) becomes `ForbiddenError` code `read_only`.
 
 Overridable methods and their defaults:

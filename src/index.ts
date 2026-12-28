@@ -258,6 +258,8 @@ export type {
 	ReadEvent,
 	ReadOperation,
 	ReadHookHandler,
+	RevealEvent,
+	RevealHookHandler,
 	ScopeEvent,
 	ScopeHandler,
 	ScopeOperation,
@@ -265,6 +267,8 @@ export type {
 	ResourceHandlerContext,
 } from './resource/types';
 export { ValidationError } from './resource/types';
+export { mask, FieldMask } from './resource/mask';
+export type { MaskedFields, MaskOptions, RevealOptions, RevealLimit } from './resource/mask';
 export {
 	HttpError,
 	BadRequestError,

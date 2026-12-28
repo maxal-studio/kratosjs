@@ -4,6 +4,11 @@ title: OAuth
 
 # OAuth Sign-in (GitHub, Google)
 
+::: tip
+This page is about signing in **to** your site with another account. To let your own desktop or phone app sign in through
+your site, see [Sign-in for Your Apps](./oauth-server.md).
+:::
+
 `oauth.github()` and `oauth.google()` add "Sign in with GitHub / Google" buttons. A provider
 account signs in only when it is **linked** to a user: KratosJs keeps the provider's account id
 (never the email) in the `kratos_identities` table. An account that is not linked yet goes to

@@ -1,6 +1,6 @@
 # plugin-permissions — `@maxal_studio/kratosjs-plugin-permissions`
 
-Repo: `/Users/dajanvulaj/Sites/kratosjs-plugin-permissions` (its own git repo, a sibling of this one). Version 5.0.0 (branch `v5`; `main` is 4.0.0). Paths are relative to that repo unless prefixed "core".
+Repo: `/Users/dajanvulaj/Sites/kratosjs-plugin-permissions` (its own git repo, a sibling of this one). Version 5.2.0 (committed locally, not published; npm has 5.1.0). Paths are relative to that repo unless prefixed "core".
 
 ## Purpose
 
@@ -67,6 +67,8 @@ Core 5 calls `dataFilter(records, slug, operation, user, details?)` with `DataOp
 ## Actions and exports
 
 `registerActionAccessCheckHook` → `canRunAction` (`src/PermissionsPlugin.ts:497-503`, `src/permissionsHelper.ts:251-273`): an export action (`EXPORT_ACTION = 'export'` for core's plain export, which core 5.0 runs only for a table without export actions for the format: otherwise it answers 400 `export_action_required` before this hook; or a header/bulk action with `export` set, found by `exportActionNames(panel, slug)` `:218-232` through `panel.resourceTable(registered).toJSON()`) needs `hasExportAccess`; any other action needs its name granted. `filterTableSchema` (`:500-585`) strips buttons the same way (export actions follow the export grant, also in `headerActions`). The editor's structure lists export actions not as `actions` but as `exportable: true` (`src/structureHelper.ts`).
+
+Masked fields (KratosJs 5.4): core asks the same hook for the action `reveal:<field>`, so it is denied until granted. `revealActions()` in `src/structureHelper.ts` lists them among a resource's actions, read from core's internal `panel.masking` (`fieldsOf`, `revealOf`). Tests: `test/maskedFields.test.ts` (skipped on a core without `mask`).
 
 Core gap: `handleExport` (core `src/panel/controllers/CrudController.ts`) does not check `table.isExportable()`; the csv-export plugin 5.0 refuses non-exportable tables in its exporter. Another exporter registered by an app does not.
 

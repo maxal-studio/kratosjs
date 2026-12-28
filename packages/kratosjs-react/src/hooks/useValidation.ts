@@ -7,6 +7,7 @@ import { ValidationEngine } from '@maxal_studio/kratosjs/dist/validation';
 import { evaluateCondition } from '../runtime/conditions';
 import { ruleDependencies } from '../runtime/conditionDeps';
 import { useWatchedValues } from './useWatchedValues';
+import { useMaskedForm, withMasks } from '../masked/MaskedForm';
 import { useI18nContext } from '../i18n/I18nProvider';
 
 /**
@@ -41,6 +42,7 @@ export function useValidation(
 	const deps = useMemo(() => ruleDependencies(rules, fieldName), [rules, fieldName]);
 	const formState = useWatchedValues(deps);
 	const { t } = useI18nContext();
+	const masked = useMaskedForm();
 
 	return useMemo(() => {
 		const validation: RHFValidationRules = {};
@@ -80,7 +82,7 @@ export function useValidation(
 				...((validation.validate as any) || {}),
 				kratos: (value: any, formValues: any) => {
 					const violations = ValidationEngine.validateValue(value, engineRules, {
-						allValues: formValues || {},
+						allValues: withMasks(formValues || {}, masked),
 						field: fieldName,
 					});
 					if (violations.length === 0) return true;
@@ -93,5 +95,5 @@ export function useValidation(
 		}
 
 		return validation;
-	}, [rules, formState, operation, fieldName, t]);
+	}, [rules, formState, operation, fieldName, t, masked]);
 }

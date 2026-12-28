@@ -49,17 +49,18 @@ export class UserResource extends BaseResource {
 
 ## Resource Properties
 
-| Property                       | Type           | Description                                    |
-| ------------------------------ | -------------- | ---------------------------------------------- |
-| `slug`                         | `string`       | URL-friendly identifier (e.g., `'users'`)      |
-| `entity`                       | `EntitySchema` | MikroORM entity schema for this resource       |
-| `label`                        | `string`       | Singular label (e.g., `'User'`)                |
-| `pluralLabel`                  | `string`       | Plural label (e.g., `'Users'`)                 |
-| `icon`                         | `string`       | Lucide icon name (e.g., `'Users'`)             |
-| `navigationGroup`              | `string`       | Sidebar group name                             |
-| `navigationSort`               | `number`       | Sort order within the group                    |
-| `globallySearchableAttributes` | `string[]`     | Fields included in global search               |
-| `recordTitleAttribute`         | `string \| fn` | How a record's title is displayed in edit/view |
+| Property                       | Type           | Description                                                                    |
+| ------------------------------ | -------------- | ------------------------------------------------------------------------------ |
+| `slug`                         | `string`       | URL-friendly identifier (e.g., `'users'`)                                      |
+| `entity`                       | `EntitySchema` | MikroORM entity schema for this resource                                       |
+| `label`                        | `string`       | Singular label (e.g., `'User'`)                                                |
+| `pluralLabel`                  | `string`       | Plural label (e.g., `'Users'`)                                                 |
+| `icon`                         | `string`       | Lucide icon name (e.g., `'Users'`)                                             |
+| `navigationGroup`              | `string`       | Sidebar group name                                                             |
+| `navigationSort`               | `number`       | Sort order within the group                                                    |
+| `globallySearchableAttributes` | `string[]`     | Fields included in global search                                               |
+| `recordTitleAttribute`         | `string \| fn` | How a record's title is displayed in edit/view                                 |
+| `maskedFields`                 | `object`       | Fields shown as `j••••••@example.com`; see [Masked Fields](./masked-fields.md) |
 
 ## Resource Methods
 
@@ -93,14 +94,15 @@ await panel.start(3001);
 Each resource gets JSON endpoints under the panel base path (default `/kratosjs/api`). The
 admin client uses them, and so can your own clients and tests (all need a signed-in user):
 
-| Endpoint                          | Answer                                    |
-| --------------------------------- | ----------------------------------------- |
-| `POST /:slug/list`                | `{ data: [records], pagination }`         |
-| `GET /:slug/:id`                  | `{ data: record, metadata }`              |
-| `POST /:slug`                     | `201 { data: record, message, metadata }` |
-| `POST /:slug/update/:id`          | `{ data: record, message, metadata }`     |
-| `POST /:slug/bulk-delete`         | `{ deleted, metadata }`                   |
-| `POST /:slug/:id/relations/:name` | `201 { data: record, message, metadata }` |
+| Endpoint                          | Answer                                                                           |
+| --------------------------------- | -------------------------------------------------------------------------------- |
+| `POST /:slug/list`                | `{ data: [records], pagination }`                                                |
+| `GET /:slug/:id`                  | `{ data: record, metadata }`                                                     |
+| `POST /:slug`                     | `201 { data: record, message, metadata }`                                        |
+| `POST /:slug/update/:id`          | `{ data: record, message, metadata }`                                            |
+| `POST /:slug/bulk-delete`         | `{ deleted, metadata }`                                                          |
+| `POST /:slug/:id/relations/:name` | `201 { data: record, message, metadata }`                                        |
+| `POST /:slug/reveal`              | `{ value, expiresIn }` for `{ id, field }`: a [masked field](./masked-fields.md) |
 
 `data` is always the record itself (field formatters applied, media resolved to URLs);
 `metadata.recordTitle` is the record's title. Errors answer `{ message, ... }` with the
@@ -116,5 +118,6 @@ Read `body.data` now.
 
 - [Creating Resources](./creating-resources.md) - Detailed guide to building resources
 - [Database & MikroORM](../database/overview.md) - Entity setup and panel configuration
+- [Masked Fields](./masked-fields.md) - Hide personal data, with a logged look at the value
 - [Forms](../forms/overview.md) - Form field types and validation
 - [Tables](../tables/overview.md) - Table columns and filters

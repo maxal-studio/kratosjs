@@ -11,6 +11,7 @@ import {
 	StatsWidget,
 	ChartWidget,
 	Widget,
+	mask,
 	type FormContext,
 	type RelationConfig,
 	type NavigationBadge,
@@ -34,6 +35,10 @@ export class UserResource extends BaseResource {
 		record.lastname ? `${record.firstname} ${record.lastname}` : record.firstname;
 	static recordFeaturedImageAttribute = 'profileMediaImage';
 	static globallySearchableAttributes = ['firstname', 'lastname', 'email'];
+
+	// Phone numbers never leave the server: lists, records and exports carry `••••••123`. The eye
+	// button shows one for 30 seconds, and the onReveal hook (userHooks) records who looked
+	static maskedFields = { phone: mask.last(3, { reveal: { ttl: '30s' } }) };
 
 	static async getNavigationBadge(): Promise<NavigationBadge | null> {
 		const em = this.getPanel().getEm();
@@ -66,6 +71,7 @@ export class UserResource extends BaseResource {
 				TextColumn.make('firstname').label('First name').sortable().searchable(),
 				TextColumn.make('lastname').label('Last name').sortable().searchable(),
 				TextColumn.make('email').label('Email').sortable().searchable(),
+				TextColumn.make('phone').label('Phone'),
 				ToggleColumn.make('active').label('Active').sortable(),
 				TextColumn.make('createdAt').label('Created').sortable().dateTime(),
 			])

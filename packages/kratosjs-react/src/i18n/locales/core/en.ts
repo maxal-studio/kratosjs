@@ -90,6 +90,15 @@ const en = {
 	'common.upload': 'Upload',
 	'common.dismiss': 'Dismiss',
 
+	// Masked fields (static maskedFields).
+	'masked.show': 'Show {label}',
+	'masked.hide': 'Hide {label}',
+	'masked.seconds': '{seconds} s',
+	'masked.failed': 'The value could not be shown',
+	'masked.change': 'Change',
+	'masked.change_label': 'Change {label}',
+	'masked.keep': 'Keep the current value',
+
 	// Table toolbar / pagination / actions.
 	'table.create_record': 'Create record',
 	'table.column_settings': 'Column settings',

@@ -7,7 +7,8 @@
  * revoked/expired, no cookie fallback); two session guards over two user sources; the challenge
  * flow; the JSON-only API (415); step-up (`requireFreshAuth`, `POST /auth/confirm` rotating the
  * session) and an OAuth round trip (start, the SameSite=Lax flow cookie, the callback's 302) on
- * a stub provider (no network).
+ * a stub provider (no network), and the OAuth server: an app signs in through the consent page,
+ * uses, refreshes and gives back its tokens.
  *
  * Like the rest of the suite it must NOT import vitest: the caller injects the test tools.
  */
@@ -15,6 +16,7 @@ import net from 'node:net';
 import { createHash, createHmac } from 'node:crypto';
 import { Panel } from '../../Panel';
 import { sessionGuard, tokenGuard } from '../../auth/guards';
+import { oauthServer } from '../../auth/oauthServer/options';
 import { password } from '../../auth/signin/password';
 import { oauth } from '../../auth/signin/oauth/index';
 import { memoryUsers } from '../../auth/users';
@@ -104,7 +106,23 @@ export function runAuthContractSection(
 					admin: sessionGuard({ users: 'admins' }),
 					web: sessionGuard({ users: 'players' }),
 					api: tokenGuard({ users: 'admins' }),
+					apps: tokenGuard({ users: 'players' }),
 				},
+				oauthServer: oauthServer({
+					issuer: 'https://contract.example',
+					signInWith: 'web',
+					issue: 'apps',
+					loginPath: '/sign-in',
+					scopes: { 'scores:read': 'See your scores' },
+					clients: [
+						{
+							id: 'contract-app',
+							name: 'Contract app',
+							redirectUris: ['http://127.0.0.1/callback'],
+							scopes: ['scores:read'],
+						},
+					],
+				}),
 				methods: [
 					password(),
 					oauth.github({
@@ -134,6 +152,9 @@ export function runAuthContractSection(
 			);
 			panel.route('post', '/api/scores', { guard: 'api', abilities: ['scores:write'] }, (req, reply) =>
 				reply.json({ user: req.auth!.user.id }),
+			);
+			panel.route('get', '/api/scores', { guard: 'apps', abilities: ['scores:read'] }, (req, reply) =>
+				reply.json({ user: req.auth!.user.id, client: req.auth!.token!.clientId }),
 			);
 			panel.route('get', '/either', { guard: ['admin', 'api'] }, (req, reply) =>
 				reply.json({ guard: req.auth!.guard }),
@@ -462,6 +483,94 @@ export function runAuthContractSection(
 			} finally {
 				await store.identities.deleteForUser('admins', '1');
 			}
+		});
+
+		it('OAuth server: an app signs in through the consent page, refreshes and signs out', async () => {
+			const callback = 'http://127.0.0.1:49152/callback';
+			const verifier = 'contract-verifier-0123456789-0123456789-abcdef';
+			const query = new URLSearchParams({
+				response_type: 'code',
+				client_id: 'contract-app',
+				redirect_uri: callback,
+				scope: 'scores:read',
+				state: 'a b&c',
+				code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+				code_challenge_method: 'S256',
+			});
+			const url = `/oauth/authorize?${query}`;
+			const page = { root: true, headers: { Accept: 'text/html' } };
+			const send = (path: string, body: string, type = 'application/x-www-form-urlencoded') =>
+				fetch(`${baseUrl}${path}`, { method: 'POST', headers: { 'Content-Type': type }, body });
+			const form = (values: Record<string, string>) => new URLSearchParams(values).toString();
+
+			const metadata = await fetch(`${baseUrl}/.well-known/oauth-authorization-server`);
+			expect(await metadata.json()).toMatchObject({ token_endpoint: 'https://contract.example/oauth/token' });
+
+			const signedOut = await createTestClient(panel).get(url, page);
+			expect(signedOut.status).toBe(303);
+			const login = new URL(signedOut.headers.get('location')!, baseUrl);
+			expect(login.pathname).toBe('/sign-in');
+			expect(login.searchParams.get('redirect')).toBe(url);
+
+			const player = await createTestClient(panel).actingAs({ id: 1 }, { guard: 'web' });
+			const consent = await player.get<string>(url, page);
+			expect(consent.status).toBe(200);
+			expect(consent.headers.get('content-type')).toContain('text/html');
+			expect(consent.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+			const csrf = /name="_csrf" value="([^"]+)"/.exec(consent.body)![1];
+			const fields = { ...Object.fromEntries(query), _csrf: csrf, decision: 'allow' };
+			const options = { ...page, form: true, csrf: false } as const;
+			// Twice the same parameter is refused, whatever the framework makes of it
+			const twice = await player.get(`${url}&client_id=contract-app`, page);
+			expect(twice.status).toBe(400);
+			const approved = await player.post('/oauth/authorize', fields, options);
+			expect(approved.status).toBe(303);
+			const answer = new URL(approved.headers.get('location')!);
+			expect(answer.port).toBe('49152');
+			expect(answer.searchParams.get('state')).toBe('a b&c');
+
+			const exchange = form({
+				grant_type: 'authorization_code',
+				client_id: 'contract-app',
+				redirect_uri: callback,
+				code: answer.searchParams.get('code')!,
+				code_verifier: verifier,
+			});
+			for (const [body, type] of [
+				[`${exchange}&code=x`, undefined],
+				[JSON.stringify({ grant_type: 'authorization_code' }), 'application/json'],
+			] as const) {
+				const refused = await send('/oauth/token', body, type);
+				expect(refused.status).toBe(400);
+				expect(((await refused.json()) as { error: string }).error).toBe('invalid_request');
+			}
+			const exchanged = await send('/oauth/token', exchange);
+			expect(exchanged.status).toBe(200);
+			expect(exchanged.headers.get('cache-control')).toBe('no-store');
+			const tokens = (await exchanged.json()) as Record<string, string>;
+			const scores = async (token: string) => {
+				const response = await fetch(`${baseUrl}/api/scores`, {
+					headers: { Authorization: `Bearer ${token}` },
+				});
+				return response.status === 200 ? response.json() : response.status;
+			};
+			expect(await scores(tokens.access_token)).toEqual({ user: '1', client: 'contract-app' });
+
+			const refreshed = (await (
+				await send(
+					'/oauth/token',
+					form({
+						grant_type: 'refresh_token',
+						client_id: 'contract-app',
+						refresh_token: tokens.refresh_token,
+					}),
+				)
+			).json()) as Record<string, string>;
+			expect(await scores(refreshed.access_token)).toEqual({ user: '1', client: 'contract-app' });
+			const apps = await player.get<{ apps: unknown[] }>('/auth/connected-apps');
+			expect(apps.body.apps.length).toBe(1);
+			expect((await send('/oauth/revoke', form({ token: refreshed.refresh_token }))).status).toBe(200);
+			expect(await scores(refreshed.access_token)).toBe(401);
 		});
 	});
 }

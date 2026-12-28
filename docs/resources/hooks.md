@@ -35,6 +35,7 @@ KratosJs provides the following lifecycle hooks:
 - **`afterAction`**: Executed after a custom action handler returns
 - **`onError`**: Executed once when any operation (including a thrown hook) fails
 - **`onRead`**: Executed once per read request (list, view, global search, export, relation list) with the rows about to be sent; throw to refuse
+- **`onReveal`**: Executed before the value of a [masked field](./masked-fields.md#reveal) is shown to a user; record it here, throw to refuse
 
 ## Lifecycle Order
 
