@@ -83,7 +83,8 @@ describe('signing in an app', () => {
 		const { tokens, code } = await connect(panel);
 		const stored = JSON.stringify(await panel.grants.listForUser('admins', '1'));
 		for (const value of [code, tokens.access_token, tokens.refresh_token]) {
-			expect(stored).not.toContain(value.split(/[._]/).pop()!);
+			// The secret part: 40 characters or more. Don't split at '_', a secret can contain it
+			expect(stored).not.toContain(value.slice(-40));
 		}
 	});
 });

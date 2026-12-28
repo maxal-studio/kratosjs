@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.4.0 (unreleased)
+## 5.4.0 (2026-12-28)
 
 No action needed. The official plugins work unchanged. Two have a new version for masked fields: logging 5.1.0
 (`'reveal'` in `operations`) and permissions 5.2.0 (`reveal:<field>` as a permission).
