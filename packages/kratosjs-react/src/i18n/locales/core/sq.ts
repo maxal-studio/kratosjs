@@ -107,6 +107,7 @@ const sq = {
 	// Masked fields (static maskedFields).
 	'masked.show': 'Shfaq {label}',
 	'masked.hide': 'Fshih {label}',
+	'masked.reveal': 'Shfaq',
 	'masked.seconds': '{seconds} s',
 	'masked.failed': 'Vlera nuk mund të shfaqej',
 	'masked.change': 'Ndrysho',

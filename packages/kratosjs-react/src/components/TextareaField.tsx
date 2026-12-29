@@ -1,6 +1,7 @@
 import React from 'react';
 import { useFormContext, useWatch } from 'react-hook-form';
 import { getFieldError } from '../utils/fieldErrors';
+import { useFieldId } from '../hooks/useFieldId';
 import { FieldProps } from '../types';
 import { useValidation } from '../hooks/useValidation';
 import { cn } from '../utils/classNames';
@@ -14,6 +15,7 @@ import { SafeHtml } from './utils/SafeHtml';
  * Renders multi-line text input with character count
  */
 export function TextareaField(props: FieldProps) {
+	const inputId = useFieldId(props.name);
 	// View mode: render formatted display
 	if (props.mode === 'view') {
 		const value = props.value;
@@ -44,14 +46,14 @@ export function TextareaField(props: FieldProps) {
 	return (
 		<div className="mb-4">
 			{props.label && (
-				<label htmlFor={props.name} className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+				<label htmlFor={inputId} className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
 					{props.label}
 					{validation.required && <span className="text-red-500 dark:text-red-400 ml-1">*</span>}
 				</label>
 			)}
 
 			<textarea
-				id={props.name}
+				id={inputId}
 				{...register(props.name, validation)}
 				placeholder={props.placeholder}
 				disabled={props.disabled}

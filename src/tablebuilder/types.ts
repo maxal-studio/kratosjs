@@ -157,7 +157,7 @@ export interface SerializedColumn {
 	type: string;
 	name: string;
 	/** Cells hold a mask (`static maskedFields`); `reveal` when this user may see a value for `ttl` seconds */
-	masked?: true | { reveal: { ttl: number } };
+	masked?: true | { reveal: { ttl: number; form?: SerializedForm } };
 	label?: string;
 	hidden?: boolean;
 	hiddenFn?: string;

@@ -7,7 +7,12 @@ import { FieldMask, looksMasked, type ResolvedReveal } from '../resource/mask';
 import { ValidationError } from '../resource/types';
 import { formatValidationMessage } from '../validation/messages';
 import { collectFieldNames, getChildComponents, isArrayScope, traverseComponent } from '../utils/formSchemaTraversal';
-import type { SerializedComponent } from '../formbuilder/types';
+import type { SerializedComponent, SerializedForm } from '../formbuilder/types';
+import type { FormBuilder } from '../formbuilder/form/FormBuilder';
+import type { Resource } from '../Resource';
+import { resolveFormOptions, type OptionsContext } from '../formbuilder/perRequestOptions';
+import { SchemaValidator } from '../validators/SchemaValidator';
+import { fieldsShownTo } from './recordAccess';
 import type { GroupingConfig, SearchMode } from '../tablebuilder/types';
 
 type Row = Record<string, any>;
@@ -41,6 +46,19 @@ function declaredMasks(resourceClass: ResourceClass): Masks {
 		if (mask instanceof FieldMask) out.set(name, mask);
 	}
 	return out;
+}
+
+/** What {@link PanelMasking.guardWrite} needs to know about the user who writes. */
+export interface GuardedWrite {
+	user: AuthUser | undefined;
+	instance: Resource;
+	/** The form this user sees, which decides the fields the write takes. */
+	form?: SerializedForm;
+	operation?: 'create' | 'edit';
+	/** The stored records the write is about (none for a new one). */
+	stored?: Row[];
+	/** Those records as this user reads them (masks come after). Required with `stored`; called when a mask was sent. */
+	shownRows?: () => Promise<unknown[]>;
 }
 
 /** What the resources of the panel mask, per entity. */
@@ -250,19 +268,59 @@ export class PanelMasking {
 	}
 
 	/**
-	 * Keep masks out of the database. A masked field sent back as its mask is unchanged and is
-	 * dropped; any other text holding `••` in the data is refused, wherever it is (a client that
-	 * sends back what it was shown would else save dots over the value), unless the stored field
-	 * already holds that text. Changes `data`.
+	 * Keep masks out of the database and out of an action's data. Changes `data`:
+	 *
+	 * 1. The masks inside a related record sent with its key are dropped (a relation select that holds
+	 *    the whole record: only the key is saved).
+	 * 2. A mask in a field the form does not take from this user (not in it, or locked) is dropped
+	 *    like any value there, right or wrong: the answer must not tell whether a guess is right.
+	 * 3. A mask sent back unchanged is dropped: a masked field sent as exactly what this user was
+	 *    shown.
+	 * 4. Any other text holding `••` in what the form takes is refused, wherever it is (a client that sends back what it was
+	 *    shown would else save dots over the value), unless a stored field this user is shown
+	 *    already holds that text.
 	 */
-	guardWrite(registered: RegisteredResource, data: Row, stored: Row | Row[] | null = null): void {
+	async guardWrite(
+		registered: RegisteredResource,
+		data: Row,
+		{ user, instance, form, operation = 'create', stored = [], shownRows }: GuardedWrite,
+	): Promise<void> {
 		if (!this.active || !isRow(data) || !this.showsMasks(registered)) return;
-		this.dropUnchanged(registered, data, stored);
-		const records = (Array.isArray(stored) ? stored : [stored]).filter(isRow);
-		for (const [name, value] of Object.entries(data)) {
-			const text = findMaskedText(value);
+		const masked = () => Object.keys(data).filter(name => findMaskedText(data[name]) !== undefined);
+		if (masked().length === 0) return;
+		this.dropRelatedMasks(data, this.metaOf(registered));
+
+		if (form) {
+			const accepted = { ...data };
+			SchemaValidator.dropLockedFields(form, accepted, operation, operation === 'edit' ? stored[0] : undefined);
+			const names = new Set(SchemaValidator.getAllowedFields(form));
+			for (const name of masked()) if (!names.has(name) || !(name in accepted)) delete data[name];
+		}
+
+		// What the user was shown. Loaded only here: a write without a mask costs nothing
+		const sent = masked();
+		const rows =
+			sent.length > 0 && stored.length > 0 ? this.rows(registered, await shownRows!()).filter(isRow) : [];
+		const visible =
+			rows.length > 0
+				? await fieldsShownTo(this.panel, registered, instance, user, { extraFields: true })
+				: new Set();
+		const isVisible = (name: string) => {
+			const field = this.fieldFor(registered, name);
+			return (field === undefined ? [name] : this.namesFor(registered, field)).some(n => visible.has(n));
+		};
+		// Compared with what was shown, never with the stored value: a guess must not tell anything
+		const isUnchanged = (name: string) =>
+			this.fieldFor(registered, name) !== undefined && rows.some(row => row[name] === data[name]);
+		for (const name of sent) if (isVisible(name) && isUnchanged(name)) delete data[name];
+
+		const taken = form ? SchemaValidator.takenValues(form, data) : data;
+		for (const name of masked()) {
+			const text = findMaskedText(taken[name]);
 			if (text === undefined) continue;
-			if (records.some(record => holdsText(record[name], text))) continue;
+			// Dots of its own, in a field that is not masked
+			const holds = (record: Row) => holdsText(record[name], text);
+			if (isVisible(name) && rows.some(holds) && stored.some(holds)) continue;
 			throw new ValidationError({
 				message: formatValidationMessage('validation.masked', { label: name }),
 				field: name,
@@ -271,27 +329,6 @@ export class PanelMasking {
 				params: { label: name },
 			});
 		}
-	}
-
-	/**
-	 * Drop the masks a client sends back unchanged: a masked field whose stored value has that
-	 * mask, and the masks inside a related record sent with its key (a relation select that holds
-	 * the whole record). Everything else stays. Changes `data`.
-	 */
-	dropUnchanged(registered: RegisteredResource, data: Row, stored: Row | Row[] | null = null): void {
-		if (!this.active || !isRow(data) || !this.showsMasks(registered)) return;
-		const records = (Array.isArray(stored) ? stored : [stored]).filter(isRow);
-		const meta = this.metaOf(registered);
-		for (const [field, mask] of this.masksOf(registered)) {
-			for (const name of this.rowNames(meta, field)) {
-				const sent = data[name];
-				if (!looksMasked(sent)) continue;
-				if (records.some(record => record[name] !== sent && mask.apply(record[name]) === sent)) {
-					delete data[name];
-				}
-			}
-		}
-		this.dropRelatedMasks(data, meta);
 	}
 
 	/** The related records in `data` without their masks (those sent with their key). */
@@ -322,6 +359,12 @@ export class PanelMasking {
 		return declaredMasks(registered.resourceClass).get(field)?.reveal;
 	}
 
+	/** The form to fill in before a reveal, with this request's select options; undefined: none. */
+	async revealForm(reveal: ResolvedReveal, context: OptionsContext): Promise<SerializedForm | undefined> {
+		const builder = reveal.form?.();
+		return builder && resolveFormOptions(builder, builder.toJSON(), context);
+	}
+
 	/** Whether the user may reveal a field (signed in, and the panel's action access allows it). */
 	async mayReveal(registered: RegisteredResource, field: string, user: AuthUser | undefined): Promise<boolean> {
 		if (!user || !this.panel.getAuthService() || !this.revealOf(registered, field)) return false;
@@ -331,16 +374,18 @@ export class PanelMasking {
 
 	/**
 	 * Tell the admin page which columns or fields are masked: `masked: true`, or
-	 * `masked: { reveal: { ttl } }` when this user may reveal the value.
+	 * `masked: { reveal: { ttl, form } }` when this user may reveal the value (`form`: what they
+	 * fill in first).
 	 */
-	async describe(registered: RegisteredResource, schema: any, user: AuthUser | undefined): Promise<any> {
+	async describe(registered: RegisteredResource, schema: any, context: OptionsContext): Promise<any> {
 		const masks = this.active ? this.masksOf(registered) : undefined;
 		if (!masks?.size || !schema) return schema;
-		const names = new Map<string, true | { reveal: { ttl: number } }>();
+		const names = new Map<string, NonNullable<SerializedComponent['masked']>>();
 		const meta = this.metaOf(registered);
 		for (const field of masks.keys()) {
-			const reveal = (await this.mayReveal(registered, field, user)) && this.revealOf(registered, field);
-			const masked = reveal ? { reveal: { ttl: reveal.ttlSeconds } } : (true as const);
+			const reveal = (await this.mayReveal(registered, field, context.user)) && this.revealOf(registered, field);
+			const form = reveal ? await this.revealForm(reveal, context) : undefined;
+			const masked = reveal ? { reveal: { ttl: reveal.ttlSeconds, ...(form ? { form } : {}) } } : (true as const);
 			for (const name of this.rowNames(meta, field)) names.set(name, masked);
 		}
 		const mark = (item: any) => (names.has(item?.name) ? { ...item, masked: names.get(item.name) } : item);
@@ -628,11 +673,40 @@ export class PanelMasking {
 		}
 	}
 
+	/** The form of a reveal must ask for something, and only for what fits in an audit row. */
+	private assertRevealForm(where: string, reveal: ResolvedReveal): void {
+		if (!reveal.form) return;
+		let form: FormBuilder;
+		try {
+			form = reveal.form();
+		} catch {
+			return; // needs a request
+		}
+		if (typeof (form as { toJSON?: unknown } | undefined)?.toJSON !== 'function') {
+			throw new Error(`[kratosjs] ${where}: reveal.form must be a FormBuilder, or a function that returns one.`);
+		}
+		const { components } = form.toJSON();
+		if (SchemaValidator.getAllowedFields({ components } as SerializedForm).length === 0) {
+			throw new Error(`[kratosjs] ${where}: reveal.form has no field to fill in.`);
+		}
+		for (const component of components) {
+			traverseComponent(component, node => {
+				if (['fileUpload', 'richEditor'].includes(node.type)) {
+					throw new Error(
+						`[kratosjs] ${where}: reveal.form can't have a ${node.type} field ("${node.name}").`,
+					);
+				}
+			});
+		}
+	}
+
 	private assertResource(registered: RegisteredResource): void {
 		const slug = registered.resourceClass.getSlug();
 		const fields = this.fieldsOf(registered);
 		for (const field of fields) {
-			if (this.revealOf(registered, field) && !registered.hooks?.onReveal?.length) {
+			const reveal = this.revealOf(registered, field);
+			if (reveal) this.assertRevealForm(`Resource "${slug}": maskedFields.${field}`, reveal);
+			if (reveal && !registered.hooks?.onReveal?.length) {
 				throw new Error(
 					`[kratosjs] Resource "${slug}" lets users reveal "${field}" but nothing records it: add an onReveal hook, or the logging plugin with 'reveal' among its operations.`,
 				);

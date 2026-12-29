@@ -1,6 +1,7 @@
 import React from 'react';
 import { useFormContext } from 'react-hook-form';
 import { getFieldError } from '../utils/fieldErrors';
+import { useFieldId } from '../hooks/useFieldId';
 import { FieldProps } from '../types';
 import { useValidation } from '../hooks/useValidation';
 import { cn } from '../utils/classNames';
@@ -14,6 +15,7 @@ import { Icon } from './utils/Icon';
  * Renders a single checkbox input
  */
 export function CheckboxField(props: FieldProps) {
+	const inputId = useFieldId(props.name);
 	// View mode: render formatted display
 	if (props.mode === 'view') {
 		const value = props.value;
@@ -46,7 +48,7 @@ export function CheckboxField(props: FieldProps) {
 			<div className="flex items-start">
 				<div className="flex items-center h-5">
 					<input
-						id={props.name}
+						id={inputId}
 						type="checkbox"
 						{...register(props.name, validation)}
 						disabled={props.disabled}
@@ -64,7 +66,7 @@ export function CheckboxField(props: FieldProps) {
 
 				{props.label && (
 					<div className="ml-3">
-						<label htmlFor={props.name} className="text-sm font-medium text-gray-700 dark:text-gray-300">
+						<label htmlFor={inputId} className="text-sm font-medium text-gray-700 dark:text-gray-300">
 							{props.label}
 							{validation.required && <span className="text-red-500 dark:text-red-400 ml-1">*</span>}
 						</label>

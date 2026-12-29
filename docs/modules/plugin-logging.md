@@ -39,15 +39,15 @@ Instance methods: `prune({ olderThan?, batchSize? }): Promise<number>` (`src/Log
 
 Common columns (`common()`, `:598`): `resource` (slug), `recordId` (first id), `userId` (string), `ip` (only if it parses as IPv4/IPv6 and ≤ 64 chars, `storableIp`), `timestamp`.
 
-| Operation          | `data` (default)                                | Extra with `logRecordData: true`                                                                              |
-| ------------------ | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| create / findById  | `{ ids }`                                       | `records`                                                                                                     |
-| update             | `{ ids, fields: Object.keys(changes) }`         | `changes` (from/to)                                                                                           |
-| delete             | `{ ids }`                                       | — (never records)                                                                                             |
-| list / listRelated | `{ count, params: listParams(params) }`         | `records`                                                                                                     |
-| action             | `{ action, ids }`                               | `formData`, `result` (`actionResult` `:508`: `download` → `{ filename, contentType, bytes }`, never the body) |
-| reveal             | `{ field, ids }` (never the value)              | —                                                                                                             |
-| error              | `{ operation, action? }` (the failed operation) | `input` (else `{ ids }`)                                                                                      |
+| Operation          | `data` (default)                                                                             | Extra with `logRecordData: true`                                                                              |
+| ------------------ | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| create / findById  | `{ ids }`                                                                                    | `records`                                                                                                     |
+| update             | `{ ids, fields: Object.keys(changes) }`                                                      | `changes` (from/to)                                                                                           |
+| delete             | `{ ids }`                                                                                    | — (never records)                                                                                             |
+| list / listRelated | `{ count, params: listParams(params) }`                                                      | `records`                                                                                                     |
+| action             | `{ action, ids }`                                                                            | `formData`, `result` (`actionResult` `:508`: `download` → `{ filename, contentType, bytes }`, never the body) |
+| reveal             | `{ field, ids, formData? }` (never the value; `formData`: what `reveal.form` asked for, 5.2) | —                                                                                                             |
+| error              | `{ operation, action? }` (the failed operation)                                              | `input` (else `{ ids }`)                                                                                      |
 
 Values in `records`, `changes`, `formData`, `result`, `input` go through `redactValue` (`:451`) and `capped` (> 64 KB JSON → `'[truncated]'`, `MAX_VALUE_BYTES` `:242`).
 `listParams` (`:481`): keeps `page`, `perPage`, `sort`, `sortDirection`, `searchFields`, `searchModes`, `skipCount`; `search` → `'[redacted]'`; `filters`/`queryBuilders` keep their names with `'[redacted]'` values; `scope` dropped. `redact: { params: false }` stores `redactValue(params)` instead.

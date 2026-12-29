@@ -64,7 +64,11 @@ export class CrudController {
 			await applyUserFormSchema(this.panel, registered, resourceInstance, req.authUser);
 
 			// A mask is never saved over a value
-			this.panel.masking.guardWrite(registered, data);
+			await this.panel.masking.guardWrite(registered, data, {
+				user: req.authUser,
+				instance: resourceInstance,
+				form: resourceInstance.getFormSchema(),
+			});
 
 			// Transform media fields to DB format
 			await this.panel.transformMediaFieldsForStorage(data, resourceInstance.getFormSchema(), {
@@ -668,7 +672,16 @@ export class CrudController {
 			}
 
 			// An unchanged mask is dropped, and a mask is never saved over a value
-			this.panel.masking.guardWrite(registered, formattedData, existingRecord);
+			await this.panel.masking.guardWrite(registered, formattedData, {
+				user: req.authUser,
+				instance: resourceInstance,
+				form: formSchema,
+				operation: 'edit',
+				stored: [existingRecord],
+				shownRows: async () => [
+					await filterRecordFor(this.panel, registered, existingRecord, 'findById', req.authUser),
+				],
+			});
 
 			// Detect deleted media files and transform media fields
 			const filesToDelete = detectDeletedMediaFiles(formattedData, existingRecord, fileUploadFields);
@@ -920,12 +933,25 @@ export class CrudController {
 			// An unchanged mask of a prefilled form is dropped first (no rule fits it), and any
 			// other mask is refused.
 			const sentData = { ...(data.formData ?? {}) };
-			this.panel.masking.dropUnchanged(registered, sentData, records);
+			await this.panel.masking.guardWrite(registered, sentData, {
+				user: req.authUser,
+				instance: resourceInstance,
+				form: actionForm && Array.isArray(actionForm.components) ? actionForm : undefined,
+				stored: records,
+				shownRows: async () => {
+					// As they open them (find hooks, then dataFilter), and as their list shows them
+					const opened = await resourceInstance.findManyById(recordIds.map(String));
+					const shown = (operation: 'findById' | 'list') =>
+						[...opened.records.values()].map(record =>
+							filterRecordFor(this.panel, registered, record, operation, req.authUser),
+						);
+					return Promise.all([...shown('findById'), ...shown('list')]);
+				},
+			});
 			const formData =
 				actionForm && Array.isArray(actionForm.components)
 					? SchemaValidator.validateCreate(actionForm, sentData)
 					: sentData;
-			this.panel.masking.guardWrite(registered, formData, records);
 
 			// visible/disabled conditions hold for every target record (a header action:
 			// without a record), not only in the UI

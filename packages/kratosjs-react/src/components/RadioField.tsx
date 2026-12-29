@@ -1,6 +1,7 @@
 import React from 'react';
 import { useFormContext } from 'react-hook-form';
 import { getFieldError } from '../utils/fieldErrors';
+import { useFieldId } from '../hooks/useFieldId';
 import { FieldProps } from '../types';
 import { useValidation } from '../hooks/useValidation';
 import { cn } from '../utils/classNames';
@@ -13,6 +14,7 @@ import { formatSelectLabel } from '../utils/formatValue';
  * Renders a radio button group
  */
 export function RadioField(props: FieldProps) {
+	const inputId = useFieldId(props.name);
 	// View mode: render formatted display
 	if (props.mode === 'view') {
 		const value = props.value;
@@ -43,7 +45,7 @@ export function RadioField(props: FieldProps) {
 					Object.entries(props.options).map(([value, label]) => (
 						<div key={value} className="flex items-center">
 							<input
-								id={`${props.name}-${value}`}
+								id={`${inputId}-${value}`}
 								type="radio"
 								{...register(props.name, validation)}
 								value={value}
@@ -59,7 +61,7 @@ export function RadioField(props: FieldProps) {
 								)}
 							/>
 							<label
-								htmlFor={`${props.name}-${value}`}
+								htmlFor={`${inputId}-${value}`}
 								className={cn(
 									'ml-3 text-sm text-gray-700 dark:text-gray-300',
 									props.disabled && 'opacity-60 cursor-not-allowed',

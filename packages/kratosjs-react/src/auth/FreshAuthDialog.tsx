@@ -6,6 +6,7 @@ import { setFreshAuthHandler } from '../api/authenticatedFetch';
 import { sameApiBaseUrl } from '../api/csrf';
 import { useAuthChallengeRegistry } from '../contexts/AuthChallengeRegistryContext';
 import { Button, Input, Label, ErrorAlert } from '../components/ui';
+import { useEscape } from '../hooks/useEscape';
 import { useTranslation } from '../i18n/useTranslation';
 
 interface Pending extends FreshAuthRequest {
@@ -85,13 +86,7 @@ export function FreshAuthDialog({ apiBaseUrl, methods, onDone }: FreshAuthDialog
 	const [secret, setSecret] = useState('');
 	const [codeSent, setCodeSent] = useState(false);
 
-	useEffect(() => {
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === 'Escape') onDone(false);
-		};
-		window.addEventListener('keydown', onKeyDown);
-		return () => window.removeEventListener('keydown', onKeyDown);
-	}, [onDone]);
+	useEscape(true, () => onDone(false));
 
 	const choose = (method: ConfirmMethodInfo) => {
 		setSelected(method);

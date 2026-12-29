@@ -374,12 +374,13 @@ export class Resource {
 	 * Run the `onReveal` hooks: the user is about to be shown the value of a masked field. An
 	 * error (a refusal, an audit that could not be written) propagates: nothing is revealed.
 	 */
-	async runOnReveal(field: string, record: any, recordId: string): Promise<void> {
+	async runOnReveal(field: string, record: any, recordId: string, formData: Record<string, any> = {}): Promise<void> {
 		const requestContext = this.getContext();
 		const event: RevealEvent = {
 			field,
 			record,
 			recordId,
+			formData,
 			resourceClass: this.resourceClass,
 			user: requestContext?.user,
 			request: requestContext?.request,

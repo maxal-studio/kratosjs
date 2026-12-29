@@ -52,7 +52,9 @@ export const userHooks: ResourceHooks = {
 	// its audit table here (or adds the logging plugin): never the value itself
 	onReveal: [
 		(event: RevealEvent) => {
-			console.log(`👁  ${event.user.email} looked at "${event.field}" of user ${event.recordId} (${event.ip})`);
+			console.log(
+				`👁  ${event.user.email} looked at "${event.field}" of user ${event.recordId} (${event.ip}): ${event.formData.reason}`,
+			);
 		},
 	],
 };

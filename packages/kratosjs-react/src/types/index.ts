@@ -135,6 +135,12 @@ export interface FormRendererProps {
 	resource?: string;
 	/** Operation type for conditional field visibility (e.g., 'create' | 'edit' | 'view') */
 	operation?: 'create' | 'edit' | 'view';
+	/** For a form in a dialog: a Cancel button instead of Reset, and no plugin slots around the fields */
+	onCancel?: () => void;
+
+	/** The submit button's text (default: "Submit") */
+	submitLabel?: string;
+
 	/** Children to render inside FormProvider (for watching form values) */
 	children?: React.ReactNode;
 }

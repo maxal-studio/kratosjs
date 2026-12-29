@@ -81,6 +81,8 @@ export function FormRenderer({
 	apiBaseUrl,
 	resource,
 	operation,
+	onCancel,
+	submitLabel,
 	children,
 }: FormRendererProps) {
 	const { t } = useTranslation();
@@ -124,12 +126,14 @@ export function FormRenderer({
 			<MaskedFormContext.Provider value={maskedForm}>
 				{children}
 				<form onSubmit={methods.handleSubmit(handleSubmit)} className={cn(className)} noValidate>
-					<Slot
-						name="form.header"
-						context={{ resourceSlug: resource, record: defaultValues, schema }}
-						as="div"
-						className="mb-4 space-y-3 empty:hidden"
-					/>
+					{!onCancel && (
+						<Slot
+							name="form.header"
+							context={{ resourceSlug: resource, record: defaultValues, schema }}
+							as="div"
+							className="mb-4 space-y-3 empty:hidden"
+						/>
+					)}
 					<div className={formGridClasses}>
 						{schema.components.map((field, index) => (
 							<FieldRenderer
@@ -144,23 +148,28 @@ export function FormRenderer({
 					</div>
 
 					<div className="flex flex-wrap items-center justify-end gap-3 pt-6">
-						<Slot
-							name="form.footer"
-							context={{ resourceSlug: resource, record: defaultValues, schema }}
-							as="div"
-							className="mr-auto flex flex-wrap items-center gap-2 empty:hidden"
-						/>
+						{!onCancel && (
+							<Slot
+								name="form.footer"
+								context={{ resourceSlug: resource, record: defaultValues, schema }}
+								as="div"
+								className="mr-auto flex flex-wrap items-center gap-2 empty:hidden"
+							/>
+						)}
 						<Button
 							variant="secondary"
 							onClick={() => {
+								if (onCancel) return onCancel();
 								methods.reset();
 								// Every masked field goes back to its mask
 								setChangingNames(new Set());
 							}}>
-							{t('core:common.reset')}
+							{t(onCancel ? 'core:common.cancel' : 'core:common.reset')}
 						</Button>
 						<Button type="submit" loading={methods.formState.isSubmitting}>
-							{methods.formState.isSubmitting ? t('core:common.submitting') : t('core:common.submit')}
+							{methods.formState.isSubmitting
+								? t('core:common.submitting')
+								: (submitLabel ?? t('core:common.submit'))}
 						</Button>
 					</div>
 				</form>

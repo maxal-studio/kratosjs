@@ -1,6 +1,7 @@
 import React from 'react';
 import { useFormContext } from 'react-hook-form';
 import { getFieldError } from '../utils/fieldErrors';
+import { useFieldId } from '../hooks/useFieldId';
 import { FieldProps } from '../types';
 import { useValidation } from '../hooks/useValidation';
 import { cn } from '../utils/classNames';
@@ -14,6 +15,7 @@ import { SafeHtml } from './utils/SafeHtml';
  * Renders text, email, password, number, tel, and url inputs
  */
 export function TextInputField(props: FieldProps) {
+	const inputId = useFieldId(props.name);
 	// View mode: render formatted display
 	if (props.mode === 'view') {
 		const value = props.value;
@@ -58,14 +60,14 @@ export function TextInputField(props: FieldProps) {
 	return (
 		<div className="mb-4">
 			{props.label && (
-				<label htmlFor={props.name} className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+				<label htmlFor={inputId} className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
 					{props.label}
 					{validation.required && <span className="text-red-500 dark:text-red-400 ml-1">*</span>}
 				</label>
 			)}
 
 			<input
-				id={props.name}
+				id={inputId}
 				type={props.inputType || 'text'}
 				{...register(props.name, validation)}
 				placeholder={props.placeholder}

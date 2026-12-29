@@ -4,6 +4,7 @@ import type { RegisteredResource } from './types';
 import type { AuthUser } from '../auth/types';
 import type { DataFilterDetails, DataOperation } from './PanelHooks';
 import { hasPerRequestOptions, resolveFormOptions } from '../formbuilder/perRequestOptions';
+import { collectFieldNames } from '../utils/formSchemaTraversal';
 import { getRequestContext } from '../RequestContextStorage';
 
 /**
@@ -32,6 +33,32 @@ export async function applyUserFormSchema(
 		schema = await panel.hooks.formSchemaFilter(schema, registered.resourceClass.getSlug(), user);
 	}
 	if (schema !== instance.getFormSchema()) instance.setFormSchema(schema);
+}
+
+/**
+ * The names of the fields a user sees of a resource: the columns of their table and the fields
+ * of their form, after the panel's schema filter hooks.
+ */
+export async function fieldsShownTo(
+	panel: Panel,
+	registered: RegisteredResource,
+	instance: Resource,
+	user: AuthUser | undefined,
+	/** Also what the table's rows carry without a column (`extraFields()`). */
+	{ extraFields = false }: { extraFields?: boolean } = {},
+): Promise<Set<string>> {
+	const slug = registered.resourceClass.getSlug();
+	const { formSchemaFilter, tableSchemaFilter } = panel.hooks;
+	let table: any = instance.getTableSchema();
+	if (tableSchemaFilter) table = await tableSchemaFilter({ ...table }, slug, user);
+	let form: any = instance.getFormSchema();
+	if (formSchemaFilter) form = await formSchemaFilter(form, slug, user);
+
+	const names: string[] = [];
+	for (const component of form?.components ?? []) collectFieldNames(component, names);
+	for (const column of table?.columns ?? []) if (column?.name) names.push(column.name);
+	if (extraFields) names.push(...(table?.extraFields ?? []));
+	return new Set(names);
 }
 
 /**

@@ -1,5 +1,26 @@
 # Changelog
 
+## 5.5.0 (unreleased)
+
+No action needed. The logging plugin 5.2.0 stores what a reveal's form asked for.
+
+### Fixed
+
+- **Privacy: a user who can't see a masked field could try out its mask.** Sending `email: 'j••••••@example.com'` for a field
+  hidden from the user's role answered 200 when the mask was right and 400 when it was wrong, which tells the first
+  letter and the domain. Such a field is now dropped before anything is checked, on create, update, relation create and in
+  action forms; a mask counts as unchanged only when it is what this user was shown.
+- **Privacy: a rule such as `same:email` told whether a guess of a masked value is right.** In an edit form where the masked
+  field was not sent, the rule compared with the stored value. It gets dots now, so only a new value can match.
+- **Escape closes one layer.** In the admin page, Escape in a confirmation or in the "confirm it's you" prompt also closed
+  the form behind it.
+
+### Added
+
+- **A reveal can ask for a reason: `mask.email({ reveal: { form: FormBuilder.make().schema([...]) } })`.** The eye button opens
+  the form, the server validates it, and the `onReveal` hook gets the answers as `event.formData` (always there, `{}` without a
+  form: a test that builds a `RevealEvent` by hand needs it for TypeScript). Needs kratosjs-react 5.5.0 too.
+
 ## 5.4.0 (2026-12-28)
 
 No action needed. The official plugins work unchanged. Two have a new version for masked fields: logging 5.1.0

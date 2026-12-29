@@ -74,6 +74,7 @@ Limit who may open such a resource, with the [permissions plugin](/plugins/offic
 | `ttl`       | `'60s'`                        | How long the page shows the value, `'5s'` to `'10m'`                                                                 |
 | `freshAuth` | off                            | Ask the user to [confirm who they are](/authentication/step-up) first: `true` or `{ within: '5m' }`                  |
 | `limit`     | 30 in 10 minutes and 200 a day | Reveals per user and field: `{ max, windowSeconds }`, a list of them, or `false`. Counted for all instances together |
+| `form`      | none                           | Ask for something first, such as a reason: see [below](#ask-for-a-reason)                                            |
 
 A user may reveal a field when all of this holds:
 
@@ -85,13 +86,57 @@ A user may reveal a field when all of this holds:
 
 The `onReveal` hook runs **before** the value is sent, and when it throws, nothing is shown. It is required: a panel with a
 field that can be revealed but no `onReveal` hook refuses to start. The event has `field`, `recordId`, `record`, `user`,
-`ip`, `request` and `em`. Do not store the value in your log.
+`formData`, `ip`, `request` and `em`. Do not store the value in your log.
 
 The [logging plugin](/plugins/official#logging) (5.1) can write these rows for you, without an `onReveal` hook of your own:
 
 ```typescript
 new LoggingPlugin({ operations: ['create', 'update', 'delete', 'action', 'error', 'media', 'auth', 'reveal'] });
 ```
+
+### Ask for a reason
+
+With a `form` (KratosJs 5.5), the eye button opens a small dialog first. The server validates it like any form, and the hook
+gets the answers as `event.formData`:
+
+```typescript
+import { FormBuilder, mask, TextInput, ValidationError } from '@maxal_studio/kratosjs';
+
+static maskedFields = {
+	email: mask.email({
+		reveal: {
+			form: () =>
+				FormBuilder.make().schema([
+					TextInput.make('ticket').label('Ticket number').required().regex(/^T-\d+$/),
+				]),
+		},
+	}),
+};
+
+static hooks() {
+	return {
+		onReveal: [
+			async ({ user, field, recordId, formData, em }) => {
+				if (!(await em.count(Ticket, { number: formData.ticket }))) {
+					throw new ValidationError({ message: 'No such ticket', field: 'ticket', rule: 'exists' });
+				}
+				await audit(user.id, field, recordId, formData.ticket);
+			},
+		],
+	};
+}
+```
+
+- Give the form, or a function that returns one: the function runs per request, so its labels can use `t()`.
+- Each look asks again. An answer the form refuses costs none of the user's reveals; one the hook refuses does.
+- Closing the dialog while the value is on its way hides it from the page. The server may have counted and logged that look.
+- `event.formData` holds the form's own fields only, and is `{}` without a form.
+- `required()` accepts spaces, and an unchecked checkbox. For a reason somebody has to write, add `.regex(/\S/)`.
+- A field that is only shown sometimes needs its `required` under the same condition: `.required(condition)`.
+- The server checks a relationship select's shape, not that the record exists or that the user may pick it: do that in the hook.
+- Files and rich text can't be part of it.
+- `reveal` belongs to the resource. Another resource on the same entity with its own `reveal` asks for its own form, or for
+  none.
 
 After `ttl` the page hides the value and forgets it. This keeps values off screens and out of screenshots; it can't take
 back what somebody has read.
@@ -101,12 +146,14 @@ back what somebody has read.
 - **Edit:** the form shows the mask with a **Change** button. Unless the user clicks it, the field is not sent and the stored
   value stays.
 - **Create:** an ordinary field.
-- A mask is never saved. If a client sends one back, the server ignores it when it is the field's own mask, and refuses the
-  request otherwise.
+- A mask is never saved. If a client sends one back, the server ignores it when it is what this user was shown, and refuses
+  the request otherwise. In a field the user's form doesn't have, or has locked, everything is ignored: the answer never
+  tells whether a guessed mask is right.
 - `file`, `richEditor` and `repeater` fields can't be masked, and a Repeater can't edit a masked field of related records.
 
 A condition (`hidden`, `required`) that reads a masked field sees the mask in the edit form, so it can tell whether there is
-a value but not which one. On the server, the rules' conditions read the stored value.
+a value but not which one. On the server, the rules' conditions read the stored value. A rule that compares with another
+field (`same:email`, your own rules) sees dots there, unless the user sent a new value.
 
 ## Search, sort and filters
 

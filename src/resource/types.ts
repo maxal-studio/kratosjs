@@ -448,6 +448,8 @@ export interface RevealEvent {
 	record: any;
 	/** The record's stored key */
 	recordId: string;
+	/** What the user filled in (`reveal: { form }`), validated: the form's fields only. `{}` without a form. */
+	formData: Record<string, any>;
 	/** The resource class */
 	resourceClass: typeof BaseResource;
 	/** The signed-in user who asked */

@@ -1,6 +1,7 @@
 import React from 'react';
 import { useFormContext, useWatch } from 'react-hook-form';
 import { getFieldError } from '../utils/fieldErrors';
+import { useFieldId } from '../hooks/useFieldId';
 import { FieldProps } from '../types';
 import { useValidation } from '../hooks/useValidation';
 import { cn } from '../utils/classNames';
@@ -14,6 +15,7 @@ import { formatBoolean } from '../utils/formatValue';
  * Renders a toggle switch with custom colors
  */
 export function ToggleField(props: FieldProps) {
+	const inputId = useFieldId(props.name);
 	// View mode: render formatted display
 	if (props.mode === 'view') {
 		const value = props.value;
@@ -72,9 +74,7 @@ export function ToggleField(props: FieldProps) {
 			<div className="flex items-center justify-between">
 				<div className="flex-1">
 					{props.label && (
-						<label
-							htmlFor={props.name}
-							className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+						<label htmlFor={inputId} className="block text-sm font-medium text-gray-700 dark:text-gray-300">
 							{props.label}
 							{validation.required && <span className="text-red-500 dark:text-red-400 ml-1">*</span>}
 						</label>
@@ -87,7 +87,7 @@ export function ToggleField(props: FieldProps) {
 					aria-checked={isChecked}
 					disabled={props.disabled}
 					onClick={() => {
-						const checkbox = document.getElementById(props.name) as HTMLInputElement;
+						const checkbox = document.getElementById(inputId!) as HTMLInputElement;
 						if (checkbox) {
 							checkbox.click();
 						}
@@ -113,7 +113,7 @@ export function ToggleField(props: FieldProps) {
 				</button>
 
 				{/* Hidden checkbox for form integration */}
-				<input id={props.name} type="checkbox" {...register(props.name, validation)} className="sr-only" />
+				<input id={inputId} type="checkbox" {...register(props.name, validation)} className="sr-only" />
 			</div>
 
 			{hasError && <p className="mt-1 text-sm text-red-600 dark:text-red-400">{error?.message as string}</p>}

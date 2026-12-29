@@ -61,8 +61,10 @@ export function revealField(
 	slug: string,
 	id: string | number,
 	field: string,
+	/** What the reveal asks for first (`reveal: { form }`). */
+	formData?: Record<string, any>,
 ): Promise<{ value: any; expiresIn: number }> {
-	return apiPost(`${apiBaseUrl}/${slug}/reveal`, { id, field }, apiBaseUrl);
+	return apiPost(`${apiBaseUrl}/${slug}/reveal`, { id, field, ...(formData ? { formData } : {}) }, apiBaseUrl);
 }
 
 /** POST /:slug/bulk-delete */

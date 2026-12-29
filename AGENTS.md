@@ -13,7 +13,7 @@ the backend serves a JSON API, an auth router and a React admin SPA
 (Inertia-style `panel.route()` + `reply.view()`). HTTP is pluggable: core defines a contract
 (`src/http`), adapters implement it for Express, Fastify, Hapi, Koa and NestJS.
 
-Current version: **5.4.0** (published 2026-12-28). All packages share one version
+Current version: **5.5.0** (built 2026-12-29, not published; npm has 5.4.0). All packages share one version
 (`scripts/version.mjs` bumps them in lockstep).
 
 ## Package layout

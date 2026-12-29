@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import type { SerializedForm } from '@maxal_studio/kratosjs';
 import { Eye, EyeOff, Loader2 } from 'lucide-react';
 import { revealField } from '../api/resourceApi';
 import { useToast } from '../components/ui/Toast';
 import { translate } from '../i18n/activeLocale';
 import { cn } from '../utils/classNames';
+import { RevealDialog } from './RevealDialog';
 import { useMaskedRecord, type MaskedFlag, type MaskedResource } from './MaskedRecord';
 
 export interface MaskedValueProps {
@@ -39,6 +41,7 @@ export function MaskedValue({ mask, field, label, masked, recordId, className }:
 			field={field}
 			label={label ?? field}
 			target={{ ...target, recordId: id }}
+			form={reveal.form}
 			className={className}
 		/>
 	);
@@ -49,18 +52,24 @@ function RevealableValue({
 	field,
 	label,
 	target,
+	form,
 	className,
 }: {
 	mask: string;
 	field: string;
 	label: string;
 	target: MaskedResource;
+	/** What the user fills in before the value is shown. */
+	form?: SerializedForm;
 	className?: string;
 }) {
 	const toast = useToast();
 	const [shown, setShown] = useState<{ value: string; until: number } | null>(null);
 	const [secondsLeft, setSecondsLeft] = useState(0);
 	const [loading, setLoading] = useState(false);
+	const [asking, setAsking] = useState(false);
+	// Closing the dialog gives up what it asked for, also when the answer is on its way
+	const attempt = useRef(0);
 	const mounted = useRef(true);
 
 	useEffect(() => {
@@ -89,17 +98,17 @@ function RevealableValue({
 		};
 	}, [shown, hide]);
 
+	const reveal = async (formData?: Record<string, any>) => {
+		const mine = ++attempt.current;
+		const asked = [target.apiBaseUrl!, target.resource!, target.recordId!, field] as const;
+		const { value, expiresIn } = await (formData ? revealField(...asked, formData) : revealField(...asked));
+		if (!mounted.current || mine !== attempt.current) return;
+		setShown({ value: value === null ? '' : String(value), until: Date.now() + expiresIn * 1000 });
+	};
 	const show = async () => {
 		setLoading(true);
 		try {
-			const { value, expiresIn } = await revealField(
-				target.apiBaseUrl!,
-				target.resource!,
-				target.recordId!,
-				field,
-			);
-			if (!mounted.current) return;
-			setShown({ value: value === null ? '' : String(value), until: Date.now() + expiresIn * 1000 });
+			await reveal();
 		} catch (error: any) {
 			if (mounted.current) toast.error(error?.message || translate('core:masked.failed'));
 		} finally {
@@ -118,10 +127,12 @@ function RevealableValue({
 				onClick={event => {
 					event.stopPropagation();
 					if (shown) hide();
+					else if (form) setAsking(true);
 					else if (!loading) void show();
 				}}
 				aria-label={action}
 				aria-busy={loading || undefined}
+				aria-haspopup={form && !shown ? 'dialog' : undefined}
 				title={action}
 				className="inline-flex h-6 shrink-0 items-center gap-1 rounded px-1 text-fg-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
 				{loading ? (
@@ -137,6 +148,21 @@ function RevealableValue({
 					</span>
 				)}
 			</button>
+			{form && asking && (
+				<RevealDialog
+					title={action}
+					form={form}
+					apiBaseUrl={target.apiBaseUrl}
+					onClose={() => {
+						attempt.current++;
+						setAsking(false);
+					}}
+					onSubmit={async formData => {
+						await reveal(formData);
+						if (mounted.current) setAsking(false);
+					}}
+				/>
+			)}
 		</span>
 	);
 }

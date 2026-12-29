@@ -1,7 +1,10 @@
 import React from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FieldRegistryProvider } from '../contexts/FieldRegistryContext';
+import { ResourceModalProvider } from '../contexts/ResourceModalContext';
+import { ModalDrawer } from '../components/ModalDrawer';
 import { FormRenderer } from '../FormRenderer';
 import { RecordDetails } from '../components/modals/view/RecordDetails';
 import * as api from '../api/resourceApi';
@@ -277,5 +280,161 @@ describe('masked fields in a record', () => {
 		);
 		expect(screen.getByText(MASKED)).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Show Email' })).toBeTruthy();
+	});
+});
+
+describe('a reveal that asks for something first', () => {
+	const form = {
+		type: 'form',
+		components: [
+			{ type: 'text-input', name: 'name', label: 'Ticket', validation: { rules: ['required'] } },
+			{ type: 'text-input', name: 'note', label: 'Reason' },
+		],
+	} as any;
+	const asking = { reveal: { ttl: 60, form } };
+	const outer = { submit: vi.fn(), click: vi.fn(), escape: vi.fn() };
+
+	beforeEach(() => {
+		Object.values(outer).forEach(fn => fn.mockReset());
+		vi.spyOn(api, 'revealField').mockResolvedValue({ value: VALUE, expiresIn: 60 });
+	});
+	afterEach(() => {
+		cleanup();
+		vi.restoreAllMocks();
+	});
+
+	/** An edit form in a drawer, with a masked field and one named like the dialog's. */
+	const open = async () => {
+		const user = userEvent.setup();
+		const schema = {
+			type: 'form',
+			components: [
+				{ type: 'text-input', name: 'name', label: 'Name' },
+				{ type: 'text-input', name: 'email', label: 'Email', masked: asking },
+			],
+		} as any;
+		render(
+			<FieldRegistryProvider>
+				<ResourceModalProvider>
+					<ModalDrawer isOpen onClose={outer.escape} title="Edit">
+						<div onClick={outer.click}>
+							<MaskedRecordProvider {...target}>
+								<FormRenderer
+									schema={schema}
+									defaultValues={{ name: 'Jane', email: MASKED }}
+									operation="edit"
+									onSubmit={outer.submit}
+								/>
+							</MaskedRecordProvider>
+						</div>
+					</ModalDrawer>
+				</ResourceModalProvider>
+			</FieldRegistryProvider>,
+		);
+		await user.click(screen.getByRole('button', { name: 'Show Email' }));
+		outer.click.mockReset();
+		return { user, dialog: within(screen.getByRole('dialog', { name: 'Show Email' })) };
+	};
+
+	it('sends what was filled in, and leaves the form around it alone', async () => {
+		const { user, dialog } = await open();
+		expect(api.revealField).not.toHaveBeenCalled();
+		// Its own label reaches its own input, although the form below has a field of that name
+		const ticket = dialog.getByLabelText(/Ticket/);
+		expect(document.activeElement).toBe(ticket);
+		await user.click(dialog.getByRole('button', { name: 'Show' }));
+		await waitFor(() => expect(dialog.getByText(/required/i)).toBeTruthy());
+		expect(api.revealField).not.toHaveBeenCalled();
+
+		await user.type(ticket, 'T-1');
+		await user.click(dialog.getByRole('button', { name: 'Show' }));
+		expect(await screen.findByText(VALUE)).toBeTruthy();
+		expect(api.revealField).toHaveBeenCalledWith(target.apiBaseUrl, 'customers', '7', 'email', {
+			name: 'T-1',
+			note: '',
+		});
+		expect(screen.queryByRole('dialog', { name: 'Show Email' })).toBeNull();
+		expect(outer.submit).not.toHaveBeenCalled();
+		expect(outer.click).not.toHaveBeenCalled();
+		expect(document.querySelector<HTMLInputElement>('input#name')!.value).toBe('Jane');
+	});
+
+	it('shows a refusal in the dialog, with what was filled in', async () => {
+		vi.mocked(api.revealField).mockRejectedValue(new Error('No such ticket'));
+		const { user, dialog } = await open();
+		await user.type(dialog.getByLabelText(/Ticket/), 'T-404');
+		await user.click(dialog.getByRole('button', { name: 'Show' }));
+		expect(await dialog.findByText('No such ticket')).toBeTruthy();
+		expect((dialog.getByLabelText(/Ticket/) as HTMLInputElement).value).toBe('T-404');
+		expect(screen.queryByText(VALUE)).toBeNull();
+	});
+
+	it('Escape and Cancel close the dialog only, and give the focus back', async () => {
+		const { user, dialog } = await open();
+		(document.activeElement as HTMLElement).blur(); // a click on plain text
+		await user.keyboard('{Escape}');
+		expect(screen.queryByRole('dialog', { name: 'Show Email' })).toBeNull();
+		expect(outer.escape).not.toHaveBeenCalled();
+		const eye = screen.getByRole('button', { name: 'Show Email' });
+		expect(document.activeElement).toBe(eye);
+
+		await user.click(eye);
+		await user.click(screen.getByRole('button', { name: 'Cancel' }));
+		expect(dialog).toBeTruthy();
+		expect(screen.queryByRole('dialog', { name: 'Show Email' })).toBeNull();
+		await user.keyboard('{Escape}');
+		expect(outer.escape).toHaveBeenCalledTimes(1);
+		expect(api.revealField).not.toHaveBeenCalled();
+	});
+
+	it('shows nothing when the dialog is closed before the answer', async () => {
+		let answer!: (result: { value: string; expiresIn: number }) => void;
+		vi.mocked(api.revealField).mockReturnValue(new Promise(resolve => (answer = resolve)));
+		const { user, dialog } = await open();
+		await user.type(dialog.getByLabelText(/Ticket/), 'T-1{Enter}');
+		await waitFor(() => expect(api.revealField).toHaveBeenCalled());
+		await user.keyboard('{Escape}');
+		await act(async () => answer({ value: VALUE, expiresIn: 60 }));
+		expect(screen.queryByText(VALUE)).toBeNull();
+		expect(screen.getByText(MASKED)).toBeTruthy();
+	});
+
+	it('focuses a select, and lets a click elsewhere in the dialog close its list', async () => {
+		const user = userEvent.setup();
+		const select = {
+			type: 'select',
+			name: 'tags',
+			label: 'Tags',
+			multiple: true,
+			creatable: true,
+			options: { a: 'First', b: 'Second' },
+		};
+		render(
+			<FieldRegistryProvider>
+				<MaskedRecordProvider {...target}>
+					<MaskedValue
+						mask={MASKED}
+						field="email"
+						label="Email"
+						masked={{ reveal: { ttl: 60, form: { type: 'form', components: [select] } as any } }}
+					/>
+				</MaskedRecordProvider>
+			</FieldRegistryProvider>,
+		);
+		await user.click(screen.getByRole('button', { name: 'Show Email' }));
+		const panel = screen.getByRole('dialog', { name: 'Show Email' });
+		expect(panel.contains(document.activeElement)).toBe(true);
+		// The focus opens its list
+		expect(within(panel).getByText('Second')).toBeTruthy();
+		await user.click(within(panel).getByRole('heading'));
+		expect(within(panel).queryByText('Second')).toBeNull();
+	});
+
+	it('keeps Tab inside the dialog', async () => {
+		const { user, dialog } = await open();
+		await user.tab({ shift: true });
+		expect(document.activeElement).toBe(dialog.getByRole('button', { name: 'Show' }));
+		await user.tab();
+		expect(document.activeElement).toBe(dialog.getByLabelText(/Ticket/));
 	});
 });

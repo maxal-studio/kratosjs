@@ -1,9 +1,17 @@
 import { SerializedForm, SerializedComponent } from '../formbuilder/types';
 import { getChildComponents, collectFieldNames, isArrayScope } from '../utils/formSchemaTraversal';
+import { MASK } from '../resource/mask';
 import { ValidationError } from '../resource/types';
 import { ValidationEngine } from '../validation/ValidationEngine';
 import { resolveValidationCondition, evaluateFieldState } from '../validation/conditions';
 import { formatValidationMessage } from '../validation/messages';
+
+/** Dots for every value that is not empty. */
+function maskAll(values: Record<string, any>): Record<string, any> {
+	return Object.fromEntries(
+		Object.entries(values).map(([name, value]) => [name, value === null || value === '' ? value : MASK]),
+	);
+}
 
 /** A Repeater row: a plain object (not an array, not null). */
 function isPlainRow(row: unknown): row is Record<string, any> {
@@ -64,7 +72,8 @@ export class SchemaValidator {
 
 	/**
 	 * Validate data for update operation. `unsent`: stored values the client was not shown and so
-	 * did not send (masked fields), which the rules' conditions and cross-field rules still read.
+	 * did not send (masked fields), which the rules' conditions still read. Cross-field rules
+	 * (`same`, your own) see dots there.
 	 */
 	static validateUpdate(
 		schema: SerializedForm,
@@ -157,6 +166,30 @@ export class SchemaValidator {
 	}
 
 	/**
+	 * What a form takes of `data`, without checking it: its own fields, the declared fields of a
+	 * Repeater's rows, and the key of a select that holds a whole record. A copy.
+	 */
+	static takenValues(schema: SerializedForm, data: Record<string, any>): Record<string, any> {
+		const take = (components: SerializedComponent[], values: Record<string, any>): Record<string, any> => {
+			const taken = { ...values };
+			const visit = (component: SerializedComponent): void => {
+				const value = component.name ? taken[component.name] : undefined;
+				if (isArrayScope(component)) {
+					if (!Array.isArray(value)) return;
+					const children = getChildComponents(component);
+					taken[component.name!] = value.map(row => (isPlainRow(row) ? take(children, row) : row));
+				} else if (component.type === 'select' && value) {
+					taken[component.name!] = this.normalizeSelectValue(value, !!component.multiple);
+				}
+				if (isLayout(component)) getChildComponents(component).forEach(visit);
+			};
+			components.forEach(visit);
+			return taken;
+		};
+		return take((schema.components || []) as SerializedComponent[], this.filterFields(schema, data));
+	}
+
+	/**
 	 * Keep only the declared item fields in the rows of a Repeater (any array-scope
 	 * container), nested ones too, so a client can't store extra keys in a JSON column.
 	 */
@@ -183,7 +216,7 @@ export class SchemaValidator {
 	 * declarative traversal — layout containers are transparent, array-scope
 	 * containers (repeaters) contribute only their own name.
 	 */
-	private static getAllowedFields(schema: SerializedForm): string[] {
+	static getAllowedFields(schema: SerializedForm): string[] {
 		const fields: string[] = [];
 		for (const component of (schema.components || []) as SerializedComponent[]) {
 			collectFieldNames(component, fields);
@@ -416,7 +449,9 @@ export class SchemaValidator {
 
 		const messages = (component as any).validation?.messages as Record<string, string> | undefined;
 		const violations = ValidationEngine.validateValue(value, ruleStrings, {
-			allValues: opts.unsent ? { ...opts.unsent, ...allValues } : allValues,
+			// A rule sees that a masked field the client did not send has a value, not which one:
+			// `same:email` would let a user try addresses until one is accepted
+			allValues: opts.unsent ? { ...maskAll(opts.unsent), ...allValues } : allValues,
 			field: component.name,
 			label: component.label as string | undefined,
 			messages,

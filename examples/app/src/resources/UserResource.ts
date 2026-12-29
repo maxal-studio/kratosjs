@@ -37,8 +37,19 @@ export class UserResource extends BaseResource {
 	static globallySearchableAttributes = ['firstname', 'lastname', 'email'];
 
 	// Phone numbers never leave the server: lists, records and exports carry `••••••123`. The eye
-	// button shows one for 30 seconds, and the onReveal hook (userHooks) records who looked
-	static maskedFields = { phone: mask.last(3, { reveal: { ttl: '30s' } }) };
+	// button asks for a reason and shows one for 30 seconds; the onReveal hook (userHooks) records
+	// who looked, and why
+	static maskedFields = {
+		phone: mask.last(3, {
+			reveal: {
+				ttl: '30s',
+				form: () =>
+					FormBuilder.make().schema([
+						TextInput.make('reason').label('Why do you need it?').required().regex(/\S/),
+					]),
+			},
+		}),
+	};
 
 	static async getNavigationBadge(): Promise<NavigationBadge | null> {
 		const em = this.getPanel().getEm();

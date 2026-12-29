@@ -1,4 +1,5 @@
 import React, { createContext, useContext } from 'react';
+import type { SerializedForm } from '@maxal_studio/kratosjs';
 
 /** Where a masked value is revealed: the panel API and the resource that shows it. */
 export interface MaskedResource {
@@ -24,7 +25,7 @@ export function MaskedRecordProvider({
 export const useMaskedRecord = (): MaskedResource => useContext(MaskedRecordContext);
 
 /** What a schema says about a masked column or field (`static maskedFields`). */
-export type MaskedFlag = true | { reveal: { ttl: number } };
+export type MaskedFlag = true | { reveal: { ttl: number; form?: SerializedForm } };
 
 /** Whether a value is a mask of the server (an empty value is not masked). */
 export const isMask = (value: unknown): value is string => typeof value === 'string' && value.includes('••');

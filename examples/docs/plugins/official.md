@@ -177,7 +177,8 @@ stored as `[redacted]` (also compound names such as `client_secret` or `accessTo
 tokens stay numbers), list searches are redacted, secrets in error messages are scrubbed, and
 `redact`, `hashFields`, `logErrors` and `retentionDays` control what is kept and for how long.
 Rows hold IP addresses: they are personal data. With `'reveal'` in `operations` (5.1) every look at a
-[masked field](/resources/masked-fields) is a row too, written before the value is shown.
+[masked field](/resources/masked-fields) is a row too, written before the value is shown, with what the
+[reveal's form](/resources/masked-fields#ask-for-a-reason) asked for (5.2).
 
 ```bash
 npm install @maxal_studio/kratosjs-plugin-logging

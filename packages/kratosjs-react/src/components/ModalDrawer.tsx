@@ -1,5 +1,6 @@
 import React, { ReactNode, useEffect } from 'react';
 import { X, ArrowLeft, Copy, Check } from 'lucide-react';
+import { useEscape } from '../hooks/useEscape';
 import { cn } from '../utils/classNames';
 import { ModalBreadcrumb } from './ModalBreadcrumb';
 import { PillIconButton } from './ui/PillButton';
@@ -39,22 +40,12 @@ export function ModalDrawer({
 	backdropClosesAll = true,
 }: ModalDrawerProps) {
 	useEffect(() => {
-		const handleEscape = (e: KeyboardEvent) => {
-			if (e.key === 'Escape') {
-				onClose();
-			}
-		};
-
-		if (isOpen) {
-			document.addEventListener('keydown', handleEscape);
-			document.body.style.overflow = 'hidden';
-		}
-
+		if (isOpen) document.body.style.overflow = 'hidden';
 		return () => {
-			document.removeEventListener('keydown', handleEscape);
 			document.body.style.overflow = 'unset';
 		};
-	}, [isOpen, onClose]);
+	}, [isOpen]);
+	useEscape(isOpen, onClose);
 
 	if (!isOpen) return null;
 

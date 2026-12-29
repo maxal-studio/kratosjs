@@ -4,7 +4,9 @@ import { SqliteDriver } from '@mikro-orm/sqlite';
 import {
 	Action,
 	BaseResource,
+	BulkAction,
 	CustomFilter,
+	FileUpload,
 	FormBuilder,
 	mask,
 	Repeater,
@@ -19,6 +21,7 @@ import {
 	type MaskedFields,
 	type Panel,
 	type RevealEvent,
+	ValidationError,
 } from '../src';
 import { createTestClient, InMemoryHttpAdapter, MemoryAuthStore, memoryUsers } from '../src/http/testing';
 import { Panel as PanelClass } from '../src';
@@ -151,6 +154,47 @@ class StrictResource extends BaseResource {
 	}
 }
 
+/** Its reveal asks for a ticket number and a reason. */
+class TicketResource extends BaseResource {
+	static slug = 'tickets';
+	static entity = Customer;
+	static maskedFields: MaskedFields = {
+		email: mask.email({
+			reveal: {
+				limit: { max: 2, windowSeconds: 600 },
+				form: () =>
+					FormBuilder.make().schema([
+						TextInput.make('ticket')
+							.required()
+							.regex(/^T-\d+$/),
+						SelectInput.make('reason').options(async ({ user }) => ({
+							[`${user!.email}`]: 'Mine',
+							call: 'A call',
+						})),
+					]),
+			},
+		}),
+	};
+	static form() {
+		return FormBuilder.make().schema([TextInput.make('email')]);
+	}
+	static table() {
+		return TableBuilder.make().columns([TextColumn.make('email')]);
+	}
+	static hooks() {
+		return {
+			onReveal: [
+				(event: RevealEvent) => {
+					if (event.formData.ticket === 'T-404') {
+						throw new ValidationError({ message: 'No such ticket', field: 'ticket', rule: 'exists' });
+					}
+					reveals.push(event);
+				},
+			],
+		};
+	}
+}
+
 async function start(configure?: (panel: Panel) => void) {
 	const panel = PanelClass.make('admin')
 		.httpAdapter(new InMemoryHttpAdapter())
@@ -170,7 +214,7 @@ async function start(configure?: (panel: Panel) => void) {
 			guards: { admin: sessionGuard({ users: 'admins' }), api: tokenGuard({ users: 'admins' }) },
 			store: new MemoryAuthStore(),
 		})
-		.resources([CustomerResource, OrderResource, SupportResource, StrictResource] as any);
+		.resources([CustomerResource, OrderResource, SupportResource, StrictResource, TicketResource] as any);
 	configure?.(panel);
 	await panel.start(0);
 	return panel;
@@ -385,6 +429,53 @@ describe('masked fields', () => {
 			expect((await stale.post<any>('/strict/reveal', body)).body.value).toBe(EMAIL);
 		});
 
+		it('asks for what the form wants first, and gives it to the hook', async () => {
+			const ask = (formData?: unknown) =>
+				client.post<any>('/tickets/reveal', { id: anna.id, field: 'email', formData });
+			// Nothing, or something else than the form takes: no value, no audit, no reveal counted
+			for (const [formData, field] of [
+				[undefined, 'ticket'],
+				[null, 'ticket'],
+				[[{ ticket: 'T-1' }], 'ticket'],
+				[{ ticket: 'x' }, 'ticket'],
+				[{ ticket: 'T-1', reason: 'other' }, 'reason'],
+			] as const) {
+				const res = await ask(formData);
+				expect(res.status).toBe(400);
+				expect(res.body.field).toBe(field);
+				expect(JSON.stringify(res.body)).not.toContain(EMAIL);
+			}
+			expect(reveals).toEqual([]);
+
+			// Options of this request; only the form's own fields reach the hook
+			const res = await ask({ ticket: 'T-1', reason: ALICE.email, admin: true });
+			expect(res.body).toEqual({ value: EMAIL, expiresIn: 60 });
+			expect(reveals[0].formData).toEqual({ ticket: 'T-1', reason: ALICE.email });
+			// The hook refuses with a message for a field
+			const refused = await ask({ ticket: 'T-404' });
+			expect(refused.status).toBe(400);
+			expect(refused.body).toMatchObject({ field: 'ticket', message: 'No such ticket' });
+			expect((await ask({ ticket: 'T-1' })).status).toBe(429);
+			// Without a form there is nothing to give
+			await reveal({ id: anna.id, field: 'email', formData: { ticket: 'T-1' } });
+			expect(reveals[1].formData).toEqual({});
+		});
+
+		it('sends the form to a user who may reveal, only', async () => {
+			for (const path of ['/tickets/schema/form', '/tickets/schema/table']) {
+				const fieldOf = async () => {
+					const { schema } = (await client.get<any>(path)).body;
+					return (schema.columns ?? schema.components).find((c: any) => c.name === 'email');
+				};
+				const { form } = (await fieldOf()).masked.reveal;
+				expect(form.components.map((c: any) => c.name)).toEqual(['ticket', 'reason']);
+				expect(form.components[1].options).toEqual({ [ALICE.email]: 'Mine', call: 'A call' });
+				state.denied.add('tickets:reveal:email');
+				expect((await fieldOf()).masked).toBe(true);
+				state.denied.clear();
+			}
+		});
+
 		it('counts per user, and says when to come back', async () => {
 			const bob = createTestClient(panel);
 			await bob.login({ email: BOB.email, password: BOB.password! });
@@ -478,6 +569,21 @@ describe('the start check', () => {
 			{ table: table(t => t.columns([TextColumn.make('name')]).defaultSort('email', 'asc')) },
 			'defaultSort',
 		);
+	});
+
+	it('refuses a reveal form that asks for nothing, or for a file', async () => {
+		const start = (form: any) => {
+			class Asked extends CustomerResource {
+				static maskedFields: MaskedFields = { email: mask.email({ reveal: { form } }) };
+			}
+			return startSqlitePanel([Customer, Order], [Asked]);
+		};
+		const cases: Array<[any, string]> = [
+			[FormBuilder.make().schema([]), 'has no field'],
+			[FormBuilder.make().schema([Section.make('A').schema([FileUpload.make('proof')])]), 'fileUpload'],
+			[{ ticket: 'text' }, 'must be a FormBuilder'],
+		];
+		for (const [form, message] of cases) await expect(start(form)).rejects.toThrow(message);
 	});
 
 	it('refuses two different masks of one property', async () => {
@@ -926,5 +1032,265 @@ describe("search: 'exact'", () => {
 		} finally {
 			await panel.close();
 		}
+	});
+});
+
+describe('a masked field the user is not shown', () => {
+	const GUESSES = [MASKED, `x${MASK}@example.com`, `j${MASK}@other.com`];
+	const handled: any[] = [];
+	/** What the orders' beforeValidate hook got. */
+	const seen: any[] = [];
+
+	class People extends BaseResource {
+		static slug = 'people';
+		static entity = Customer;
+		static maskedFields: MaskedFields = { email: mask.email(), iban: mask.last(4) };
+		static form() {
+			return FormBuilder.make().schema([
+				TextInput.make('name'),
+				TextInput.make('email'),
+				TextInput.make('note').rules(['same:email']),
+			]);
+		}
+		static table() {
+			const form = () => FormBuilder.make().schema([TextInput.make('email'), TextInput.make('text')]);
+			const assign = FormBuilder.make().schema([
+				TextInput.make('iban'),
+				SelectInput.make('assignee').relationship('assignee', 'name', 'people'),
+				Repeater.make('people').schema([TextInput.make('name')]),
+			]);
+			return TableBuilder.make()
+				.columns([TextColumn.make('name'), TextColumn.make('email')])
+				.extraFields(['iban'])
+				.actions([Action.make('mail').form(form()), Action.make('plain'), Action.make('assign').form(assign)])
+				.bulkActions([BulkAction.make('mailAll').form(form())]);
+		}
+		static actions() {
+			const run = async ({ formData }: any) => {
+				handled.push(formData);
+				return { success: true };
+			};
+			return { mail: run, plain: run, assign: run, mailAll: run };
+		}
+	}
+	class Orders extends BaseResource {
+		static slug = 'orders';
+		static entity = Order;
+		static form = () =>
+			FormBuilder.make().schema([TextInput.make('title'), SelectInput.make('customer').disabled()]);
+		static hooks() {
+			return { beforeValidate: [(ctx: any) => void seen.push({ ...ctx.input.data[0] })] };
+		}
+		static table = () => TableBuilder.make().columns([TextColumn.make('title')]);
+		static relations() {
+			return [{ name: 'people', resource: People, localKey: 'title', foreignKey: 'note' }] as any;
+		}
+	}
+
+	/** How the field is kept from the user: out of the form, locked in it, or out of the record. */
+	const hide = { form: false, lock: false, record: '' as string | number, as: undefined as unknown, listed: false };
+	let app: Awaited<ReturnType<typeof startSqlitePanel>>;
+	let jane: any;
+	let zoe: any;
+	let order: any;
+
+	beforeAll(async () => {
+		app = await startSqlitePanel([Customer, Order], [People, Orders], p => {
+			p.registerFormSchemaFilterHook(
+				(schema: any) =>
+					({
+						...schema,
+						components: schema.components
+							.filter((c: any) => !hide.form || c.name !== 'email')
+							.map((c: any) => (hide.lock && c.name === 'email' ? { ...c, readOnly: true } : c)),
+					}) as any,
+			);
+			p.registerTableSchemaFilterHook(
+				(schema: any) =>
+					({
+						...schema,
+						columns: schema.columns.filter((c: any) => !(hide.form || hide.lock) || c.name !== 'email'),
+					}) as any,
+			);
+			p.registerDataFilterHook((rows: any[], _slug: string, operation: string) =>
+				rows.map(row => {
+					if (hide.listed && operation === 'list') return row;
+					if (hide.record !== 'all' && hide.record !== row.id) return row;
+					const { email: _hidden, ...rest } = row;
+					return hide.as === undefined ? rest : { ...rest, email: hide.as };
+				}),
+			);
+		});
+	});
+	afterAll(() => app.close());
+	beforeEach(async () => {
+		handled.length = 0;
+		Object.assign(hide, { form: false, lock: false, record: '', as: undefined, listed: false });
+		const em = app.panel.getOrm().em.fork();
+		await em.nativeDelete('Order', {});
+		await em.nativeDelete('Customer', {});
+		jane = em.create('Customer', { name: 'Jane', email: EMAIL });
+		zoe = em.create('Customer', { name: 'Zoe', email: 'zoe@example.com' });
+		order = em.create('Order', { title: 'Lamp' });
+		await em.flush();
+	});
+
+	const post = async (path: string, body: unknown) => {
+		const res = await app.post(path, body);
+		const { data, requestId: _request, ...rest } = (await res.json()) as any;
+		// A new record has its own key
+		const { id: _id, _id: _objectId, __key, ...record } = data ?? {};
+		return JSON.stringify({ status: res.status, ...rest, record });
+	};
+	/** The one answer to every guess (and to `more`), or the different ones. */
+	const answers = async (path: string, body: (email: string) => unknown, more: string[] = []) => {
+		const all = new Set<string>();
+		for (const email of [...GUESSES, ...more]) all.add(await post(path, body(email)));
+		return [...all];
+	};
+	const emails = async () =>
+		(
+			await app.panel
+				.getOrm()
+				.em.fork()
+				.find('Customer', {}, { orderBy: { id: 'asc' } })
+		).map((c: any) => c.email);
+
+	for (const kind of ['form', 'lock'] as const) {
+		it(`gives every guess the same answer: ${kind === 'form' ? 'not in the form' : 'locked in the form'}`, async () => {
+			hide[kind] = true;
+			const update = await answers(`/people/update/${jane.id}`, email => ({ name: 'Jane', email }), [
+				'full@example.com',
+			]);
+			expect(update).toHaveLength(1);
+			expect(update[0]).toContain('"status":200');
+			expect(await emails()).toEqual([EMAIL, 'zoe@example.com']);
+
+			const create = await answers('/people', email => ({ name: 'New', email }), ['full@example.com']);
+			expect(create).toHaveLength(1);
+			expect(create[0]).toContain('"status":201');
+			const related = await answers(`/orders/${order.id}/relations/people`, email => ({ name: 'New', email }), [
+				'full@example.com',
+			]);
+			expect(related).toHaveLength(1);
+			expect(related[0]).toContain('"status":201');
+			expect((await emails()).slice(2).every(email => email === null)).toBe(true);
+		});
+	}
+
+	it('gives every guess the same answer: taken out of the record', async () => {
+		hide.record = 'all';
+		const update = await answers(`/people/update/${jane.id}`, email => ({ name: 'Jane', email }));
+		expect(update).toHaveLength(1);
+		expect(update[0]).toContain('"rule":"masked"');
+		expect(await emails()).toEqual([EMAIL, 'zoe@example.com']);
+	});
+
+	it('gives every guess the same answer: replaced in the record', async () => {
+		hide.record = 'all';
+		for (const as of [null, '', 'hidden']) {
+			hide.as = as;
+			const update = await answers(`/people/update/${jane.id}`, email => ({ name: 'Jane', email }));
+			expect(update).toHaveLength(1);
+			expect(update[0]).toContain('"rule":"masked"');
+		}
+	});
+
+	it('a rule that compares with the field does not tell the value', async () => {
+		for (const form of [false, true]) {
+			hide.form = form;
+			const update = await answers(`/people/update/${jane.id}`, note => ({ note }), [EMAIL, 'jane@example.com']);
+			// A mask is refused as one; the right address is as wrong as any other
+			expect(update).toHaveLength(2);
+			expect(update[1]).toContain('"rule":"same"');
+		}
+		// Compared as usual when both are sent
+		expect(await post(`/people/update/${jane.id}`, { email: 'a@b.co', note: 'a@b.co' })).toContain('"status":200');
+		expect(await post(`/people/update/${jane.id}`, { email: 'a@b.co', note: 'b@b.co' })).toContain('"rule":"same"');
+	});
+
+	it('an action takes the mask of a field only the list shows', async () => {
+		Object.assign(hide, { record: 'all', listed: true });
+		const formData = { email: MASKED };
+		const res = await post('/people/actions', { action: 'mail', data: { recordIds: [String(jane.id)], formData } });
+		expect(res).toContain('"status":200');
+		expect(handled).toEqual([{}]);
+	});
+
+	it('gives every guess the same answer in an action', async () => {
+		const run = (action: string, recordIds: unknown[]) =>
+			answers('/people/actions', email => ({
+				action,
+				data: { recordIds: recordIds.map(String), formData: { email } },
+			}));
+		for (const way of [{ form: true }, { record: 'all' }]) {
+			Object.assign(hide, { form: false, record: '' }, way);
+			for (const [action, ids] of [
+				['mail', [jane.id]],
+				['plain', [jane.id]],
+				['mailAll', [zoe.id, jane.id]],
+			] as const) {
+				const res = await run(action, [...ids]);
+				expect(res, `${action} ${JSON.stringify(way)}`).toHaveLength(1);
+				expect(res[0]).toContain('"rule":"masked"');
+			}
+		}
+		// One of the records hides it: the action must not tell about that one
+		Object.assign(hide, { form: false, record: jane.id });
+		expect(await run('mailAll', [zoe.id, jane.id])).toHaveLength(1);
+		expect(handled).toEqual([]);
+	});
+
+	it('a mask in a field the action form does not have is dropped', async () => {
+		hide.form = true;
+		const body = (iban: string) => ({
+			action: 'mail',
+			data: { recordIds: [String(jane.id)], formData: { iban, text: 'hi' } },
+		});
+		expect(await answers('/people/actions', body)).toHaveLength(1);
+		expect(handled).toEqual(GUESSES.map(() => ({ text: 'hi' })));
+	});
+
+	it('an action takes what its form keeps of a value with masks, and what extraFields showed', async () => {
+		const em = app.panel.getOrm().em.fork();
+		await em.nativeUpdate('Customer', { id: jane.id }, { iban: IBAN });
+		const run = (formData: unknown) =>
+			post('/people/actions', { action: 'assign', data: { recordIds: [String(jane.id)], formData } });
+		const formData = {
+			assignee: { id: '1', name: 'Jane', email: MASKED },
+			people: [{ name: 'a', email: MASKED }],
+			iban: `${MASK}4567`,
+		};
+		expect(await run(formData)).toContain('"status":200');
+		expect(handled).toEqual([{ assignee: '1', people: [{ name: 'a' }] }]);
+		expect(await run({ people: [{ name: MASKED }] })).toContain('"rule":"masked"');
+	});
+
+	it('a hook still sees a related record of a locked field, without its masks', async () => {
+		seen.length = 0;
+		const customer = { id: jane.id, name: 'Jane', email: MASKED };
+		expect(await post(`/orders/update/${order.id}`, { title: 'Lamp', customer })).toContain('"status":200');
+		expect(seen).toEqual([{ title: 'Lamp', customer: { id: jane.id, name: 'Jane' } }]);
+	});
+
+	it('does not tell which dots a hidden field holds', async () => {
+		await app.panel.getOrm().em.fork().nativeUpdate('Customer', { id: jane.id }, { email: 'menu •• closed' });
+		hide.record = 'all';
+		const update = (email: string) => post(`/people/update/${jane.id}`, { email });
+		expect(await update('menu •• closed')).toBe(await update('menu •• open'));
+	});
+
+	it('changes nothing for a user who is shown the mask', async () => {
+		const run = (path: string, body: unknown) => post(path, body);
+		expect(await run(`/people/update/${jane.id}`, { name: 'Janet', email: MASKED })).toContain('"status":200');
+		expect(await run(`/people/update/${jane.id}`, { email: GUESSES[1] })).toContain('"rule":"masked"');
+		const action = (email: string) => ({
+			action: 'mailAll',
+			data: { recordIds: [String(zoe.id), String(jane.id)], formData: { email } },
+		});
+		expect(await run('/people/actions', action(MASKED))).toContain('"status":200');
+		expect(await run('/people/actions', action(GUESSES[1]))).toContain('"rule":"masked"');
+		expect(handled).toEqual([{}]);
+		expect(await emails()).toEqual([EMAIL, 'zoe@example.com']);
 	});
 });

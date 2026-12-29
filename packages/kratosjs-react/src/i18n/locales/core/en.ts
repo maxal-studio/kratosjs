@@ -93,6 +93,7 @@ const en = {
 	// Masked fields (static maskedFields).
 	'masked.show': 'Show {label}',
 	'masked.hide': 'Hide {label}',
+	'masked.reveal': 'Show',
 	'masked.seconds': '{seconds} s',
 	'masked.failed': 'The value could not be shown',
 	'masked.change': 'Change',

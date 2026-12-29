@@ -87,7 +87,8 @@ static hooks() {
 
 - A mask belongs to the **entity**: every resource on it shows the mask, and related records in other resources' rows too. A resource opts out for its own rows with `{ email: false }`.
 - Formatters, titles, exports and global search get the mask; hooks, actions, widgets, routes and jobs read real values: `mask.apply(CustomerResource, records)` masks copies before you send them.
-- `reveal: true | { ttl, freshAuth, limit }` needs an `onReveal` hook (or `'reveal'` in the logging plugin's `operations`), otherwise the panel refuses to start. The access name is `reveal:<field>` (`registerActionAccessCheckHook`, permissions plugin).
+- `reveal: true | { ttl, freshAuth, limit, form }` needs an `onReveal` hook (or `'reveal'` in the logging plugin's `operations`), otherwise the panel refuses to start. The access name is `reveal:<field>` (`registerActionAccessCheckHook`, permissions plugin).
+- Ask for a reason first (v5.5): `reveal: { form: () => FormBuilder.make().schema([TextInput.make('reason').required().regex(/\S/)]) }`. The eye button opens the form, the server validates it, `onReveal` gets `formData` (throw a `ValidationError` with a `field` to refuse an answer). No file or rich text field.
 - **Do not** make a masked column `sortable()`, `searchable()`, a filter, `defaultSort` or part of `groupBy`: the start fails and says so. A search by the whole value: `mask.email({ search: 'exact' })` + `.searchable()`.
 - Only plain values (text, number, date); no primary key, relation, JSON or list. In the edit form the field is sent only after "Change"; never write code that sends a mask back.
 

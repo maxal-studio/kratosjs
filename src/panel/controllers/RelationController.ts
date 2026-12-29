@@ -272,7 +272,11 @@ export class RelationController {
 
 			// Transform media fields to DB format
 			const relationValues = { ...relationData };
-			this.panel.masking.guardWrite(relatedResource, relationValues);
+			await this.panel.masking.guardWrite(relatedResource, relationValues, {
+				user: req.authUser,
+				instance: resourceInstance,
+				form: resourceInstance.getFormSchema(),
+			});
 			await this.panel.transformMediaFieldsForStorage(relationValues, resourceInstance.getFormSchema(), {
 				user: req.authUser,
 			});

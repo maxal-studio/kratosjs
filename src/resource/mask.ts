@@ -1,6 +1,7 @@
 import { parseDuration } from '../auth/duration.js';
 import type { FreshAuthOptions } from '../auth/freshAuth.js';
 import type { ResourceClass } from '../BaseResource.js';
+import type { FormBuilder } from '../formbuilder/form/FormBuilder.js';
 
 /** Shown for a value when a mask has nothing better (and by `mask.all()`). */
 export const MASK = '••••••';
@@ -25,6 +26,12 @@ export interface RevealOptions {
 	 * 200 a day. `false`: no limit.
 	 */
 	limit?: RevealLimit | RevealLimit[] | false;
+	/**
+	 * Ask for something first, such as a reason or a ticket number: the eye button opens this
+	 * form, the server validates it and the `onReveal` hook gets it as `event.formData`. Give a
+	 * function to build it per request (labels made with `t()`).
+	 */
+	form?: FormBuilder | (() => FormBuilder);
 }
 
 export interface MaskOptions {
@@ -42,6 +49,8 @@ export interface ResolvedReveal {
 	ttlSeconds: number;
 	freshAuth?: FreshAuthOptions;
 	limits: RevealLimit[];
+	/** Builds the form to fill in first; undefined: none. */
+	form?: () => FormBuilder;
 }
 
 const DEFAULT_LIMITS: RevealLimit[] = [
@@ -69,11 +78,12 @@ function resolveReveal(reveal: boolean | RevealOptions | undefined): ResolvedRev
 			throw new Error('[kratosjs] mask reveal: a limit needs a positive max and windowSeconds.');
 		}
 	}
-	const { freshAuth } = options;
+	const { freshAuth, form } = options;
 	return {
 		ttlSeconds,
 		...(freshAuth ? { freshAuth: freshAuth === true ? {} : freshAuth } : {}),
 		limits,
+		...(form ? { form: typeof form === 'function' ? form : () => form } : {}),
 	};
 }
 

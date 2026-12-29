@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { Button } from './Button';
+import { useEscape } from '../../hooks/useEscape';
 import { translate } from '../../i18n/activeLocale';
 
 export interface ConfirmOptions {
@@ -42,12 +43,8 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
 	useEffect(() => {
 		if (!pending) return;
 		confirmButtonRef.current?.focus();
-		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key === 'Escape') settle(false);
-		};
-		window.addEventListener('keydown', onKeyDown);
-		return () => window.removeEventListener('keydown', onKeyDown);
-	}, [pending, settle]);
+	}, [pending]);
+	useEscape(pending !== null, () => settle(false));
 
 	return (
 		<ConfirmContext.Provider value={confirm}>
