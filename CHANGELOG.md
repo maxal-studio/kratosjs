@@ -12,6 +12,18 @@ No action needed. The logging plugin 5.2.0 stores what a reveal's form asked for
   action forms; a mask counts as unchanged only when it is what this user was shown.
 - **Privacy: a rule such as `same:email` told whether a guess of a masked value is right.** In an edit form where the masked
   field was not sent, the rule compared with the stored value. It gets dots now, so only a new value can match.
+- **Security: a request could unlock a locked field.** The conditions of `disabled()`, `readOnly()` and `hidden()` read every
+  submitted value. Three ways to use that are closed:
+    - A field the user's form doesn't have: with `amount` locked while `status` is approved, and `status` removed by field
+      permissions, sending `status: 'draft'` saved a new amount. Such a value no longer counts; the stored one does.
+    - A record locked by its own field: with `status` and `amount` both locked while `status` is approved, sending both saved
+      both. A field can now be set only when the stored record, with the allowed changes, leaves it open.
+    - Creating a related record: a condition on the foreign key now reads the real parent, not the one in the request.
+
+    If a `beforeValidate` hook sets a field the form doesn't have in order to open another one: write that other field in
+    `beforeCreate` or `beforeUpdate` instead. A field with a dot in its name (`meta.kind`), which is never saved, no longer opens
+    another field on the server either.
+
 - **Escape closes one layer.** In the admin page, Escape in a confirmation or in the "confirm it's you" prompt also closed
   the form behind it.
 

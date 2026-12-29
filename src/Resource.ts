@@ -434,7 +434,11 @@ export class Resource {
 			// Validate with form schema if available, wrapped in validate hooks
 			if (this.formSchema) {
 				await this.executeHooks('beforeValidate', ctx);
-				const validated = SchemaValidator.validateCreate(this.formSchema, ctx.input.data?.[0] ?? data);
+				const validated = SchemaValidator.validateCreate(
+					this.formSchema,
+					ctx.input.data?.[0] ?? data,
+					options.assign,
+				);
 				ctx.input.data = [{ ...validated, ...(options.assign ?? {}) }];
 				await this.executeHooks('afterValidate', ctx);
 			} else if (options.assign) {

@@ -38,6 +38,7 @@ const Ticket = new EntitySchema<any>({
 		ref: { type: 'string', nullable: true },
 		parentId: { type: 'number', nullable: true },
 		amount: { type: 'string', nullable: true },
+		budget: { type: 'string', nullable: true },
 	} as any,
 });
 
@@ -76,6 +77,8 @@ class TicketResource extends BaseResource {
 			HiddenInput.make('ref'),
 			// Locked once the (read-only) status is approved
 			TextInput.make('amount').disabled((ctx: any) => ctx.get('status') === 'approved'),
+			// Only for a ticket of a project (the relation's foreign key)
+			TextInput.make('budget').disabled((ctx: any) => !ctx.get('parentId')),
 		]);
 	}
 	static table() {
@@ -224,6 +227,34 @@ describe('fields the form does not let the client set', () => {
 		const row = await stored(id);
 		expect(row.status).toBe('approved');
 		expect(row.amount).toBe('10');
+	});
+
+	it('a value for a field the form does not have cannot unlock another one', async () => {
+		const id = await createTicket({ title: 'Hidden', amount: '10', tenant: 'a' });
+		await panel.getEm().fork().nativeUpdate(Ticket, { id }, { status: 'approved' });
+		state.removedFields.add('status');
+
+		await post(`${api}/tickets/update/${id}`, { status: 'draft', amount: '999' });
+		expect((await stored(id)).amount).toBe('10');
+
+		// Still editable when the stored status allows it, whatever is sent
+		await panel.getEm().fork().nativeUpdate(Ticket, { id }, { status: 'draft' });
+		await post(`${api}/tickets/update/${id}`, { status: 'approved', amount: '20' });
+		const row = await stored(id);
+		expect(row.amount).toBe('20');
+		expect(row.status).toBe('draft');
+	});
+
+	it('a lock on the foreign key reads the real parent when a related record is created', async () => {
+		const { id: project } = (await (await post(`${api}/projects`, { name: 'Budgeted' })).json()).data;
+		const budget = async (url: string, parentId?: number) => {
+			const res = await post(`${api}${url}`, { title: 'B', budget: '5', parentId });
+			expect(res.status).toBe(201);
+			return (await stored((await res.json()).data.id)).budget;
+		};
+		expect(await budget(`/projects/${project}/relations/tickets`, project)).toBe('5');
+		expect(await budget(`/projects/${project}/relations/tickets`)).toBe('5');
+		expect(await budget('/tickets', project)).toBeNull();
 	});
 
 	it('evaluates conditional locks per operation (editable on create, locked on edit)', async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FormBuilder, TextInput, when } from '../src';
+import { FormBuilder, Section, SelectInput, TextInput, when } from '../src';
 import { evaluateFieldState } from '../src/validation/conditions';
 import { SchemaValidator } from '../src/validators/SchemaValidator';
 
@@ -83,6 +83,70 @@ describe('when: declarative conditions', () => {
 		expect(state(when.any(when.field('a').filled(), when.field('b').filled()), { a: 1 })).toBe(true);
 		// An unknown operator never locks (as in the client)
 		expect(state({ op: 'regex', field: 'a', value: '.*' }, { a: 'x' })).toBe(false);
+	});
+
+	it('a lock reads only what the form takes of the submitted values', () => {
+		const lock = (condition: any, ...fields: any[]) =>
+			FormBuilder.make()
+				.schema([...fields, TextInput.make('amount').disabled(condition)])
+				.toJSON();
+		const kept = (schema: any, data: any, operation: 'create' | 'edit', existing?: any) => {
+			SchemaValidator.dropLockedFields(schema, data, operation, existing);
+			return data;
+		};
+		const open = when.not(when.field('status').eq('draft'));
+		// Not in the form: as if it had not been sent, but it still reaches the hooks
+		expect(kept(lock(open), { status: 'draft', amount: '9' }, 'create')).toEqual({ status: 'draft' });
+		expect(kept(lock(open), { status: 'x', amount: '9' }, 'edit', { status: 'draft' })).toEqual({
+			status: 'x',
+			amount: '9',
+		});
+		// In the form: the submitted value decides, as in the browser
+		expect(kept(lock(open, TextInput.make('status')), { status: 'draft', amount: '9' }, 'create')).toEqual({
+			status: 'draft',
+			amount: '9',
+		});
+		// Of a related record only the key is taken
+		const customer = SelectInput.make('customer').relationship('customer', 'name', 'customers');
+		const related = when.not(when.field('customer.status').eq('draft'));
+		const sent = { customer: { id: 1, status: 'draft' }, amount: '9' };
+		expect(kept(lock(related, customer), { ...sent }, 'edit', { customer: 1 })).toEqual({
+			customer: sent.customer,
+		});
+	});
+
+	it('a record locked by its own field is not opened by sending another value', () => {
+		const update = (schema: any, data: any, existing: any) => {
+			SchemaValidator.dropLockedFields(schema.toJSON(), data, 'edit', existing);
+			return data;
+		};
+		const approved = when.field('status').eq('approved');
+		const fields = () => [TextInput.make('status'), TextInput.make('amount')];
+		const sent = () => ({ status: 'draft', amount: '9' });
+		const each = FormBuilder.make().schema(fields().map(field => field.disabled(approved)));
+		const section = FormBuilder.make().schema([Section.make('Main').schema(fields()).hidden(approved)]);
+		for (const form of [each, section]) {
+			expect(update(form, sent(), { status: 'approved', amount: '1' })).toEqual({});
+			expect(update(form, sent(), { status: 'new', amount: '1' })).toEqual(sent());
+		}
+
+		// A field the user may set opens the next one, and that one another
+		const chain = FormBuilder.make().schema([
+			TextInput.make('c').disabled(when.field('b').blank()),
+			TextInput.make('b').disabled(when.field('a').blank()),
+			TextInput.make('a'),
+		]);
+		expect(update(chain, { a: '1', b: '1', c: '1' }, { a: null, b: null })).toEqual({ a: '1', b: '1', c: '1' });
+		expect(update(chain, { b: '1', c: '1' }, { a: null, b: null })).toEqual({});
+	});
+
+	it('a value the server sets wins over the submitted one', () => {
+		const schema = FormBuilder.make()
+			.schema([TextInput.make('parent'), TextInput.make('amount').disabled(when.field('parent').eq('closed'))])
+			.toJSON();
+		const data = { parent: 'open', amount: '9' };
+		expect(SchemaValidator.validateCreate(schema, data, { parent: 'closed' })).toEqual({ parent: 'open' });
+		expect(SchemaValidator.validateCreate(schema, data, { parent: 'open' })).toEqual(data);
 	});
 
 	it('a field a condition locks keeps its stored value on update', () => {

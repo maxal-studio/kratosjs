@@ -165,7 +165,9 @@ The server saves only the fields the form lets the user edit. A field that is
 client sends a value for it, and so is a field inside a hidden or disabled section,
 group or tab. Conditions are evaluated on the server the way the admin client
 evaluates them: against the submitted values over the stored record, with
-`context.operation` set to `create` or `edit`.
+`context.operation` set to `create` or `edit`. A submitted value counts only for a field
+the user may set. For any other field the stored value decides, and on create the field counts as empty. A record
+that its own field locks (`status` is approved) can't be opened by sending another status.
 
 ```typescript
 TextInput.make('code').disabled(context => context.operation === 'edit'); // set on create, locked after

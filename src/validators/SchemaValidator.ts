@@ -52,13 +52,14 @@ function isLayout(component: SerializedComponent): boolean {
  */
 export class SchemaValidator {
 	/**
-	 * Validate data for create operation
+	 * Validate data for create operation. `assigned`: values the server sets itself after this (a
+	 * relation's foreign key), which the conditions of locked fields read; they are not returned.
 	 */
-	static validateCreate(schema: SerializedForm, data: any): any {
+	static validateCreate(schema: SerializedForm, data: any, assigned?: Record<string, any>): any {
 		const validated = { ...data };
 
 		// A client may not set a field the form does not let it edit
-		this.dropLockedFields(schema, validated, 'create');
+		this.dropLockedFields(schema, validated, 'create', undefined, assigned);
 
 		// Validate types first (also normalizes select values in place)
 		this.validateTypes(schema, validated);
@@ -103,46 +104,63 @@ export class SchemaValidator {
 	 * section, group or tab around it) that is `disabled`, `readOnly` or `hidden` for
 	 * this operation, and any field marked `dehydrated(false)`. `dehydrated(true)`
 	 * keeps a locked field's value. Conditions are evaluated as the admin client does,
-	 * against the submitted values over the stored record.
+	 * against the submitted values over the stored record; a value the form does not take
+	 * (a field this user's form lacks, the rest of a related record) decides nothing.
+	 *
+	 * `assigned`: values the server sets itself (a relation's foreign key). They win.
 	 */
 	static dropLockedFields(
 		schema: SerializedForm,
 		data: Record<string, any>,
 		operation: 'create' | 'edit',
 		existing?: Record<string, any>,
+		assigned?: Record<string, any>,
 	): void {
-		const isLocked = (
-			component: SerializedComponent,
-			ctx: { data: Record<string, any>; operation: 'create' | 'edit' },
-		) => {
-			const c = component as any;
-			return (
-				evaluateFieldState(c.hiddenWhen ?? c.hiddenFn ?? c.hidden, ctx) ||
-				evaluateFieldState(c.disabledWhen ?? c.disabledFn ?? c.disabled, ctx) ||
-				evaluateFieldState(c.readOnlyFn ?? c.readOnly, ctx)
-			);
-		};
-		// Conditions read the submitted values over the stored record, but a value that is
-		// dropped must not decide another field's lock (`status` read-only, `amount` locked
-		// when status is approved: sending a status must not reopen amount). Drop, then
-		// re-evaluate against what is left, until nothing more is dropped.
-		for (;;) {
-			const ctx = { data: { ...(existing ?? {}), ...data }, operation };
-			const drop: string[] = [];
+		/** The fields that may not be set when the form holds `values`. */
+		const lockedWith = (values: Record<string, any>): Set<string> => {
+			const ctx = { data: { ...(existing ?? {}), ...values, ...(assigned ?? {}) }, operation };
+			const names = new Set<string>();
 			const visit = (component: SerializedComponent, parentLocked: boolean): void => {
 				const c = component as any;
-				const locked = parentLocked || isLocked(component, ctx);
+				const locked =
+					parentLocked ||
+					evaluateFieldState(c.hiddenWhen ?? c.hiddenFn ?? c.hidden, ctx) ||
+					evaluateFieldState(c.disabledWhen ?? c.disabledFn ?? c.disabled, ctx) ||
+					evaluateFieldState(c.readOnlyFn ?? c.readOnly, ctx);
 				if (component.name && !isLayout(component)) {
 					const keep = c.dehydrated === true || (c.dehydrated !== false && !locked);
-					if (!keep && component.name in data) drop.push(component.name);
+					if (!keep) names.add(component.name);
 					if (isArrayScope(component)) return; // item fields belong to the array's own scope
 				}
 				for (const child of getChildComponents(component)) visit(child, locked);
 			};
 			for (const component of (schema.components || []) as SerializedComponent[]) visit(component, false);
-			if (drop.length === 0) return;
-			for (const name of drop) delete data[name];
+			return names;
+		};
+
+		const sent = this.takenValues(schema, data);
+		let accepted = sent;
+		// A stored record is edited step by step, as in the browser: a field can be set only when
+		// the record, with the fields set so far, leaves it open. Else a record locked by its own
+		// `status` would be opened by sending another status.
+		if (existing) {
+			accepted = {};
+			for (;;) {
+				const locked = lockedWith(accepted);
+				const opened = Object.keys(sent).filter(name => !(name in accepted) && !locked.has(name));
+				if (opened.length === 0) break;
+				for (const name of opened) accepted[name] = sent[name];
+			}
 		}
+		// A value that is dropped must not decide another field's lock: drop, then look again at
+		// what is left, until nothing more is dropped.
+		for (;;) {
+			const locked = lockedWith(accepted);
+			const kept = Object.entries(accepted).filter(([name]) => !locked.has(name));
+			if (kept.length === Object.keys(accepted).length) break;
+			accepted = Object.fromEntries(kept);
+		}
+		for (const name of Object.keys(sent)) if (!(name in accepted)) delete data[name];
 	}
 
 	/**

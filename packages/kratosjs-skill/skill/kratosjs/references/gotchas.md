@@ -82,7 +82,7 @@ Fix: name the virtual column `brandCard` (not `brand`) and read `row.brand` insi
 
 ## 3. Locked fields are not saved; the server sets a relation's FK
 
-The server saves only what the form lets the user edit: a `disabled()`, `readOnly()` or `hidden()` field (conditions evaluated per operation, also inside a hidden section/tab) and any field the permissions plugin hides or makes read-only are dropped from create/update. To save a hidden or locked value anyway, add `.dehydrated()`; to show a field but never save it, `.dehydrated(false)`; values set in `before*` hooks are always saved.
+The server saves only what the form lets the user edit: a `disabled()`, `readOnly()` or `hidden()` field (conditions evaluated per operation, also inside a hidden section/tab) and any field the permissions plugin hides or makes read-only are dropped from create/update. A condition on a field the user's form lacks reads the stored value, never the one a client sends (5.5). To save a hidden or locked value anyway, add `.dehydrated()`; to show a field but never save it, `.dehydrated(false)`; values set in `before*` hooks are always saved.
 
 Relation create needs no FK field in the child form (v4): the server sets `foreignKey` to the parent's `localKey` value after validation. Text fields must be strings (number inputs — `.type('number')`/`.numeric()` — also accept a JSON number; a plain `TextInput` sent `42` is a 400), hidden inputs plain values (never an object), select/radio values one of their fixed options.
 
