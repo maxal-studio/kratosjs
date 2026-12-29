@@ -1,6 +1,6 @@
 # plugin-logging — `@maxal_studio/kratosjs-plugin-logging`
 
-Repo: `/Users/dajanvulaj/Sites/kratosjs-plugin-logging` (its own git repo, a sibling of this one). Version 5.2.0 (committed locally, not published; npm has 5.1.0). Paths are relative to that repo unless prefixed "core".
+Repo: `/Users/dajanvulaj/Sites/kratosjs-plugin-logging` (its own git repo, a sibling of this one). Version 5.2.0 (published 2026-12-29). Paths are relative to that repo unless prefixed "core".
 
 ## Purpose
 

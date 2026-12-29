@@ -1,6 +1,6 @@
 # plugin-2fa — `@maxal_studio/kratosjs-plugin-2fa`
 
-Repo: `/Users/dajanvulaj/Sites/kratosjs-plugin-2fa` (its own git repo, a sibling of this one). Version 5.0.2 (committed locally, not published; npm has 5.0.1). All paths below are relative to that repo unless they start with `src/` of core (`nodejs-kratosjs/src/...`).
+Repo: `/Users/dajanvulaj/Sites/kratosjs-plugin-2fa` (its own git repo, a sibling of this one). Version 5.0.2 (published 2026-12-29). All paths below are relative to that repo unless they start with `src/` of core (`nodejs-kratosjs/src/...`).
 
 ## Purpose
 

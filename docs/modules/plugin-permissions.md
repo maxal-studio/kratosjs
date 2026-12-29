@@ -1,6 +1,6 @@
 # plugin-permissions — `@maxal_studio/kratosjs-plugin-permissions`
 
-Repo: `/Users/dajanvulaj/Sites/kratosjs-plugin-permissions` (its own git repo, a sibling of this one). Version 5.2.1 (committed locally, not published; npm has 5.2.0). Paths are relative to that repo unless prefixed "core".
+Repo: `/Users/dajanvulaj/Sites/kratosjs-plugin-permissions` (its own git repo, a sibling of this one). Version 5.2.1 (published 2026-12-29). Paths are relative to that repo unless prefixed "core".
 
 ## Purpose
 
