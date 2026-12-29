@@ -8,7 +8,8 @@ import { getFieldLayoutClasses } from './utils/layoutHelpers';
 import { cn } from '../utils/classNames';
 import { SerializedComponent } from '@maxal_studio/kratosjs';
 import { evaluateCondition } from '../runtime/conditions';
-import { getChildComponents, isArrayScope, someComponent } from '../runtime/formTraversal';
+import { getChildComponents, isArrayScope, isLayout, someComponent } from '../runtime/formTraversal';
+import { overlayRow, rowFieldNames } from '../runtime/valueScope';
 import { translate } from '../i18n/activeLocale';
 import { useMaskedForm, withMasks } from '../masked/MaskedForm';
 
@@ -102,29 +103,30 @@ function hasRequiredEmptyField(
 	formValues: Record<string, any>,
 	operation?: 'create' | 'edit' | 'view',
 ): boolean {
-	return someComponent(component, node => {
-		if (!node.name) return false;
+	// A hidden field, or one in a hidden section, is not there to fill in
+	const isHidden = (node: any, values: Record<string, any>) =>
+		evaluateCondition(node.hiddenWhen ?? node.hiddenFn ?? node.hidden, values, operation);
+	if (isHidden(component, formValues)) return false;
+	if (isLayout(component)) {
+		return getChildComponents(component).some(child => hasRequiredEmptyField(child, formValues, operation));
+	}
+	if (!component.name) return false;
+	const value = formValues[component.name as string];
 
-		// Array-scope containers (repeaters): check required-empty fields within each item.
-		if (isArrayScope(node)) {
-			const items = formValues[node.name as string];
-			if (!Array.isArray(items)) return false;
-			const template = getChildComponents(node);
-			return items.some(item =>
-				template.some(
-					field =>
-						field.name &&
-						isComponentRequired(field, item, operation) &&
-						isEmptyValue(item[field.name as string]),
-				),
-			);
-		}
+	// Array-scope containers (repeaters): the fields of each row.
+	if (isArrayScope(component)) {
+		const template = getChildComponents(component);
+		const names = rowFieldNames(template);
+		return (
+			Array.isArray(value) &&
+			value.some(item => {
+				const rowValues = overlayRow(formValues, names, item);
+				return template.some(field => hasRequiredEmptyField(field, rowValues, operation));
+			})
+		);
+	}
 
-		if (isComponentRequired(node, formValues, operation)) {
-			return isEmptyValue(formValues[node.name as string]);
-		}
-		return false;
-	});
+	return isComponentRequired(component, formValues, operation) && isEmptyValue(value);
 }
 
 /**

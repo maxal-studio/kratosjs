@@ -3,6 +3,7 @@ import { SerializedForm } from '@maxal_studio/kratosjs';
 import { FieldRenderer } from '../../../FieldRenderer';
 import { cn } from '../../../utils/classNames';
 import { getGridClasses } from '../../utils/layoutHelpers';
+import { ViewRecordContext } from '../../../runtime/valueScope';
 import { MaskedRecordProvider } from '../../../masked/MaskedRecord';
 import { translate } from '../../../i18n/activeLocale';
 
@@ -31,35 +32,38 @@ export function RecordDetails({ formSchema, recordData, apiBaseUrl, resourceSlug
 
 	return (
 		<MaskedRecordProvider apiBaseUrl={apiBaseUrl} resource={resourceSlug} recordId={recordId}>
-			<div className={cn('p-6', detailsGridClasses)}>
-				{componentsArray.map((component: any, index: number) => {
-					const fieldValue = component.name ? recordData[component.name] : undefined;
+			<ViewRecordContext.Provider value={recordData}>
+				<div className={cn('p-6', detailsGridClasses)}>
+					{componentsArray.map((component: any, index: number) => {
+						const fieldValue = component.name ? recordData[component.name] : undefined;
 
-					// Layout components (Group, Section, Tabs, Repeater) need the full
-					// record so nested fields can resolve their values.
-					const needsRecordData =
-						Boolean(component.needsRecordData) || Boolean(component.schema && component.schema.length > 0);
+						// Layout components (Group, Section, Tabs, Repeater) need the full
+						// record so nested fields can resolve their values.
+						const needsRecordData =
+							Boolean(component.needsRecordData) ||
+							Boolean(component.schema && component.schema.length > 0);
 
-					const componentWithValue = {
-						...component,
-						value: fieldValue,
-						mode: 'view',
-						...(needsRecordData ? { _recordData: recordData } : {}),
-					};
+						const componentWithValue = {
+							...component,
+							value: fieldValue,
+							mode: 'view',
+							...(needsRecordData ? { _recordData: recordData } : {}),
+						};
 
-					return (
-						<FieldRenderer
-							key={component.name || index}
-							field={componentWithValue}
-							mode="view"
-							value={fieldValue}
-							apiBaseUrl={apiBaseUrl}
-							resource={resourceSlug}
-							operation="view"
-						/>
-					);
-				})}
-			</div>
+						return (
+							<FieldRenderer
+								key={component.name || index}
+								field={componentWithValue}
+								mode="view"
+								value={fieldValue}
+								apiBaseUrl={apiBaseUrl}
+								resource={resourceSlug}
+								operation="view"
+							/>
+						);
+					})}
+				</div>
+			</ViewRecordContext.Provider>
 		</MaskedRecordProvider>
 	);
 }

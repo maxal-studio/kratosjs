@@ -1,6 +1,6 @@
 # plugin-logging — `@maxal_studio/kratosjs-plugin-logging`
 
-Repo: `/Users/dajanvulaj/Sites/kratosjs-plugin-logging` (its own git repo, a sibling of this one). Version 5.1.0 (committed locally, not published; npm has 5.0.0). Paths are relative to that repo unless prefixed "core".
+Repo: `/Users/dajanvulaj/Sites/kratosjs-plugin-logging` (its own git repo, a sibling of this one). Version 5.2.0 (committed locally, not published; npm has 5.1.0). Paths are relative to that repo unless prefixed "core".
 
 ## Purpose
 
@@ -105,7 +105,7 @@ Slug `logs`, `static readOnly = true` plus `canCreate = canEdit = canDelete = fa
 
 ## Dependency on core
 
-Peers: `@maxal_studio/kratosjs ^5.0.0`, `@mikro-orm/core ^7.0.0`, `@mikro-orm/migrations ^7.0.0` (optional). No runtime deps.
+Peers: `@maxal_studio/kratosjs ^5.0.0`, `@mikro-orm/core ^7.0.0`, `@mikro-orm/migrations ^7.0.0` (optional). No runtime deps. `@mikro-orm/migrations` is optional and only its types are imported: the migrations extend `src/migrations/sql/SqlMigration.ts` (test: `test/optionalMigrations.test.ts`).
 Core imports: `Plugin, Panel, ResourceClass, HookContext, MediaHookContext, getLogger, getRequestContext, BaseResource, FormBuilder, TextInput, Textarea, TableBuilder, TextColumn, BadgeColumn, DateFilter, equalsRule, isNotNullRule, t, idProps, DriverKind, sqlDialect, sqlSchema`. Panel methods: `getDriverKind, registerTranslations, registerEntities, registerMigrations, registerResource, getResources, registerResourceHooks, registerMediaHooks, getEm, getAuthService, deriveKey`. Relies on `HookContext.ip` (from `req.ip` honouring `trustProxy`).
 Tests use the installed core in `node_modules/@maxal_studio/kratosjs`, not this repo's `src/`: install core's packed tarball with `npm install --no-save <core.tgz>` (never `file:`).
 

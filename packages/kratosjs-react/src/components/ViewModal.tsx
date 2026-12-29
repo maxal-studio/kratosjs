@@ -347,11 +347,7 @@ export function ViewModal({
 					modalDescription={actionFormModal.modalDescription}
 					apiBaseUrl={apiBaseUrl || ''}
 					resourceSlug={resourceSlug}
-					onSuccess={() => {
-						view.refreshRecord();
-						setActionFormModal(null);
-						closeModal();
-					}}
+					onSuccess={() => view.refreshRecord()}
 					depth={depth + 1}
 					onCloseAll={onCloseAll}
 				/>

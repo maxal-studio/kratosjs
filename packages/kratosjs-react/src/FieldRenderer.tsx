@@ -1,8 +1,9 @@
-import React, { useMemo } from 'react';
+import React, { useContext, useMemo } from 'react';
 import { FieldRendererProps } from './types';
 import { useFieldRegistry } from './contexts/FieldRegistryContext';
 import { evaluateCondition } from './runtime/conditions';
 import { fieldConditionDependencies } from './runtime/conditionDeps';
+import { ViewRecordContext } from './runtime/valueScope';
 import { useWatchedValues } from './hooks/useWatchedValues';
 import { useAfterStateUpdated } from './hooks/useAfterStateUpdated';
 import { getColumnClasses } from './components/utils/layoutHelpers';
@@ -12,6 +13,17 @@ import { isMask, type MaskedFlag } from './masked/MaskedRecord';
 import { MaskedField } from './masked/MaskedField';
 import { useMaskedForm } from './masked/MaskedForm';
 import { MaskedValue } from './masked/MaskedValue';
+
+/** The field's rules without `required`: nobody can fill in a locked field, and its value is not sent. */
+function withoutRequired(field: any): Record<string, unknown> {
+	const rules = field.validation?.rules;
+	const isRequired = (rule: any) => (rule?.rule ?? rule) === 'required';
+	if (field.required !== true && !(Array.isArray(rules) && rules.some(isRequired))) return {};
+	return {
+		required: false,
+		validation: { ...field.validation, rules: (rules ?? []).filter((rule: any) => !isRequired(rule)) },
+	};
+}
 
 /**
  * FieldRenderer component
@@ -26,7 +38,7 @@ export const FieldRenderer = React.memo(function FieldRenderer({
 	resource,
 	operation,
 	mode = 'edit',
-	value,
+	value: ownValue,
 }: FieldRendererProps & {
 	apiBaseUrl?: string;
 	resource?: string;
@@ -39,6 +51,13 @@ export const FieldRenderer = React.memo(function FieldRenderer({
 
 	const maskedForm = useMaskedForm();
 
+	// A view reads the record (or the Repeater row) around it, however deep the field is nested
+	const viewRecord = useContext(ViewRecordContext);
+	const value =
+		ownValue === undefined && mode === 'view' && field.name && !(field as any).isLayout
+			? viewRecord?.[field.name]
+			: ownValue;
+
 	const conditionDeps = useMemo(() => fieldConditionDependencies(field as any), [field]);
 
 	// In view mode, we don't need form context
@@ -49,11 +68,8 @@ export const FieldRenderer = React.memo(function FieldRenderer({
 		// Execute afterStateUpdated callback when field value changes (if provided)
 		useAfterStateUpdated(field.name, (field as any).afterStateUpdatedFn);
 	} else {
-		// In view mode, create a simple form state from the value prop for conditional evaluation
-		// This allows conditional visibility to work based on field values
-		if (field.name && value !== undefined) {
-			formState = { [field.name]: value };
-		}
+		formState = { ...(viewRecord ?? {}) };
+		if (field.name && value !== undefined) formState[field.name] = value;
 	}
 
 	// Unknown field type
@@ -78,11 +94,15 @@ export const FieldRenderer = React.memo(function FieldRenderer({
 	);
 
 	// Evaluate conditional disabled state
-	const isDisabled = evaluateCondition(
-		(field as any).disabledWhen ?? (field as any).disabledFn ?? field.disabled,
-		formState,
-		operation,
-	);
+	// (`disabled: true` may come from the section around the field, next to its own condition)
+	const isDisabled =
+		field.disabled === true ||
+		evaluateCondition(
+			(field as any).disabledWhen ?? (field as any).disabledFn ?? field.disabled,
+			formState,
+			operation,
+		);
+	const isLocked = isDisabled || (field as any).readOnly === true;
 
 	// Hidden field
 	if (isHidden) {
@@ -92,6 +112,10 @@ export const FieldRenderer = React.memo(function FieldRenderer({
 	// Update field props with evaluated disabled state, API base URL, resource, mode, operation, and value
 	const fieldWithEvaluatedProps = {
 		...field,
+		...(mode === 'edit' && isLocked && (field as any).dehydrated !== true ? withoutRequired(field) : {}),
+		...(mode === 'view' && viewRecord && (field as any).schema && !(field as any)._recordData
+			? { _recordData: viewRecord }
+			: {}),
 		disabled: isDisabled,
 		apiBaseUrl,
 		resource,

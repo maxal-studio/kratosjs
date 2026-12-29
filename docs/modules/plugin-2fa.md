@@ -1,6 +1,6 @@
 # plugin-2fa — `@maxal_studio/kratosjs-plugin-2fa`
 
-Repo: `/Users/dajanvulaj/Sites/kratosjs-plugin-2fa` (its own git repo, a sibling of this one). Version 5.0.0 (branch `v5`). All paths below are relative to that repo unless they start with `src/` of core (`nodejs-kratosjs/src/...`).
+Repo: `/Users/dajanvulaj/Sites/kratosjs-plugin-2fa` (its own git repo, a sibling of this one). Version 5.0.2 (committed locally, not published; npm has 5.0.1). All paths below are relative to that repo unless they start with `src/` of core (`nodejs-kratosjs/src/...`).
 
 ## Purpose
 
@@ -109,7 +109,7 @@ Migrations are registered only when `panel.getDriverKind() === "sql"` (`src/TwoF
 
 ## Dependency on core
 
-Peers: `@maxal_studio/kratosjs ^5.0.0`, `@maxal_studio/kratosjs-react ^5.0.0`, `@mikro-orm/core ^7.0.0`, `@mikro-orm/migrations ^7.1.5` (optional), `react ^19`. Deps: `otplib ^12`, `qrcode ^1.5`.
+Peers: `@maxal_studio/kratosjs ^5.0.0`, `@maxal_studio/kratosjs-react ^5.0.0`, `@mikro-orm/core ^7.0.0`, `@mikro-orm/migrations ^7.1.5` (optional), `react ^19`. Deps: `otplib ^12`, `qrcode ^1.5`. `@mikro-orm/migrations` is optional and only its types are imported: the migrations extend `src/migrations/sql/SqlMigration.ts` (test: `test/optionalMigrations.test.ts`).
 Core server imports: `Plugin, Panel, AuthUser, AuthHookContext, KratosRequest, KratosReply, adminRoute, Action, FormBuilder, Textarea, HttpError, TooManyRequestsError, sendError, getLogger, t, Page, Block, SerializedBlock, idProps, DriverKind, sqlDialect, sqlSchema`. Panel methods used: `registerTranslations, getDriverKind, registerEntities, registerMigrations, registerAuthChallenge, registerConfirmMethod, registerCustomBlock, registerPage, route, getEm, deriveKeys, auth(), getAuthService()` (`auth().factors`, `assertFreshAuth`, `revokeSessions`, `events`, `getPanelGuard`, `getGuard`).
 Client imports from `@maxal_studio/kratosjs-react` (`AuthChallengeProps, Button, Card, Input, …, authenticatedFetch, useTranslation`) and `definePluginClient` from `/plugin`. `src/client/styles.test.ts` fails if a client `className` utility is missing from `@maxal_studio/kratosjs-react/styles.css` (the panel never scans plugin code).
 Tests run against the **installed** core in `node_modules/@maxal_studio/kratosjs`, not this repo's `src/`: install core's packed tarballs with `npm install --no-save <core.tgz> <react.tgz>` (never `file:`).

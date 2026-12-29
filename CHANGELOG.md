@@ -2,7 +2,14 @@
 
 ## 5.5.0 (unreleased)
 
-No action needed. The logging plugin 5.2.0 stores what a reveal's form asked for.
+### Action needed
+
+- **A disabled Repeater field that the form computes** (a line total set by `afterStateUpdated`) is no longer saved: mark it
+  `.dehydrated()`, as outside a Repeater. See "locked fields in a Repeater" below.
+- **A list outside its `minItems` or `maxItems`** is refused with a 400, also for requests that don't come from the admin.
+
+Everything else works unchanged. The logging plugin 5.2.0 stores what a reveal's form asked for. Three plugins (logging 5.2.0, 2fa 5.0.2,
+permissions 5.2.1) no longer need `@mikro-orm/migrations` to load.
 
 ### Fixed
 
@@ -24,6 +31,29 @@ No action needed. The logging plugin 5.2.0 stores what a reveal's form asked for
     `beforeCreate` or `beforeUpdate` instead. A field with a dot in its name (`meta.kind`), which is never saved, no longer opens
     another field on the server either.
 
+- **Security: locked fields in a Repeater were not protected.** A `disabled()`, `readOnly()` or `hidden()` field of an item was
+  saved when a request sent it. It now keeps the value the item has in the database, also when items are moved, and stays
+  empty in a new item.
+- **`minItems`, `maxItems`, `addable(false)` and `deletable(false)` were checked only in the browser.** The server refuses such a
+  list too (`minItems` and `maxItems` of a TagsInput as well).
+- **Conditions in a Repeater item read the item.** `when.field('kind')` read the form's `kind` in the browser and the item's on the
+  server. Both read the item's own field, and the form for any other name; `same:` and `confirmed` rules too.
+- **Fields in a section, group or tab inside a Repeater item** were edited outside the item, so their values were lost.
+  `Repeater.schema()` now takes them in TypeScript too.
+- **A switch marked `dehydrated(false)` that shows another field**: that field's value was silently not saved.
+- **A field that its own new value locks** (`status` disabled once it is `paid`) could not be set to that value: the change was
+  silently dropped.
+- **Rules of a `dehydrated(false)` field** now run on the server as in the browser, so `confirmed` works with a confirmation field
+  that is not saved.
+- **A hidden field that is `required()`** was still required on create, so the form could not be saved. The same for a disabled one.
+- **Rule conditions on a partial update** read the stored record for fields the request leaves out, as the conditions of
+  `disabled()` do.
+- **Options per request in the admin**: a select with `options(async …)` showed the options of the first opening until the next
+  login. The form is asked for again on each opening.
+- **The view of a record** hid or showed fields without looking at the rest of the record, left fields in a section inside a
+  group empty, and showed no items for a Repeater directly in a tab.
+- **Saving an edit opened from a record's view** closed the view too and left its address in the address bar. The view stays
+  open and shows the saved record. The same for an action with a form.
 - **Escape closes one layer.** In the admin page, Escape in a confirmation or in the "confirm it's you" prompt also closed
   the form behind it.
 

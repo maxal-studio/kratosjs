@@ -1,3 +1,4 @@
+import { Component } from '../../Component';
 import { Field } from '../Field';
 import { SerializedComponent, Resolvable } from '../../types';
 
@@ -6,7 +7,7 @@ import { SerializedComponent, Resolvable } from '../../types';
  */
 class BaseRepeater extends Field {
 	protected componentType: string = 'repeater';
-	protected _schema: Field[] = [];
+	protected _schema: Component[] = [];
 	protected _defaultItems: number = 0;
 	protected _minItems?: number;
 	protected _maxItems?: number;
@@ -17,9 +18,9 @@ class BaseRepeater extends Field {
 	protected _isCollapsible: boolean = false;
 
 	/**
-	 * Set the schema (fields) for each repeater item
+	 * Set the schema for each repeater item: fields, and sections, groups or tabs of them
 	 */
-	schema(fields: Field[]): this {
+	schema(fields: Component[]): this {
 		this._schema = fields;
 		return this;
 	}
@@ -91,11 +92,11 @@ class BaseRepeater extends Field {
 	/**
 	 * Get the nested schema
 	 */
-	getSchema(): Field[] {
+	getSchema(): Component[] {
 		return this._schema;
 	}
 
-	getChildComponents(): Field[] {
+	getChildComponents(): Component[] {
 		return this._schema;
 	}
 

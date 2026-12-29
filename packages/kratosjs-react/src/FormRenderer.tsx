@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { useForm, FormProvider } from 'react-hook-form';
+import { RowScopeContext } from './runtime/valueScope';
 import { FormRendererProps } from './types';
 import { FieldRenderer } from './FieldRenderer';
 import { cn } from './utils/classNames';
@@ -124,55 +125,58 @@ export function FormRenderer({
 	return (
 		<FormProvider {...methods}>
 			<MaskedFormContext.Provider value={maskedForm}>
-				{children}
-				<form onSubmit={methods.handleSubmit(handleSubmit)} className={cn(className)} noValidate>
-					{!onCancel && (
-						<Slot
-							name="form.header"
-							context={{ resourceSlug: resource, record: defaultValues, schema }}
-							as="div"
-							className="mb-4 space-y-3 empty:hidden"
-						/>
-					)}
-					<div className={formGridClasses}>
-						{schema.components.map((field, index) => (
-							<FieldRenderer
-								key={field.name || index}
-								field={field}
-								apiBaseUrl={apiBaseUrl}
-								resource={resource}
-								operation={operation}
-								mode="edit"
-							/>
-						))}
-					</div>
-
-					<div className="flex flex-wrap items-center justify-end gap-3 pt-6">
+				{/* A form opened from a Repeater row (creating a related record) is not in that row */}
+				<RowScopeContext.Provider value={null}>
+					{children}
+					<form onSubmit={methods.handleSubmit(handleSubmit)} className={cn(className)} noValidate>
 						{!onCancel && (
 							<Slot
-								name="form.footer"
+								name="form.header"
 								context={{ resourceSlug: resource, record: defaultValues, schema }}
 								as="div"
-								className="mr-auto flex flex-wrap items-center gap-2 empty:hidden"
+								className="mb-4 space-y-3 empty:hidden"
 							/>
 						)}
-						<Button
-							variant="secondary"
-							onClick={() => {
-								if (onCancel) return onCancel();
-								methods.reset();
-								// Every masked field goes back to its mask
-								setChangingNames(new Set());
-							}}>
-							{t(onCancel ? 'core:common.cancel' : 'core:common.reset')}
-						</Button>
-						<Button type="submit" loading={methods.formState.isSubmitting}>
-							{methods.formState.isSubmitting
-								? t('core:common.submitting')
-								: (submitLabel ?? t('core:common.submit'))}
-						</Button>
-					</div>
-				</form>
+						<div className={formGridClasses}>
+							{schema.components.map((field, index) => (
+								<FieldRenderer
+									key={field.name || index}
+									field={field}
+									apiBaseUrl={apiBaseUrl}
+									resource={resource}
+									operation={operation}
+									mode="edit"
+								/>
+							))}
+						</div>
+
+						<div className="flex flex-wrap items-center justify-end gap-3 pt-6">
+							{!onCancel && (
+								<Slot
+									name="form.footer"
+									context={{ resourceSlug: resource, record: defaultValues, schema }}
+									as="div"
+									className="mr-auto flex flex-wrap items-center gap-2 empty:hidden"
+								/>
+							)}
+							<Button
+								variant="secondary"
+								onClick={() => {
+									if (onCancel) return onCancel();
+									methods.reset();
+									// Every masked field goes back to its mask
+									setChangingNames(new Set());
+								}}>
+								{t(onCancel ? 'core:common.cancel' : 'core:common.reset')}
+							</Button>
+							<Button type="submit" loading={methods.formState.isSubmitting}>
+								{methods.formState.isSubmitting
+									? t('core:common.submitting')
+									: (submitLabel ?? t('core:common.submit'))}
+							</Button>
+						</div>
+					</form>
+				</RowScopeContext.Provider>
 			</MaskedFormContext.Provider>
 		</FormProvider>
 	);

@@ -47,6 +47,21 @@ describe('schema cache', () => {
 		expect(schemaCalls(requests)).toHaveLength(3);
 	});
 
+	it('asks again for a schema with options per request, wherever they are', async () => {
+		const lookup = { type: 'select', name: 'lookup', asyncOptions: true };
+		const requests = mockFetch([
+			{ match: '/posts/schema/form', body: { schema: { components: [{ type: 'group', schema: [lookup] }] } } },
+			{ match: '/posts/schema/table', body: { schema: { actions: [{ form: { components: [lookup] } }] } } },
+		]);
+		await Promise.all([fetchSchema(API, 'posts', 'form'), fetchSchema(API, 'posts', 'form')]);
+		expect(schemaCalls(requests)).toHaveLength(1);
+		await fetchSchema(API, 'posts', 'form');
+		expect(schemaCalls(requests)).toHaveLength(2);
+		await fetchSchema(API, 'posts', 'table');
+		await fetchSchema(API, 'posts', 'table');
+		expect(schemaCalls(requests)).toHaveLength(4);
+	});
+
 	it('hands out copies, so a caller mutating its schema does not corrupt the cache', async () => {
 		routes();
 		const a = await fetchSchema(API, 'posts', 'table');

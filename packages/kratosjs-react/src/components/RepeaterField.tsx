@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useFormContext, useFieldArray, useWatch } from 'react-hook-form';
 import { getFieldError } from '../utils/fieldErrors';
 import { FieldProps, RHFValidationRules } from '../types';
@@ -6,7 +6,40 @@ import { FieldRenderer } from '../FieldRenderer';
 import { HintDisplay } from './utils/HintDisplay';
 import { ViewFieldWrapper } from './utils/ViewFieldWrapper';
 import { PillButton } from './ui/PillButton';
+import { RowScopeContext, ViewRecordContext, rowFieldNames, rowFields, useRowScope } from '../runtime/valueScope';
 import { translate } from '../i18n/activeLocale';
+
+/** The fields of one row in an edit form. */
+function RepeaterRow({
+	template,
+	path,
+	disabled,
+	...rest
+}: {
+	template: any[];
+	/** Where the row is in the form's values: `items.0`. */
+	path: string;
+	disabled: boolean;
+	operation?: 'create' | 'edit' | 'view';
+	apiBaseUrl?: string;
+	resource?: string;
+}) {
+	const parent = useRowScope();
+	const scope = useMemo(() => ({ path, names: rowFieldNames(template), parent }), [path, template, parent]);
+	const fields = useMemo(
+		() => rowFields(template, path).map((field: any) => ({ ...field, disabled: disabled || field.disabled })),
+		[template, path, disabled],
+	);
+	return (
+		<RowScopeContext.Provider value={scope}>
+			<div className="space-y-4">
+				{fields.map((field, index) => (
+					<FieldRenderer key={index} field={field} {...rest} />
+				))}
+			</div>
+		</RowScopeContext.Provider>
+	);
+}
 
 export function RepeaterField(props: FieldProps) {
 	const {
@@ -68,22 +101,24 @@ export function RepeaterField(props: FieldProps) {
 									{itemLabel} {index + 1}
 								</div>
 							)}
-							<div className="space-y-3">
-								{schema.map((field: any, fieldIndex: number) => {
-									const fieldValue = field.name ? item[field.name] : undefined;
-									return (
-										<FieldRenderer
-											key={fieldIndex}
-											field={{ ...field, mode: 'view' }}
-											mode="view"
-											value={fieldValue}
-											operation={operation ?? 'view'}
-											apiBaseUrl={apiBaseUrl}
-											resource={resource}
-										/>
-									);
-								})}
-							</div>
+							<ViewRecordContext.Provider value={item ?? {}}>
+								<div className="space-y-3">
+									{schema.map((field: any, fieldIndex: number) => {
+										const fieldValue = field.name ? item?.[field.name] : undefined;
+										return (
+											<FieldRenderer
+												key={fieldIndex}
+												field={{ ...field, mode: 'view' }}
+												mode="view"
+												value={fieldValue}
+												operation={operation ?? 'view'}
+												apiBaseUrl={apiBaseUrl}
+												resource={resource}
+											/>
+										);
+									})}
+								</div>
+							</ViewRecordContext.Provider>
 						</div>
 					))}
 				</div>
@@ -370,23 +405,14 @@ export function RepeaterField(props: FieldProps) {
 								{/* Collapsible Content */}
 								{!isCollapsed && (
 									<div className="p-6">
-										<div className="space-y-4">
-											{schema.map((fieldSchema: any) => {
-												const nestedField = {
-													...fieldSchema,
-													name: `${name}.${index}.${fieldSchema.name}`,
-												};
-												return (
-													<FieldRenderer
-														key={fieldSchema.name}
-														field={nestedField}
-														operation={operation}
-														apiBaseUrl={apiBaseUrl}
-														resource={resource}
-													/>
-												);
-											})}
-										</div>
+										<RepeaterRow
+											template={schema}
+											path={`${name}.${index}`}
+											disabled={disabled}
+											operation={operation}
+											apiBaseUrl={apiBaseUrl}
+											resource={resource}
+										/>
 									</div>
 								)}
 							</div>
@@ -493,25 +519,14 @@ export function RepeaterField(props: FieldProps) {
 					<div className="p-6">
 						{fields.map((field, index) => (
 							<div key={field.id} className={activeTab === index ? 'block' : 'hidden'}>
-								<div className="space-y-4">
-									{schema.map((fieldSchema: any) => {
-										// Create a namespaced field for the nested schema
-										const nestedField = {
-											...fieldSchema,
-											name: `${name}.${index}.${fieldSchema.name}`,
-											disabled: disabled || fieldSchema.disabled, // Propagate disabled state
-										};
-										return (
-											<FieldRenderer
-												key={fieldSchema.name}
-												field={nestedField}
-												operation={operation}
-												apiBaseUrl={apiBaseUrl}
-												resource={resource}
-											/>
-										);
-									})}
-								</div>
+								<RepeaterRow
+									template={schema}
+									path={`${name}.${index}`}
+									disabled={disabled}
+									operation={operation}
+									apiBaseUrl={apiBaseUrl}
+									resource={resource}
+								/>
 							</div>
 						))}
 					</div>

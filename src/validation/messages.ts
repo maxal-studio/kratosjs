@@ -45,6 +45,10 @@ export const defaultValidationMessages: Record<string, string> = {
 	'validation.type.date': 'Field "{label}" must be a valid date',
 	'validation.readonly': 'Field "{label}" is read-only',
 	'validation.invalid_option': 'Field "{label}" has an invalid option',
+	'validation.min_items': 'Field "{label}" must have at least {param} items',
+	'validation.max_items': 'Field "{label}" must have at most {param} items',
+	'validation.items_not_addable': 'No items can be added to field "{label}"',
+	'validation.items_not_deletable': 'No items can be removed from field "{label}"',
 	'validation.masked': 'Field "{label}" holds a masked value (••), not a real one',
 };
 

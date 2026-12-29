@@ -9,7 +9,7 @@ The repeater field allows you to create repeating groups of fields.
 ## Basic Usage
 
 ```typescript
-import { Repeater, TextInput } from '@maxal_studio/kratosjs';
+import { Repeater, TextInput, when } from '@maxal_studio/kratosjs';
 
 Repeater.make('items').schema([
 	TextInput.make('name').label('Name').required(),
@@ -29,6 +29,29 @@ Repeater.make('addresses').schema([
 ]);
 ```
 
+## Conditions and Locked Fields
+
+Conditions and rules work inside an item. A name that is a field of the item reads that item;
+any other name reads the form around it:
+
+```typescript
+Repeater.make('lines').schema([
+	TextInput.make('kind'),
+	TextInput.make('reason').hidden(when.field('kind').ne('refund')).required(), // `kind` of this item
+	TextInput.make('price').disabled(when.field('status').eq('closed')), // `status` of the form
+]);
+```
+
+The server saves only what the user may edit, as for [the form's own fields](/forms/overview#what-the-server-saves).
+On an edit, a locked field keeps the value its item has in the database. Items have no key, so
+the server recognises an item by its values:
+
+- An item can be moved, edited or deleted; its locked values go with it.
+- In a new item a locked field stays empty. Set it in `beforeCreate` / `beforeUpdate`, or mark the
+  field `.dehydrated()` to save what the form sends.
+- A program that sends items to the API should send back each item as it read it. An item whose
+  locked fields are left out while other fields change counts as a new one.
+
 ## Default Items
 
 Set the default number of items:
@@ -39,7 +62,8 @@ Repeater.make('items').schema([...]).defaultItems(3);
 
 ## Min Items
 
-Set the minimum number of items:
+Set the minimum number of items (the server checks it too; a stored list that is
+already shorter can be saved, but not shrink):
 
 ```typescript
 Repeater.make('items').schema([...]).minItems(1);
@@ -47,7 +71,8 @@ Repeater.make('items').schema([...]).minItems(1);
 
 ## Max Items
 
-Set the maximum number of items:
+Set the maximum number of items (checked on the server; a stored list that is already longer can
+be saved, but not grow):
 
 ```typescript
 Repeater.make('items').schema([...]).maxItems(10);
@@ -55,7 +80,7 @@ Repeater.make('items').schema([...]).maxItems(10);
 
 ## Addable
 
-Control if items can be added:
+Control if items can be added. The server refuses more items than are stored:
 
 ```typescript
 Repeater.make('items').schema([...]).addable(false);
@@ -63,7 +88,8 @@ Repeater.make('items').schema([...]).addable(false);
 
 ## Deletable
 
-Control if items can be deleted:
+Control if items can be deleted. The server refuses fewer items than are stored, and gives the
+locked values of a stored item to the one that takes its place:
 
 ```typescript
 Repeater.make('items').schema([...]).deletable(false);
@@ -79,10 +105,12 @@ Repeater.make('items').schema([...]).reorderable(false);
 
 ## Item Label
 
-Set a custom label for each item:
+Set a custom label for each item. A plain text gets the item's number; `{field}` shows that
+field of the item:
 
 ```typescript
-Repeater.make('items').schema([...]).itemLabel('Item {{ index }}');
+Repeater.make('items').schema([...]).itemLabel('Item'); // Item 1, Item 2
+Repeater.make('items').schema([...]).itemLabel('Product: {name}');
 ```
 
 ## Collapsible
@@ -143,7 +171,7 @@ Repeater.make('addresses')
 	.deletable(true)
 	.reorderable(true)
 	.collapsible()
-	.itemLabel('Address {{ index + 1 }}')
+	.itemLabel('Address')
 	.hint('Add multiple addresses')
 	.hintIcon('MapPin');
 ```

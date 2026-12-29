@@ -8,6 +8,7 @@ import { evaluateCondition } from '../runtime/conditions';
 import { ruleDependencies } from '../runtime/conditionDeps';
 import { useWatchedValues } from './useWatchedValues';
 import { useMaskedForm, withMasks } from '../masked/MaskedForm';
+import { localName, useRowScope, withRowValues } from '../runtime/valueScope';
 import { useI18nContext } from '../i18n/I18nProvider';
 
 /**
@@ -39,7 +40,9 @@ export function useValidation(
 	fieldName = '',
 ): RHFValidationRules {
 	// Subscribe only to the values the rule conditions (and cross-field targets) read.
-	const deps = useMemo(() => ruleDependencies(rules, fieldName), [rules, fieldName]);
+	const scope = useRowScope();
+	const ownName = localName(scope, fieldName);
+	const deps = useMemo(() => ruleDependencies(rules, ownName), [rules, ownName]);
 	const formState = useWatchedValues(deps);
 	const { t } = useI18nContext();
 	const masked = useMaskedForm();
@@ -82,8 +85,8 @@ export function useValidation(
 				...((validation.validate as any) || {}),
 				kratos: (value: any, formValues: any) => {
 					const violations = ValidationEngine.validateValue(value, engineRules, {
-						allValues: withMasks(formValues || {}, masked),
-						field: fieldName,
+						allValues: withRowValues(withMasks(formValues || {}, masked), scope),
+						field: ownName,
 					});
 					if (violations.length === 0) return true;
 					const v = violations[0];
@@ -95,5 +98,5 @@ export function useValidation(
 		}
 
 		return validation;
-	}, [rules, formState, operation, fieldName, t, masked]);
+	}, [rules, formState, operation, ownName, scope, t, masked]);
 }

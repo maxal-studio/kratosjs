@@ -167,7 +167,8 @@ group or tab. Conditions are evaluated on the server the way the admin client
 evaluates them: against the submitted values over the stored record, with
 `context.operation` set to `create` or `edit`. A submitted value counts only for a field
 the user may set. For any other field the stored value decides, and on create the field counts as empty. A record
-that its own field locks (`status` is approved) can't be opened by sending another status.
+that its own field locks (`status` is approved) can't be opened by sending another status, but the
+user can set the status that locks it.
 
 ```typescript
 TextInput.make('code').disabled(context => context.operation === 'edit'); // set on create, locked after
@@ -177,11 +178,13 @@ TextInput.make('preview').dehydrated(false); // shown, never saved
 ```
 
 `dehydrated(true)` saves a locked field's value anyway; `dehydrated(false)` never
-saves a field. Fields a plugin hides or makes read-only for a user (the permissions
+saves a field, but conditions read it: a switch that only shows other fields can be one. `required()`
+does not apply to a field that is hidden, or locked and not saved: nobody can fill it in. Fields a plugin hides or makes read-only for a user (the permissions
 plugin's field permissions) are not saved either, and fields it hides are left out of
 the answer. Values your hooks set (`beforeCreate`, `beforeUpdate`) are always saved.
 A [Repeater](/forms/repeater#storage) saves a list of objects, each row keeping only the
-fields its schema declares.
+fields its schema declares, and [locked fields in it](/forms/repeater#conditions-and-locked-fields)
+keep their stored value.
 
 The server also checks value types (a text field takes a string, a hidden input a
 plain value, never an object) and, for a select or radio with fixed options, that the

@@ -31,6 +31,10 @@ const sq = {
 	'validation.type.object': 'Fusha "{label}" duhet të jetë objekt',
 	'validation.type.date': 'Fusha "{label}" duhet të jetë një datë e vlefshme',
 	'validation.readonly': 'Fusha "{label}" është vetëm për lexim',
+	'validation.min_items': 'Fusha "{label}" duhet të ketë të paktën {param} elemente',
+	'validation.max_items': 'Fusha "{label}" duhet të ketë jo më shumë se {param} elemente',
+	'validation.items_not_addable': 'Në fushën "{label}" nuk mund të shtohen elemente',
+	'validation.items_not_deletable': 'Nga fusha "{label}" nuk mund të hiqen elemente',
 	'validation.invalid_option': 'Fusha "{label}" ka një opsion të pavlefshëm',
 
 	'common.save': 'Ruaj',

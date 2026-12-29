@@ -39,7 +39,8 @@ SelectInput.make('lookup').options(async ({ user, em }) => {
   `async` function compiled to ES2016 or older), is resolved per request too, but it is
   called once without arguments when the form is built to find that out: prefer `async`.
   A plain function that returns options is still called once when the form is built.
-- The admin client caches schemas per session: new options show after a reload.
+- The admin asks for the form again each time it is opened, so new options show at once. (Forms
+  without such options are kept for the session. Before 5.5 these were too.)
 
 ## Multiple Selection
 

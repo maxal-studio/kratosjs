@@ -1,6 +1,6 @@
 # plugin-permissions — `@maxal_studio/kratosjs-plugin-permissions`
 
-Repo: `/Users/dajanvulaj/Sites/kratosjs-plugin-permissions` (its own git repo, a sibling of this one). Version 5.2.0 (committed locally, not published; npm has 5.1.0). Paths are relative to that repo unless prefixed "core".
+Repo: `/Users/dajanvulaj/Sites/kratosjs-plugin-permissions` (its own git repo, a sibling of this one). Version 5.2.1 (committed locally, not published; npm has 5.2.0). Paths are relative to that repo unless prefixed "core".
 
 ## Purpose
 
@@ -135,7 +135,7 @@ Fresh auth (on by default, E2): `freshAuthMiddleware` (`:563-567`) puts core's `
 
 ## Dependency on core
 
-Peers: `@maxal_studio/kratosjs ^5.0.0`, `@maxal_studio/kratosjs-react ^5.0.0`, `@mikro-orm/core ^7.0.0`, `@mikro-orm/migrations ^7.0.0` (optional), `react ^19`, `react-hook-form ^7`.
+Peers: `@maxal_studio/kratosjs ^5.0.0`, `@maxal_studio/kratosjs-react ^5.0.0`, `@mikro-orm/core ^7.0.0`, `@mikro-orm/migrations ^7.0.0` (optional), `react ^19`, `react-hook-form ^7`. `@mikro-orm/migrations` is optional and only its types are imported: the migrations extend `src/migrations/sql/SqlMigration.ts` (test: `test/optionalMigrations.test.ts`).
 Uses core 5: `DataOperation`/`DataFilterDetails`, `panel.auth()` (`getGuardNames`, `getGuard`, `getUserSource`), `getRequestContext`, `panel.resourceTable`, `createResourceInstance(...).update`, `ConflictError`/`NotFoundError`/`BadRequestError`/`ForbiddenError` with `{ code }`, `sqlDialect`, `Plugin.boot()`, and `requireFreshAuth`.
 Tests use the installed copy in `node_modules/@maxal_studio/kratosjs`: install core's packed build (`npm pack` in core, then `npm install --no-save <tgz>` in the plugin), never `file:`.
 

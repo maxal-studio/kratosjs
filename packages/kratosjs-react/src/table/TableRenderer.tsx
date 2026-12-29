@@ -174,12 +174,11 @@ export function TableRenderer({
 	const [createFormSchema, setCreateFormSchema] = useState<SerializedForm | null>(null);
 
 	const handleCreateModalOpen = async () => {
-		if (!createFormSchema) {
-			try {
-				setCreateFormSchema(await getFormSchema(computedApiBaseUrl, resourceSlug));
-			} catch (err) {
-				console.error('Error loading form schema:', err);
-			}
+		// Asked for on every opening: a form with options per request is not kept by the schema cache
+		try {
+			setCreateFormSchema(await getFormSchema(computedApiBaseUrl, resourceSlug));
+		} catch (err) {
+			console.error('Error loading form schema:', err);
 		}
 		openModal(resourceSlug, 'create');
 		setCreateModalOpen(true);
@@ -366,10 +365,7 @@ export function TableRenderer({
 						resourceName={(schema.resource as string) || resourceSlugFromUrl(apiUrl)}
 						apiBaseUrl={computedApiBaseUrl}
 						formSchema={createFormSchema}
-						onSuccess={() => {
-							table.reload();
-							closeModal();
-						}}
+						onSuccess={() => table.reload()}
 						depth={depth}
 						onCloseAll={handleCloseAll}
 					/>
@@ -397,7 +393,6 @@ export function TableRenderer({
 								actions.clearSelection();
 							}
 							table.reload();
-							closeModal();
 						}}
 						depth={depth}
 						onCloseAll={handleCloseAll}

@@ -30,6 +30,7 @@ export interface UseResourceFormOptions {
 	transformPayload?: (formData: any) => any;
 	/** Override the submit call entirely (e.g. relation create endpoint) */
 	submit?: (payload: any) => Promise<RecordEnvelope>;
+	/** After a save, before `onClose`: the form closes itself. */
 	onSuccess?: (record?: any) => void;
 	onClose: () => void;
 	isOpen: boolean;

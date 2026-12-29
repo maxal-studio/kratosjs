@@ -55,10 +55,8 @@ const ResourceModalRendererComponent = ({ modal, apiBaseUrl, onClose, onCloseAll
 		return null;
 	}
 
-	const handleSuccess = (createdRecord?: any) => {
-		refreshTable(modal.resource);
-		onClose(); // Close this modal
-	};
+	// The form closes itself after this (`onClose`): closing here too would close the view below it
+	const handleSuccess = () => refreshTable(modal.resource);
 
 	// Render appropriate modal based on mode
 	if (modal.mode === 'view') {
