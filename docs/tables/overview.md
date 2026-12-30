@@ -122,7 +122,7 @@ TableBuilder.make()
 Columns can be hidden or made toggleable (allowing users to show/hide them):
 
 ```typescript
-// Hide a column completely (cannot be shown by users)
+// Hide a column completely (cannot be shown by users; its value is still in the list's answer)
 TextColumn.make('internalId').hidden();
 
 // Make a column toggleable (users can show/hide it via the column settings button)

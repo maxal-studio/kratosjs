@@ -24,7 +24,7 @@ interface PendingConfirm extends ConfirmOptions {
 
 export function ConfirmProvider({ children }: { children: React.ReactNode }) {
 	const [pending, setPending] = useState<PendingConfirm | null>(null);
-	const confirmButtonRef = useRef<HTMLButtonElement>(null);
+	const firstButton = useRef<HTMLButtonElement>(null);
 
 	const confirm = useCallback<ConfirmFn>(options => {
 		return new Promise<boolean>(resolve => {
@@ -41,7 +41,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
 	);
 
 	const panel = useRef<HTMLDivElement>(null);
-	useFocusTrap(panel, pending !== null, () => confirmButtonRef.current);
+	useFocusTrap(panel, pending !== null, () => firstButton.current);
 	useEscape(pending !== null, () => settle(false));
 
 	return (
@@ -74,11 +74,15 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
 							</div>
 						</div>
 						<div className="mt-6 flex justify-end gap-2">
-							<Button variant="secondary" onClick={() => settle(false)}>
+							{/* Enter must not destroy anything: a dangerous question starts on its way out */}
+							<Button
+								ref={pending.danger ? firstButton : undefined}
+								variant="secondary"
+								onClick={() => settle(false)}>
 								{pending.cancelLabel || translate('core:common.cancel')}
 							</Button>
 							<Button
-								ref={confirmButtonRef}
+								ref={pending.danger ? undefined : firstButton}
 								variant={pending.danger ? 'danger' : 'primary'}
 								onClick={() => settle(true)}>
 								{pending.confirmLabel || translate('core:common.confirm')}

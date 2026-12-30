@@ -59,6 +59,8 @@ Errors the framework raises itself use these codes:
 | `record_in_use`       | 409    | deleting a record that others still point to             |
 | `payload_too_large`   | 413    | a body over the route's limit                            |
 | `invalid_json`        | 400    | a body that is not valid JSON                            |
+| `bad_address`         | 400    | an address with a `%` that starts no character           |
+| `address_too_long`    | 414    | Fastify: a part of the address over 2000 characters      |
 | `missing_credentials` | 401    | a large-body route asked without a token or cookie       |
 | `invalid_token`       | 401    | an expired or forged token                               |
 | `cross_site_request`  | 403    | a cookie-authenticated write from another site           |

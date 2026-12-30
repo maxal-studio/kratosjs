@@ -1,6 +1,12 @@
 import { hasAuthCredentials } from '../credentials';
 import { applyServerTimeouts } from '../serverOptions';
-import { adapterErrors, buildErrorResponse, missingCredentialsResponse, type ErrorResponse } from '../errorFormat';
+import {
+	adapterErrors,
+	buildErrorResponse,
+	isMalformedAddress,
+	missingCredentialsResponse,
+	type ErrorResponse,
+} from '../errorFormat';
 import { NotFoundError } from '../HttpError';
 import http, { IncomingMessage, Server, ServerResponse } from 'node:http';
 import fs from 'fs';
@@ -122,7 +128,6 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 		const url = req.url || '/';
 		const queryIndex = url.indexOf('?');
 		const rawPathname = queryIndex === -1 ? url : url.slice(0, queryIndex);
-		const pathname = decodeURIComponent(rawPathname);
 
 		// Security headers on every response (a handler's own value wins)
 		for (const [name, value] of Object.entries(this.ctx.securityHeaders ?? {})) res.setHeader(name, value);
@@ -133,6 +138,12 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 			this.sendErrorResponse(res, this.errorResponse(adapterErrors.ipNotAllowed(), req));
 			return;
 		}
+		if (isMalformedAddress(url)) {
+			req.resume();
+			this.sendErrorResponse(res, this.errorResponse(adapterErrors.badAddress(), req));
+			return;
+		}
+		const pathname = decodeURIComponent(rawPathname);
 
 		if (this.applyCors(req, res, method)) {
 			return; // preflight handled

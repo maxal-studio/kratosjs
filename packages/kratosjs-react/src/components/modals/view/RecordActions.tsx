@@ -32,9 +32,9 @@ export function RecordActions({
 	resourceSlug,
 	record,
 }: RecordActionsProps) {
-	// The action bar renders whenever there are built-in actions OR a slot
-	// contribution; the `empty:hidden` utility collapses it when nothing renders
-	// (the slot wrapper returns no DOM when no contributions are registered).
+	// `empty:hidden` collapses the bar when it has no child: no button here, and nothing from a
+	// slot (whose wrapper is not drawn without contributions).
+	const hasButtons = actions.length > 0 || canEdit || canDelete;
 	return (
 		<div className="sticky top-0 z-40 flex w-full min-w-0 flex-wrap items-center gap-1.5 border-b border-border/60 bg-surface px-4 py-3 empty:hidden">
 			<Slot
@@ -43,38 +43,40 @@ export function RecordActions({
 				as="div"
 				className="flex flex-wrap items-center gap-1.5 empty:hidden"
 			/>
-			<div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
-				{actions.map(action => (
-					<PillButton
-						key={action.name}
-						disabled={action.disabled === true}
-						onClick={() => action.disabled !== true && onAction(action)}
-						textClass={actionTextClass(action.color)}
-						icon={action.icon ? <Icon name={action.icon} size={16} /> : undefined}>
-						{action.label}
-					</PillButton>
-				))}
+			{hasButtons && (
+				<div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+					{actions.map(action => (
+						<PillButton
+							key={action.name}
+							disabled={action.disabled === true}
+							onClick={() => action.disabled !== true && onAction(action)}
+							textClass={actionTextClass(action.color)}
+							icon={action.icon ? <Icon name={action.icon} size={16} /> : undefined}>
+							{action.label}
+						</PillButton>
+					))}
 
-				{canEdit && (
-					<PillButton
-						variant="primary"
-						className="shrink-0"
-						onClick={onEdit}
-						icon={<Edit className="h-4 w-4" />}>
-						{translate('core:common.edit')}
-					</PillButton>
-				)}
+					{canEdit && (
+						<PillButton
+							variant="primary"
+							className="shrink-0"
+							onClick={onEdit}
+							icon={<Edit className="h-4 w-4" />}>
+							{translate('core:common.edit')}
+						</PillButton>
+					)}
 
-				{canDelete && (
-					<PillButton
-						variant="danger"
-						className="shrink-0"
-						onClick={onDelete}
-						icon={<Trash2 className="h-4 w-4" />}>
-						{translate('core:common.delete')}
-					</PillButton>
-				)}
-			</div>
+					{canDelete && (
+						<PillButton
+							variant="danger"
+							className="shrink-0"
+							onClick={onDelete}
+							icon={<Trash2 className="h-4 w-4" />}>
+							{translate('core:common.delete')}
+						</PillButton>
+					)}
+				</div>
+			)}
 		</div>
 	);
 }

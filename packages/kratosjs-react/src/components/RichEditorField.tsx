@@ -318,7 +318,7 @@ export function RichEditorField({
 	const htmlSourceRef = useRef<HTMLTextAreaElement>(null);
 
 	// Evaluate validation conditions with form context
-	const validationResult = useValidation(validation?.rules || [], operation, name);
+	const validationResult = useValidation(validation?.rules || [], operation, name, label);
 	const rules = React.useMemo(() => {
 		if (!validationResult.required) return validationResult;
 		const message = String(validationResult.required);

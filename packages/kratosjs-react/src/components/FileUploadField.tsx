@@ -298,7 +298,7 @@ export function FileUploadField({
 	const currentValue = watch(name);
 
 	// Evaluate validation conditions with form context
-	const validationResult = useValidation(validation?.rules || [], operation, name);
+	const validationResult = useValidation(validation?.rules || [], operation, name, label);
 	const isRequired = validationResult.required !== undefined;
 	const fieldError = getFieldError(formErrors, name);
 	const a11y = useFieldA11y(name, {

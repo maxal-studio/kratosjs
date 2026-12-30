@@ -183,10 +183,28 @@ export const adapterErrors = {
 	payloadTooLarge: () => new PayloadTooLargeError('Payload too large', { code: 'payload_too_large' }),
 	invalidJson: () => new BadRequestError('Invalid JSON body', { code: 'invalid_json' }),
 	unsupportedMediaType: () => new HttpError(415, 'Unsupported media type', { code: 'unsupported_media_type' }),
+	badAddress: () => new BadRequestError('Malformed address', { code: 'bad_address' }),
+	addressTooLong: () => new HttpError(414, 'Address too long', { code: 'address_too_long' }),
 	ipNotAllowed: () => new ForbiddenError('Forbidden', { code: 'ip_not_allowed' }),
 	missingCredentials: () =>
 		new UnauthorizedError('Unauthorized - No token provided', { code: 'missing_credentials' }),
 };
+
+/**
+ * Whether a request's address holds a `%` that starts no character (`/orders/%zz`): no route
+ * or file can be read from it. Adapters answer it with `adapterErrors.badAddress()`, after the
+ * security headers and `allowIps` (the frameworks' own answers have neither).
+ */
+export function isMalformedAddress(url: string | undefined): boolean {
+	const path = (url ?? '').split('?')[0];
+	if (!path.includes('%')) return false;
+	try {
+		decodeURIComponent(path);
+		return false;
+	} catch {
+		return true;
+	}
+}
 
 /**
  * Map an error a framework's body parser raised (status 400/413/415 with its own shape)

@@ -446,10 +446,19 @@ table offers the user, after the panel's `tableSchemaFilter`:
   (and nested groups too).
 - **Tab**: the key of one of the table's [tabs](./tabs.md) (`tab`). The rules themselves, as pages before 5.6 send them, are
   accepted only when they are one of the table's own tabs; the table's copy is used.
-- **Sort**: a `sortable()` column (or the default sort); any other sort is ignored.
+- **Sort**: a `sortable()` column (or the default sort); any other sort is ignored, and the default one applies.
 - **Paging**: `page` from 1; `perPage` from 1 up to 100, or up to the largest page size
   the table offers (`recordsPerPageOptions`).
 - **Search**: up to 200 characters.
+
+A column that the hook takes away from a user is gone from all of this: its filter, a constraint on it, a filter on the field it sorts by or
+on the same field of a relation, and its place as the default sort. The list still opens in the order of `defaultSort()`, which the server
+applies, but the user can't choose it or turn it round. The field counts by each of its names (`payCode`, `pay_code`) and by every path to it, so a
+`CustomFilter` on a relation can't reach it either; for such a user its value may hold only fields that the relation has. A shown column doesn't
+search in a hidden one (`searchUsing`) and can't be sorted by its field (`sortUsing`). A filter on a field that never was a column stays, unless a
+`formSchemaFilter` hook takes the field out of the form or the record's page.
+The same goes for what the rows carry: with `salary` hidden, a loaded `manager` has no `salary`, unless a column `manager.salary` is shown.
+Tabs stay too: their rules are yours. A tab "Salary over 5000" tells which records those are, so give it only to users who may know.
 
 Your own code (hooks, `adapter.list()`) is not limited: a `beforeList` hook may add any
 filter to `ctx.input.params`.

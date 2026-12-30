@@ -2,6 +2,7 @@ import { handleError } from '../../http/errors';
 import type { KratosRequest, KratosReply } from '../../http/types';
 import type { Panel } from '../../Panel';
 import { checkOperationAccess } from '../access';
+import { hiddenFields, sentRows, visibleTable } from '../visibleTable';
 import type { RegisteredResource } from '../types';
 import { getLogger } from '../../http/logger';
 import { isHttpError } from '../../http/HttpError';
@@ -92,13 +93,12 @@ export class SearchController {
 
 			const resourceInstance = this.panel.createResourceInstance(registered);
 			const fullTable = resourceInstance.getTableSchema();
-			let tableSchema = fullTable;
 			// The columns this user sees (a plugin may hide some)
-			if (this.panel.hooks.tableSchemaFilter) {
-				tableSchema = await this.panel.hooks.tableSchemaFilter({ ...tableSchema }, slug, req.authUser);
-			}
+			const tableSchema = await visibleTable(this.panel, registered, fullTable, req.authUser);
 			const tableColumnNames = (tableSchema.columns ?? []).map((col: any) => col.name);
 			// Columns of the table this user may not see: never in a title or featured image
+			const unseen = hiddenColumns(fullTable, tableSchema);
+			const { clean } = hiddenFields(this.panel, registered, fullTable, tableSchema);
 			// Only fields the user's table shows may be searched, and no masked ones
 			const { masking } = this.panel;
 			const shown = ResourceClass.getGloballySearchableAttributes().filter(field =>
@@ -139,17 +139,22 @@ export class SearchController {
 
 			const transformedResults = await Promise.all(
 				visible.map(async (record: any) => {
-					const full = withoutFields(
-						await this.panel.media.transformFieldsToUrls(
-							fullById.get(idOf(record)) ?? record,
-							formSchema,
-							'form',
+					const full = clean(
+						withoutFields(
+							await this.panel.media.transformFieldsToUrls(
+								fullById.get(idOf(record)) ?? record,
+								formSchema,
+								'form',
+							),
+							unseen,
 						),
-						hiddenColumns(fullTable, tableSchema),
 					);
 					const title = ResourceClass.computeRecordTitle?.(full);
 					const featuredImage = ResourceClass.getRecordFeaturedImage?.(full);
-					const [transformedRecord] = resourceInstance.tableColumns(
+					const [transformedRecord] = sentRows(
+						this.panel,
+						registered,
+						resourceInstance,
 						[await this.panel.media.transformFieldsToUrls(record, tableSchema, 'table')],
 						tableSchema,
 					);

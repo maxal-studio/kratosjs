@@ -92,6 +92,10 @@ yourself, since Fastify answers 414 to a parameter over 100 characters (the adap
 const app = fastify({ routerOptions: { maxParamLength: 2000 } });
 ```
 
+Fastify answers a malformed address (`/orders/%zz`) and a parameter over that limit before any hook runs, so on your own instance those two
+answers have neither the panel's headers nor its `allowIps`. Fastify's `frameworkErrors` option gives them the form you want. The adapter's own
+instance does it for you.
+
 ### Hapi
 
 ```bash

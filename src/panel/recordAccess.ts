@@ -7,6 +7,8 @@ import type { FormBuilder } from '../formbuilder';
 import type { SerializedTable } from '../tablebuilder/types';
 import { hasPerRequestOptions, resolveFormOptions } from '../formbuilder/perRequestOptions';
 import { collectFieldNames } from '../utils/formSchemaTraversal';
+import { hiddenColumns } from '../validators/TableValidator';
+import { fieldPathsOf, withoutRelatedFields } from './fieldPaths';
 import { getRequestContext } from '../RequestContextStorage';
 
 /**
@@ -59,6 +61,27 @@ export function withoutFields(row: any, fields: string[]): any {
 	return copy;
 }
 
+/** The table after the panel's `tableSchemaFilter`, without the columns the hook marked `hidden`. */
+export async function filteredTable(
+	panel: Panel,
+	registered: RegisteredResource,
+	table: SerializedTable,
+	user: AuthUser | undefined,
+): Promise<SerializedTable> {
+	const { tableSchemaFilter } = panel.hooks;
+	if (!tableSchemaFilter || !table) return table && { ...table };
+	// (copies: a hook may change the columns it is given)
+	const columns = (table.columns ?? []).map(column => ({ ...column }));
+	const visible: SerializedTable = await tableSchemaFilter(
+		{ ...table, columns },
+		registered.resourceClass.getSlug(),
+		user,
+	);
+	if (!visible?.columns) return visible;
+	const unseen = new Set(hiddenColumns(table, visible));
+	return { ...visible, columns: visible.columns.filter(column => !unseen.has(column?.name)) };
+}
+
 /**
  * The fields of a resource's table, form and record page that the panel's schema filter hooks
  * leave in none of them for this user.
@@ -68,14 +91,38 @@ export async function fieldsHiddenFrom(
 	registered: RegisteredResource,
 	user: AuthUser | undefined,
 ): Promise<string[]> {
-	if (!panel.hooks.tableSchemaFilter && !panel.hooks.formSchemaFilter) return [];
+	return (await fieldsFor(panel, registered, user)).hidden;
+}
+
+/** The same fields, and those the user sees somewhere. */
+async function fieldsFor(
+	panel: Panel,
+	registered: RegisteredResource,
+	user: AuthUser | undefined,
+): Promise<{ hidden: string[]; shown: string[] }> {
+	if (!panel.hooks.tableSchemaFilter && !panel.hooks.formSchemaFilter) return { hidden: [], shown: [] };
 	const instance = panel.createResourceInstance(registered);
 	const names = (instance.getTableSchema()?.columns ?? []).map(column => column.name);
 	for (const form of [instance.getFormSchema(), panel.resourceView(registered)?.toJSON()]) {
 		for (const component of form?.components ?? []) collectFieldNames(component, names);
 	}
 	const shown = await fieldsShownTo(panel, registered, instance, user);
-	return [...new Set(names)].filter(name => name && !shown.has(name));
+	return { hidden: [...new Set(names)].filter(name => name && !shown.has(name)), shown: [...shown] };
+}
+
+/**
+ * The title of a record for this user: from the whole row, without the fields they see nowhere.
+ */
+export async function recordTitleFor(
+	panel: Panel,
+	registered: RegisteredResource,
+	record: any,
+	user: AuthUser | undefined,
+): Promise<string | undefined> {
+	if (!record || !registered.resourceClass.computeRecordTitle) return undefined;
+	const { hidden, shown } = await fieldsFor(panel, registered, user);
+	const clean = withoutRelatedFields(fieldPathsOf(panel, registered), hidden, shown);
+	return registered.resourceClass.computeRecordTitle(clean(withoutFields(record, hidden)));
 }
 
 /**
@@ -91,9 +138,8 @@ export async function fieldsShownTo(
 	{ extraFields = false }: { extraFields?: boolean } = {},
 ): Promise<Set<string>> {
 	const slug = registered.resourceClass.getSlug();
-	const { formSchemaFilter, tableSchemaFilter } = panel.hooks;
-	let table: any = instance.getTableSchema();
-	if (tableSchemaFilter) table = await tableSchemaFilter({ ...table }, slug, user);
+	const { formSchemaFilter } = panel.hooks;
+	const table: any = await filteredTable(panel, registered, instance.getTableSchema(), user);
 	const names: string[] = [];
 	for (const schema of [instance.getFormSchema(), panel.resourceView(registered)?.toJSON()]) {
 		const form = schema && formSchemaFilter ? await formSchemaFilter(schema, slug, user) : schema;

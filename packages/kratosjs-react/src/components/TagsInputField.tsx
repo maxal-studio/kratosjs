@@ -161,7 +161,7 @@ export function TagsInputField(props: FieldProps) {
 
 	const { control, trigger } = useFormContext();
 	const locked = Boolean(props.disabled || props.readOnly);
-	const validation = useValidation(props.validation?.rules || [], props.operation, props.name);
+	const validation = useValidation(props.validation?.rules || [], props.operation, props.name, props.label);
 	const ids = useId();
 	const groupRef = useRef<HTMLDivElement>(null);
 	const inputRef = useRef<HTMLInputElement>(null);

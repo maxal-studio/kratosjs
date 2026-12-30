@@ -18,6 +18,7 @@ import {
 	BodyLimitTable,
 	hasAuthCredentials,
 	adapterErrors,
+	isMalformedAddress,
 	applyServerTimeouts,
 	bodyParserError,
 	missingCredentialsResponse,
@@ -153,7 +154,13 @@ export class ExpressAdapter extends KratosHttpAdapter {
 		this.clientAllowed = ctx.clientAllowed;
 		if (this.ownsApp) {
 			this.app.use((req: Request, res: Response, next: NextFunction) => {
-				if (this.admit(req, res)) next();
+				if (!this.admit(req, res)) return;
+				if (!isMalformedAddress(req.url)) return next();
+				req.resume();
+				this.sendErrorResponse(
+					res,
+					this.panel.errorResponse(adapterErrors.badAddress(), toKratosRequest(req, this.panel)),
+				);
 			});
 		}
 

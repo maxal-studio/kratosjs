@@ -1442,6 +1442,12 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 				source: 'panel',
 				handler: async (req, reply) => reply.json({ body: req.body ?? null }),
 			});
+			adapter.registerRoute({
+				method: 'GET',
+				path: '/kratosjs/api/items/:id',
+				source: 'panel',
+				handler: async (req, reply) => reply.json({ id: req.params.id }),
+			});
 			await adapter.serveAdminSpa(
 				new AdminSpaService(panel, { appRoot, mode: 'production', panelPath: '/admin' }),
 			);
@@ -1506,6 +1512,29 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			for (const [what, res] of await every('203.0.113.7')) {
 				await res.arrayBuffer();
 				expect({ what, status: res.status }).toEqual({ what, status: expected[what] });
+			}
+		});
+
+		/** Addresses the framework refuses itself, before a route or a hook of ours runs. */
+		const refusedByFramework = ['/kratosjs/api/items/%zz-marker', '/files/%zz-marker'];
+
+		itOwned('answers a malformed address in the panel shape, with its headers, without repeating it', async () => {
+			for (const address of refusedByFramework) {
+				const res = await fetch(`${baseUrl}${address}`, { headers: { 'X-Forwarded-For': '203.0.113.7' } });
+				const text = await res.text();
+				expect({ address, status: res.status }).toEqual({ address, status: 400 });
+				expect({ address, code: JSON.parse(text).code }).toEqual({ address, code: 'bad_address' });
+				expect(text).not.toContain('marker');
+				expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+				expect(res.headers.get('x-request-id')).toBeTruthy();
+			}
+		});
+
+		itOwned('refuses a malformed address to a client outside allowIps as any other', async () => {
+			for (const address of refusedByFramework) {
+				const res = await fetch(`${baseUrl}${address}`);
+				expect({ address, status: res.status }).toEqual({ address, status: 403 });
+				expect((await res.json()).code).toBe('ip_not_allowed');
 			}
 		});
 

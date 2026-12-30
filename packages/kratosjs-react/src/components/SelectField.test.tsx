@@ -205,7 +205,7 @@ describe('SelectField with a relationship', () => {
 		const inner = within(drawer).getByRole('textbox', { name: 'Name' });
 		expect(inner.id).not.toBe(outer.id);
 		await userEvent.type(inner, 'Grace');
-		await userEvent.click(within(drawer).getByRole('button', { name: 'Submit' }));
+		await userEvent.click(within(drawer).getByRole('button', { name: 'Create' }));
 
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		expect(screen.getByRole('button', { name: 'Remove Grace' })).toBeInTheDocument();

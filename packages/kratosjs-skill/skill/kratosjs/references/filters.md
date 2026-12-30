@@ -36,6 +36,7 @@ static table() {
 - Filters are declarative and serialize to the client; the server applies them to the MikroORM query.
 - Combine with `.searchable()` (free-text search across searchable columns) and column `.sortable()` for a full list experience.
 - For grouped metrics above the table, use `.metrics([...])` and `.groupBy(field)` / `.grouping(...)` on the `TableBuilder`.
+- A column that the permissions plugin or a `tableSchemaFilter` hook hides from a user takes its filter, its query-builder constraints and its place as the default sort with it (5.6+; the server still sorts by the default). Tabs are not touched: give a tab whose rule tells a hidden value only to users who may know it.
 - Relation fields use `->` (`textConstraint('author->name', 'Author')`, a filter named `author->name`); the table must declare them. On SQL the condition is joined into the list query (no extra query); on MongoDB the related ids are looked up first. Two filters on one relation both apply.
 
 ## Filters in the address (5.6+)

@@ -16,6 +16,7 @@ import { resolveFormOptions } from '../../formbuilder/perRequestOptions';
 import { optionsContextOf } from '../perRequestOptions';
 import { getRequestContext } from '../../RequestContextStorage';
 import { checkOperationAccess } from '../access';
+import { visibleTable } from '../visibleTable';
 import { withFollowableLinks } from '../cellLinks';
 
 /**
@@ -283,14 +284,11 @@ export class PageController {
 		const widgets = this.panel.buildResourceWidgets(registered);
 		if (!this.panel.hooks.tableSchemaFilter) return new Set(widgets.keys());
 		const resourceInstance = this.panel.createResourceInstance(registered);
-		const visible = await this.panel.hooks.tableSchemaFilter(
-			{
-				...resourceInstance.getTableSchema(),
-				widgets: Array.from(widgets.values()).map(widget => widget.toJSON()),
-			},
-			registered.resourceClass.getSlug(),
-			user,
-		);
+		const withWidgets: any = {
+			...resourceInstance.getTableSchema(),
+			widgets: Array.from(widgets.values()).map(widget => widget.toJSON()),
+		};
+		const visible: any = await visibleTable(this.panel, registered, withWidgets, user);
 		return new Set(
 			((visible?.widgets ?? []) as any[])
 				.map(widget => widget?.name)

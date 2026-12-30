@@ -1,4 +1,4 @@
-/** A file returned by an action (`ActionResponse.download` on the server, Gamnoid #6). */
+/** A file returned by an action (`ActionResponse.download` on the server). */
 export interface ActionDownloadPayload {
 	filename: string;
 	/** Informative only: the file is always saved as `application/octet-stream` */

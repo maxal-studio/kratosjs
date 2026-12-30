@@ -23,6 +23,7 @@ import {
 	bodyParserError,
 	missingCredentialsResponse,
 	adapterErrors,
+	isMalformedAddress,
 	classifyRequestBody,
 	declaresBodyOver,
 	parseFormBody,
@@ -164,6 +165,13 @@ export class HapiAdapter extends KratosHttpAdapter {
 			this.server.ext('onRequest', (request, h) => {
 				const refused = this.refuse(request, h);
 				if (refused) return refused;
+				if (isMalformedAddress(request.raw.req.url)) {
+					const answer = this.panel.errorResponse(
+						adapterErrors.badAddress(),
+						toKratosRequest(request, this.panel),
+					);
+					return this.errorAnswer(h, answer).takeover();
+				}
 				if (
 					this.cors !== false &&
 					request.method === 'options' &&

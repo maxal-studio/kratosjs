@@ -31,13 +31,15 @@ interface ValidationRuleWithCondition {
  *
  * @param rules Validation rules (strings, or objects with rule + condition)
  * @param operation Current operation ('create' | 'edit' | 'view')
- * @param fieldName Name of the field being validated (for cross-field rules and messages)
+ * @param fieldName Name of the field being validated (for cross-field rules)
+ * @param label What messages call the field (default: its name)
  * @returns React Hook Form validation object
  */
 export function useValidation(
 	rules: (ValidationRule | ValidationRuleWithCondition)[] = [],
 	operation?: 'create' | 'edit' | 'view',
 	fieldName = '',
+	label?: string,
 ): RHFValidationRules {
 	// Subscribe only to the values the rule conditions (and cross-field targets) read.
 	const scope = useRowScope();
@@ -87,6 +89,7 @@ export function useValidation(
 					const violations = ValidationEngine.validateValue(value, engineRules, {
 						allValues: withRowValues(withMasks(formValues || {}, masked), scope),
 						field: ownName,
+						label,
 					});
 					if (violations.length === 0) return true;
 					const v = violations[0];
@@ -98,5 +101,5 @@ export function useValidation(
 		}
 
 		return validation;
-	}, [rules, formState, operation, ownName, scope, t, masked]);
+	}, [rules, formState, operation, ownName, label, scope, t, masked]);
 }

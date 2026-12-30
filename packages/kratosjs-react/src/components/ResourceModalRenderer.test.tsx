@@ -47,7 +47,7 @@ it('a saved form closes once, so the view it was opened from stays', async () =>
 			</ToastProvider>
 		</MemoryRouter>,
 	);
-	await userEvent.click(await screen.findByRole('button', { name: /submit/i }));
+	await userEvent.click(await screen.findByRole('button', { name: 'Save' }));
 	await waitFor(() => expect(onClose).toHaveBeenCalled());
 	expect(onClose).toHaveBeenCalledTimes(1);
 });

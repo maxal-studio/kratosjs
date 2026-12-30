@@ -101,6 +101,7 @@ export function ResourceFormModal({
 		: undefined;
 
 	const operation = mode === 'edit' ? 'edit' : mode === 'create' ? 'create' : undefined;
+	const ownLabel = operation && translate(operation === 'edit' ? 'core:common.save' : 'core:common.create');
 
 	return (
 		<ModalDrawer
@@ -132,7 +133,7 @@ export function ResourceFormModal({
 					<FormRenderer
 						schema={formSchema}
 						onSubmit={form.submitForm}
-						submitLabel={submitLabel}
+						submitLabel={submitLabel ?? ownLabel}
 						defaultValues={mode === 'edit' ? form.recordData : undefined}
 						apiBaseUrl={apiBaseUrl}
 						resource={resourceSlug}

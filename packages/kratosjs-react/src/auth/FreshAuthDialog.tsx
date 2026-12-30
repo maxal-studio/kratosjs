@@ -15,7 +15,7 @@ interface Pending extends FreshAuthRequest {
 }
 
 /**
- * Step-up for the admin (Gamnoid #8): when the panel API answers 403 `fresh_auth_required`
+ * Step-up for the admin: when the panel API answers 403 `fresh_auth_required`
  * (an action or route with `requireFreshAuth`), this asks the user to confirm who they are
  * (`POST /auth/confirm`) and `authenticatedFetch` retries the request once. Methods: the
  * password, a mailed code (`emailCode`), or a registered challenge component for the method's

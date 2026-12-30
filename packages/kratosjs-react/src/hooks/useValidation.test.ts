@@ -45,6 +45,13 @@ describe('useValidation', () => {
 		expect(runValidate(result.current, 'ab1')).toMatch(/letters/);
 	});
 
+	it('calls the field by its label in a message', () => {
+		const { result } = renderHook(() => useValidation(['regex:^[a-z]+$'], 'create', 'gameId', 'Game'), { wrapper });
+		const message = (result.current.validate as any).kratos('A1', {});
+		expect(message).toContain('"Game"');
+		expect(message).not.toContain('gameId');
+	});
+
 	it('resolves cross-field rules against form values', () => {
 		const { result } = renderHook(() => useValidation(['same:password'], 'create', 'confirm'), { wrapper });
 		expect(runValidate(result.current, 'x', { password: 'x' })).toBe(true);

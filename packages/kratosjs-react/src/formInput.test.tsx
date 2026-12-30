@@ -104,7 +104,7 @@ it('a saved form does not hold up its redirect to another site', async () => {
 	const user = userEvent.setup();
 	const onClose = open([NAME]);
 	await user.type(screen.getByLabelText('Name'), 'New');
-	await user.click(screen.getByRole('button', { name: 'Submit' }));
+	await user.click(screen.getByRole('button', { name: 'Create' }));
 	await waitFor(() => expect(held).toBe(false));
 	expect(onClose).toHaveBeenCalledTimes(1);
 });
@@ -115,7 +115,7 @@ it('a save that fails shows why, and can be tried again', async () => {
 	const onClose = open([NAME]);
 	await user.type(screen.getByLabelText('Name'), 'New');
 	for (let i = 1; i < 3; i++) {
-		await user.click(screen.getByRole('button', { name: 'Submit' }));
+		await user.click(screen.getByRole('button', { name: 'Create' }));
 		await waitFor(() => expect(requests).toHaveLength(i));
 		expect((await screen.findAllByRole('alert')).some(alert => alert.textContent?.includes('Boom'))).toBe(true);
 	}
@@ -165,7 +165,7 @@ describe('Reset', () => {
 		await user.click(screen.getByRole('button', { name: 'Reset' }));
 		expect(screen.queryByText(/x\.txt/)).toBeNull();
 		await user.type(screen.getByLabelText('Name'), 'a');
-		await user.click(screen.getByRole('button', { name: 'Submit' }));
+		await user.click(screen.getByRole('button', { name: 'Create' }));
 		await waitFor(() => expect(onClose).toHaveBeenCalled());
 		expect(requests.at(-1)!.body).not.toHaveProperty('f.key');
 	});

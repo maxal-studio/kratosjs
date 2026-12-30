@@ -41,6 +41,7 @@ export {
 	MISSING_CREDENTIALS,
 	assertPortableRoutePath,
 	adapterErrors,
+	isMalformedAddress,
 	bodyParserError,
 	buildErrorResponse,
 	codeForStatus,

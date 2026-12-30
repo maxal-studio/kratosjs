@@ -2,8 +2,9 @@
 
 ## 5.6.0 (unreleased)
 
-No action needed, but look at the first fix if a relation of yours has a `localKey` other than the id. The official plugins work
-unchanged; permissions 5.2.2 adds the fields of `view()` to its editor. Finding your way in a large admin, seven wishes of an app's
+**Update if some of your users may not see everything**: the first two fixes close ways around the rights of a role, which are in 5.5.0 and
+older too. Nothing in your code has to change for them, but look at the third fix if a relation of yours has a `localKey` other than the id.
+The official plugins work unchanged; permissions 5.2.2 adds the fields of `view()` to its editor. Finding your way in a large admin, seven wishes of an app's
 panel, and a check of the whole admin for ease of use: by keyboard, with a screen reader, in both themes, on a phone, in other
 languages.
 
@@ -47,6 +48,18 @@ Shop: { collapsed: false } } })` says which are closed at first. A closed group 
 
 ### Fixed
 
+- **Security: the schema of a page was given to users who may not open it.** The list answered 403, but the form and table schemas did not: they
+  told the names of columns, fields and actions, and the choices of filters and selects with `options(async …)`, which are often rows of
+  the database. Both answer 403 now, before anything is looked up. A user who may create records but not read them still gets the form.
+- **Security: a column hidden from a user could still be used to filter, sort and search**, which can give away its values. A filter, a
+  query-builder constraint or default rule, and the default sort of a hidden column are no longer offered to that user, and are refused or
+  ignored when sent: in lists, relations, exports and widgets, by any name of the field and through related records. The list
+  still opens in its default order, which the server applies itself. A shown column no longer searches in a hidden one, nor sorts by its
+  field. A related record in a row no longer carries the hidden field either (the salary of a `manager`) unless a column shows it there
+  (`manager.salary`), nor does a record's title. A column that you declare `.hidden()` and the hook takes away is no longer in the rows. A filter on a field that is not a column stays,
+  unless a hook hides the field in the form. Tabs stay as you wrote them, so check that none tells more than the user may
+  see. It concerns apps with the permissions plugin or a `tableSchemaFilter` hook of their own.
+- The search box is gone for a user who sees none of the columns it looks in; it found every row.
 - **A relation whose `localKey` is not the id listed the wrong records.** It filtered by the parent's id, while a record added there
   got the value of `localKey`. Both use the parent's value now, converted to the type of the foreign key.
 - **A relation's list left out the related table's own `queryBuilder()` rules.** They apply now, as in its own list: with a rule
@@ -65,6 +78,13 @@ Shop: { collapsed: false } } })` says which are closed at first. A closed group 
   a key now has no buttons.
 - **Fastify answered 414 to a key over 100 characters.** The limit is 2000 now. A key with `/`, `?` or `%` in it can be
   opened, on every adapter.
+- **A malformed address (`/orders/%zz`) was answered by the web framework, not the panel**: without the security headers, with the address
+  repeated or as an HTML page, and on Fastify also to clients outside `allowIps`; Koa passed the text on to the route. Every adapter answers 400
+  `bad_address` now, and Fastify 414 `address_too_long` to a key over the limit, in the form of every other error.
+- **"Discard your changes?" and other dangerous questions opened on the button that does it**, so Enter lost the input. They open on
+  "Cancel".
+- **The button of a form says "Create" or "Save"** instead of "Submit", and a message while typing names the field by its label, not by its key.
+- A record without actions has no empty bar above it.
 - **`Field.configureUsing` did not reach the forms of actions and page blocks.**
 - **Smaller things on record pages and lists**: long values break instead of leaving the drawer, a bar with many actions wraps, `false` shows
   "No" and 0 shows 0, a filter without `label()` has its column's label, a `data:image/…` value is shown as a picture (not an SVG), "No

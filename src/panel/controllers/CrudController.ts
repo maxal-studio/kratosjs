@@ -12,14 +12,14 @@ import {
 	handleError,
 } from '../../utils/panelHelpers';
 import { checkOperationAccess } from '../access';
+import { assertVisibleFilters, sentRows, visibleTable } from '../visibleTable';
 import { getPanelResource } from './utils';
 import {
 	applyUserFormSchema,
 	authorizeRecordIds,
-	fieldsHiddenFrom,
 	filterRecordFor,
 	recordColumns,
-	withoutFields,
+	recordTitleFor,
 } from '../recordAccess';
 import { SchemaValidator } from '../../validators/SchemaValidator';
 import { ROW_KEY, rowKeysFor } from '../rowKey';
@@ -28,6 +28,7 @@ import {
 	listSearch,
 	needsSearchAnswer,
 	sanitizeListQuery,
+	sortOf,
 	searchGiven,
 	withOwnRules,
 } from '../listQuery';
@@ -116,7 +117,7 @@ export class CrudController {
 
 			// One envelope for single-record answers: { data: record, message, metadata }; the
 			// title is computed from the stored row, the record leaves with the form's fields only
-			const recordTitle = shown ? registered.resourceClass.computeRecordTitle?.(shown) : undefined;
+			const recordTitle = await recordTitleFor(this.panel, registered, shown, req.authUser);
 			const record = resourceInstance.formFields(shown);
 			this.panel.invalidateNavigationBadges(registered.resourceClass.getSlug());
 			refreshBadges(reply, [registered.resourceClass.getSlug()]);
@@ -191,17 +192,18 @@ export class CrudController {
 					? ((await actionStatesFor(
 							conditionalRecordActions(
 								tableBuilder,
-								await this.visibleTable(registered, resourceInstance, authUser),
+								await visibleTable(this.panel, registered, resourceInstance.getTableSchema(), authUser),
 							),
 							[result],
 							authUser,
 						)) ?? [])
 					: [];
 
-			const columns =
+			const userTable =
 				shown === 'columns'
-					? recordColumns(await this.visibleTable(registered, resourceInstance, authUser))
+					? await visibleTable(this.panel, registered, resourceInstance.getTableSchema(), authUser)
 					: undefined;
+			const columns = userTable && recordColumns(userTable);
 			const links = columns && (await rowLinksFor(this.panel, registered, columns, [result], authUser));
 
 			// From here on the answer is built: masked fields hold their mask
@@ -221,13 +223,11 @@ export class CrudController {
 				? this.panel.media.transformFieldsToUrls(result, resourceInstance.getTableSchema(), 'table')
 				: this.panel.media.transformFieldsToUrls(result, resourceInstance.getFormSchema(), 'form'));
 
-			// The record's title, from the row without what this user sees nowhere
-			const unseen = await fieldsHiddenFrom(this.panel, registered, authUser);
-			const recordTitle = registered.resourceClass.computeRecordTitle?.(withoutFields(transformedResult, unseen));
+			const recordTitle = await recordTitleFor(this.panel, registered, transformedResult, authUser);
 
 			// Wrap response in data/metadata structure: only the fields (or columns) this user sees leave
 			const data = columns
-				? resourceInstance.tableColumns([transformedResult], columns)[0]
+				? sentRows(this.panel, registered, resourceInstance, [transformedResult], userTable!, columns)[0]
 				: resourceInstance.formFields(transformedResult);
 			reply.json({
 				data: links ? { ...data, [ROW_LINKS_KEY]: links[0] } : data,
@@ -259,14 +259,7 @@ export class CrudController {
 			const tableSchema = resourceInstance.getTableSchema();
 
 			// The table this user sees (filters and sorts are checked against it)
-			let filteredTableSchema = tableSchema;
-			if (this.panel.hooks.tableSchemaFilter) {
-				filteredTableSchema = await this.panel.hooks.tableSchemaFilter(
-					{ ...tableSchema },
-					registered.resourceClass.getSlug(),
-					req.authUser,
-				);
-			}
+			const filteredTableSchema = await visibleTable(this.panel, registered, tableSchema, req.authUser);
 
 			const params = this.buildListParams(req, tableSchema, filteredTableSchema);
 
@@ -334,7 +327,7 @@ export class CrudController {
 			}
 
 			// Only the table's columns leave (hooks, dataFilter and formatters saw the rows as loaded)
-			result.data = resourceInstance.tableColumns(result.data ?? [], filteredTableSchema);
+			result.data = sentRows(this.panel, registered, resourceInstance, result.data ?? [], filteredTableSchema);
 			if (actionStates || rowKeys || links) {
 				result.data = result.data.map((row: any, index: number) => ({
 					...row,
@@ -378,17 +371,11 @@ export class CrudController {
 
 			const resourceInstance = this.panel.createResourceInstance(registered);
 			const tableSchema = resourceInstance.getTableSchema();
-			let visibleSchema: any = {
+			const withWidgets: any = {
 				...tableSchema,
 				widgets: Array.from(resourceWidgets.values()).map(widget => widget.toJSON()),
 			};
-			if (this.panel.hooks.tableSchemaFilter) {
-				visibleSchema = await this.panel.hooks.tableSchemaFilter(
-					visibleSchema,
-					registered.resourceClass.getSlug(),
-					req.authUser,
-				);
-			}
+			const visibleSchema = await visibleTable(this.panel, registered, withWidgets, req.authUser);
 
 			const requested = Array.isArray(req.body?.names)
 				? new Set((req.body.names as unknown[]).filter((n): n is string => typeof n === 'string'))
@@ -428,13 +415,6 @@ export class CrudController {
 		}
 	}
 
-	/** The table this user sees: the resource's table after the panel's `tableSchemaFilter`. */
-	private async visibleTable(registered: any, resourceInstance: any, user: any): Promise<any> {
-		const schema = resourceInstance.getTableSchema();
-		if (!this.panel.hooks.tableSchemaFilter) return schema;
-		return this.panel.hooks.tableSchemaFilter({ ...schema }, registered.resourceClass.getSlug(), user);
-	}
-
 	/**
 	 * Build list query params from the request body, merging the table schema's
 	 * always-applied queryBuilder rules at the end (highest priority).
@@ -451,6 +431,7 @@ export class CrudController {
 		// none of them on a masked field
 		const query = sanitizeListQuery(this.panel.masking.table(registered, visibleSchema), req.body);
 		this.panel.masking.assertFilters(registered, query.filters);
+		assertVisibleFilters(this.panel, registered, tableSchema, visibleSchema, query.filters);
 		const finalQueryBuilders = withOwnRules(query.queryBuilders, tableSchema);
 
 		return {
@@ -460,8 +441,7 @@ export class CrudController {
 			// A column a plugin hides from this user is not searched, nor a masked one; and how
 			// each column matches (searchable({ mode }))
 			...listSearch(this.panel, registered, tableSchema, visibleSchema),
-			sort: query.sort,
-			sortDirection: query.sortDirection,
+			...sortOf(query, tableSchema),
 			filters: query.filters,
 			queryBuilders: Object.keys(finalQueryBuilders).length > 0 ? finalQueryBuilders : undefined,
 			populate: tableSchema.populate,
@@ -564,13 +544,7 @@ export class CrudController {
 			await this.assertActionsFresh(req, actionsNamed(this.panel.resourceTable(registered), actionName));
 
 			// The columns this user sees (a plugin may hide some): the only ones exported
-			const visibleSchema = this.panel.hooks.tableSchemaFilter
-				? await this.panel.hooks.tableSchemaFilter(
-						{ ...tableSchema },
-						registered.resourceClass.getSlug(),
-						authUser,
-					)
-				: tableSchema;
+			const visibleSchema = await visibleTable(this.panel, registered, tableSchema, authUser);
 
 			// Fetch rows: selected ids, or all rows matching the current query (capped).
 			let rows: any[];
@@ -649,7 +623,7 @@ export class CrudController {
 			}
 
 			// Only the visible columns leave (formatters above may read other fields)
-			rows = resourceInstance.tableColumns(rows, visibleSchema);
+			rows = sentRows(this.panel, registered, resourceInstance, rows, visibleSchema);
 
 			const { content, contentType, filename } = exporter(rows, visibleSchema.columns, {
 				resourceSlug: registered.resourceClass.getSlug(),
@@ -748,7 +722,7 @@ export class CrudController {
 
 			// One envelope for single-record answers: { data: record, message, metadata }; the
 			// title is computed from the stored row, the record leaves with the form's fields only
-			const recordTitle = shown ? registered.resourceClass.computeRecordTitle?.(shown) : undefined;
+			const recordTitle = await recordTitleFor(this.panel, registered, shown, req.authUser);
 			const record = resourceInstance.formFields(shown);
 			this.panel.invalidateNavigationBadges(registered.resourceClass.getSlug());
 			refreshBadges(reply, [registered.resourceClass.getSlug()]);
@@ -876,10 +850,12 @@ export class CrudController {
 
 			// The action must be one the table offers this user (row, bulk or header
 			// action, after the panel's tableSchemaFilter): a handler alone is not enough
-			let offered: any = resourceInstance.getTableSchema();
-			if (this.panel.hooks.tableSchemaFilter) {
-				offered = await this.panel.hooks.tableSchemaFilter({ ...offered }, slug, req.authUser);
-			}
+			const offered: any = await visibleTable(
+				this.panel,
+				registered,
+				resourceInstance.getTableSchema(),
+				req.authUser,
+			);
 			const definition = [
 				...(offered?.actions ?? []),
 				...(offered?.bulkActions ?? []),

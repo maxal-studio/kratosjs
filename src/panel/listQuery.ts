@@ -2,6 +2,8 @@ import type { TableBuilder } from '../tablebuilder/table/TableBuilder';
 import type { Panel } from '../Panel';
 import { BadRequestError } from '../http/HttpError';
 import { t } from '../i18n/serverT';
+import { hiddenFields } from './visibleTable';
+import { hiddenColumns } from '../validators/TableValidator';
 import { linkFields } from './cellLinks';
 import type { RegisteredResource } from './types';
 import type { SerializedTable } from '../tablebuilder/types';
@@ -143,7 +145,7 @@ function checkRules(name: string, rules: unknown, fields: Set<string>, depth = 0
  *   that filter's constraints. `__activeTab` (what 5.5 and older pages send) only when it
  *   equals the rules of one of the table's own tabs.
  * - `tab`: the key of the open tab, whose rules the server applies.
- * - `sort`: only a sortable column (else the table's default sort applies).
+ * - `sort`: only a sortable column or the default one (else {@link sortOf} the table applies).
  * - `page` from 1; `perPage` from 1 up to the largest page size the table offers
  *   (100 by default); `search` text up to 200 characters.
  * - Empty values are removed (Gamnoid #40): `''`, `null`, empty lists, the empty end of a
@@ -152,7 +154,7 @@ function checkRules(name: string, rules: unknown, fields: Set<string>, depth = 0
  *   applies strictly (an empty list matches nothing).
  *
  * An unknown filter or a value with operators answers 400. Pass the table schema
- * the user sees (after `tableSchemaFilter`), so hidden columns cannot be used.
+ * the user sees (`visibleTable`), so hidden columns cannot be used.
  */
 export function sanitizeListQuery(table: SerializedTable, body: Record<string, any> | undefined): ClientListQuery {
 	const input = body ?? {};
@@ -245,6 +247,15 @@ export function sanitizeListQuery(table: SerializedTable, body: Record<string, a
 	return out;
 }
 
+/** The sort a list request asked for, else the table's own `defaultSort()`. */
+export function sortOf(
+	query: ClientListQuery,
+	table: SerializedTable,
+): Pick<ClientListQuery, 'sort' | 'sortDirection'> {
+	if (query.sort) return { sort: query.sort, sortDirection: query.sortDirection };
+	return { sort: table.defaultSort?.column, sortDirection: table.defaultSort?.direction };
+}
+
 /** The rules of a list request with the table's own (`queryBuilder()`), which always apply. */
 export function withOwnRules(asked: Record<string, any[]> | undefined, tableSchema: any): Record<string, any[]> {
 	const own = tableSchema?.queryBuilder;
@@ -326,16 +337,13 @@ export function listSearch(
 	tableSchema: any,
 	visibleSchema: any,
 ): { searchFields?: string[]; searchModes?: Record<string, SearchMode> } {
-	const visible = new Set(((visibleSchema?.columns ?? []) as any[]).map(col => col.name));
-	const removed = new Set<string>();
-	for (const col of (tableSchema?.columns ?? []) as any[]) {
-		if (visible.has(col.name)) continue;
-		removed.add(col.name);
-		for (const field of col.searchColumns ?? []) removed.add(field);
-	}
 	const own = searchFieldsOf(tableSchema);
 	const base = own.length > 0 ? own : panel.getDefaultSearchableFields();
-	const fields = base.filter(field => !removed.has(field));
+	const hidden =
+		hiddenColumns(tableSchema, visibleSchema).length > 0
+			? hiddenFields(panel, registered, tableSchema, visibleSchema)
+			: undefined;
+	const fields = hidden ? base.filter(field => !hidden.has(field)) : base;
 	const search = panel.masking.search(registered, fields, searchModesOf(tableSchema));
 	return fields.length < base.length ? { searchFields: fields, ...search } : search;
 }

@@ -1,7 +1,7 @@
 import type { KratosRequest, KratosReply } from '../../http/types';
 import type { Panel } from '../../Panel';
 import type { RegisteredResource } from '../types';
-import { getFilteredCapabilities, isResourceAuthorized } from '../access';
+import { checkOperationAccess, getFilteredCapabilities, isResourceAuthorized } from '../access';
 import { sendError } from '../../http/errors';
 import { ForbiddenError } from '../../http/HttpError';
 import { t } from '../../i18n/serverT';
@@ -10,6 +10,7 @@ import { enrichFormSchemaRelationships } from '../enrichFormSchema';
 import type { SerializedForm } from '../../formbuilder/types';
 import type { SerializedTable } from '../../tablebuilder/types';
 import { recordColumns } from '../recordAccess';
+import { emptyTable, visibleTable } from '../visibleTable';
 import { getPanelResource } from './utils';
 import { actionsNamed, applyHeaderActionStates, inlineActionHandler, withoutWritingActions } from '../actionState';
 import { optionsContextOf, resolveActionForm, resolveTableOptions } from '../perRequestOptions';
@@ -32,6 +33,12 @@ export class SchemaController {
 		return name => !!handlers[name] || !!inlineActionHandler(actionsNamed(table, name));
 	}
 
+	/** The answer the resource's list gives to a user who may not read it. */
+	private async refuse(resource: RegisteredResource, req: KratosRequest, reply: KratosReply): Promise<void> {
+		const { message } = await checkOperationAccess(this.panel, resource, 'read', req.authUser);
+		sendError(reply, new ForbiddenError(message));
+	}
+
 	/**
 	 * Get form schema for a resource
 	 */
@@ -42,6 +49,12 @@ export class SchemaController {
 			sendError(reply, new ForbiddenError(t('core:access.resource_forbidden')));
 			return;
 		}
+		// What the user may do (includes plugin permissions). The form is for who writes with it or
+		// reads its records; nothing of it, nor its options, is for anyone else
+		const capabilities = await getFilteredCapabilities(this.panel, resource, req.authUser);
+		const { canView } = capabilities;
+		if (!canView && !capabilities.canCreate && !capabilities.canEdit) return this.refuse(resource, req, reply);
+
 		const resourceInstance = this.panel.createResourceInstance(resource);
 		let schema = resourceInstance.getFormSchema();
 		const hasHandler = this.handlerLookup(resource);
@@ -61,16 +74,9 @@ export class SchemaController {
 		}
 
 		// Apply table schema filter hook if registered (to filter actions consistently)
-		let userTable = tableSchema;
-		if (this.panel.hooks.tableSchemaFilter) {
-			userTable = await this.panel.hooks.tableSchemaFilter(
-				tableSchema,
-				resource.resourceClass.getSlug(),
-				req.authUser,
-			);
-			// Update form schema actions with filtered actions
-			schema.actions = userTable.actions;
-		}
+		// (a user who may only create has no records to run them on)
+		const userTable = canView ? await visibleTable(this.panel, resource, tableSchema, req.authUser) : emptyTable();
+		if (tableSchema.actions) schema.actions = userTable.actions;
 
 		// Apply form schema filter hook if registered
 		if (this.panel.hooks.formSchemaFilter) {
@@ -79,9 +85,6 @@ export class SchemaController {
 
 		// Resolve relationship resource slugs from entity metadata (e.g. post -> posts)
 		schema = enrichFormSchemaRelationships(this.panel, resource.resourceClass, schema);
-
-		// Get filtered capabilities (includes plugin permissions)
-		const capabilities = await getFilteredCapabilities(this.panel, resource, req.authUser);
 
 		// Actions that write are not offered to a user who cannot edit
 		if (!capabilities.canEdit && schema.actions) schema = withoutWritingActions(schema);
@@ -103,7 +106,7 @@ export class SchemaController {
 		schema = await this.panel.masking.describe(resource, schema, optionsContext);
 
 		// What the record's page shows, when it is not this form
-		const shown = this.panel.recordPageOf(resource);
+		const shown = canView ? this.panel.recordPageOf(resource) : undefined;
 		if (shown === 'view') {
 			schema = { ...schema, view: await this.viewSchema(resource, req) };
 		} else if (shown === 'columns') {
@@ -158,6 +161,14 @@ export class SchemaController {
 			sendError(reply, new ForbiddenError(t('core:access.resource_forbidden')));
 			return;
 		}
+		// What the user may do (includes plugin permissions). The table, with the options its filters
+		// look up, is for who may read the list; a page to create on is all that is left without it
+		const capabilities = await getFilteredCapabilities(this.panel, resource, req.authUser);
+		if (!capabilities.canView) {
+			if (!capabilities.canCreate) return this.refuse(resource, req, reply);
+			reply.json({ resource: resource.resourceClass.getSlug(), schema: emptyTable(), ...capabilities });
+			return;
+		}
 		const resourceInstance = this.panel.createResourceInstance(resource);
 
 		let schema = resourceInstance.getTableSchema();
@@ -194,12 +205,7 @@ export class SchemaController {
 		}
 
 		// Apply table schema filter hook if registered
-		if (this.panel.hooks.tableSchemaFilter) {
-			schema = await this.panel.hooks.tableSchemaFilter(schema, resource.resourceClass.getSlug(), req.authUser);
-		}
-
-		// Get filtered capabilities (includes plugin permissions)
-		const capabilities = await getFilteredCapabilities(this.panel, resource, req.authUser);
+		schema = await visibleTable(this.panel, resource, schema, req.authUser);
 
 		// No "View" where a record's page would be empty
 		if (capabilities.canView && !(await this.hasRecordPage(resource, schema, req))) capabilities.canView = false;

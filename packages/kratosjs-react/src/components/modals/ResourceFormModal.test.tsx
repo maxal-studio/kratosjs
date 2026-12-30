@@ -69,7 +69,7 @@ describe('ResourceFormModal', () => {
 		expect(screen.getByText('Create User')).toBeInTheDocument();
 
 		await user.type(screen.getByLabelText(/name/i), 'New');
-		await user.click(screen.getByRole('button', { name: /submit/i }));
+		await user.click(screen.getByRole('button', { name: 'Create' }));
 
 		await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(expect.objectContaining({ id: 9 })));
 		expect(onClose).toHaveBeenCalled();
@@ -136,7 +136,7 @@ describe('ResourceFormModal', () => {
 
 		await user.clear(input);
 		await user.type(input, 'Updated');
-		await user.click(screen.getByRole('button', { name: /submit/i }));
+		await user.click(screen.getByRole('button', { name: 'Save' }));
 
 		await waitFor(() => expect(onSuccess).toHaveBeenCalled());
 		const updateRequest = requests.find(r => r.url.includes('/users/update/7'));
@@ -151,7 +151,7 @@ describe('ResourceFormModal', () => {
 		const onClose = vi.fn();
 		renderModal({ onClose });
 
-		await user.click(screen.getByRole('button', { name: /submit/i }));
+		await user.click(screen.getByRole('button', { name: 'Create' }));
 		expect(await screen.findByText('Name already taken')).toBeInTheDocument();
 		expect(onClose).not.toHaveBeenCalled();
 	});
@@ -160,7 +160,7 @@ describe('ResourceFormModal', () => {
 		const user = userEvent.setup();
 		renderModal({ transformPayload: data => ({ ...data, parentId: 'p1' }) });
 
-		await user.click(screen.getByRole('button', { name: /submit/i }));
+		await user.click(screen.getByRole('button', { name: 'Create' }));
 		await waitFor(() => {
 			const createRequest = requests.find(r => r.method === 'POST' && r.url.endsWith('/users'));
 			expect(createRequest?.body).toMatchObject({ parentId: 'p1' });
@@ -174,7 +174,7 @@ describe('ResourceFormModal', () => {
 		renderModal({ mode: 'edit', recordId: 7 });
 
 		expect(await screen.findByText('Down 1')).toBeInTheDocument();
-		expect(screen.queryByRole('button', { name: /submit/i })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
 		await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
 		expect(await screen.findByText('Down 2')).toBeInTheDocument();
 	});

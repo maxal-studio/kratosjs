@@ -72,6 +72,9 @@ Since 4.0 the context also carries:
   and answer `panel.errorResponse(adapterErrors.ipNotAllowed(), req)` (`403 ip_not_allowed`)
   when it returns false. Core resolves the client from the socket address and
   `X-Forwarded-For` with `trustProxy`.
+- A malformed address (`/orders/%zz`), on a server the adapter owns: after the headers and `clientAllowed`,
+  `if (isMalformedAddress(url))` answer `panel.errorResponse(adapterErrors.badAddress(), req)` (`400 bad_address`). Frameworks have
+  answers of their own for it, some of them before any hook, without the headers.
 
 ### `registerRoute(route)`
 

@@ -24,6 +24,7 @@ import {
 	bodyParserError,
 	missingCredentialsResponse,
 	adapterErrors,
+	isMalformedAddress,
 	classifyRequestBody,
 	declaresBodyOver,
 	parseFormBody,
@@ -208,6 +209,14 @@ export class KoaAdapter extends KratosHttpAdapter {
 		if (this.ownsApp) {
 			this.app.use(async (ctx, next) => {
 				if (!this.admit(ctx)) return;
+				if (isMalformedAddress(ctx.req.url)) {
+					ctx.req.resume();
+					this.sendErrorResponse(
+						ctx,
+						this.panel.errorResponse(adapterErrors.badAddress(), toKratosRequest(ctx, this.panel)),
+					);
+					return;
+				}
 				try {
 					await next();
 				} catch (error) {

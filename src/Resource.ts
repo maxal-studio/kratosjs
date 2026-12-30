@@ -894,9 +894,13 @@ export class Resource {
 	 * A column that `visible` (the table after the panel's filter hook) lacks is not in them, also
 	 * when `extraFields` names it.
 	 */
-	tableColumns(rows: any[], visible: SerializedTable | undefined = this.tableSchema): any[] {
+	tableColumns(
+		rows: any[],
+		visible: SerializedTable | undefined = this.tableSchema,
+		hiddenNames: string[] = hiddenColumns(this.tableSchema, visible),
+	): any[] {
 		if (!this.tableSchema || !visible || rows.length === 0) return rows;
-		const hidden = new Set(hiddenColumns(this.tableSchema, visible));
+		const hidden = new Set(hiddenNames);
 		const extraFields = visible.extraFields?.filter(name => !hidden.has(name));
 		// A relation is sent as loaded (`populate()`): without what the hidden columns show of it
 		const paths = [...hidden].filter(name => name.includes('.')).map(name => name.split('.'));

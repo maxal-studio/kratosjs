@@ -59,6 +59,7 @@ pages[slug] = { access: boolean, blocks?: Record<blockIdentifier,'hidden'|'visib
 - Fields/columns/actions/widgets/export: denied unless granted.
 - **Allow-by-default exceptions:** tabs show all when `tabs` is unset; page blocks are visible unless their key is set to hidden/false; record keys that are not a form field or table column pass through unfiltered; system keys `_id, id, createdAt, updatedAt, __v` always pass.
 - `admin-roles` resource and `permissions` page: never granted to non-super-admins, whatever is saved; `filterRecords` also returns `[]` for `admin-roles` to them.
+- A role without `access`, and a user without a role, gets a table with nothing in it (`withoutContent`, 5.2.2: filters, tabs and default sort too, on any core). Filters and sort on a single hidden column are core's job (`visibleTable`, 5.6). Tests: `test/tableRights.test.ts`.
 
 ## Data filter (`filterRecords`, `src/permissionsHelper.ts:846-`)
 
@@ -137,7 +138,7 @@ Fresh auth (on by default, E2): `freshAuthMiddleware` (`:563-567`) puts core's `
 
 Peers: `@maxal_studio/kratosjs ^5.0.0`, `@maxal_studio/kratosjs-react ^5.0.0`, `@mikro-orm/core ^7.0.0`, `@mikro-orm/migrations ^7.0.0` (optional), `react ^19`, `react-hook-form ^7`. `@mikro-orm/migrations` is optional and only its types are imported: the migrations extend `src/migrations/sql/SqlMigration.ts` (test: `test/optionalMigrations.test.ts`).
 Uses core 5: `DataOperation`/`DataFilterDetails`, `panel.auth()` (`getGuardNames`, `getGuard`, `getUserSource`), `getRequestContext`, `panel.resourceTable`, `createResourceInstance(...).update`, `ConflictError`/`NotFoundError`/`BadRequestError`/`ForbiddenError` with `{ code }`, `sqlDialect`, `Plugin.boot()`, and `requireFreshAuth`.
-Tests use the installed copy in `node_modules/@maxal_studio/kratosjs`: install core's packed build (`npm pack` in core, then `npm install --no-save <tgz>` in the plugin), never `file:`.
+Tests use the installed copy in `node_modules/@maxal_studio/kratosjs`: install core's packed build (`npm pack` in core, then `npm install --no-save <tgz>` in the plugin), never `file:`. A clean clone builds with `npm ci && npm run build`: the lockfile holds the peers (all five plugins, since 2026-12-30; made with `npm install --package-lock-only --legacy-peer-deps=false`, npm leaves peers out with `legacy-peer-deps`).
 
 ## Build / test
 

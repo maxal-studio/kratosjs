@@ -113,6 +113,7 @@ export class FastifyAdapter extends KratosHttpAdapter {
 			options.app ??
 			fastify({
 				routerOptions: { maxParamLength: MAX_PARAM_LENGTH },
+				frameworkErrors: (error, request, reply) => this.answerFrameworkError(error, request, reply),
 				...(options.bodyLimit ? { bodyLimit: parseByteSize(options.bodyLimit) } : {}),
 			});
 	}
@@ -194,6 +195,21 @@ export class FastifyAdapter extends KratosHttpAdapter {
 			this.panel.errorResponse(adapterErrors.ipNotAllowed(), toKratosRequest(request, this.panel)),
 		);
 		return false;
+	}
+
+	/**
+	 * What Fastify refuses before any hook runs (an address it can't decode, a parameter over
+	 * {@link MAX_PARAM_LENGTH}): in the panel's error shape, with its headers and `allowIps`.
+	 */
+	private answerFrameworkError(error: { code?: string }, request: any, reply: any): void {
+		if (!this.admit(request, reply)) return;
+		const known =
+			error.code === 'FST_ERR_BAD_URL'
+				? adapterErrors.badAddress()
+				: error.code === 'FST_ERR_MAX_PARAM_LENGTH'
+					? adapterErrors.addressTooLong()
+					: error;
+		this.sendErrorResponse(reply, this.panel.errorResponse(known, toKratosRequest(request, this.panel)));
 	}
 
 	private sendErrorResponse(fastifyReply: FastifyReply, answer: ErrorResponse): void {

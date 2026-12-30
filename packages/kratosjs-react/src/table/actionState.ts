@@ -1,5 +1,5 @@
 /**
- * Per-record action state sent by the server (Gamnoid #7): list rows carry
+ * Per-record action state sent by the server: list rows carry
  * `__actions: { [name]: { visible, disabled } }` for the actions that have a `visible` or
  * `disabled` condition, a record answer asked with `?actions=1` carries it in
  * `metadata.actions`. Actions without an entry are shown and enabled. The server enforces

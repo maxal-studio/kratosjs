@@ -92,6 +92,7 @@ Per request, in reference-adapter order (`InMemoryHttpAdapter.ts:117-195, 292-34
 
 1. Security headers (`ctx.securityHeaders`, the API set) are set on the native response.
 2. `ctx.clientAllowed` → 403 `ip_not_allowed` (preflights, files and 404s included).
+    - Then `isMalformedAddress(url)` → 400 `bad_address` (5.6, a server the adapter owns), before anything decodes the path.
 3. CORS runs. An `OPTIONS` preflight is answered 204.
 4. Routes are matched in table order.
 5. `requiresCredentials` pre-check → 401 `missing_credentials`.

@@ -6,15 +6,17 @@ import type { Panel } from '../../Panel';
 import { SerializedRelation } from '../../resource/types';
 import { applyColumnFormatters, applyFieldFormatters } from '../../utils/dataFormatters';
 import { checkOperationAccess, getFilteredCapabilitiesBySlug } from '../access';
+import { assertVisibleFilters, sentRows, visibleTable } from '../visibleTable';
 import type { RegisteredResource } from '../types';
 import { getPanelResource } from './utils';
-import { applyUserFormSchema, filterRecordFor } from '../recordAccess';
+import { applyUserFormSchema, filterRecordFor, recordTitleFor } from '../recordAccess';
 import { ROW_KEY, rowKeysFor } from '../rowKey';
 import {
 	listedFields,
 	listSearch,
 	needsSearchAnswer,
 	sanitizeListQuery,
+	sortOf,
 	searchGiven,
 	withOwnRules,
 } from '../listQuery';
@@ -145,18 +147,13 @@ export class RelationController {
 			const tableSchema = relatedResourceInstance.getTableSchema();
 
 			// Only the filters, sorts and tabs the related table offers this user
-			const visibleSchema = this.panel.hooks.tableSchemaFilter
-				? await this.panel.hooks.tableSchemaFilter(
-						{ ...tableSchema },
-						relatedResource.resourceClass.getSlug(),
-						req.authUser,
-					)
-				: tableSchema;
+			const visibleSchema = await visibleTable(this.panel, relatedResource, tableSchema, req.authUser);
 			// (none of them on a masked field)
 			const { masking } = this.panel;
 			masking.assertGrouping(relatedResource, tableSchema.grouping);
 			const query = sanitizeListQuery(masking.table(relatedResource, visibleSchema), req.body);
 			masking.assertFilters(relatedResource, query.filters);
+			assertVisibleFilters(this.panel, relatedResource, tableSchema, visibleSchema, query.filters);
 
 			// A related table that requires a search reads nothing until one is given
 			if ((tableSchema.requireSearch || visibleSchema?.requireSearch) && !searchGiven(query)) {
@@ -173,8 +170,7 @@ export class RelationController {
 				search: query.search,
 				// Not in a column hidden from this user, nor in a masked one
 				...listSearch(this.panel, relatedResource, tableSchema, visibleSchema),
-				sort: query.sort,
-				sortDirection: query.sortDirection,
+				...sortOf(query, tableSchema),
 				filters: query.filters ?? {},
 				queryBuilders: withOwnRules(query.queryBuilders, tableSchema),
 				populate: tableSchema.populate,
@@ -233,7 +229,7 @@ export class RelationController {
 			}
 
 			// Only the related table's columns leave
-			result.data = relatedResourceInstance.tableColumns(result.data, visibleSchema);
+			result.data = sentRows(this.panel, relatedResource, relatedResourceInstance, result.data, visibleSchema);
 			if (actionStates || rowKeys || links) {
 				result.data = result.data.map((row: any, index: number) => ({
 					...row,
@@ -327,7 +323,7 @@ export class RelationController {
 			);
 
 			// The title from the stored row; the record leaves with the form's fields only
-			const recordTitle = relatedResource.resourceClass.computeRecordTitle?.(shown);
+			const recordTitle = await recordTitleFor(this.panel, relatedResource, shown, req.authUser);
 			const record = resourceInstance.formFields(shown);
 
 			// One envelope for single-record answers: { data: record, message, metadata }

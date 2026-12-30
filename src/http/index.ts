@@ -87,6 +87,7 @@ export { MemoryRateLimitStore, withMemoryFallback } from './rateLimit';
 export type { RateLimitStore, RateLimitEntry, LoginAttemptLimits } from './rateLimit';
 export {
 	adapterErrors,
+	isMalformedAddress,
 	bodyParserError,
 	buildErrorResponse,
 	codeForStatus,

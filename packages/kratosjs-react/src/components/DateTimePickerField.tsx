@@ -95,7 +95,7 @@ export function DateTimePickerField(props: FieldProps) {
 		setValue,
 	} = useFormContext();
 
-	const validation = useValidation(props.validation?.rules || [], props.operation, props.name);
+	const validation = useValidation(props.validation?.rules || [], props.operation, props.name, props.label);
 	const error = getFieldError(errors, props.name);
 	const hasError = !!error;
 	const a11y = useFieldA11y(props.name, {

@@ -120,7 +120,8 @@ every rule: `docs/plans/2026-12-23-background-jobs-plan.md` (section 5 overrides
 ## Tests
 
 - `test/jobs/storeContract.ts` + `store.{memory,sql,redis}.test.ts` (SQL: SQLite always,
-  PostgreSQL/MySQL with `TEST_POSTGRES_URL`/`TEST_MYSQL_URL`; Redis with `TEST_REDIS_URL`).
+  PostgreSQL/MySQL with `TEST_POSTGRES_URL`/`TEST_MYSQL_URL`; Redis with `TEST_REDIS_URL`). Each test file gets a
+  database of its own, `<name>_<file>` (`test/ownDatabase.setup.ts`), so the user in the URL must be allowed to create one.
 - `panel.worker.test.ts` (both drivers through a real panel), `schedules.clock.test.ts` (DST,
   clock jumps), `cron.test.ts`, `noJobs.test.ts`, `optionalRedis.test.ts`.
 - `processes.test.ts` (`TEST_JOBS_PROCESSES=1`): separate worker processes (fixture

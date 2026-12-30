@@ -3,11 +3,18 @@ import { ValidationError } from '../resource/types';
 import { formatValidationMessage } from '../validation/messages';
 import { readPath } from '../utils/readPath';
 
-/** The columns of a table that a user's version of it (the panel's `tableSchemaFilter`) does not show. */
+/**
+ * The columns of a table that the panel's `tableSchemaFilter` took away from a user, or marked
+ * `hidden`. A column the app itself declares `hidden()` counts when the hook takes it away: until
+ * then it is in the rows, only not on the screen.
+ */
 export function hiddenColumns(table: SerializedTable, visible: SerializedTable): string[] {
-	const shown = new Set((visible?.columns ?? []).filter(column => !column?.hidden).map(column => column.name));
+	const left = new Map((visible?.columns ?? []).map(column => [column?.name, column]));
 	return (table?.columns ?? [])
-		.filter(column => column?.name && !column.hidden && !shown.has(column.name))
+		.filter(column => {
+			const kept = left.get(column?.name);
+			return column?.name && (!kept || (!!kept.hidden && !column.hidden));
+		})
 		.map(column => column.name);
 }
 
