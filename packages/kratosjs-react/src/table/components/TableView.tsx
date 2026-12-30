@@ -4,7 +4,7 @@ import { TableHeader } from '../../components/table/TableHeader';
 import { TableRow } from '../../components/table/TableRow';
 import { Spinner } from '../../components/ui/Spinner';
 import { EmptyState } from '../../components/ui/EmptyState';
-import { ErrorAlert } from '../../components/ui/ErrorAlert';
+import { LoadError } from '../../components/ui/LoadError';
 import { useTableContext } from '../TableContext';
 import { rowKeyOf } from '../rowKey';
 import { TableQueryApi } from '../hooks/useTableQuery';
@@ -30,9 +30,11 @@ export function TableView({ query, embedded = false }: TableViewProps) {
 		isLoading,
 		needsSearch,
 		error,
-		setError,
+		onRetry,
 		selectedRows,
 		changedRows,
+		savingRows,
+		cellsAreEditable,
 		openActionsRowId,
 		onToggleActions,
 		onRowSelect,
@@ -53,12 +55,17 @@ export function TableView({ query, embedded = false }: TableViewProps) {
 	const handleSaveRow = useStableCallback(onSaveRow);
 	const handleResetRow = useStableCallback(onResetRow);
 
+	const selected = data.filter(row => selectedRows.has(rowKeyOf(row))).length;
 	const colSpan = visibleColumns.length + (schema.bulkActions?.length ? 1 : 0) + 1;
 
 	return (
 		<div className={cn(!embedded && 'overflow-hidden rounded-xl border border-border bg-surface')}>
 			<div className="w-full overflow-x-auto">
-				{error ? <ErrorAlert className="m-4" message={error} onDismiss={() => setError(null)} /> : null}
+				{error && !isLoading && (
+					<div className="p-4">
+						<LoadError message={error} onRetry={() => onRetry?.()} />
+					</div>
+				)}
 				<table className="w-full min-w-full" style={{ tableLayout: 'auto' }}>
 					<TableHeader
 						schema={schema}
@@ -66,8 +73,7 @@ export function TableView({ query, embedded = false }: TableViewProps) {
 						sortColumn={query.sortColumn}
 						sortDirection={query.sortDirection}
 						onSort={query.handleSort}
-						selectedRowsCount={selectedRows.size}
-						totalRows={data.length}
+						selection={selected === 0 ? 'none' : selected === data.length ? 'all' : 'some'}
 						onSelectAll={onSelectAll}
 					/>
 					<tbody>
@@ -77,7 +83,7 @@ export function TableView({ query, embedded = false }: TableViewProps) {
 									<Spinner label={translate('core:common.loading_ellipsis')} />
 								</td>
 							</tr>
-						) : data.length === 0 ? (
+						) : data.length === 0 && error ? null : data.length === 0 ? (
 							<tr>
 								<td colSpan={colSpan}>
 									{needsSearch ? (
@@ -88,7 +94,11 @@ export function TableView({ query, embedded = false }: TableViewProps) {
 									) : (
 										<EmptyState
 											title={translate('core:table.no_records')}
-											description={translate('core:table.no_records_hint')}
+											description={translate(
+												query.isFiltered
+													? 'core:table.no_records_hint'
+													: 'core:table.nothing_yet',
+											)}
 										/>
 									)}
 								</td>
@@ -107,6 +117,8 @@ export function TableView({ query, embedded = false }: TableViewProps) {
 										visibleColumns={visibleColumns}
 										isSelected={selectedRows.has(rowId)}
 										hasChanges={changedRows.has(rowId)}
+										isSaving={savingRows?.has(rowId) ?? false}
+										cellsAreEditable={cellsAreEditable}
 										isActionsOpen={openActionsRowId === rowId}
 										onRowSelect={handleRowSelect}
 										onCellChange={handleCellChange}

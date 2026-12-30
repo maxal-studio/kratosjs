@@ -96,6 +96,22 @@ function findSelectField(schema: any, name: string) {
 }
 
 describe('enrichFormSchemaRelationships', () => {
+	it('marks the date-time pickers of Date properties, not those of rows or text', () => {
+		const picker = (name: string) => ({ type: 'date-time-picker', name });
+		const schema: any = {
+			type: 'form',
+			components: [
+				{ type: 'section', schema: [picker('publishedAt')] },
+				picker('title'),
+				{ type: 'repeater', name: 'rows', childScope: 'array', schema: [picker('publishedAt')] },
+			],
+		};
+		enrichFormSchemaRelationships(panel, PostResource, schema);
+		expect(schema.components[0].schema[0].instant).toBe(true);
+		expect(schema.components[1].instant).toBeUndefined();
+		expect(schema.components[2].schema[0].instant).toBeUndefined();
+	});
+
 	it('resolves relationship.resource from entity metadata when schema lacks a slug', () => {
 		const schema = {
 			type: 'form',

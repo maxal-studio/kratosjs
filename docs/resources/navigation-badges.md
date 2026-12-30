@@ -4,7 +4,7 @@ title: Navigation Badges
 
 # Navigation Badges
 
-You can show a **badge** (e.g. a count or label) next to a resource or page in the sidebar. Badges are loaded from the **GET /meta/badges** endpoint and can include an optional **color**.
+You can show a **badge** (e.g. a count or label) next to a resource or page in the sidebar. Badges are loaded from the **GET /meta/badges** endpoint and can include an optional **color**. A closed group shows a dot for the badges inside (see [Navigation](./navigation.md)).
 
 ## Defining a badge on a resource
 
@@ -96,13 +96,42 @@ export class DashboardPage extends Page {
 ## How badges are loaded
 
 - **Initial load**: The admin panel fetches **/meta** and **/meta/badges** in parallel, then merges badge values (and colors) into the sidebar data.
-- **Refresh**: After create, update, delete, or an action that returns `refreshBadges: true`, the frontend refetches **/meta/badges** and updates the sidebar. You can also trigger a refresh by having the server send the **`X-KratosJs-Refresh-Badges`** response header.
+- **After a change**: After create, update, delete, or an action that returns `refreshBadges`, the admin asks for the badges again. From your own route, send the response header **`X-KratosJs-Refresh-Badges: true`**.
+- **When the user comes back**: Badges older than a minute are asked for again when the browser window or tab comes to the front.
+- **On a timer**, if you ask for it (see [Keeping badges up to date](#keeping-badges-up-to-date)).
 
 - **Only some badges**: `GET /meta/badges?resources=orders,users&pages=inbox` answers just those
   (an empty list, `pages=`, answers none of that kind).
 
+A badge that throws is left out and logged; the other badges are shown.
+
 Building the badge answer builds no form or table (only the navigation the user sees), and the
 badges run in parallel.
+
+## Keeping badges up to date
+
+For a panel that stays open all day, ask for the badges every few minutes:
+
+```typescript
+panel.navigation({ badgesEvery: 300 }); // seconds; from 30 up to a day
+```
+
+Only a page that can be seen asks. Such a request does not count as activity of the user: a session still ends after its idle time.
+
+An action can name the resources and pages whose badges it changed, so that only these are asked for:
+
+```typescript
+static actions(): Record<string, ActionHandler> {
+	return {
+		approve: async ({ records, em }) => {
+			// ...
+			return { message: 'Approved', refreshBadges: ['refunds', 'inbox'] };
+		},
+	};
+}
+```
+
+`refreshBadges: true` asks for all of them.
 
 ## Caching a badge
 
@@ -123,10 +152,11 @@ export class OrderResource extends BaseResource {
 
 A create, update or delete of that resource through the panel (also a relation record created
 under it) drops its cached badge at once, so the refresh after a save shows the new value; an
-action drops its resource's badge, or every cached badge when it returns `refreshBadges: true`.
+action drops its resource's badge, those it names in `refreshBadges`, or every cached badge when it returns `refreshBadges: true`.
 A badge that counts **other** resources' records follows their changes within its TTL; after
 writes your own code makes, call `panel.invalidateNavigationBadges(slug)` (or without a slug for
-all) when the badge must update at once. The cache is per server process.
+all) when the badge must update at once. The cache is per server process. With several of them, the user who made a change
+sees it at once whichever process answers next; other users see it within the TTL.
 
 No changes are required on the frontend for a new resource or page badge; defining **`getNavigationBadge()`** on the backend is enough.
 

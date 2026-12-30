@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import React from 'react';
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ResourceModalProvider } from '../contexts/ResourceModalContext';
+import { ConfirmProvider } from './ui/ConfirmDialog';
 import { ModalDrawer } from './ModalDrawer';
 
 // The backdrop is the transparent overlay behind the panel (aria-hidden). It is the
@@ -47,4 +48,58 @@ describe('ModalDrawer backdrop', () => {
 		expect(onClose).toHaveBeenCalledTimes(1);
 		expect(onCloseAll).not.toHaveBeenCalled();
 	});
+});
+
+describe('unsaved input', () => {
+	const show = (unsaved: boolean, onClose: () => void, onCloseAll?: () => void) =>
+		render(
+			<ConfirmProvider>
+				<ResourceModalProvider>
+					<ModalDrawer isOpen onClose={() => {}} title="Below" unsaved={unsaved}>
+						<div />
+					</ModalDrawer>
+					<ModalDrawer isOpen onClose={onClose} onCloseAll={onCloseAll} title="Top" depth={1}>
+						<button>inside</button>
+					</ModalDrawer>
+				</ResourceModalProvider>
+			</ConfirmProvider>,
+		);
+
+	it('is asked about before it is thrown away, only by what would close its drawer', async () => {
+		const [onClose, onCloseAll] = [vi.fn(), vi.fn()];
+		show(true, onClose, onCloseAll);
+		await userEvent.keyboard('{Escape}');
+		expect(onClose).toHaveBeenCalledTimes(1);
+
+		await userEvent.click(screen.getByRole('button', { name: /close all/i }));
+		await userEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+		expect(onCloseAll).not.toHaveBeenCalled();
+		await userEvent.click(screen.getByRole('button', { name: /close all/i }));
+		await userEvent.click(screen.getByRole('button', { name: 'Discard' }));
+		expect(onCloseAll).toHaveBeenCalledTimes(1);
+	});
+
+	it('is not asked about when there is none', async () => {
+		const onCloseAll = vi.fn();
+		show(false, vi.fn(), onCloseAll);
+		await userEvent.click(screen.getByRole('button', { name: /close all/i }));
+		expect(onCloseAll).toHaveBeenCalledTimes(1);
+	});
+});
+
+it('the page stays locked until the last drawer is closed', () => {
+	const drawers = (depths: number[]) => (
+		<ResourceModalProvider>
+			{depths.map(depth => (
+				<ModalDrawer key={depth} isOpen onClose={() => {}} title="Test" depth={depth}>
+					<div />
+				</ModalDrawer>
+			))}
+		</ResourceModalProvider>
+	);
+	const { rerender } = render(drawers([0, 1]));
+	rerender(drawers([0]));
+	expect(document.body.style.overflow).toBe('hidden');
+	rerender(drawers([]));
+	expect(document.body.style.overflow).toBe('');
 });

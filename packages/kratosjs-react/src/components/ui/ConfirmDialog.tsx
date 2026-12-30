@@ -1,7 +1,8 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { Button } from './Button';
 import { useEscape } from '../../hooks/useEscape';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { translate } from '../../i18n/activeLocale';
 
 export interface ConfirmOptions {
@@ -39,11 +40,8 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
 		[pending],
 	);
 
-	// Focus the confirm button and support Escape to cancel
-	useEffect(() => {
-		if (!pending) return;
-		confirmButtonRef.current?.focus();
-	}, [pending]);
+	const panel = useRef<HTMLDivElement>(null);
+	useFocusTrap(panel, pending !== null, () => confirmButtonRef.current);
 	useEscape(pending !== null, () => settle(false));
 
 	return (
@@ -53,16 +51,18 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
 				<div className="fixed inset-0 z-[90] flex items-center justify-center p-4">
 					<div className="absolute inset-0 bg-black/50" onClick={() => settle(false)} aria-hidden="true" />
 					<div
+						ref={panel}
+						tabIndex={-1}
 						role="alertdialog"
 						aria-modal="true"
 						aria-label={pending.title || translate('core:common.confirm')}
-						className="relative w-full max-w-md rounded-lg border border-border bg-raised p-6 shadow-soft-lg">
+						className="relative w-full max-w-md rounded-lg border border-border bg-raised p-6 shadow-soft-lg focus:outline-none">
 						<div className="flex items-start gap-4">
 							<div
 								className={
 									pending.danger
-										? 'flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-danger-soft text-danger'
-										: 'flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent'
+										? 'flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-danger-soft text-danger-text'
+										: 'flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent-text'
 								}>
 								<AlertTriangle className="h-5 w-5" />
 							</div>

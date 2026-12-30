@@ -1,9 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FormRenderer } from '../../FormRenderer';
+import { ApiError } from '../../api/http';
 import { authenticatedFetch } from '../../api/authenticatedFetch';
 import { handleRedirect } from '../../utils/redirectHandler';
 import { translate } from '../../i18n/activeLocale';
+import { ErrorAlert } from '../ui/ErrorAlert';
+import { Spinner } from '../ui/Spinner';
 import { BlockRenderer } from './BlockRenderer';
 
 export interface FormBlockRendererProps {
@@ -34,7 +37,7 @@ export function FormBlockRenderer({ block, apiBaseUrl }: FormBlockRendererProps)
 
 			try {
 				if (!apiBaseUrl) {
-					throw new Error('API base URL is required');
+					throw new Error(translate('core:error.connect'));
 				}
 
 				const dataUrl = `${apiBaseUrl}/${block.dataUrl}`;
@@ -52,7 +55,7 @@ export function FormBlockRenderer({ block, apiBaseUrl }: FormBlockRendererProps)
 
 				if (!response.ok) {
 					if (response.status === 401) {
-						setError('Unauthorized - Please login again');
+						setError(translate('core:error.session_expired'));
 						return;
 					}
 					const errorData = await response.json();
@@ -94,7 +97,7 @@ export function FormBlockRenderer({ block, apiBaseUrl }: FormBlockRendererProps)
 
 		try {
 			if (!apiBaseUrl) {
-				throw new Error('API base URL is required');
+				throw new Error(translate('core:error.connect'));
 			}
 
 			const submitUrl = block.submitUrl ? `${apiBaseUrl}/${block.submitUrl}` : `${apiBaseUrl}/submit`;
@@ -114,14 +117,12 @@ export function FormBlockRenderer({ block, apiBaseUrl }: FormBlockRendererProps)
 			const responseData = await response.json();
 
 			if (!response.ok) {
-				if (response.status === 401) {
-					setError('Unauthorized - Please login again');
-					return;
-				}
 				// Extract error message from backend response
-				const errorMsg = responseData.error || responseData.message || translate('core:error.submit_form');
-				setError(errorMsg);
-				return;
+				const errorMsg =
+					response.status === 401
+						? translate('core:error.session_expired')
+						: responseData.error || responseData.message || translate('core:error.submit_form');
+				throw new ApiError(errorMsg, response.status, responseData);
 			}
 
 			// Check for redirect before showing success message
@@ -139,22 +140,22 @@ export function FormBlockRenderer({ block, apiBaseUrl }: FormBlockRendererProps)
 			}
 		} catch (err: any) {
 			setError(err.message || translate('core:error.generic'));
+			// The form marks the field the error is about, and keeps its input as unsaved
+			throw err;
 		}
 	};
 
 	return (
 		<>
-			{error && <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 rounded">{error}</div>}
+			{error && <ErrorAlert className="mb-4" message={error} onDismiss={() => setError(null)} />}
 			{successMessage && (
-				<div className="mb-4 p-3 bg-green-50 border border-green-200 text-green-700 rounded">
+				<div
+					role="status"
+					className="mb-4 rounded-lg border border-success/30 bg-success-soft p-3 text-success-text">
 					{successMessage}
 				</div>
 			)}
-			{loading && (
-				<div className="mb-4 p-3 bg-accent-soft border border-accent/30 text-accent rounded">
-					Loading form data...
-				</div>
-			)}
+			{loading && <Spinner className="mb-4" label={translate('core:common.loading_ellipsis')} />}
 			{!loading && (
 				<FormRenderer
 					schema={block.form}

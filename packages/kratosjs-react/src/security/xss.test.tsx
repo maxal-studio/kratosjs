@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import React from 'react';
 import { render, screen, act, fireEvent } from '@testing-library/react';
 import { FormProvider, useForm } from 'react-hook-form';
+import { MemoryRouter } from 'react-router-dom';
+import { PanelMetadataProvider } from '../contexts/PanelMetadataContext';
 import { ResourceModalProvider } from '../contexts/ResourceModalContext';
 import { ModalDrawer } from '../components/ModalDrawer';
 import { GlobalSearch } from '../components/GlobalSearch';
@@ -53,15 +55,19 @@ describe('stored XSS: titles and labels render as text', () => {
 			},
 		]);
 		render(
-			<ResourceModalProvider>
-				<GlobalSearch apiBaseUrl="/api" />
-			</ResourceModalProvider>,
+			<MemoryRouter>
+				<PanelMetadataProvider resources={[]} pages={[]}>
+					<ResourceModalProvider>
+						<GlobalSearch apiBaseUrl="/api" />
+					</ResourceModalProvider>
+				</PanelMetadataProvider>
+			</MemoryRouter>,
 		);
 		act(() => {
 			fireEvent.keyDown(document, { key: 'k', metaKey: true });
 		});
 		const input = await screen.findByPlaceholderText(/search/i);
-		fireEvent.change(input, { target: { value: 'x' } });
+		fireEvent.change(input, { target: { value: 'xy' } });
 		await screen.findByText(PAYLOAD, {}, { timeout: 2000 });
 		expect(hasLiveHandler()).toBe(false);
 	});

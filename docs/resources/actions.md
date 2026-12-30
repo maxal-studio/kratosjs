@@ -299,7 +299,7 @@ Action handlers return (every field is optional; returning nothing is a success)
 	success?: boolean; // false answers 400 with `message`
 	message?: string;
 	data?: any;
-	refreshBadges?: boolean; // refetch the navigation badges
+	refreshBadges?: boolean | string[]; // refetch the navigation badges: all, or those of these resources and pages
 	download?: { filename: string; contentType?: string; body: Buffer | Uint8Array | string };
 }
 ```

@@ -5,7 +5,7 @@ import { rowKeyOf } from '../../table/rowKey';
 import { cn } from '../../utils/classNames';
 import { Spinner } from '../ui/Spinner';
 import { EmptyState } from '../ui/EmptyState';
-import { ErrorAlert } from '../ui/ErrorAlert';
+import { LoadError } from '../ui/LoadError';
 import { translate } from '../../i18n/activeLocale';
 
 interface GridViewProps {
@@ -14,6 +14,9 @@ interface GridViewProps {
 	visibleColumns: any[];
 	selectedRows: Set<any>;
 	changedRows: Map<any, any>;
+	savingRows: Set<any>;
+	/** Whether editable columns take input here (default); else they show their value */
+	cellsAreEditable?: boolean;
 	openActionsRowId: any;
 	onRowSelect: (rowId: any) => void;
 	onCellChange: (rowId: any, columnName: string, value: any) => void;
@@ -25,6 +28,9 @@ interface GridViewProps {
 	/** The table requires a search and none is given yet (`requireSearch()`) */
 	needsSearch?: boolean;
 	error: string | null;
+	onRetry: () => void;
+	/** Whether a search, filter or tab leaves rows out */
+	isFiltered: boolean;
 	visibleActions: any[];
 	/** When true, loading/empty/error states omit outer card wrapper. */
 	embedded?: boolean;
@@ -36,6 +42,8 @@ export function GridView({
 	visibleColumns,
 	selectedRows,
 	changedRows,
+	savingRows,
+	cellsAreEditable,
 	openActionsRowId,
 	onRowSelect,
 	onCellChange,
@@ -46,6 +54,8 @@ export function GridView({
 	isLoading,
 	needsSearch = false,
 	error,
+	onRetry,
+	isFiltered,
 	visibleActions,
 	embedded = false,
 }: GridViewProps) {
@@ -85,58 +95,68 @@ export function GridView({
 		);
 	}
 
-	if (error) {
-		return (
-			<div className={embedded ? 'p-4' : 'rounded-xl border border-border bg-surface p-4'}>
-				<ErrorAlert message={error} />
-			</div>
-		);
-	}
+	const loadError = error && (
+		<div className={embedded ? 'p-4' : 'rounded-xl border border-border bg-surface p-4'}>
+			<LoadError message={error} onRetry={onRetry} />
+		</div>
+	);
 
 	if (data.length === 0) {
+		if (loadError) return loadError;
 		return (
 			<div className={stateWrapper}>
 				<EmptyState
 					title={translate(needsSearch ? 'core:table.needs_search' : 'core:table.no_records')}
-					description={translate(needsSearch ? 'core:table.needs_search_hint' : 'core:table.no_records_hint')}
+					description={translate(
+						needsSearch
+							? 'core:table.needs_search_hint'
+							: isFiltered
+								? 'core:table.no_records_hint'
+								: 'core:table.nothing_yet',
+					)}
 				/>
 			</div>
 		);
 	}
 
 	return (
-		<div className={cn(gridClasses, embedded && 'p-4')}>
-			{data.map((row, rowIndex) => {
-				const rowId = rowKeyOf(row) || rowIndex;
-				const hasChanges = changedRows.has(rowId);
-				const isSelected = selectedRows.has(rowId);
+		<>
+			{loadError}
+			<div className={cn(gridClasses, embedded && 'p-4')}>
+				{data.map((row, rowIndex) => {
+					const rowId = rowKeyOf(row) || rowIndex;
+					const hasChanges = changedRows.has(rowId);
+					const isSelected = selectedRows.has(rowId);
 
-				const filteredSchema = {
-					...schema,
-					actions: visibleActions,
-				};
+					const filteredSchema = {
+						...schema,
+						actions: visibleActions,
+					};
 
-				return (
-					<GridCard
-						key={rowId}
-						schema={filteredSchema}
-						row={row}
-						rowIndex={rowIndex}
-						totalRows={data.length}
-						rowId={rowId}
-						visibleColumns={visibleColumns}
-						isSelected={isSelected}
-						hasChanges={hasChanges}
-						openActionsRowId={openActionsRowId}
-						onRowSelect={onRowSelect}
-						onCellChange={onCellChange}
-						onRowAction={onRowAction}
-						onSaveRow={onSaveRow}
-						onResetRow={onResetRow}
-						onToggleActions={onToggleActions}
-					/>
-				);
-			})}
-		</div>
+					return (
+						<GridCard
+							key={rowId}
+							schema={filteredSchema}
+							row={row}
+							rowIndex={rowIndex}
+							totalRows={data.length}
+							rowId={rowId}
+							visibleColumns={visibleColumns}
+							isSelected={isSelected}
+							hasChanges={hasChanges}
+							isSaving={savingRows.has(rowId)}
+							cellsAreEditable={cellsAreEditable}
+							openActionsRowId={openActionsRowId}
+							onRowSelect={onRowSelect}
+							onCellChange={onCellChange}
+							onRowAction={onRowAction}
+							onSaveRow={onSaveRow}
+							onResetRow={onResetRow}
+							onToggleActions={onToggleActions}
+						/>
+					);
+				})}
+			</div>
+		</>
 	);
 }

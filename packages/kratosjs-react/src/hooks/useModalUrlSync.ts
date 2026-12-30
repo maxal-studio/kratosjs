@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { ModalState } from '../contexts/ResourceModalContext';
 import { buildModalPath } from '../utils/modalUrl';
+import { recordState, writeOpened } from '../navigation/leaveDrawers';
 import { withPanelBase, stripPanelBase } from '../utils/panelPath';
 
 /**
@@ -8,10 +9,10 @@ import { withPanelBase, stripPanelBase } from '../utils/panelPath';
  *
  * The modal stack is the single source of truth for the URL while modals are open.
  * Whenever the stack grows (or its top changes at the same depth) this writes the
- * matching URL with `history.replaceState` — never React Router `navigate()`, so the
- * mounted page is not remounted and the browser does not redirect. `replaceState`
- * means opening a modal does not add a history entry (Back exits the panel), matching
- * the existing breadcrumb/close behaviour.
+ * matching URL to the browser's history — never with React Router `navigate()`, so the
+ * mounted page is not remounted and the browser does not redirect. The first drawer opened
+ * on a page gets an entry of its own, so Back closes it (`useBackClosesDrawers`); the ones
+ * above it replace that entry.
  *
  * Stack *shrink* is intentionally ignored: the close handlers in `AdminPanel` already
  * restore the URL on close (including cross-resource `originUrl`), so reacting here too
@@ -37,7 +38,8 @@ export function useModalUrlSync(modalStack: ModalState[]): void {
 		// window.location does not), then write the panel-path-prefixed URL.
 		const current = stripPanelBase(window.location.pathname) + window.location.search;
 		if (current !== target) {
-			window.history.replaceState(null, '', withPanelBase(target));
+			if (prev === 0) writeOpened(target);
+			else window.history.replaceState(recordState(), '', withPanelBase(target));
 		}
 	}, [modalStack]);
 }

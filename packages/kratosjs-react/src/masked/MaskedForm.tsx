@@ -11,7 +11,7 @@ export interface MaskedFormState {
 	setChanging: (name: string, changing: boolean) => void;
 }
 
-/** Kept by the form, not by each field: a field in a closed section or a hidden one is not mounted. */
+/** Kept by the form, not by each field: a hidden field is not mounted. */
 export const MaskedFormContext = createContext<MaskedFormState>({
 	masks: {},
 	changing: new Set(),

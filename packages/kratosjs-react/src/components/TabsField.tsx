@@ -1,6 +1,8 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useId, useState, useMemo } from 'react';
 import { useFormContext, FieldErrors, useWatch } from 'react-hook-form';
-import { getFieldError } from '../utils/fieldErrors';
+import { hasErrorIn } from '../utils/fieldErrors';
+import { tabListKeys } from '../utils/tabListKeys';
+import { useFailedSubmit } from '../hooks/useFailedSubmit';
 import { FieldProps } from '../types';
 import { FieldRenderer } from '../FieldRenderer';
 import { Icon } from './utils/Icon';
@@ -8,7 +10,7 @@ import { getFieldLayoutClasses } from './utils/layoutHelpers';
 import { cn } from '../utils/classNames';
 import { SerializedComponent } from '@maxal_studio/kratosjs';
 import { evaluateCondition } from '../runtime/conditions';
-import { getChildComponents, isArrayScope, isLayout, someComponent } from '../runtime/formTraversal';
+import { getChildComponents, isArrayScope, isLayout } from '../runtime/formTraversal';
 import { overlayRow, rowFieldNames } from '../runtime/valueScope';
 import { translate } from '../i18n/activeLocale';
 import { useMaskedForm, withMasks } from '../masked/MaskedForm';
@@ -16,39 +18,13 @@ import { useMaskedForm, withMasks } from '../masked/MaskedForm';
 const isEmptyValue = (value: any): boolean => value === undefined || value === null || value === '';
 
 /**
- * Recursively check if a component or its nested components have validation errors.
- * Generic over the children contract — works for any container, including plugins.
- */
-function hasComponentErrors(component: SerializedComponent, errors: FieldErrors): boolean {
-	return someComponent(component, node => {
-		if (!node.name) return false;
-		const fieldError: any = getFieldError(errors, node.name as string);
-		if (!fieldError) return false;
-
-		// Array-scope containers (repeaters): the array itself or any item may have errors.
-		if (isArrayScope(node)) {
-			if (Array.isArray(fieldError)) {
-				return fieldError.some(itemErrors => itemErrors && Object.keys(itemErrors).length > 0);
-			}
-			return Object.keys(fieldError).length > 0;
-		}
-
-		// Ignore pure "required" errors here; required-emptiness is handled separately
-		// (based on current values) so a filled field doesn't keep its tab marked.
-		return fieldError.type !== 'required';
-	});
-}
-
-/**
- * Check if a tab has any validation errors in its schema
+ * Check if a tab has validation errors to mark it for. Not `required` ones: those are read from
+ * the current values, so that a filled field doesn't keep its tab marked.
  */
 function hasTabErrors(tabSchema: SerializedComponent[], errors: FieldErrors): boolean {
-	return tabSchema.some(component => hasComponentErrors(component, errors));
+	return hasErrorIn(tabSchema, errors, error => error.type !== 'required');
 }
 
-/**
- * Check if a component is required
- */
 /**
  * Check if a component is required, evaluating conditional required logic
  */
@@ -159,6 +135,7 @@ export function TabsField({
 	operation?: 'create' | 'edit' | 'view';
 }) {
 	const [activeTab, setActiveTab] = useState(defaultTab);
+	const id = useId();
 	const isViewMode = mode === 'view';
 
 	// Inherit API configuration from parent so nested fields (e.g. FileUpload) work inside tabs
@@ -229,19 +206,11 @@ export function TabsField({
 		return requiredTabs;
 	}, [tabs, formValues, isViewMode, operation]);
 
-	// Auto-open the first tab with validation errors — exactly ONCE per submit attempt.
-	// Keying on submitCount (not activeTab/errors) means the jump happens when the user
-	// submits and never again, so manual navigation afterwards is never hijacked.
-	const lastHandledSubmit = useRef(0);
-	useEffect(() => {
-		if (isViewMode || submitCount === 0 || submitCount === lastHandledSubmit.current) return;
-		lastHandledSubmit.current = submitCount;
-
-		const firstErrorTab = tabs.findIndex((_tab, index) => tabsWithErrors.has(index));
-		if (firstErrorTab !== -1) {
-			setActiveTab(firstErrorTab);
-		}
-	}, [submitCount, tabs, tabsWithErrors, isViewMode]);
+	// A failed submit opens the first tab with an error, once: the user can move on from there
+	useFailedSubmit(formContext, submitErrors => {
+		const firstErrorTab = tabs.findIndex(tab => hasErrorIn(tab.schema, submitErrors));
+		if (firstErrorTab !== -1) setActiveTab(firstErrorTab);
+	});
 
 	// In view mode, use _recordData if provided, otherwise use value
 	const recordData = mode === 'view' && _recordData ? _recordData : value || {};
@@ -253,39 +222,61 @@ export function TabsField({
 		return null;
 	}
 
+	const tabHeaders = (
+		<div
+			role="tablist"
+			onKeyDown={tabListKeys}
+			className="flex border-b border-border mb-4 overflow-x-auto overflow-y-hidden">
+			{tabs.map((tab, index) => {
+				// Only flag tabs after a submit attempt, so the indicator reflects a real
+				// failed validation rather than nagging while the user is still filling in.
+				const showIndicator = hasSubmitted && (tabsWithErrors.has(index) || tabsWithRequiredEmpty.has(index));
+				const isActive = activeTab === index;
+				return (
+					<button
+						key={index}
+						type="button"
+						role="tab"
+						id={`${id}tab${index}`}
+						aria-selected={isActive}
+						aria-controls={isActive || !isViewMode ? `${id}panel${index}` : undefined}
+						tabIndex={isActive ? 0 : -1}
+						onClick={() => setActiveTab(index)}
+						className={cn(
+							'px-4 py-2 font-medium text-sm transition-colors whitespace-nowrap',
+							'border-b-2 -mb-px',
+							'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+							isActive
+								? 'border-accent text-accent-text'
+								: 'border-transparent text-fg-secondary hover:text-fg',
+							showIndicator && !isActive && 'text-danger-text',
+						)}>
+						<span className="inline-flex items-center gap-2">
+							{tab.icon && <Icon name={tab.icon} className="w-4 h-4" />}
+							{tab.label}
+							{showIndicator && (
+								<span
+									role="img"
+									className="ml-1 w-2 h-2 rounded-full bg-danger"
+									aria-label={translate('core:a11y.tab_errors')}
+								/>
+							)}
+						</span>
+					</button>
+				);
+			})}
+		</div>
+	);
+
 	// In view mode, show tabs (read-only but can switch tabs)
 	if (isViewMode) {
 		return (
 			<div className="mb-6">
-				{description && <p className="mb-4 text-sm text-gray-600 dark:text-gray-400">{description}</p>}
+				{description && <p className="mb-4 text-sm text-fg-secondary">{description}</p>}
 
-				{/* Tab Headers */}
-				<div className="flex border-b border-gray-200 dark:border-gray-700 mb-4 overflow-x-auto">
-					{tabs.map((tab, index) => (
-						<button
-							key={index}
-							type="button"
-							onClick={() => setActiveTab(index)}
-							className={cn(
-								'px-4 py-2 font-medium text-sm whitespace-nowrap',
-								'border-b-2 -mb-px',
-								'focus:none',
-								activeTab === index
-									? 'border-accent text-accent'
-									: 'border-transparent text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200',
-							)}
-							aria-selected={activeTab === index}
-							role="tab">
-							<span className="inline-flex items-center gap-2">
-								{tab.icon && <Icon name={tab.icon} className="w-4 h-4" />}
-								{tab.label}
-							</span>
-						</button>
-					))}
-				</div>
+				{tabHeaders}
 
-				{/* Tab Content */}
-				<div>
+				<div role="tabpanel" id={`${id}panel${activeTab}`} aria-labelledby={`${id}tab${activeTab}`}>
 					{tabs[activeTab] && (
 						<div className={fieldLayoutClasses}>
 							{tabs[activeTab].schema?.map((field: any, fieldIndex: number) => {
@@ -330,55 +321,18 @@ export function TabsField({
 	// Render all tabs but hide inactive ones so React Hook Form can validate them
 	return (
 		<div className="my-6">
-			{description && <p className="mb-4 text-sm text-gray-600 dark:text-gray-400">{description}</p>}
+			{description && <p className="mb-4 text-sm text-fg-secondary">{description}</p>}
 
-			{/* Tab Headers */}
-			<div className="flex border-b border-gray-200 dark:border-gray-700 mb-4 overflow-x-auto">
-				{tabs.map((tab, index) => {
-					// Only flag tabs after a submit attempt, so the indicator reflects a real
-					// failed validation rather than nagging while the user is still filling in.
-					const showIndicator =
-						hasSubmitted && (tabsWithErrors.has(index) || tabsWithRequiredEmpty.has(index));
-					return (
-						<button
-							key={index}
-							type="button"
-							onClick={() => setActiveTab(index)}
-							disabled={disabled}
-							className={cn(
-								'px-4 py-2 font-medium text-sm transition-colors whitespace-nowrap relative',
-								'border-b-2 -mb-px',
-								'focus:none',
-								disabled && 'opacity-60 cursor-not-allowed',
-								activeTab === index
-									? 'border-accent text-accent '
-									: 'border-transparent text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200',
-								showIndicator && activeTab !== index && 'text-red-600 dark:text-red-400',
-							)}
-							aria-selected={activeTab === index}
-							role="tab">
-							<span className="inline-flex items-center gap-2">
-								{tab.icon && <Icon name={tab.icon} className="w-4 h-4" />}
-								{tab.label}
-								{showIndicator && (
-									<span
-										className="ml-1 w-2 h-2 rounded-full bg-red-500 dark:bg-red-400"
-										aria-label={translate('core:a11y.tab_errors')}
-									/>
-								)}
-							</span>
-						</button>
-					);
-				})}
-			</div>
+			{tabHeaders}
 
 			{/* Tab Content - Render all tabs but hide inactive ones for validation */}
 			{tabs.map((tab, tabIndex) => (
 				<div
 					key={tabIndex}
 					role="tabpanel"
-					aria-labelledby={`tab-${tabIndex}`}
-					className={activeTab === tabIndex ? '' : 'hidden'}>
+					id={`${id}panel${tabIndex}`}
+					aria-labelledby={`${id}tab${tabIndex}`}
+					hidden={activeTab !== tabIndex}>
 					<div className={fieldLayoutClasses}>
 						{editTabFields[tabIndex]?.map((nestedField: any, fieldIndex: number) => {
 							return (

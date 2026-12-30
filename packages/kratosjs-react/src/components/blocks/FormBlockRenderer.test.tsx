@@ -48,4 +48,20 @@ describe('FormBlockRenderer', () => {
 		expect(screen.getByText('Accounts')).toBeInTheDocument();
 		expect(screen.getByText('7')).toBeInTheDocument();
 	});
+
+	it('says why a submit was refused, and marks the field', async () => {
+		mockFetch([{ match: '/submit', status: 400, body: { message: 'No such account', field: 'email' } }]);
+		const block = {
+			type: 'form',
+			form: { type: 'form', components: [{ type: 'text-input', name: 'email', label: 'Email' }] },
+		};
+		render(
+			<MemoryRouter>
+				<FormBlockRenderer block={block} apiBaseUrl={API} />
+			</MemoryRouter>,
+		);
+		await userEvent.click(screen.getByRole('button', { name: /submit/i }));
+		await waitFor(() => expect(screen.getByLabelText(/email/i)).toHaveAccessibleDescription('No such account'));
+		expect(screen.getByRole('alert')).toHaveTextContent('No such account');
+	});
 });

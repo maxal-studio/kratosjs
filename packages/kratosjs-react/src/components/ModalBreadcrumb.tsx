@@ -3,8 +3,10 @@ import { ChevronRight, Loader2 } from 'lucide-react';
 import { useResourceModal, ModalState } from '../contexts/ResourceModalContext';
 import { cn } from '../utils/classNames';
 import { buildModalPath } from '../utils/modalUrl';
+import { recordState } from '../navigation/leaveDrawers';
 import { withPanelBase } from '../utils/panelPath';
 import { pillTabClass } from './ui/PillButton';
+import { useLeaveUnsaved } from '../hooks/useUnsavedChanges';
 import { translate } from '../i18n/activeLocale';
 
 function getModalKey(modal: ModalState): string {
@@ -16,6 +18,7 @@ function getModalKey(modal: ModalState): string {
  */
 export function ModalBreadcrumb() {
 	const { modalStack, modalTitles, closeModal } = useResourceModal();
+	const leave = useLeaveUnsaved();
 
 	if (modalStack.length <= 1) {
 		return null;
@@ -30,7 +33,7 @@ export function ModalBreadcrumb() {
 		const target = modalStack[targetIndex];
 		// action modals have no routable path — fall back to the record they act on.
 		const targetPath = buildModalPath(target) ?? `/${target.resource}/${target.recordId || ''}`;
-		window.history.replaceState(null, '', withPanelBase(targetPath));
+		window.history.replaceState(recordState(), '', withPanelBase(targetPath));
 	};
 
 	return (
@@ -49,7 +52,7 @@ export function ModalBreadcrumb() {
 						<React.Fragment key={modalKey}>
 							<button
 								type="button"
-								onClick={() => !isLast && handleBreadcrumbClick(index)}
+								onClick={() => !isLast && leave(index + 1, () => handleBreadcrumbClick(index))}
 								disabled={isLast}
 								className={cn(
 									pillTabClass(isLast),

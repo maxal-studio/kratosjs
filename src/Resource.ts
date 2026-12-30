@@ -731,6 +731,7 @@ export class Resource {
 				{
 					...((ctx.input.params || params) as RelationQueryParams),
 					parentId: params.parentId,
+					parentValue: params.parentValue,
 					relation: params.relation,
 				},
 				await this.operationScope('listRelated', ctx),

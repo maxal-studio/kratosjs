@@ -7,6 +7,7 @@ import { sameApiBaseUrl } from '../api/csrf';
 import { useAuthChallengeRegistry } from '../contexts/AuthChallengeRegistryContext';
 import { Button, Input, Label, ErrorAlert } from '../components/ui';
 import { useEscape } from '../hooks/useEscape';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 import { useTranslation } from '../i18n/useTranslation';
 
 interface Pending extends FreshAuthRequest {
@@ -86,7 +87,9 @@ export function FreshAuthDialog({ apiBaseUrl, methods, onDone }: FreshAuthDialog
 	const [secret, setSecret] = useState('');
 	const [codeSent, setCodeSent] = useState(false);
 
+	const panel = useRef<HTMLDivElement>(null);
 	useEscape(true, () => onDone(false));
+	useFocusTrap(panel, true);
 
 	const choose = (method: ConfirmMethodInfo) => {
 		setSelected(method);
@@ -148,12 +151,14 @@ export function FreshAuthDialog({ apiBaseUrl, methods, onDone }: FreshAuthDialog
 		<div className="fixed inset-0 z-[95] flex items-center justify-center p-4">
 			<div className="absolute inset-0 bg-black/50" onClick={() => onDone(false)} aria-hidden="true" />
 			<div
+				ref={panel}
+				tabIndex={-1}
 				role="dialog"
 				aria-modal="true"
 				aria-label={t('core:auth.confirm_title')}
-				className="relative w-full max-w-md rounded-lg border border-border bg-raised p-6 shadow-soft-lg">
+				className="focus:outline-none relative w-full max-w-md rounded-lg border border-border bg-raised p-6 shadow-soft-lg">
 				<div className="mb-4 flex items-start gap-4">
-					<div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">
+					<div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent-text">
 						<ShieldCheck className="h-5 w-5" />
 					</div>
 					<div className="min-w-0 flex-1">

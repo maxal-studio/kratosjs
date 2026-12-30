@@ -36,6 +36,7 @@ const sidebar: DefaultTheme.Sidebar = [
 			{ text: 'Masked Fields', link: '/resources/masked-fields' },
 			{ text: 'Widgets', link: '/resources/widgets' },
 			{ text: 'Custom Widgets', link: '/resources/custom-widgets' },
+			{ text: 'Navigation', link: '/resources/navigation' },
 			{ text: 'Navigation Badges', link: '/resources/navigation-badges' },
 		],
 	},

@@ -24,6 +24,7 @@ CustomFilter.make('customFilter')
 - `label(text: Resolvable<string>)`: Sets the filter label.
 - `component(component: string)`: Sets the custom React component name to render.
 - `componentProps(props: Record<string, any>)`: Sets props to pass to the custom component.
+- `inUrl(condition = true)`: Keeps the filter's value in the list page's address (see [Filters](./filters.md#filters-in-the-address)). Off by default; the value must be a text, a list of texts or `{ from, to }`.
 
 ## Usage
 

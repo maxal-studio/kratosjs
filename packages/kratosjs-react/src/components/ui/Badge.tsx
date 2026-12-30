@@ -9,10 +9,10 @@ export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
 
 const VARIANT_CLASSES: Record<BadgeVariant, string> = {
 	neutral: 'bg-muted text-fg-secondary',
-	accent: 'bg-accent-soft text-accent',
-	success: 'bg-success-soft text-success',
-	danger: 'bg-danger-soft text-danger',
-	warning: 'bg-warning-soft text-warning',
+	accent: 'bg-accent-soft text-accent-text',
+	success: 'bg-success-soft text-success-text',
+	danger: 'bg-danger-soft text-danger-text',
+	warning: 'bg-warning-soft text-warning-text',
 };
 
 export function Badge({ variant = 'neutral', className, children, ...rest }: BadgeProps) {

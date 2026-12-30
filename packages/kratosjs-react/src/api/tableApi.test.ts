@@ -53,7 +53,7 @@ describe('TableApiClient', () => {
 		const requests = mockFetch([{ match: '/users/list', status: 401, body: { message: 'nope' } }]);
 
 		const client = new TableApiClient(API, LIST_URL, '/list');
-		await expect(client.fetchData({})).rejects.toThrow(/Unauthorized/);
+		await expect(client.fetchData({})).rejects.toThrow(/session has ended/);
 		expect(requests.map(r => r.url)).toEqual([`${API}/users/list`]);
 	});
 

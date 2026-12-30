@@ -17,6 +17,11 @@ import { usePanelMetadata } from '../hooks/usePanelMetadata';
 import { useTranslation } from '../i18n/useTranslation';
 import { useLocale } from '../i18n/useLocale';
 import { useModalUrlSync } from '../hooks/useModalUrlSync';
+import { useAuth } from '../auth/AuthContext';
+import { ModalDrawer } from './ModalDrawer';
+import { ErrorAlert } from './ui/ErrorAlert';
+import { translate } from '../i18n/activeLocale';
+import { recordState, restorePageUrl, useBackClosesDrawers } from '../navigation/leaveDrawers';
 import { getRouterBasename, withPanelBase, stripPanelBase } from '../utils/panelPath';
 
 export type { PageMetadata } from './layout/Sidebar';
@@ -24,6 +29,7 @@ export type { PageMetadata } from './layout/Sidebar';
 function AdminPanelContent({ apiBaseUrl, panelId }: { apiBaseUrl: string; panelId?: string }) {
 	const { t } = useTranslation();
 	const { locale } = useLocale();
+	const { user } = useAuth();
 	const [darkMode, setDarkMode] = useState(() => {
 		const stored = localStorage.getItem('darkMode');
 		if (stored !== null) {
@@ -52,7 +58,7 @@ function AdminPanelContent({ apiBaseUrl, panelId }: { apiBaseUrl: string; panelI
 		return (
 			<div className="min-h-screen bg-base flex items-center justify-center">
 				<div className="text-center">
-					<Loader2 className="w-12 h-12 text-accent animate-spin mx-auto" />
+					<Loader2 className="w-12 h-12 text-accent-text animate-spin mx-auto" />
 					<p className="mt-4 text-fg-secondary">{t('core:panel.loading')}</p>
 				</div>
 			</div>
@@ -63,7 +69,7 @@ function AdminPanelContent({ apiBaseUrl, panelId }: { apiBaseUrl: string; panelI
 		return (
 			<div className="min-h-screen bg-base flex items-center justify-center">
 				<div className="text-center p-8 bg-surface border border-border rounded-xl max-w-md">
-					<AlertTriangle className="w-16 h-16 text-red-500 mx-auto mb-4" />
+					<AlertTriangle className="w-16 h-16 text-danger-text mx-auto mb-4" />
 					<h2 className="text-xl font-semibold text-fg mb-2">{t('core:panel.connection_error')}</h2>
 					<p className="text-fg-secondary mb-4">{error}</p>
 					<PillButton variant="primary" onClick={() => window.location.reload()}>
@@ -84,6 +90,9 @@ function AdminPanelContent({ apiBaseUrl, panelId }: { apiBaseUrl: string; panelI
 		);
 	}
 
+	// The user's open and closed groups: per panel and user, as a browser may have several
+	const navigationKey = `kratosjs_nav_groups:${panelMetadata.id}:${user?.id ?? ''}`;
+
 	// Determine default route: first page if available, otherwise first resource
 	const defaultRoute =
 		panelMetadata.pages.length > 0
@@ -96,6 +105,9 @@ function AdminPanelContent({ apiBaseUrl, panelId }: { apiBaseUrl: string; panelI
 		<PanelMetadataProvider resources={panelMetadata.resources} pages={panelMetadata.pages}>
 			<div className="flex min-h-screen bg-base transition-colors">
 				<Sidebar
+					key={navigationKey}
+					storageKey={navigationKey}
+					collapsedGroups={panelMetadata.navigation?.collapsedGroups}
 					panelTitle={panelMetadata.title}
 					panelIcon={panelMetadata.icon}
 					panelFavicon={panelMetadata.favicon}
@@ -108,6 +120,7 @@ function AdminPanelContent({ apiBaseUrl, panelId }: { apiBaseUrl: string; panelI
 				<div className="flex min-w-0 flex-1 flex-col">
 					<Header
 						panelId={panelMetadata.id}
+						panelTitle={panelMetadata.title}
 						darkMode={darkMode}
 						onDarkModeToggle={() => setDarkMode(!darkMode)}
 						onMobileMenuToggle={() => setMobileSidebarOpen(!mobileSidebarOpen)}
@@ -115,9 +128,9 @@ function AdminPanelContent({ apiBaseUrl, panelId }: { apiBaseUrl: string; panelI
 						globalSearchAvailable={panelMetadata.globalSearchAvailable}
 					/>
 
-					<main className="flex-1 overflow-hidden">
+					<main tabIndex={-1} className="flex-1 overflow-hidden focus:outline-none">
 						<div className="h-full w-full overflow-auto p-4 sm:p-6">
-							<ErrorBoundary label="this page">
+							<ErrorBoundary>
 								<Routes>
 									<Route path="/" element={<Navigate to={defaultRoute} replace />} />
 									{panelMetadata.pages.map(page => (
@@ -169,6 +182,7 @@ function ModalStackRenderer({ apiBaseUrl }: { apiBaseUrl: string }) {
 	// Keep the address bar in sync with the top of the modal stack (single source of
 	// truth). Handles every opener uniformly via replaceState — no redirect/remount.
 	useModalUrlSync(modalStack);
+	useBackClosesDrawers();
 
 	// Refs so handlers always read the latest values without being recreated.
 	// ResourceModalRenderer is memoized and ignores onClose/onCloseAll prop updates.
@@ -189,29 +203,21 @@ function ModalStackRenderer({ apiBaseUrl }: { apiBaseUrl: string }) {
 		const stack = modalStackRef.current;
 		if (stack.length === 0) return;
 
-		const closing = stack[stack.length - 1];
 		closeModal();
 
 		if (stack.length === 1) {
-			// Last modal closing — restore to where the user came from.
-			// originUrl is set when the modal was opened via a cross-resource deeplink
-			// (pushState updated the address bar; originUrl holds the prior URL).
-			// Without originUrl, only update if the address bar is on this resource.
-			if (closing.originUrl) {
-				window.history.replaceState(null, '', withPanelBase(closing.originUrl));
-			} else {
-				const firstSegment = stripPanelBase(window.location.pathname).split('/').filter(Boolean)[0] ?? '';
-				if (firstSegment === closing.resource) {
-					window.history.replaceState(null, '', withPanelBase(`/${closing.resource}`));
-				}
-			}
+			restorePageUrl(stack);
 		} else {
 			// Parent modal is still visible — show the parent's own URL.
 			// NOTE: we use the parent's resource/id, NOT parent.originUrl.
 			// originUrl means "where to go when *the parent itself* closes",
 			// not the URL to display while the parent is still open.
 			const parent = stack[stack.length - 2];
-			window.history.replaceState(null, '', withPanelBase(`/${parent.resource}/${parent.recordId || ''}`));
+			window.history.replaceState(
+				recordState(),
+				'',
+				withPanelBase(`/${parent.resource}/${parent.recordId || ''}`),
+			);
 		}
 	}, [closeModal]);
 
@@ -220,31 +226,32 @@ function ModalStackRenderer({ apiBaseUrl }: { apiBaseUrl: string }) {
 		const stack = modalStackRef.current;
 		if (stack.length === 0) return;
 
-		const root = stack[0];
 		closeAllModals();
-
-		if (root.originUrl) {
-			// Root was opened via deeplink — restore the page the user came from.
-			window.history.replaceState(null, '', withPanelBase(root.originUrl));
-		} else {
-			// URL-based root — only reset to the list if the address bar is on it.
-			const firstSegment = stripPanelBase(window.location.pathname).split('/').filter(Boolean)[0] ?? '';
-			if (firstSegment === root.resource) {
-				window.history.replaceState(null, '', withPanelBase(`/${root.resource}`));
-			}
-		}
+		restorePageUrl(stack);
 	}, [closeAllModals]);
 
 	return (
 		<>
 			{modalStack.map(modal => (
-				<ResourceModalRenderer
+				<ErrorBoundary
 					key={`${modal.resource}-${modal.recordId || 'create'}-${modal.mode}-${modal.depth}`}
-					modal={modal}
-					apiBaseUrl={apiBaseUrl}
-					onClose={handleCloseModal}
-					onCloseAll={handleCloseAll}
-				/>
+					fallback={error => (
+						<ModalDrawer
+							isOpen
+							onClose={handleCloseModal}
+							onCloseAll={handleCloseAll}
+							depth={modal.depth}
+							title={translate('core:error.something_wrong')}>
+							<ErrorAlert message={error.message} />
+						</ModalDrawer>
+					)}>
+					<ResourceModalRenderer
+						modal={modal}
+						apiBaseUrl={apiBaseUrl}
+						onClose={handleCloseModal}
+						onCloseAll={handleCloseAll}
+					/>
+				</ErrorBoundary>
 			))}
 		</>
 	);

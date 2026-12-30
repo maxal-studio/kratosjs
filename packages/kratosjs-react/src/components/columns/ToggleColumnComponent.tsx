@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { ColumnProps } from './TextColumnComponent';
+import { cellNameOf } from '../../table/rowKey';
 import { Icon } from '../utils/Icon';
 import { cn } from '../../utils/classNames';
 
@@ -7,7 +8,7 @@ export interface EditableColumnProps extends ColumnProps {
 	onCellChange?: (value: any) => void;
 }
 
-export function ToggleColumnComponent({ column, record, onCellChange }: EditableColumnProps) {
+export function ToggleColumnComponent({ column, record, rowName, onCellChange }: EditableColumnProps) {
 	const [value, setValue] = useState(Boolean(record[column.name]));
 	const isDisabled = column.disabled;
 
@@ -35,6 +36,9 @@ export function ToggleColumnComponent({ column, record, onCellChange }: Editable
 	return (
 		<button
 			type="button"
+			role="switch"
+			aria-checked={value}
+			aria-label={cellNameOf(column, rowName)}
 			onClick={handleToggle}
 			disabled={isDisabled}
 			className={cn(

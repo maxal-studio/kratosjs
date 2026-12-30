@@ -37,6 +37,7 @@ export function useTableWidgets({
 		search: queryParams.search,
 		filters: queryParams.filters,
 		queryBuilders: queryParams.queryBuilders,
+		tab: queryParams.tab,
 	});
 	const filterParams = useMemo<QueryParams>(() => JSON.parse(filterKey), [filterKey]);
 

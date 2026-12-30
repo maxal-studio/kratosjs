@@ -52,9 +52,9 @@ export function PanelBrandMark({ icon, favicon, size = 'md', className }: PanelB
 				className,
 			)}>
 			{icon ? (
-				<Icon name={icon as any} className={cn('text-accent', sizes.lucide)} />
+				<Icon name={icon as any} className={cn('text-accent-text', sizes.lucide)} />
 			) : (
-				<LayoutDashboard className={cn('text-accent', sizes.lucide)} />
+				<LayoutDashboard className={cn('text-accent-text', sizes.lucide)} />
 			)}
 		</div>
 	);

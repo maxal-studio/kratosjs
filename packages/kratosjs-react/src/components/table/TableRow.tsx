@@ -4,7 +4,9 @@ import { useColumnRegistry } from '../../contexts/ColumnRegistryContext';
 import { cn } from '../../utils/classNames';
 import { TableActionsDropdown } from './TableActionsDropdown';
 import { Checkbox } from '../Checkbox';
-import { PillButton } from '../ui/PillButton';
+import { isEditableColumn, ReadOnlyCell } from '../columns/ReadOnlyCell';
+import { RowChangeButtons } from './RowChangeButtons';
+import { rowNameOf } from '../../table/rowKey';
 import { translate } from '../../i18n/activeLocale';
 import { MaskedValue } from '../../masked/MaskedValue';
 import { isMask } from '../../masked/MaskedRecord';
@@ -19,6 +21,10 @@ interface TableRowProps {
 	visibleColumns: any[];
 	isSelected: boolean;
 	hasChanges: boolean;
+	/** Whether its changes are being saved */
+	isSaving: boolean;
+	/** Whether editable columns take input here (default); else they show their value */
+	cellsAreEditable?: boolean;
 	/** Whether this row's actions dropdown is open */
 	isActionsOpen: boolean;
 	onRowSelect: (rowId: any) => void;
@@ -42,6 +48,8 @@ export const TableRow = React.memo(function TableRow({
 	visibleColumns,
 	isSelected,
 	hasChanges,
+	isSaving,
+	cellsAreEditable = true,
 	isActionsOpen,
 	onRowSelect,
 	onCellChange,
@@ -52,27 +60,26 @@ export const TableRow = React.memo(function TableRow({
 }: TableRowProps) {
 	const columnRegistry = useColumnRegistry();
 
-	const rowBg = cn(
-		schema.striped && !hasChanges && (rowIndex % 2 === 1 ? 'bg-muted/25' : 'bg-surface'),
-		hasChanges && 'bg-accent-soft/20',
-	);
+	const rowName = rowNameOf(row, visibleColumns, rowIndex);
 
-	const stickyActionsBg = cn(
-		'border-l border-border shadow-[-6px_0_10px_-6px] shadow-black/10',
-		hasChanges ? 'bg-accent-soft' : schema.striped && rowIndex % 2 === 1 ? 'bg-muted' : 'bg-surface',
-		'group-hover:bg-hover',
-	);
+	// The tint is a variable (styles.css): the actions cell, which covers the scrolled columns, lays the same one over
+	// an opaque background
+	const rowTint = hasChanges ? 'k-row-changed' : schema.striped && rowIndex % 2 === 1 ? 'k-row-striped' : undefined;
 
 	return (
 		<tr
 			className={cn(
-				'group border-b border-border/60 transition-colors last:border-b-0 hover:bg-hover/70',
+				'k-row group border-b border-border/60 last:border-b-0',
 				hasChanges && 'ring-1 ring-inset ring-accent/20',
-				rowBg,
+				rowTint,
 			)}>
 			{schema.bulkActions && schema.bulkActions.length > 0 && (
 				<td className="w-12 px-4 py-3">
-					<Checkbox id={`checkbox-${rowId}`} checked={isSelected} onChange={() => onRowSelect(rowId)} />
+					<Checkbox
+						aria-label={translate('core:table.select_row', { row: rowName })}
+						checked={isSelected}
+						onChange={() => onRowSelect(rowId)}
+					/>
 				</td>
 			)}
 
@@ -94,7 +101,7 @@ export const TableRow = React.memo(function TableRow({
 				if (!ColumnComponent) {
 					return (
 						<td key={column.name} className="px-4 py-3 text-sm text-fg-secondary" style={widthStyle}>
-							Unknown column type: {column.type}
+							{translate('core:state.unknown_column', { type: column.type })}
 						</td>
 					);
 				}
@@ -116,24 +123,29 @@ export const TableRow = React.memo(function TableRow({
 					);
 				}
 
-				const isEditable = ['textinput', 'select', 'checkbox', 'toggle'].includes(column.type);
+				const isEditable = isEditableColumn(column);
 
 				return (
 					<td key={column.name} className="px-4 py-3 text-sm text-fg whitespace-nowrap" style={widthStyle}>
-						<ColumnComponent
-							column={column}
-							record={row}
-							rowIndex={rowIndex}
-							onCellChange={
-								isEditable ? (value: any) => onCellChange(rowId, column.name, value) : undefined
-							}
-						/>
+						{isEditable && !cellsAreEditable ? (
+							<ReadOnlyCell column={column} value={row[column.name]} />
+						) : (
+							<ColumnComponent
+								column={column}
+								record={row}
+								rowIndex={rowIndex}
+								rowName={rowName}
+								onCellChange={
+									isEditable ? (value: any) => onCellChange(rowId, column.name, value) : undefined
+								}
+							/>
+						)}
 					</td>
 				);
 			})}
 
 			<td
-				className={cn('sticky right-0 px-4 py-3 text-right transition-colors', stickyActionsBg)}
+				className="k-row-pinned sticky -right-px border-l border-border px-2 py-3 text-right shadow-[-6px_0_10px_-6px] shadow-black/10 sm:px-4"
 				style={{
 					zIndex: isActionsOpen ? 50 : 10,
 				}}>
@@ -146,18 +158,11 @@ export const TableRow = React.memo(function TableRow({
 					/>
 					{hasChanges && (
 						<>
-							<PillButton
-								variant="primary"
-								onClick={() => onSaveRow(rowId)}
-								title={translate('core:table.save_changes')}>
-								{translate('core:common.save')}
-							</PillButton>
-							<PillButton
-								variant="default"
-								onClick={() => onResetRow(rowId)}
-								title={translate('core:table.reset_changes')}>
-								{translate('core:common.reset')}
-							</PillButton>
+							<RowChangeButtons
+								isSaving={isSaving}
+								onSave={() => onSaveRow(rowId)}
+								onReset={() => onResetRow(rowId)}
+							/>
 							<div className="hidden h-5 w-px bg-border sm:block" aria-hidden />
 						</>
 					)}

@@ -1,3 +1,4 @@
+import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { useTableQuery, SEARCH_DEBOUNCE_MS } from './useTableQuery';
@@ -102,15 +103,38 @@ describe('useTableQuery', () => {
 		expect(result.current.filters).toEqual({});
 	});
 
-	it('merges active tab rules into queryParams as __activeTab', () => {
+	it('sends the key of the open tab, and its rules for a server before 5.6', () => {
 		const { result } = renderQuery();
 		act(() => result.current.handleTabClick('archived'));
+		expect(result.current.queryParams).toMatchObject({
+			tab: 'archived',
+			queryBuilders: { __activeTab: [{ field: 'archived', operator: 'eq', value: true }] },
+		});
+		expect(result.current.isFiltered).toBe(true);
+
+		act(() => result.current.handleTabClick(null));
+		expect(result.current.queryParams).not.toHaveProperty('tab');
+	});
+
+	it('sends the rules of the tab to an endpoint of the app', () => {
+		const schema = makeSchema();
+		const { result } = renderHook(() => useTableQuery(schema, { sendsTabRules: true }));
+		act(() => result.current.handleTabClick('archived'));
+		expect(result.current.queryParams).not.toHaveProperty('tab');
 		expect(result.current.queryParams.queryBuilders?.__activeTab).toEqual([
 			{ field: 'archived', operator: 'eq', value: true },
 		]);
+	});
 
-		act(() => result.current.handleTabClick(null));
-		expect(result.current.queryParams.queryBuilders).toBeUndefined();
+	it('keeps the filters it starts with until another table is shown', () => {
+		const first = makeSchema();
+		const { result, rerender } = renderHook(
+			({ schema }) => useTableQuery(schema, { start: { filters: { status: 'open' }, currentPage: 3 } }),
+			{ initialProps: { schema: first }, wrapper: React.StrictMode },
+		);
+		expect(result.current).toMatchObject({ filters: { status: 'open' }, currentPage: 3 });
+		rerender({ schema: makeSchema() });
+		expect(result.current.filters).toEqual({ status: 'active' });
 	});
 
 	it('tracks query-builder filters separately', () => {

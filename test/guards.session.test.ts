@@ -199,6 +199,16 @@ describe('sessionGuard: lifecycle', () => {
 		clock.mockReturnValue(now + 200 * 60_000 + 2 * 3600_000 + 10_000);
 		expect((await client.get('/whoami', { root: true })).status).toBe(401);
 
+		// Requests of a timer in the page are answered, but do not keep the session alive
+		const left = ctx.client();
+		clock.mockReturnValue(now);
+		await left.login({ email: ALICE.email, password: 'alice-password' });
+		const byItself = { root: true, headers: { 'X-KratosJs-Background': '1' } };
+		clock.mockReturnValue(now + 90 * 60_000);
+		expect((await left.get('/whoami', byItself)).status).toBe(200);
+		clock.mockReturnValue(now + 125 * 60_000);
+		expect((await left.get('/whoami', byItself)).status).toBe(401);
+
 		const other = ctx.client();
 		clock.mockReturnValue(now);
 		await other.login({ email: BOB.email, password: 'bob-password' });

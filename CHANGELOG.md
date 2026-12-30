@@ -1,5 +1,72 @@
 # Changelog
 
+## 5.6.0 (unreleased)
+
+No action needed, but look at the first fix if a relation of yours has a `localKey` other than the id. The official plugins keep
+their versions and work unchanged. Finding your way in a large admin, seven wishes of an app's panel, and a check
+of the whole admin for ease of use: by keyboard, with a screen reader, in both themes, on a phone, in other languages.
+
+### Added
+
+- **The search at the top finds pages too**: every entry of the sidebar by its label, group and slug, before the records and
+  without waiting for the server. It is there also when no resource is globally searchable. Add more words with
+  `static navigationKeywords = ['chargeback']` on a resource or page.
+- **The sidebar's groups can be closed.** The browser remembers it for each user. `panel.navigation({ collapsed: true, groups: {
+Shop: { collapsed: false } } })` says which are closed at first. A closed group with a badge inside shows a dot in its colour.
+  See the new Navigation page.
+- **Sidebar entries are links**: open one in a new tab, or copy its address. The browser tab is named after the page.
+- **A form with changes asks before it closes**, and before the browser tab does. When the session ends while you type,
+  the sign-in appears above the page and your input is still there afterwards.
+- **A list keeps its tab, filters, sort and page in the address** (`/orders?tab=late&filter.status=open`), so a reload, Back
+  and a link you send show the same rows. The search text, custom filters and query-builder rules are never in it;
+  `filter.inUrl(false)` takes a filter out, `inUrl()` puts a custom one in.
+- **Relations that only show: `readOnly: true`** in a `relations()` entry. No Add, edit or delete buttons, plain values instead of
+  inputs, and the server refuses to add a record through it. `headerActions: false` hides the related table's header actions there,
+  and `tab: 'open'` (or `null` for "All") says on which tab it opens.
+- **Links in cells by a field of the row: `deeplink({ resource: 'games', idField: 'game.id' })`.** The server reads the id, so it needs
+  no column of its own. `deeplink({ resource: 'refunds', tab: 'late' })` opens a list on a tab. A link is shown only to a user who may
+  open its target, and has a real address, so it can be opened in a new browser tab.
+- **Sidebar badges stay up to date.** They are asked for again when the window comes to the front, and with
+  `panel.navigation({ badgesEvery: 300 })` every five minutes while the page is visible, without keeping an idle session alive.
+  An action can name what changed: `refreshBadges: ['refunds']`.
+- Data adapters of your own: `isPrimaryKey`, `hasProperty`, `readProperty` and `isLoadedInLists` have defaults, so nothing needs to change.
+  Overwrite them, and `relationKeyNames`, for `localKey` and `idField` on other fields.
+- Colour tokens for text: `--kratos-accent-text`, `--kratos-danger-text`, `--kratos-success-text`, `--kratos-warning-text`.
+  They have enough contrast on every surface; `--kratos-danger` and the others stay the colours of filled areas.
+
+### Fixed
+
+- **A relation whose `localKey` is not the id listed the wrong records.** It filtered by the parent's id, while a record added there
+  got the value of `localKey`. Both use the parent's value now, converted to the type of the foreign key.
+- **A relation's list left out the related table's own `queryBuilder()` rules.** They apply now, as in its own list: with a rule
+  "not archived", archived records are gone from the relation too.
+- **The rules of a tab were those of when the page was loaded.** A tab with `new Date()` in a rule showed yesterday's rows in a
+  page left open. The page sends the tab's key now and the server applies the table's rules.
+- **A badge that throws** no longer empties all of them: it is left out and logged.
+- **With several server processes**, a badge with a TTL could show the old number to the user who had just changed it.
+- **A number typed into an editable column was never saved**: the server answered 500. Text for a number property is now read
+  as a number, in forms too, and other text answers 400 with the field.
+- **`/meta` named pages that a `pageAccessCheck` hook refuses.** They could not be opened, but were listed.
+- **One broken form took the whole admin down.** Its drawer now shows the error and can be closed.
+- **Back in the browser** left the page and kept a record open above the wrong one. It closes the record now, and asks first when
+  its form has changes.
+- **Dates moved by a timezone.** A date-time picker showed a stored moment in UTC and saved the time typed as the server's; a day
+  without a time could show as the day before. Moments are now shown and typed in the user's time and sent as moments, and a day
+  stays that day. `DateTimePicker.timezone('America/New_York')`, which did nothing, now sets the timezone.
+- **Forms lost input.** Text in the rich editor's HTML view, a tag typed but not confirmed, a form sent while a file uploads or
+  after an upload that failed, an inline edit when the list was paged or reloaded. A colour field that was only looked at saved black.
+  Reset left a tag being typed and a failed upload in the form.
+- **Read-only fields that could be changed**: selects, tags, radio groups and checkboxes.
+- **After a failed save** the form opens the tab, section or row with the first error and goes to the field. An error from the
+  server stands at its field. A form or record that cannot be loaded says why and can be tried again.
+- **By keyboard and screen reader**: row menus, selects, tags, sections, image previews, dates, sorting and dialogs. Escape closes one layer at a
+  time, dialogs keep the focus and give it back, and every field, switch and picture has a name.
+- **Tables**: the selection covers only rows on screen, so a bulk action no longer reaches rows of another page. Filters chosen but not
+  applied one by one count when you press Done. "is one of" in a query builder sends a list, with choices to tick. The grid layout can be sorted.
+  Links in cells have the link colour, the page size in use is among the choices, and the buttons at the end of a row share its colour.
+- **Editable cells of a user who may not edit** show plain values. Before, they took input that the server refused.
+- **Messages** stay while the pointer is on them, errors longer. Charts, badges, dangerous buttons and texts are readable in the dark theme.
+
 ## 5.5.0 (2026-12-29)
 
 ### Action needed

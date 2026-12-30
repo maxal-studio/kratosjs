@@ -8,9 +8,18 @@
 @source inline('{dark:,}text-{black,white,transparent}');
 @source inline('{dark:,}border-{black,white,transparent}');
 @source inline('{dark:,}bg-{accent,success,danger,warning,muted,surface,raised,hover,input}');
-@source inline('{dark:,}text-{accent,success,danger,warning,muted,surface,raised,hover,input}');
+@source inline('{dark:,}text-{accent,success,danger,warning,muted,surface,raised,hover,input,accent-text,success-text,danger-text,warning-text}');
 @source inline('{dark:,}border-{accent,success,danger,warning,muted,surface,raised,hover,input}');
 @source inline('{dark:,}{bg,text,border}-{slate,gray,zinc,neutral,stone,red,orange,amber,yellow,lime,green,emerald,teal,cyan,sky,blue,indigo,violet,purple,fuchsia,pink,rose}-{50,{100..900..100},950}');
+
+/* Classes the published plugins took from core's own components, which no longer use them */
+@source inline('hover:bg-{red,gray}-{50,100,200,300}');
+@source inline('focus:ring-red-{400,500}');
+@source inline('dark:hover:bg-red-900/{20,30}');
+@source inline('hover:text-{red-600,gray-700,gray-900}');
+@source inline('dark:hover:text-gray-{200,300}');
+@source inline('p-0.5');
+@source inline('dark:bg-gray-800/50');
 
 /*
  * Spacing & layout utilities for plugin components.
@@ -54,8 +63,8 @@
 	/* Text */
 	--kratos-fg: #18181b;
 	--kratos-fg-secondary: #52525b;
-	/* 4.8:1 on surface, 4.5:1 on bg (WCAG AA for text) */
-	--kratos-fg-muted: #6b7280;
+	/* At least 4.5:1 on every surface, muted and hover too (WCAG AA for text) */
+	--kratos-fg-muted: #636a76;
 
 	/* Accent (configurable) */
 	--kratos-accent: #2563eb;
@@ -74,6 +83,11 @@
 	--kratos-success-soft: #d1fae5;
 	--kratos-warning: #d97706;
 	--kratos-warning-soft: #fef3c7;
+	/* The status colours as text, also on their soft backgrounds (at least 4.5:1) */
+	--kratos-accent-text: color-mix(in srgb, var(--kratos-accent) 82%, black);
+	--kratos-danger-text: #b91c1c;
+	--kratos-success-text: #047857;
+	--kratos-warning-text: #92400e;
 
 	/* Shape & elevation */
 	--kratos-radius: 0.5rem;
@@ -85,7 +99,7 @@
 	--kratos-input-bg: #ffffff;
 	/* 3.2:1 on surface: the border is the field's only edge (WCAG 1.4.11) */
 	--kratos-input-border: #8b8f97;
-	--kratos-input-placeholder: #9ca3af;
+	--kratos-input-placeholder: #6b7280;
 }
 
 .dark {
@@ -122,6 +136,10 @@
 	--kratos-success-soft: rgba(16, 185, 129, 0.15);
 	--kratos-warning: #f59e0b;
 	--kratos-warning-soft: rgba(245, 158, 11, 0.15);
+	--kratos-accent-text: color-mix(in srgb, var(--kratos-accent) 72%, white);
+	--kratos-danger-text: #f87171;
+	--kratos-success-text: #34d399;
+	--kratos-warning-text: #fbbf24;
 
 	/* Elevation */
 	--kratos-shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.35);
@@ -131,7 +149,7 @@
 	/* Inputs */
 	--kratos-input-bg: #232326;
 	--kratos-input-border: #6b6b73;
-	--kratos-input-placeholder: #71717a;
+	--kratos-input-placeholder: #9a9aa3;
 }
 
 /* ============================================
@@ -170,6 +188,10 @@
 	--color-success-soft: var(--kratos-success-soft);
 	--color-warning: var(--kratos-warning);
 	--color-warning-soft: var(--kratos-warning-soft);
+	--color-accent-text: var(--kratos-accent-text);
+	--color-danger-text: var(--kratos-danger-text);
+	--color-success-text: var(--kratos-success-text);
+	--color-warning-text: var(--kratos-warning-text);
 
 	--color-input: var(--kratos-input-bg);
 	--color-input-border: var(--kratos-input-border);
@@ -190,49 +212,78 @@
    supported way for plugin components to match the panel theme.
    ============================================ */
 
-.k-surface {
-	background-color: var(--kratos-surface);
+/* (in a layer: a utility beside them, such as the border of an invalid field, wins) */
+@layer components {
+	.k-surface {
+		background-color: var(--kratos-surface);
+	}
+
+	.k-muted {
+		background-color: var(--kratos-muted);
+	}
+
+	.k-text {
+		color: var(--kratos-fg);
+	}
+
+	.k-text-secondary {
+		color: var(--kratos-fg-secondary);
+	}
+
+	.k-text-muted {
+		color: var(--kratos-fg-muted);
+	}
+
+	.k-border {
+		border-color: var(--kratos-border);
+	}
+
+	.k-accent {
+		color: var(--kratos-accent);
+	}
+
+	.k-input {
+		background-color: var(--kratos-input-bg);
+		border-color: var(--kratos-input-border);
+		color: var(--kratos-fg);
+	}
+
+	.k-input::placeholder {
+		color: var(--kratos-input-placeholder);
+	}
+
+	/* A table row's tint. The pinned actions cell lays it over an opaque background: columns scroll under it. */
+	.k-row {
+		background-color: var(--k-row-tint, transparent);
+	}
+
+	.k-row-striped {
+		--k-row-tint: color-mix(in srgb, var(--kratos-muted) 25%, transparent);
+	}
+
+	.k-row-changed {
+		--k-row-tint: color-mix(in srgb, var(--kratos-accent) 6%, transparent);
+	}
+
+	.k-row:hover {
+		--k-row-tint: color-mix(in srgb, var(--kratos-hover) 70%, transparent);
+	}
+
+	.k-row-pinned {
+		background-color: var(--kratos-surface);
+		background-image: linear-gradient(var(--k-row-tint, transparent), var(--k-row-tint, transparent));
+	}
+
+	.k-input:focus {
+		border-color: var(--kratos-accent);
+		outline: none;
+		box-shadow: 0 0 0 3px var(--kratos-ring);
+	}
 }
 
-.k-muted {
-	background-color: var(--kratos-muted);
-}
-
-.k-text {
-	color: var(--kratos-fg);
-}
-
-.k-text-secondary {
-	color: var(--kratos-fg-secondary);
-}
-
-.k-text-muted {
-	color: var(--kratos-fg-muted);
-}
-
-.k-border {
-	border-color: var(--kratos-border);
-}
-
-.k-accent {
-	color: var(--kratos-accent);
-}
-
+/* (not in the layer: a theme's own radius wins over the fields' utilities) */
 .k-input {
-	background-color: var(--kratos-input-bg);
-	border-color: var(--kratos-input-border);
-	color: var(--kratos-fg);
 	border-radius: var(--kratos-radius);
-}
-
-.k-input::placeholder {
-	color: var(--kratos-input-placeholder);
-}
-
-.k-input:focus {
-	border-color: var(--kratos-accent);
-	outline: none;
-	box-shadow: 0 0 0 3px var(--kratos-ring);
 }
 
 /* Section depth in dark mode: progressively darker surfaces so each
@@ -441,4 +492,16 @@ input[type='date'],
 input[type='datetime-local'],
 input[type='time'] {
 	color-scheme: light;
+}
+
+/* People who asked their system for less motion get none that is only decoration */
+@media (prefers-reduced-motion: reduce) {
+	*,
+	::before,
+	::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+		scroll-behavior: auto !important;
+	}
 }

@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useForm, FormProvider } from 'react-hook-form';
 import { RowScopeContext } from './runtime/valueScope';
 import { FormRendererProps } from './types';
@@ -7,59 +7,18 @@ import { cn } from './utils/classNames';
 import { getGridClasses } from './components/utils/layoutHelpers';
 import { Button } from './components/ui/Button';
 import { SerializedComponent } from '@maxal_studio/kratosjs';
-import { getChildComponents, isArrayScope, isLayout } from './runtime/formTraversal';
+import { getChildComponents, isArrayScope } from './runtime/formTraversal';
 import { useTranslation } from './i18n/useTranslation';
 import { Slot } from './slots/Slot';
+import { FormInputContext } from './hooks/useFormInput';
+import { useDirtyForm } from './hooks/useDirtyForm';
+import { useFailedSubmit } from './hooks/useFailedSubmit';
+import { FieldIdPrefixContext } from './hooks/useFieldId';
+import { extractDefaultValues } from './utils/defaultValues';
+import { isWithin } from './utils/fieldErrors';
+import { focusField, focusFirstError } from './utils/focusField';
+import { serverFieldError } from './utils/serverFieldError';
 import { MaskedFormContext, splitMasks, withoutUnchanged } from './masked/MaskedForm';
-
-/**
- * Extract default values from a schema using the declarative children contract.
- * Layout containers are transparent (recurse into children); array-scope
- * containers (repeaters) seed their own array value from the item template; leaf
- * fields contribute their `default`.
- */
-function extractDefaultValues(components: SerializedComponent[]): Record<string, any> {
-	const defaults: Record<string, any> = {};
-
-	components.forEach(component => {
-		// Array-scope container (Repeater): seed the array value, never leak item fields.
-		if (isArrayScope(component)) {
-			if (!component.name) return;
-			const template = getChildComponents(component);
-
-			if (component.default !== undefined && Array.isArray(component.default)) {
-				defaults[component.name] = component.default;
-				return;
-			}
-
-			const count =
-				typeof component.defaultItems === 'number' && component.defaultItems > 0
-					? component.defaultItems
-					: typeof (component as any).minItems === 'number' && (component as any).minItems > 0
-						? ((component as any).minItems as number)
-						: 0;
-
-			if (count > 0 && template.length > 0) {
-				const itemDefaults = extractDefaultValues(template);
-				defaults[component.name] = Array.from({ length: count }, () => ({ ...itemDefaults }));
-			}
-			return;
-		}
-
-		// Layout container: transparent, recurse into children.
-		if (isLayout(component)) {
-			Object.assign(defaults, extractDefaultValues(getChildComponents(component)));
-			return;
-		}
-
-		// Leaf field with a default value.
-		if (component.name && component.default !== undefined) {
-			defaults[component.name] = component.default;
-		}
-	});
-
-	return defaults;
-}
 
 /** The names of the form's masked fields (a Repeater's rows are their own scope). */
 function maskedFieldNames(components: SerializedComponent[], names = new Set<string>()): Set<string> {
@@ -68,6 +27,14 @@ function maskedFieldNames(components: SerializedComponent[], names = new Set<str
 		if (!isArrayScope(component)) maskedFieldNames(getChildComponents(component), names);
 	}
 	return names;
+}
+
+/** The names of the fields with `.autofocus()` (not those in a Repeater's rows). */
+function autofocusNames(components: SerializedComponent[]): string[] {
+	return components.flatMap(component => [
+		...(component.autofocus === true && component.name ? [component.name] : []),
+		...(isArrayScope(component) ? [] : autofocusNames(getChildComponents(component))),
+	]);
 }
 
 /**
@@ -85,6 +52,7 @@ export function FormRenderer({
 	onCancel,
 	submitLabel,
 	children,
+	onDirtyChange,
 }: FormRendererProps) {
 	const { t } = useTranslation();
 	// Extract default values from schema and merge with user-provided defaults
@@ -108,15 +76,58 @@ export function FormRenderer({
 	const methods = useForm({
 		defaultValues: mergedDefaults,
 		mode: 'onChange', // Validate and re-validate on change
+		shouldFocusError: false, // Its tab or section has to open first (below)
 	});
+	const dirtyForm = useDirtyForm(methods, changing, onDirtyChange);
+	const [resets, setResets] = useState(0);
+	const { setPending } = dirtyForm;
+	const formInput = useMemo(() => ({ resets, setPending }), [resets, setPending]);
+
+	// The server's errors: they go when their field changes, and never hold up the next submit
+	const serverErrors = useRef(new Set<string>());
+	const { watch, clearErrors, setError } = methods;
+	useEffect(() => {
+		const subscription = watch((_values, { name: changed }) => {
+			if (!changed) return;
+			for (const name of serverErrors.current) {
+				if (!isWithin(name, changed) && !isWithin(changed, name)) continue;
+				serverErrors.current.delete(name);
+				clearErrors(name);
+			}
+		});
+		return () => subscription.unsubscribe();
+	}, [watch, clearErrors]);
 
 	const handleSubmit = async (data: any) => {
+		const input = dirtyForm.current();
 		try {
 			await onSubmit(withoutUnchanged(data, maskedForm));
+			dirtyForm.settle(input);
 		} catch (error) {
-			console.error('Form submission error:', error);
+			const fieldError = serverFieldError(error, schema.components);
+			if (fieldError) {
+				serverErrors.current.add(fieldError.name);
+				setError(fieldError.name, { type: 'server', message: fieldError.message });
+			} else if ((error as Error | undefined)?.name !== 'AbortError') {
+				console.error('Form submission error:', error);
+			}
 		}
 	};
+
+	// The first field with an error gets the focus, once the tabs and sections around it are open
+	// (they open in the same pass as `failed` is set)
+	const formElement = useRef<HTMLFormElement>(null);
+	const idPrefix = useContext(FieldIdPrefixContext);
+	const [failed, setFailed] = useState<object | null>(null);
+	useFailedSubmit(methods, () => setFailed({}));
+	useEffect(() => {
+		if (failed && formElement.current) focusFirstError(formElement.current, methods.formState.errors, idPrefix);
+	}, [failed]);
+
+	useEffect(() => {
+		const names = autofocusNames(schema.components);
+		if (names.length > 0 && formElement.current) focusField(formElement.current, names, idPrefix);
+	}, []);
 
 	// Calculate grid classes based on the columns prop (static class maps — purge-safe)
 	const formGridClasses =
@@ -125,58 +136,71 @@ export function FormRenderer({
 	return (
 		<FormProvider {...methods}>
 			<MaskedFormContext.Provider value={maskedForm}>
-				{/* A form opened from a Repeater row (creating a related record) is not in that row */}
-				<RowScopeContext.Provider value={null}>
-					{children}
-					<form onSubmit={methods.handleSubmit(handleSubmit)} className={cn(className)} noValidate>
-						{!onCancel && (
-							<Slot
-								name="form.header"
-								context={{ resourceSlug: resource, record: defaultValues, schema }}
-								as="div"
-								className="mb-4 space-y-3 empty:hidden"
-							/>
-						)}
-						<div className={formGridClasses}>
-							{schema.components.map((field, index) => (
-								<FieldRenderer
-									key={field.name || index}
-									field={field}
-									apiBaseUrl={apiBaseUrl}
-									resource={resource}
-									operation={operation}
-									mode="edit"
-								/>
-							))}
-						</div>
-
-						<div className="flex flex-wrap items-center justify-end gap-3 pt-6">
+				<FormInputContext.Provider value={formInput}>
+					{/* A form opened from a Repeater row (creating a related record) is not in that row */}
+					<RowScopeContext.Provider value={null}>
+						{children}
+						<form
+							ref={formElement}
+							{...dirtyForm.listeners}
+							onSubmit={event => {
+								clearErrors([...serverErrors.current]);
+								serverErrors.current.clear();
+								return methods.handleSubmit(handleSubmit)(event);
+							}}
+							className={cn(className)}
+							noValidate>
 							{!onCancel && (
 								<Slot
-									name="form.footer"
+									name="form.header"
 									context={{ resourceSlug: resource, record: defaultValues, schema }}
 									as="div"
-									className="mr-auto flex flex-wrap items-center gap-2 empty:hidden"
+									className="mb-4 space-y-3 empty:hidden"
 								/>
 							)}
-							<Button
-								variant="secondary"
-								onClick={() => {
-									if (onCancel) return onCancel();
-									methods.reset();
-									// Every masked field goes back to its mask
-									setChangingNames(new Set());
-								}}>
-								{t(onCancel ? 'core:common.cancel' : 'core:common.reset')}
-							</Button>
-							<Button type="submit" loading={methods.formState.isSubmitting}>
-								{methods.formState.isSubmitting
-									? t('core:common.submitting')
-									: (submitLabel ?? t('core:common.submit'))}
-							</Button>
-						</div>
-					</form>
-				</RowScopeContext.Provider>
+							<div className={formGridClasses}>
+								{schema.components.map((field, index) => (
+									<FieldRenderer
+										key={field.name || index}
+										field={field}
+										apiBaseUrl={apiBaseUrl}
+										resource={resource}
+										operation={operation}
+										mode="edit"
+									/>
+								))}
+							</div>
+
+							<div className="flex flex-wrap items-center justify-end gap-3 pt-6">
+								{!onCancel && (
+									<Slot
+										name="form.footer"
+										context={{ resourceSlug: resource, record: defaultValues, schema }}
+										as="div"
+										className="mr-auto flex flex-wrap items-center gap-2 empty:hidden"
+									/>
+								)}
+								<Button
+									variant="secondary"
+									onClick={() => {
+										if (onCancel) return onCancel();
+										methods.reset();
+										setResets(count => count + 1);
+										// Every masked field goes back to its mask
+										setChangingNames(new Set());
+										dirtyForm.settle(null);
+									}}>
+									{t(onCancel ? 'core:common.cancel' : 'core:common.reset')}
+								</Button>
+								<Button type="submit" loading={methods.formState.isSubmitting}>
+									{methods.formState.isSubmitting
+										? t('core:common.submitting')
+										: (submitLabel ?? t('core:common.submit'))}
+								</Button>
+							</div>
+						</form>
+					</RowScopeContext.Provider>
+				</FormInputContext.Provider>
 			</MaskedFormContext.Provider>
 		</FormProvider>
 	);

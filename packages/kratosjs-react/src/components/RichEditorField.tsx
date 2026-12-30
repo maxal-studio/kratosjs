@@ -13,10 +13,13 @@ import TextAlign from '@tiptap/extension-text-align';
 import Highlight from '@tiptap/extension-highlight';
 import { Node, mergeAttributes } from '@tiptap/core';
 import { FieldProps } from '../types';
-import { HintDisplay } from './utils/HintDisplay';
+import { FieldMessages } from './utils/FieldMessages';
 import { useToast } from './ui/Toast';
 import { authenticatedFetch } from '../api/authenticatedFetch';
 import { useValidation } from '../hooks/useValidation';
+import { useCustomField } from '../hooks/useCustomField';
+import { useFieldA11y } from '../hooks/useFieldA11y';
+import { cn } from '../utils/classNames';
 import { translate } from '../i18n/activeLocale';
 import { RichEditorView } from './RichEditorView';
 
@@ -160,12 +163,15 @@ const Embed = Node.create({
 	},
 });
 
+/** The HTML of an editor without text. */
+const EMPTY = '<p></p>';
+
 // Registry of available TipTap extensions
 const AVAILABLE_EXTENSIONS: Record<string, any> = {
 	link: Link.configure({
 		openOnClick: false,
 		HTMLAttributes: {
-			class: 'text-accent underline hover:text-accent-hover',
+			class: 'text-accent-text underline hover:text-accent-hover',
 		},
 	}),
 	image: Image.configure({
@@ -192,14 +198,20 @@ const AVAILABLE_EXTENSIONS: Record<string, any> = {
 interface ToolbarButtonProps {
 	onClick: () => void;
 	isActive?: boolean;
+	/** Whether it switches something on and off (undo, inserting an image do not) */
+	isToggle?: boolean;
 	disabled?: boolean;
 	children: React.ReactNode;
 	title?: string;
 }
 
+/** Buttons that do something once, so they have no pressed state. */
+const ONE_TIME_BUTTONS = new Set(['undo', 'redo', 'link', 'image', 'video', 'audio', 'embed']);
+
 const ToolbarButton: React.FC<ToolbarButtonProps> = ({
 	onClick,
 	isActive = false,
+	isToggle = true,
 	disabled = false,
 	children,
 	title,
@@ -209,9 +221,11 @@ const ToolbarButton: React.FC<ToolbarButtonProps> = ({
 		onClick={onClick}
 		disabled={disabled}
 		title={title}
+		aria-label={title}
+		aria-pressed={isToggle ? isActive : undefined}
 		className={`
-			p-2 rounded transition-colors
-			${isActive ? 'bg-accent-soft text-accent' : 'text-fg hover:bg-muted'}
+			min-w-8 p-2 rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring
+			${isActive ? 'bg-accent-soft text-accent-text' : 'text-fg hover:bg-muted'}
 			${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}
 		`}>
 		{children}
@@ -241,8 +255,8 @@ export function RichEditorField({
 	hint,
 	hintIcon,
 	hintColor,
-	disabled,
-	required,
+	disabled: isDisabled,
+	readOnly,
 	toolbarButtons = [
 		'bold',
 		'italic',
@@ -288,10 +302,10 @@ export function RichEditorField({
 		return <RichEditorView label={label} value={value} />;
 	}
 
+	const disabled = isDisabled || readOnly;
 	const {
 		setValue,
 		watch,
-		register,
 		formState: { errors: formErrors },
 	} = useFormContext();
 	const toast = useToast();
@@ -300,17 +314,33 @@ export function RichEditorField({
 	const videoInputRef = useRef<HTMLInputElement>(null);
 	const audioInputRef = useRef<HTMLInputElement>(null);
 	const [isHtmlView, setIsHtmlView] = React.useState(false);
-	const [htmlSourceValue, setHtmlSourceValue] = React.useState('');
+	const [uploads, setUploads] = React.useState(0);
+	const htmlSourceRef = useRef<HTMLTextAreaElement>(null);
 
 	// Evaluate validation conditions with form context
 	const validationResult = useValidation(validation?.rules || [], operation, name);
-	const isRequired = validationResult.required !== undefined;
+	const rules = React.useMemo(() => {
+		if (!validationResult.required) return validationResult;
+		const message = String(validationResult.required);
+		// An editor without text holds an empty paragraph
+		return {
+			...validationResult,
+			validate: { ...validationResult.validate, filled: (html: any) => html !== EMPTY || message },
+		};
+	}, [validationResult]);
 	const fieldError = getFieldError(formErrors, name);
+	const a11y = useFieldA11y(name, {
+		error: fieldError,
+		required: validationResult.required,
+		disabled,
+		described: helperText || hint,
+	});
 
-	// Register field with React Hook Form for validation
-	React.useEffect(() => {
-		register(name, validationResult);
-	}, [register, name, validationResult]);
+	const focus = () => {
+		if (isHtmlView) htmlSourceRef.current?.focus();
+		else if (editor && !editor.isDestroyed) editor.commands.focus();
+	};
+	useCustomField(name, rules, focus);
 
 	// Compute upload endpoint
 	const uploadEndpoint = React.useMemo(() => {
@@ -357,10 +387,31 @@ export function RichEditorField({
 		return baseExtensions;
 	}, [placeholder, extensions, fileAttachments, embeds]);
 
+	const { id } = a11y.control;
+	const { 'aria-invalid': invalid, 'aria-describedby': describedBy } = a11y.control;
+	const isRequired = Boolean(validationResult.required);
+	const editorProps = React.useMemo(
+		() => ({
+			attributes: {
+				...(id ? { id } : {}),
+				...(label ? { 'aria-labelledby': a11y.label.id } : {}),
+				...(invalid ? { 'aria-invalid': 'true' } : {}),
+				...(isRequired ? { 'aria-required': 'true' } : {}),
+				...(disabled ? { 'aria-readonly': 'true' } : {}),
+				...(describedBy ? { 'aria-describedby': describedBy } : {}),
+				'aria-multiline': 'true',
+			},
+		}),
+		[id, label, a11y.label.id, invalid, isRequired, disabled, describedBy],
+	);
+
 	const editor = useEditor({
 		extensions: editorExtensions,
 		content: currentValue || '',
 		editable: !disabled,
+		editorProps,
+		// The toolbar shows the format at the cursor
+		shouldRerenderOnTransaction: true,
 		onUpdate: ({ editor }) => {
 			const html = editor.getHTML();
 			// Trigger validation when content changes
@@ -371,40 +422,25 @@ export function RichEditorField({
 	// Upload file function
 	const uploadFile = useCallback(
 		async (file: File): Promise<{ url: string; key: string } | null> => {
-			if (!uploadEndpoint) {
-				console.warn('No upload endpoint configured');
-				return null;
-			}
-
-			try {
-				const base64 = await fileToBase64(file);
-				const response = await authenticatedFetch(
-					uploadEndpoint,
-					{
-						method: 'POST',
-						headers: { 'Content-Type': 'application/json' },
-						body: JSON.stringify({
-							file: base64,
-							filename: file.name,
-							contentType: file.type,
-							fieldName: name,
-							isArray: false,
-						}),
-					},
-					apiBaseUrl,
-				);
-
-				if (!response.ok) {
-					const error = await response.json();
-					throw new Error(`Upload failed: ${error.message || response.statusText}`);
-				}
-
-				const result = await response.json();
-				return result.data || null;
-			} catch (error) {
-				console.error('Upload error:', error);
-				return null;
-			}
+			if (!uploadEndpoint) return null;
+			const response = await authenticatedFetch(
+				uploadEndpoint,
+				{
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({
+						file: await fileToBase64(file),
+						filename: file.name,
+						contentType: file.type,
+						fieldName: name,
+						isArray: false,
+					}),
+				},
+				apiBaseUrl,
+			);
+			const result = await response.json().catch(() => null);
+			if (!response.ok) throw new Error(result?.message);
+			return result?.data || null;
 		},
 		[uploadEndpoint, name],
 	);
@@ -414,11 +450,21 @@ export function RichEditorField({
 		async (file: File, type: 'image' | 'video' | 'audio') => {
 			if (!editor) return;
 
-			const uploadResult = await uploadFile(file);
-			if (!uploadResult || !uploadResult.url) {
-				toast.error(translate('core:toast.upload_failed'));
+			let uploadResult: { url: string } | null = null;
+			let reason: string | undefined;
+			try {
+				setUploads(count => count + 1);
+				uploadResult = await uploadFile(file);
+			} catch (error: any) {
+				reason = error?.message;
+			} finally {
+				setUploads(count => count - 1);
+			}
+			if (!uploadResult?.url) {
+				toast.error(reason || translate('core:toast.upload_failed'));
 				return;
 			}
+			if (editor.isDestroyed) return;
 
 			// Insert media into editor based on type
 			if (type === 'image') {
@@ -445,36 +491,17 @@ export function RichEditorField({
 		[handleMediaUpload],
 	);
 
+	// Show a value set from outside, or typed in the HTML view. It stays as it is until the user
+	// edits it: the editor drops the tags it does not know.
 	React.useEffect(() => {
-		if (editor && currentValue !== editor.getHTML()) {
-			editor.commands.setContent(currentValue || '');
-		}
-	}, [currentValue, editor]);
+		if (!editor || editor.isDestroyed || isHtmlView || currentValue === editor.getHTML()) return;
+		editor.commands.setContent(currentValue || '', { emitUpdate: false });
+		if (!currentValue) setValue(name, editor.getHTML());
+	}, [currentValue, editor, isHtmlView, name, setValue]);
 
-	// Sync HTML source value when switching to HTML view
 	React.useEffect(() => {
-		if (isHtmlView && editor) {
-			setHtmlSourceValue(editor.getHTML());
-		}
-	}, [isHtmlView, editor]);
-
-	// Handle HTML source view toggle
-	const handleToggleHtmlView = useCallback(() => {
-		if (!editor) return;
-
-		if (isHtmlView) {
-			// Switching from HTML view to rich text view
-			// Parse HTML and update editor
-			try {
-				editor.commands.setContent(htmlSourceValue);
-				setValue(name, htmlSourceValue, { shouldValidate: true });
-			} catch (error) {
-				console.error('Error parsing HTML:', error);
-				toast.error(translate('core:toast.invalid_html'));
-			}
-		}
-		setIsHtmlView(!isHtmlView);
-	}, [isHtmlView, editor, htmlSourceValue, name, setValue]);
+		if (editor && !editor.isDestroyed) editor.setEditable(!disabled, false);
+	}, [editor, disabled]);
 
 	const buttonActions: Record<string, { action: () => void; icon: React.ReactElement; title: string }> = {
 		bold: {
@@ -504,7 +531,7 @@ export function RichEditorField({
 		},
 		h2: {
 			action: () => editor?.chain().focus().toggleHeading({ level: 2 }).run(),
-			icon: <span className="text-base font-bold">H2</span>,
+			icon: <span className="text-[1rem] font-bold">H2</span>,
 			title: translate('core:editor.heading2'),
 		},
 		h3: {
@@ -570,7 +597,7 @@ export function RichEditorField({
 		},
 		link: {
 			action: () => {
-				const url = window.prompt('Enter URL:');
+				const url = window.prompt(translate('core:editor.link_prompt'));
 				if (url) {
 					editor?.chain().focus().setLink({ href: url }).run();
 				}
@@ -707,7 +734,7 @@ export function RichEditorField({
 		},
 		embed: {
 			action: () => {
-				const url = window.prompt('Enter embed URL (YouTube, website, etc.):');
+				const url = window.prompt(translate('core:editor.embed_prompt'));
 				if (url) {
 					// Try to convert YouTube URL to embed format
 					let embedUrl = url;
@@ -740,7 +767,7 @@ export function RichEditorField({
 			title: translate('core:editor.insert_embed'),
 		},
 		htmlSource: {
-			action: handleToggleHtmlView,
+			action: () => setIsHtmlView(!isHtmlView),
 			icon: (
 				<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 					<path
@@ -759,28 +786,32 @@ export function RichEditorField({
 	return (
 		<div className="space-y-2">
 			{label && (
-				<label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+				<label {...a11y.label} onClick={focus} className="block text-sm font-medium text-fg-secondary">
 					{label}
-					{isRequired && <span className="text-red-500 dark:text-red-400 ml-1">*</span>}
+					{isRequired && (
+						<span className="text-danger-text ml-1" aria-hidden="true">
+							*
+						</span>
+					)}
 				</label>
 			)}
 
-			{helperText && <p className="text-sm text-gray-500 dark:text-gray-400">{helperText}</p>}
-
-			<HintDisplay hint={hint} hintIcon={hintIcon} hintColor={hintColor} />
-
-			{/* Validation Error */}
-			{fieldError && <p className="text-sm text-red-600 dark:text-red-400">{fieldError.message as string}</p>}
-
-			<div className="border border-border rounded-lg overflow-hidden">
+			<div
+				className={cn(
+					'border rounded-lg overflow-hidden focus-within:ring-2',
+					fieldError ? 'border-danger focus-within:ring-danger' : 'border-border focus-within:ring-ring',
+				)}>
 				{/* Toolbar */}
-				<div className="flex flex-wrap gap-1 p-2 bg-muted border-b border-border">
+				<div
+					role="group"
+					aria-label={translate('core:editor.toolbar')}
+					className="flex flex-wrap gap-1 p-2 bg-muted border-b border-border">
 					{toolbarButtons.map(button => {
 						const action = buttonActions[button];
 						if (!action) return null;
 
 						let isActive = false;
-						if (editor) {
+						if (editor && !editor.isDestroyed) {
 							if (button === 'bold') isActive = editor.isActive('bold');
 							else if (button === 'italic') isActive = editor.isActive('italic');
 							else if (button === 'strike') isActive = editor.isActive('strike');
@@ -835,8 +866,13 @@ export function RichEditorField({
 								key={button}
 								onClick={action.action}
 								isActive={isActive}
+								isToggle={!ONE_TIME_BUTTONS.has(button)}
 								disabled={
 									disabled ||
+									// (they would write the editor's text over what is typed as HTML)
+									(isHtmlView && button !== 'htmlSource') ||
+									// (an upload that ends goes into the editor's text, not into the HTML)
+									(uploads > 0 && button === 'htmlSource') ||
 									(fileAttachments &&
 										!uploadEndpoint &&
 										(button === 'image' || button === 'video' || button === 'audio'))
@@ -879,9 +915,12 @@ export function RichEditorField({
 				{isHtmlView ? (
 					<div className="p-4 min-h-[200px] k-input">
 						<textarea
-							value={htmlSourceValue}
-							onChange={e => setHtmlSourceValue(e.target.value)}
-							disabled={disabled}
+							ref={htmlSourceRef}
+							{...a11y.control}
+							aria-label={label ? undefined : translate('core:editor.html_source')}
+							value={currentValue ?? ''}
+							onChange={e => setValue(name, e.target.value, { shouldValidate: true })}
+							readOnly={disabled}
 							className="w-full h-full min-h-[200px] font-mono text-sm k-input resize-none focus:outline-none"
 							placeholder={translate('core:editor.html_placeholder')}
 						/>
@@ -920,11 +959,20 @@ export function RichEditorField({
 				)}
 			</div>
 
-			{maxLength && editor && (
-				<p className="text-xs text-gray-500 dark:text-gray-400 text-right">
-					{editor.storage.characterCount?.characters() || 0} / {maxLength}
+			{maxLength && editor && !editor.isDestroyed && (
+				<p className="text-xs text-fg-muted text-right">
+					{editor.getText().length} / {maxLength}
 				</p>
 			)}
+
+			<FieldMessages
+				{...a11y.messages}
+				error={fieldError}
+				helperText={helperText}
+				hint={hint}
+				hintIcon={hintIcon}
+				hintColor={hintColor}
+			/>
 		</div>
 	);
 }

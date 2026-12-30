@@ -1,13 +1,20 @@
-import React, { useMemo, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import { useFormContext, useFieldArray, useWatch } from 'react-hook-form';
-import { getFieldError } from '../utils/fieldErrors';
+import { extractDefaultValues } from '../utils/defaultValues';
+import { getFieldError, isWithin, listFieldErrors } from '../utils/fieldErrors';
+import { tabListKeys } from '../utils/tabListKeys';
+import { useFailedSubmit } from '../hooks/useFailedSubmit';
+import { useFieldA11y } from '../hooks/useFieldA11y';
 import { FieldProps, RHFValidationRules } from '../types';
 import { FieldRenderer } from '../FieldRenderer';
-import { HintDisplay } from './utils/HintDisplay';
+import { FieldMessages } from './utils/FieldMessages';
 import { ViewFieldWrapper } from './utils/ViewFieldWrapper';
 import { PillButton } from './ui/PillButton';
 import { RowScopeContext, ViewRecordContext, rowFieldNames, rowFields, useRowScope } from '../runtime/valueScope';
 import { translate } from '../i18n/activeLocale';
+import { cn } from '../utils/classNames';
+
+const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring';
 
 /** The fields of one row in an edit form. */
 function RepeaterRow({
@@ -127,7 +134,7 @@ export function RepeaterField(props: FieldProps) {
 	}
 
 	const formContext = useFormContext();
-	const { control, register } = formContext;
+	const { control, register, clearErrors } = formContext;
 	const errors = formContext.formState?.errors || {};
 
 	const { fields, append, remove, move } = useFieldArray({
@@ -140,6 +147,17 @@ export function RepeaterField(props: FieldProps) {
 
 	// Track collapsed state for each item (for collapsible mode)
 	const [collapsedItems, setCollapsedItems] = useState<Set<number>>(new Set());
+	const ownId = useId();
+
+	// A failed submit shows the rows with an error
+	useFailedSubmit(formContext, submitErrors => {
+		const failed = listFieldErrors(submitErrors).map(error => error.name);
+		const rows = fields.map((_, index) => index);
+		const failedRows = rows.filter(index => failed.some(field => isWithin(field, `${name}.${index}`)));
+		if (failedRows.length === 0) return;
+		setActiveTab(failedRows[0]);
+		setCollapsedItems(prev => new Set([...prev].filter(index => !failedRows.includes(index))));
+	});
 
 	// Default items are handled by FormRenderer's extractDefaultValues.
 	// We do not auto-add placeholders for minItems here, to avoid off-by-one
@@ -194,7 +212,7 @@ export function RepeaterField(props: FieldProps) {
 
 	const handleAdd = () => {
 		if (canAdd) {
-			append({});
+			append(extractDefaultValues(schema as any));
 			if (!collapsible) {
 				setActiveTab(fields.length); // Switch to the newly added tab
 			}
@@ -256,33 +274,52 @@ export function RepeaterField(props: FieldProps) {
 			rules.validate = {
 				minItems: (value: any) => {
 					const length = Array.isArray(value) ? value.length : 0;
-					return length >= effectiveMinItems || `At least ${effectiveMinItems} item(s) are required`;
+					if (length >= effectiveMinItems) return true;
+					return effectiveMinItems === 1
+						? translate('core:validation.required_generic')
+						: translate('core:validation.min_items', { label: label || name, param: effectiveMinItems });
 				},
 			};
 		}
 		return rules;
-	}, [effectiveMinItems]);
+	}, [effectiveMinItems, label, name]);
 
 	const repeaterError = getFieldError(errors, name);
+	const a11y = useFieldA11y(name, { error: repeaterError, disabled, described: helperText || hint });
+
+	// react-hook-form checks a list again when it changes, but only ever adds an error
+	const hasTooFew = repeaterError?.type === 'minItems';
+	React.useEffect(() => {
+		if (hasTooFew && fields.length >= (effectiveMinItems ?? 0)) clearErrors(`${name}.root`);
+	}, [hasTooFew, fields.length, effectiveMinItems, name, clearErrors]);
 
 	return (
-		<div className="space-y-4">
+		<div {...a11y.group} aria-labelledby={label ? a11y.label.id : undefined} className="space-y-4">
 			{/* Hidden field to attach validation for minItems / required */}
 			<input type="hidden" {...register(name, repeaterValidation)} />
-			{/* Label and Description */}
-			{label && (
-				<div className="mb-4">
-					<label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">{label}</label>
-					{helperText && <p className="text-sm text-gray-500 dark:text-gray-400">{helperText}</p>}
-					<HintDisplay hint={hint} hintIcon={hintIcon} hintColor={hintColor} />
-				</div>
-			)}
+			{/* Label, messages and description */}
+			<div className="mb-4 empty:hidden">
+				{label && (
+					<div id={a11y.label.id} className="mb-1 text-sm font-medium text-fg-secondary">
+						{label}
+					</div>
+				)}
+				<FieldMessages
+					error={repeaterError}
+					{...a11y.messages}
+					helperText={helperText}
+					hint={hint}
+					hintIcon={hintIcon}
+					hintColor={hintColor}
+				/>
+			</div>
 
 			{fields.length === 0 ? (
 				/* Empty State */
 				<div className="text-center py-12 text-fg-secondary text-sm border-2 border-dashed border-border rounded-lg bg-muted">
 					<svg
-						className="w-12 h-12 mx-auto mb-3 text-gray-400 dark:text-gray-500"
+						className="w-12 h-12 mx-auto mb-3 text-fg-muted"
+						aria-hidden
 						fill="none"
 						stroke="currentColor"
 						viewBox="0 0 24 24">
@@ -311,8 +348,13 @@ export function RepeaterField(props: FieldProps) {
 									{/* Collapse/Expand Button */}
 									<button
 										type="button"
+										aria-expanded={!isCollapsed}
+										aria-controls={`${ownId}row${index}`}
 										onClick={() => toggleCollapse(index)}
-										className="flex items-center flex-1 px-4 py-3 text-sm font-medium text-fg hover:bg-hover transition-colors text-left">
+										className={cn(
+											'flex items-center flex-1 px-4 py-3 text-sm font-medium text-fg hover:bg-hover transition-colors text-left',
+											FOCUS_RING,
+										)}>
 										<svg
 											className={`w-5 h-5 mr-2 transition-transform ${isCollapsed ? '' : 'rotate-90'}`}
 											fill="none"
@@ -336,7 +378,7 @@ export function RepeaterField(props: FieldProps) {
 												type="button"
 												onClick={() => handleMoveUp(index)}
 												disabled={!canMoveUp(index)}
-												className="p-2 text-fg-secondary hover:text-fg hover:bg-hover rounded disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+												className="p-2 text-fg-secondary hover:text-fg hover:bg-hover rounded disabled:opacity-30 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 												aria-label={translate('core:common.move_up')}
 												title={translate('core:common.move_up')}>
 												<svg
@@ -360,7 +402,7 @@ export function RepeaterField(props: FieldProps) {
 												type="button"
 												onClick={() => handleMoveDown(index)}
 												disabled={!canMoveDown(index)}
-												className="p-2 text-fg-secondary hover:text-fg hover:bg-hover rounded disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+												className="p-2 text-fg-secondary hover:text-fg hover:bg-hover rounded disabled:opacity-30 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 												aria-label={translate('core:common.move_down')}
 												title={translate('core:common.move_down')}>
 												<svg
@@ -383,7 +425,7 @@ export function RepeaterField(props: FieldProps) {
 											type="button"
 											onClick={() => handleDelete(index)}
 											disabled={!canDelete(index)}
-											className="p-2 text-red-500 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-900/30 rounded disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+											className="p-2 text-danger-text hover:bg-danger-soft rounded disabled:opacity-30 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 											aria-label={translate('core:common.delete')}
 											title={translate('core:common.delete')}>
 											<svg
@@ -403,18 +445,17 @@ export function RepeaterField(props: FieldProps) {
 								</div>
 
 								{/* Collapsible Content */}
-								{!isCollapsed && (
-									<div className="p-6">
-										<RepeaterRow
-											template={schema}
-											path={`${name}.${index}`}
-											disabled={disabled}
-											operation={operation}
-											apiBaseUrl={apiBaseUrl}
-											resource={resource}
-										/>
-									</div>
-								)}
+								{/* (mounted while closed: its fields are checked too) */}
+								<div id={`${ownId}row${index}`} hidden={isCollapsed} className="p-6">
+									<RepeaterRow
+										template={schema}
+										path={`${name}.${index}`}
+										disabled={disabled}
+										operation={operation}
+										apiBaseUrl={apiBaseUrl}
+										resource={resource}
+									/>
+								</div>
 							</div>
 						);
 					})}
@@ -424,7 +465,11 @@ export function RepeaterField(props: FieldProps) {
 				<div className="border border-border rounded-lg bg-surface shadow-sm overflow-hidden">
 					{/* Tab Headers */}
 					<div className="flex items-center bg-muted border-b border-border overflow-x-auto">
-						<div className="flex flex-1 min-w-0">
+						<div
+							role="tablist"
+							aria-labelledby={label ? a11y.label.id : undefined}
+							onKeyDown={tabListKeys}
+							className="flex flex-1 min-w-0">
 							{fields.map((field, index) => {
 								const displayLabel = getItemLabel(index);
 								const isActive = activeTab === index;
@@ -433,21 +478,21 @@ export function RepeaterField(props: FieldProps) {
 									<button
 										key={field.id}
 										type="button"
+										role="tab"
+										id={`${ownId}tab${index}`}
+										aria-selected={isActive}
+										aria-controls={`${ownId}row${index}`}
+										tabIndex={isActive ? 0 : -1}
 										onClick={() => setActiveTab(index)}
-										className={`
-											flex items-center px-4 py-3 text-sm font-medium border-r border-border whitespace-nowrap transition-colors
-											${
-												isActive
-													? 'bg-surface text-accent border-b-2 border-b-accent -mb-px'
-													: 'text-fg-secondary hover:text-fg hover:bg-hover'
-											}
-										`}>
+										className={cn(
+											'flex items-center px-4 py-3 text-sm font-medium border-r border-border whitespace-nowrap transition-colors',
+											FOCUS_RING,
+											isActive
+												? 'bg-surface text-accent-text border-b-2 border-b-accent -mb-px'
+												: 'text-fg-secondary hover:text-fg hover:bg-hover',
+										)}>
 										<span className="mr-2">{displayLabel}</span>
-										{isActive && (
-											<span
-												className="w-2 h-2 bg-accent rounded-full"
-												aria-label={translate('core:repeater.active_tab')}></span>
-										)}
+										{isActive && <span className="w-2 h-2 bg-accent rounded-full" aria-hidden />}
 									</button>
 								);
 							})}
@@ -461,7 +506,7 @@ export function RepeaterField(props: FieldProps) {
 									type="button"
 									onClick={() => handleMoveUp(activeTab)}
 									disabled={!canMoveUp(activeTab)}
-									className="p-2 text-fg-secondary hover:text-fg hover:bg-hover rounded disabled:opacity-30 disabled:cursor-not-allowed focus:outline-none transition-colors"
+									className="p-2 text-fg-secondary hover:text-fg hover:bg-hover rounded disabled:opacity-30 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 									aria-label={translate('core:common.move_left')}
 									title={translate('core:common.move_left')}>
 									<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -481,7 +526,7 @@ export function RepeaterField(props: FieldProps) {
 									type="button"
 									onClick={() => handleMoveDown(activeTab)}
 									disabled={!canMoveDown(activeTab)}
-									className="p-2 text-fg-secondary hover:text-fg hover:bg-hover rounded disabled:opacity-30 disabled:cursor-not-allowed focus:outline-none transition-colors"
+									className="p-2 text-fg-secondary hover:text-fg hover:bg-hover rounded disabled:opacity-30 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 									aria-label={translate('core:common.move_right')}
 									title={translate('core:common.move_right')}>
 									<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -500,7 +545,7 @@ export function RepeaterField(props: FieldProps) {
 								type="button"
 								onClick={() => handleDelete(activeTab)}
 								disabled={!canDelete(activeTab)}
-								className="p-2 text-red-500 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-900/30 rounded disabled:opacity-30 disabled:cursor-not-allowed focus:outline-none transition-colors"
+								className="p-2 text-danger-text hover:bg-danger-soft rounded disabled:opacity-30 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 								aria-label={translate('core:common.delete')}
 								title={translate('core:common.delete')}>
 								<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -518,7 +563,12 @@ export function RepeaterField(props: FieldProps) {
 					{/* Tab Content */}
 					<div className="p-6">
 						{fields.map((field, index) => (
-							<div key={field.id} className={activeTab === index ? 'block' : 'hidden'}>
+							<div
+								key={field.id}
+								role="tabpanel"
+								id={`${ownId}row${index}`}
+								aria-labelledby={`${ownId}tab${index}`}
+								hidden={activeTab !== index}>
 								<RepeaterRow
 									template={schema}
 									path={`${name}.${index}`}
@@ -538,7 +588,7 @@ export function RepeaterField(props: FieldProps) {
 				type="button"
 				onClick={handleAdd}
 				disabled={!canAdd}
-				className="w-full border-accent/30 bg-accent-soft text-accent hover:bg-accent-soft">
+				className="w-full border-accent/30 bg-accent-soft text-accent-text hover:bg-accent-soft">
 				<span className="flex items-center justify-center">
 					<svg className="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 						<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
@@ -550,10 +600,10 @@ export function RepeaterField(props: FieldProps) {
 
 			{/* Min/Max Info */}
 			{(minItems !== undefined || maxItems !== undefined) && (
-				<p className="text-xs text-gray-500 dark:text-gray-400 text-center">
-					{minItems !== undefined && `Minimum: ${minItems}`}
+				<p className="text-xs text-fg-muted text-center">
+					{minItems !== undefined && translate('core:repeater.minimum', { count: minItems })}
 					{minItems !== undefined && maxItems !== undefined && ' • '}
-					{maxItems !== undefined && `Maximum: ${maxItems}`}
+					{maxItems !== undefined && translate('core:repeater.maximum', { count: maxItems })}
 				</p>
 			)}
 		</div>

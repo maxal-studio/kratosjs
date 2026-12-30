@@ -4,11 +4,14 @@ import { cn } from '../../utils/classNames';
 import { formatValue } from '../../utils/tableFormatters';
 import { DeeplinkWrapper } from './DeeplinkWrapper';
 import { SafeHtml } from '../utils/SafeHtml';
+import { translate } from '../../i18n/activeLocale';
 
 export interface ColumnProps {
 	column: SerializedColumn;
 	record: any;
 	rowIndex: number;
+	/** What the row is called, for the names of the cell's controls */
+	rowName?: string;
 }
 
 /**
@@ -50,7 +53,7 @@ export function TextColumnComponent({ column, record, rowIndex }: ColumnProps) {
 					})}
 					{column.limit && formattedValue.length > column.limit && (
 						<li className="text-fg-secondary text-sm italic">
-							+{formattedValue.length - column.limit} more
+							{translate('core:common.more_count', { count: formattedValue.length - column.limit })}
 						</li>
 					)}
 				</ul>
@@ -70,7 +73,7 @@ export function TextColumnComponent({ column, record, rowIndex }: ColumnProps) {
 					})}
 					{column.limit && formattedValue.length > column.limit && (
 						<div className="text-fg-secondary text-sm italic">
-							+{formattedValue.length - column.limit} more
+							{translate('core:common.more_count', { count: formattedValue.length - column.limit })}
 						</div>
 					)}
 				</div>
@@ -86,7 +89,8 @@ export function TextColumnComponent({ column, record, rowIndex }: ColumnProps) {
 
 	// Get styling classes
 	const getTextClasses = () => {
-		const classes = ['text-fg'];
+		// A link has its own colour
+		const classes = hasDeeplink ? [] : ['text-fg'];
 
 		if (column.weight) {
 			classes.push(`font-${column.weight}`);
@@ -177,7 +181,7 @@ export function TextColumnComponent({ column, record, rowIndex }: ColumnProps) {
 
 function getBadgeColorClasses(color: string): string {
 	const colorMap: Record<string, string> = {
-		primary: 'bg-accent-soft dark:bg-accent-soft text-accent',
+		primary: 'bg-accent-soft dark:bg-accent-soft text-accent-text',
 		secondary: 'bg-gray-100 dark:bg-gray-800 text-gray-800 dark:text-gray-200',
 		success: 'bg-green-100 dark:bg-green-900/30 text-green-800 dark:text-green-300',
 		danger: 'bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-300',

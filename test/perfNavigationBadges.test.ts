@@ -1,7 +1,18 @@
 import { SqliteDriver } from '@mikro-orm/sqlite';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { BaseResource, FormBuilder, Page, Panel, TableBuilder, TextColumn, TextInput, getRequestContext } from '../src';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+	Action,
+	BaseResource,
+	FormBuilder,
+	Page,
+	Panel,
+	TableBuilder,
+	TextColumn,
+	TextInput,
+	getRequestContext,
+} from '../src';
 import { InMemoryHttpAdapter } from '../src/http/testing';
+import { getLogger } from '../src/http/logger';
 import { Author, Post } from './entities.sql';
 
 /**
@@ -27,7 +38,12 @@ class AuthorResource extends BaseResource {
 	}
 	static table() {
 		calls.table++;
-		return TableBuilder.make().columns([TextColumn.make('name')]);
+		return TableBuilder.make()
+			.columns([TextColumn.make('name')])
+			.headerActions([
+				Action.make('named').action(async () => ({ refreshBadges: ['posts', 'inbox', 'not-seen'] })),
+				Action.make('all').action(async () => ({ refreshBadges: true })),
+			]);
 	}
 }
 
@@ -127,5 +143,64 @@ describe('navigation badges (F15)', () => {
 		const after = await badges();
 		expect(after.resources.authors).toEqual({ value: 1, color: 'blue' });
 		expect(calls.authorBadge).toBe(3);
+	});
+
+	it('computes a badge again that a write named as changed, on whichever server the page asks', async () => {
+		await badges();
+		await badges('?changed=authors');
+		expect(calls.authorBadge).toBe(2);
+		await badges('?changed=*');
+		expect(calls.authorBadge).toBe(3);
+
+		const created = await fetch(`${baseUrl}/authors`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ name: 'Bob', email: 'b@x.io' }),
+		});
+		expect(created.headers.get('X-KratosJs-Refresh-Badges')).toBe('true');
+		expect(created.headers.get('X-KratosJs-Changed-Badges')).toBe('authors');
+	});
+
+	it('an action names what changed', async () => {
+		const run = (name: string) =>
+			fetch(`${baseUrl}/authors/actions`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ action: name, data: { recordIds: [] } }),
+			});
+		const named = await run('named');
+		expect(named.status).toBe(200);
+		expect(named.headers.get('X-KratosJs-Refresh-Badges')).toBe('changed');
+		expect(named.headers.get('X-KratosJs-Changed-Badges')).toBe('authors,posts,inbox');
+		expect(named.headers.get('X-KratosJs-Changed-Badges')).not.toContain('not-seen');
+		const all = await run('all');
+		expect(all.headers.get('X-KratosJs-Refresh-Badges')).toBe('true');
+		expect(all.headers.get('X-KratosJs-Changed-Badges')).toBe('*');
+	});
+
+	it('a badge that fails is null, the others are answered', async () => {
+		const failing = vi.spyOn(PostResource, 'getNavigationBadge').mockRejectedValue(new Error('no such view'));
+		const logged = vi.spyOn(getLogger(), 'error').mockImplementation(() => {});
+		const body = await badges();
+		expect(body).toMatchObject({
+			resources: { authors: { color: 'blue' }, posts: null },
+			pages: { inbox: { value: 'New' } },
+		});
+		expect(logged).toHaveBeenCalledWith(expect.stringContaining('"posts"'), expect.anything());
+		failing.mockRestore();
+		logged.mockRestore();
+	});
+
+	it('/meta tells how often to ask, 30 seconds at least', async () => {
+		const every = async (badgesEvery: string | number) => {
+			panel.navigation({ badgesEvery });
+			return (await (await fetch(`${baseUrl}/meta`)).json()).navigation;
+		};
+		expect(await every('5m')).toEqual({ badgesEvery: 300 });
+		expect(await every(5)).toEqual({ badgesEvery: 30 });
+		// (a longer time would overflow the browser's timer, which then runs all the time)
+		expect(await every('30d')).toEqual({ badgesEvery: 86_400 });
+		panel.navigation({});
+		expect((await (await fetch(`${baseUrl}/meta`)).json()).navigation).toBeUndefined();
 	});
 });

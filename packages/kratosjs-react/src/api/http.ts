@@ -1,3 +1,4 @@
+import { translate } from '../i18n/activeLocale';
 import { authenticatedFetch } from './authenticatedFetch';
 
 /**
@@ -48,7 +49,7 @@ export async function apiFetch<T = unknown>(url: string, options: ApiFetchOption
 	if (!response.ok) {
 		const message =
 			response.status === 401
-				? 'Unauthorized - Please login again'
+				? translate('core:error.session_expired')
 				: (body && typeof body === 'object' && (body.message || body.error)) ||
 					response.statusText ||
 					`Request failed with status ${response.status}`;

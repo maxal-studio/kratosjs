@@ -216,6 +216,17 @@ export function runAdapterSuite(getCtx: () => SuiteContext): void {
 	});
 
 	describe('update', () => {
+		it('takes a number as text, as an input sends it, and refuses other text', async () => {
+			const id = idOf(posts.hello);
+			expect((await postAdapter.update(id, { views: '5' })).views).toBe(5);
+			expect((await postAdapter.update(id, { views: ' 0 ' })).views).toBe(0);
+			await expect(postAdapter.update(id, { views: 'many' })).rejects.toMatchObject({
+				field: 'views',
+				rule: 'numeric',
+			});
+			expect((await postAdapter.findById(String(id)))!.views).toBe(0);
+		});
+
 		it('updates fields and persists the change', async () => {
 			const updated = await authorAdapter.update(String(idOf(alice)), { name: 'Alice Updated', age: 31 });
 			expect(updated.name).toBe('Alice Updated');
@@ -485,6 +496,15 @@ export function runAdapterSuite(getCtx: () => SuiteContext): void {
 		it('equals on booleans', async () => {
 			const result = await listWith([rule('published', 'equals', 'true', 'boolean')]);
 			expect(result.data).toHaveLength(3);
+		});
+
+		it('a list or a choice of numbers sent as text', async () => {
+			const titles = async (operator: string, value: unknown) =>
+				(await listWith([rule('views', operator, value, 'select')])).data.length;
+			expect(await titles('in', ['100', '50'])).toBe(await titles('in', [100, 50]));
+			expect(await titles('in', ['100', '50'])).toBeGreaterThan(0);
+			expect(await titles('equals', '100')).toBe(await titles('equals', 100));
+			expect(await titles('notIn', ['100'])).toBe(await titles('notEquals', 100));
 		});
 
 		it('comparison operators on numbers', async () => {

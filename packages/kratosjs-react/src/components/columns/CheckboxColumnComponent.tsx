@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { ColumnProps } from './TextColumnComponent';
+import { cellNameOf } from '../../table/rowKey';
 
 export interface EditableColumnProps extends ColumnProps {
 	onCellChange?: (value: any) => void;
 }
 
-export function CheckboxColumnComponent({ column, record, onCellChange }: EditableColumnProps) {
+export function CheckboxColumnComponent({ column, record, rowName, onCellChange }: EditableColumnProps) {
 	const [value, setValue] = useState(Boolean(record[column.name]));
 	const isDisabled = column.disabled;
 
@@ -29,10 +30,11 @@ export function CheckboxColumnComponent({ column, record, onCellChange }: Editab
 	return (
 		<input
 			type="checkbox"
+			aria-label={cellNameOf(column, rowName)}
 			checked={value}
 			onChange={handleChange}
 			disabled={isDisabled}
-			className="w-4 h-4 text-accent bg-gray-100 border-gray-300 rounded focus:ring-ring dark:focus:ring-ring dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600 disabled:opacity-50 disabled:cursor-not-allowed"
+			className="w-4 h-4 text-accent-text bg-gray-100 border-gray-300 rounded focus:ring-ring dark:focus:ring-ring dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600 disabled:opacity-50 disabled:cursor-not-allowed"
 		/>
 	);
 }

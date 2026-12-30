@@ -1,12 +1,25 @@
-import React, { useMemo } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
-import { X } from 'lucide-react';
+import React, { useEffect, useId, useMemo, useRef } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { ChevronDown, X } from 'lucide-react';
 import { Icon } from '../utils/Icon';
 import { cn } from '../../utils/classNames';
 import { IconButton } from '../ui';
 import { PanelBrandMark } from './PanelBrandMark';
 import { translate } from '../../i18n/activeLocale';
 import { Slot } from '../../slots/Slot';
+import { useEscape } from '../../hooks/useEscape';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
+import {
+	isNavItemActive,
+	navigationElements,
+	navItemIcon,
+	navItemKey,
+	navItemLabel,
+	navItemPath,
+	type NavItem,
+} from '../../navigation/navigation';
+import { useLeaveDrawers } from '../../navigation/leaveDrawers';
+import { useNavigationGroups } from '../../navigation/useNavigationGroups';
 
 export interface ResourceMetadata {
 	slug: string;
@@ -15,6 +28,8 @@ export interface ResourceMetadata {
 	icon?: string;
 	navigationGroup?: string;
 	navigationSort?: number;
+	/** Extra words the search finds the entry by */
+	navigationKeywords?: string[];
 	hasForm: boolean;
 	hasTable: boolean;
 	hasActions: boolean;
@@ -29,6 +44,8 @@ export interface PageMetadata {
 	icon?: string;
 	navigationGroup?: string;
 	navigationSort?: number;
+	/** Extra words the search finds the entry by */
+	navigationKeywords?: string[];
 	hidden?: boolean;
 	badge?: string | number | null;
 	badgeColor?: string;
@@ -42,11 +59,11 @@ export interface SidebarProps {
 	pages?: PageMetadata[];
 	mobileOpen: boolean;
 	onMobileClose: () => void;
+	/** Groups that start closed, by name */
+	collapsedGroups?: string[];
+	/** Where this browser keeps the user's open and closed groups: one per panel and user */
+	storageKey?: string;
 }
-
-type NavItem = (ResourceMetadata & { type: 'resource' }) | (PageMetadata & { type: 'page' });
-
-type NavElement = { type: 'ungrouped'; item: NavItem } | { type: 'group'; group: string; items: NavItem[] };
 
 function getBadgeClassName(color?: string): string {
 	const base = 'inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-[10px] font-medium leading-none';
@@ -56,10 +73,10 @@ function getBadgeClassName(color?: string): string {
 	}
 
 	const semantic: Record<string, string> = {
-		blue: 'bg-accent-soft text-accent',
-		green: 'bg-success-soft text-success',
-		red: 'bg-danger-soft text-danger',
-		yellow: 'bg-warning-soft text-warning',
+		blue: 'bg-accent-soft text-accent-text',
+		green: 'bg-success-soft text-success-text',
+		red: 'bg-danger-soft text-danger-text',
+		yellow: 'bg-warning-soft text-warning-text',
 	};
 
 	const lower = color.toLowerCase();
@@ -72,36 +89,121 @@ function getBadgeStyle(color?: string): React.CSSProperties | undefined {
 	return { backgroundColor: color, color: '#fff' };
 }
 
-interface NavItemButtonProps {
-	item: NavItem;
-	isActive: boolean;
-	onClick: () => void;
+/** The most urgent colour first; a colour of the app's own comes after yellow. */
+const URGENCY = ['red', 'yellow', 'own', 'blue', 'green', 'gray'];
+const DOTS: Record<string, string> = {
+	red: 'bg-danger',
+	yellow: 'bg-warning',
+	blue: 'bg-accent',
+	green: 'bg-success',
+	gray: 'bg-fg-muted',
+};
+
+const hasBadge = (item: NavItem) => item.badge !== undefined && item.badge !== null && item.badge !== '';
+
+/** What a closed group hides: a dot in the most urgent colour of its badges, their names for a screen reader. */
+function GroupDot({ items }: { items: NavItem[] }) {
+	const badged = items.filter(item => hasBadge(item) && String(item.badge) !== '0');
+	if (badged.length === 0) return null;
+	const rank = (item: NavItem) => {
+		const color = item.badgeColor?.toLowerCase() ?? 'gray';
+		return URGENCY.indexOf(color in DOTS ? color : 'own');
+	};
+	const [first] = [...badged].sort((a, b) => rank(a) - rank(b));
+	const known = DOTS[first.badgeColor?.toLowerCase() ?? 'gray'];
+	const names = badged.map(item => `${navItemLabel(item)}: ${item.badge}`).join(', ');
+	return (
+		<span className="inline-flex shrink-0" title={names}>
+			<span
+				className={cn('h-2 w-2 rounded-full', known)}
+				style={known ? undefined : { backgroundColor: first.badgeColor }}
+			/>
+			<span className="sr-only">{` (${names})`}</span>
+		</span>
+	);
 }
 
-function NavItemButton({ item, isActive, onClick }: NavItemButtonProps) {
-	const displayLabel = item.type === 'resource' ? item.pluralLabel : item.label;
-	const displayIcon = item.icon || (item.type === 'page' ? 'FileText' : 'Menu');
+interface NavItemLinkProps {
+	item: NavItem;
+	isActive: boolean;
+	onOpen: () => void;
+}
 
+function NavItemLink({ item, isActive, onOpen }: NavItemLinkProps) {
 	return (
-		<button
-			type="button"
-			onClick={onClick}
+		<Link
+			to={navItemPath(item)}
+			aria-current={isActive ? 'page' : undefined}
+			// (a click with a modifier opens a tab or window: this one stays as it is)
+			onClick={event => {
+				if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) onOpen();
+			}}
 			className={cn(
 				'flex w-full items-center justify-between gap-2 rounded-full px-3 py-2 text-sm transition-colors',
+				'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
 				isActive
 					? 'bg-raised font-medium text-fg shadow-soft-sm'
 					: 'text-fg-secondary hover:bg-hover/70 hover:text-fg',
 			)}>
 			<span className="flex min-w-0 flex-1 items-center gap-2.5">
-				<Icon name={displayIcon} className={cn('h-4 w-4 shrink-0', isActive ? 'text-fg' : 'text-fg-muted')} />
-				<span className="truncate">{displayLabel}</span>
+				<Icon
+					name={navItemIcon(item)}
+					className={cn('h-4 w-4 shrink-0', isActive ? 'text-fg' : 'text-fg-muted')}
+				/>
+				<span className="truncate" title={navItemLabel(item)}>
+					{navItemLabel(item)}
+				</span>
 			</span>
-			{item.badge !== undefined && item.badge !== null && item.badge !== '' && (
+			{hasBadge(item) && (
 				<span className={getBadgeClassName(item.badgeColor)} style={getBadgeStyle(item.badgeColor)}>
 					{String(item.badge)}
 				</span>
 			)}
-		</button>
+		</Link>
+	);
+}
+
+interface NavGroupProps {
+	group: string;
+	items: NavItem[];
+	open: boolean;
+	isActive: (item: NavItem) => boolean;
+	onToggle: () => void;
+	onOpenItem: () => void;
+}
+
+function NavGroup({ group, items, open, isActive, onToggle, onOpenItem }: NavGroupProps) {
+	const id = useId();
+	const holdsOpenPage = !open && items.some(isActive);
+	return (
+		<div className="pt-1">
+			<button
+				type="button"
+				onClick={onToggle}
+				aria-expanded={open}
+				aria-controls={id}
+				aria-current={holdsOpenPage || undefined}
+				className={cn(
+					'flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[11px] uppercase tracking-wider transition-colors',
+					'hover:bg-hover/70 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+					holdsOpenPage ? 'font-semibold text-fg' : 'font-medium text-fg-muted',
+				)}>
+				<span className="min-w-0 flex-1 truncate">{group}</span>
+				{!open && <GroupDot items={items} />}
+				<ChevronDown
+					aria-hidden="true"
+					className={cn(
+						'h-3.5 w-3.5 shrink-0 transition-transform motion-reduce:transition-none',
+						!open && '-rotate-90',
+					)}
+				/>
+			</button>
+			<div id={id} role="group" aria-label={group} hidden={!open} className="space-y-0.5 pb-2">
+				{items.map(item => (
+					<NavItemLink key={navItemKey(item)} item={item} isActive={isActive(item)} onOpen={onOpenItem} />
+				))}
+			</div>
+		</div>
 	);
 }
 
@@ -113,89 +215,39 @@ export function Sidebar({
 	pages = [],
 	mobileOpen,
 	onMobileClose,
+	collapsedGroups = [],
+	storageKey = 'kratosjs_nav_groups',
 }: SidebarProps) {
-	const navigate = useNavigate();
-	const location = useLocation();
+	const { pathname: currentPath } = useLocation();
+	const leaveDrawers = useLeaveDrawers();
+	const aside = useRef<HTMLElement>(null);
+	const nav = useRef<HTMLElement>(null);
 
-	const visibleResources = useMemo(() => resources.filter(resource => !resource.hidden), [resources]);
-	const visiblePages = useMemo(() => pages.filter(page => !page.hidden), [pages]);
+	const elements = useMemo(() => navigationElements(resources, pages), [resources, pages]);
+	const isActive = (item: NavItem) => isNavItemActive(item, currentPath);
+	const activeItem = elements.flatMap(e => (e.type === 'group' ? e.items : [e.item])).find(isActive);
+	const activeKey = activeItem && navItemKey(activeItem);
+	const { isOpen, toggle } = useNavigationGroups(
+		storageKey,
+		collapsedGroups,
+		activeItem && { key: navItemKey(activeItem), group: activeItem.navigationGroup || undefined },
+	);
 
-	const navItems: NavItem[] = [
-		...visibleResources.map(r => ({ ...r, type: 'resource' as const })),
-		...visiblePages.map(p => ({ ...p, type: 'page' as const })),
-	];
+	// On a small screen the sidebar is a drawer above the page
+	useEscape(mobileOpen, onMobileClose);
+	useFocusTrap(aside, mobileOpen);
 
-	const sortedNavItems = [...navItems].sort((a, b) => {
-		if (a.navigationSort !== undefined && b.navigationSort !== undefined) {
-			return a.navigationSort - b.navigationSort;
-		}
-		if (a.navigationSort !== undefined) return -1;
-		if (b.navigationSort !== undefined) return 1;
-		return a.label.localeCompare(b.label);
-	});
+	// The open page's entry into view (it may have been opened by the search)
+	useEffect(() => {
+		const link = nav.current?.querySelector('[aria-current="page"]')?.getBoundingClientRect();
+		const box = nav.current?.getBoundingClientRect();
+		if (!link || !box || !nav.current) return;
+		if (link.top < box.top) nav.current.scrollTop -= box.top - link.top + 12;
+		else if (link.bottom > box.bottom) nav.current.scrollTop += link.bottom - box.bottom + 12;
+	}, [activeKey]);
 
-	const groupedNavItems: Record<string, NavItem[]> = {};
-	const ungroupedNavItems: NavItem[] = [];
-
-	sortedNavItems.forEach(item => {
-		if (item.navigationGroup) {
-			if (!groupedNavItems[item.navigationGroup]) {
-				groupedNavItems[item.navigationGroup] = [];
-			}
-			groupedNavItems[item.navigationGroup].push(item);
-		} else {
-			ungroupedNavItems.push(item);
-		}
-	});
-
-	const navElements: NavElement[] = [];
-
-	ungroupedNavItems.forEach(item => {
-		navElements.push({ type: 'ungrouped', item });
-	});
-
-	Object.entries(groupedNavItems).forEach(([group, items]) => {
-		navElements.push({ type: 'group', group, items });
-	});
-
-	navElements.sort((a, b) => {
-		const getSortValue = (element: NavElement): number => {
-			if (element.type === 'ungrouped') {
-				return element.item.navigationSort ?? Infinity;
-			}
-			return Math.min(...element.items.map(item => item.navigationSort ?? Infinity));
-		};
-
-		const aSort = getSortValue(a);
-		const bSort = getSortValue(b);
-
-		if (aSort !== Infinity && bSort !== Infinity) return aSort - bSort;
-		if (aSort !== Infinity) return -1;
-		if (bSort !== Infinity) return 1;
-		if (a.type === 'ungrouped' && b.type === 'group') return -1;
-		if (a.type === 'group' && b.type === 'ungrouped') return 1;
-		if (a.type === 'ungrouped' && b.type === 'ungrouped') {
-			return a.item.label.localeCompare(b.item.label);
-		}
-		if (a.type === 'group' && b.type === 'group') {
-			return a.group.localeCompare(b.group);
-		}
-		return 0;
-	});
-
-	const currentPath = location.pathname;
-	const isPageRoute = currentPath.startsWith('/page/');
-	const currentSlug = isPageRoute ? currentPath.replace('/page/', '') : currentPath.split('/')[1] || '';
-
-	const isItemActive = (item: NavItem) =>
-		item.type === 'page' ? isPageRoute && currentSlug === item.slug : !isPageRoute && currentSlug === item.slug;
-
-	const handleItemClick = (item: NavItem) => {
-		if (item.type === 'page') {
-			navigate(`/page/${item.slug}`);
-		} else {
-			navigate(`/${item.slug}`);
-		}
+	const handleOpen = () => {
+		leaveDrawers();
 		onMobileClose();
 	};
 
@@ -210,64 +262,58 @@ export function Sidebar({
 			)}
 
 			<aside
+				ref={aside}
+				tabIndex={-1}
 				className={cn(
-					'fixed inset-y-0 left-0 z-50 flex w-[248px] flex-col border-r border-border bg-surface transition-transform duration-300 ease-out',
+					'fixed inset-y-0 left-0 z-50 flex w-[248px] flex-col border-r border-border bg-surface transition-[transform,visibility] duration-300 ease-out focus:outline-none',
 					'lg:sticky lg:top-0 lg:z-auto lg:h-screen lg:shrink-0 lg:translate-x-0 lg:transition-none',
-					mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0',
+					// Closed on a small screen: `invisible` keeps the keyboard out of it too
+					mobileOpen ? 'translate-x-0' : 'invisible -translate-x-full lg:visible lg:translate-x-0',
 				)}>
 				<div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-border px-4">
 					<PanelBrandMark icon={panelIcon} favicon={panelFavicon} size="sm" className="ring-0" />
 					<Slot name="sidebar.brand" as="div" className="flex items-center gap-2 empty:hidden" />
 					{panelTitle && (
-						<span className="hidden min-w-0 flex-1 truncate text-sm font-semibold uppercase tracking-wide text-fg sm:block">
+						<span className="min-w-0 flex-1 truncate text-sm font-semibold uppercase tracking-wide text-fg">
 							{panelTitle}
 						</span>
 					)}
 					<IconButton
 						variant="ghost"
 						size="sm"
-						aria-label={translate('core:panel.open_menu')}
+						aria-label={translate('core:panel.close_menu')}
 						onClick={onMobileClose}
 						className="ml-auto lg:hidden">
 						<X className="h-4 w-4" />
 					</IconButton>
 				</div>
 
-				<nav className="flex-1 overflow-y-auto px-3 py-3" aria-label={translate('core:a11y.main_navigation')}>
+				<nav
+					ref={nav}
+					className="flex-1 overflow-y-auto px-3 py-3"
+					aria-label={translate('core:a11y.main_navigation')}>
 					<Slot name="sidebar.top" context={{ location: currentPath }} as="div" className="mb-2 space-y-1" />
 					<div className="space-y-0.5">
-						{navElements.map(element => {
-							if (element.type === 'ungrouped') {
-								return (
-									<NavItemButton
-										key={`ungrouped-${element.item.type}-${element.item.slug}`}
-										item={element.item}
-										isActive={isItemActive(element.item)}
-										onClick={() => handleItemClick(element.item)}
-									/>
-								);
-							}
-
-							const { group, items } = element;
-
-							return (
-								<div key={`group-${group}`} className="pt-4 first:pt-1">
-									<p className="px-3 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-fg-muted">
-										{group}
-									</p>
-									<div className="space-y-0.5">
-										{items.map(item => (
-											<NavItemButton
-												key={`${item.type}-${item.slug}`}
-												item={item}
-												isActive={isItemActive(item)}
-												onClick={() => handleItemClick(item)}
-											/>
-										))}
-									</div>
-								</div>
-							);
-						})}
+						{elements.map(element =>
+							element.type === 'group' ? (
+								<NavGroup
+									key={`group-${element.group}`}
+									group={element.group}
+									items={element.items}
+									open={isOpen(element.group)}
+									isActive={isActive}
+									onToggle={() => toggle(element.group)}
+									onOpenItem={handleOpen}
+								/>
+							) : (
+								<NavItemLink
+									key={navItemKey(element.item)}
+									item={element.item}
+									isActive={isActive(element.item)}
+									onOpen={handleOpen}
+								/>
+							),
+						)}
 					</div>
 				</nav>
 

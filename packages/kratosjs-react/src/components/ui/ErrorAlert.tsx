@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { X, AlertCircle } from 'lucide-react';
 import { cn } from '../../utils/classNames';
 import { translate } from '../../i18n/activeLocale';
@@ -12,10 +12,16 @@ export interface ErrorAlertProps {
 }
 
 export function ErrorAlert({ message, onDismiss, className, id }: ErrorAlertProps) {
+	const alert = useRef<HTMLDivElement>(null);
+	// The form it is about may be scrolled to its end
+	useEffect(() => {
+		alert.current?.scrollIntoView?.({ block: 'nearest' });
+	}, [message]);
 	if (!message) return null;
 
 	return (
 		<div
+			ref={alert}
 			id={id}
 			role="alert"
 			className={cn(
@@ -23,7 +29,7 @@ export function ErrorAlert({ message, onDismiss, className, id }: ErrorAlertProp
 				className,
 			)}>
 			<div className="flex min-w-0 items-start gap-2">
-				<AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger" />
+				<AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger-text" />
 				<p className="min-w-0 flex-1 break-words text-sm font-medium text-danger-hover">{message}</p>
 			</div>
 			{onDismiss && (
@@ -31,7 +37,7 @@ export function ErrorAlert({ message, onDismiss, className, id }: ErrorAlertProp
 					type="button"
 					onClick={onDismiss}
 					aria-label={translate('core:common.dismiss')}
-					className="shrink-0 rounded-md p-1 text-danger transition-colors hover:bg-danger/10">
+					className="shrink-0 rounded-md p-1 text-danger-text transition-colors hover:bg-danger/10">
 					<X className="h-4 w-4" />
 				</button>
 			)}

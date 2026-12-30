@@ -235,6 +235,25 @@ TextColumn.make('userName')
 	});
 ```
 
+### Link by a field of the row
+
+```typescript
+TextColumn.make('gameTitle').deeplink({ resource: 'games', idField: 'game.id' });
+```
+
+`idField` names the field that holds the record's id: a plain field (`gameId`) or the key of a relation (`game.id`). The server
+reads it, so it needs no column and no `extraFields()`, and the browser gets only the id. A row where it is empty shows plain
+text. Another field of a relation (`game.studio.id`, `game.code`) needs that relation in the table's
+[`populate()`](/tables/overview#relations). A masked, hidden or lazy field stops the start with an error.
+
+### Link to a list
+
+```typescript
+TextColumn.make('lateRefunds').deeplink({ resource: 'refunds', tab: 'late' });
+```
+
+Opens the resource's list on that [tab](/tables/tabs).
+
 ### Navigate to Page
 
 ```typescript
@@ -248,10 +267,12 @@ TextColumn.make('dashboardLink')
 **Notes:**
 
 - Deeplinks use React Router for SPA navigation (no page reload)
-- For resources, the `id` parameter is required and can be:
+- For resources, give one of `id`, `idField` and `tab`. `id` can be:
     - A function with signature `(value, row) => string` where `value` is the column value and `row` is the entire record
     - A static string (rare use case)
 - Set `edit: true` to open the edit modal instead of view modal
+- A link is shown only to a user who may open its target; others see plain text. With `edit: true`, a user who may not edit gets a link to the record's view
+- Links have a real address: they can be opened in a new browser tab or copied
 - Deeplink text is styled as a link (blue color, underline on hover, cursor pointer)
 
 ## Copyable

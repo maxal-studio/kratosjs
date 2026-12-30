@@ -2,11 +2,14 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { AuthUser, LoginCredentials, LoginResult, PendingChallenge } from './types';
 import { AuthApiClient } from './authApiClient';
 import { UNAUTHORIZED_EVENT } from '../api/authenticatedFetch';
+import { hasUnsavedChanges } from '../hooks/useUnsavedChanges';
 import { sameApiBaseUrl } from '../api/csrf';
 
 interface AuthContextValue {
 	user: AuthUser | null;
 	loading: boolean;
+	/** The session ended while a form held unsaved input: the user signs in above it */
+	sessionExpired: boolean;
 	/** A challenge (e.g. 2FA) awaiting the user's response, or null. */
 	pendingChallenge: PendingChallenge | null;
 	/** Sign in with a method: `{ email, password }`, `{ email, code }` (email code), or the method's fields. */
@@ -73,6 +76,7 @@ interface AuthProviderProps {
 export function AuthProvider({ children, apiBaseUrl }: AuthProviderProps) {
 	const [user, setUser] = useState<AuthUser | null>(null);
 	const [loading, setLoading] = useState(true);
+	const [sessionExpired, setSessionExpired] = useState(false);
 	const [pendingChallenge, setPendingChallenge] = useState<PendingChallenge | null>(null);
 	const apiClient = useRef(new AuthApiClient(apiBaseUrl));
 
@@ -93,6 +97,7 @@ export function AuthProvider({ children, apiBaseUrl }: AuthProviderProps) {
 		if (result.status === 'authenticated') {
 			setPendingChallenge(null);
 			setUser(result.user);
+			setSessionExpired(false);
 		} else {
 			// Pause here: a challenge (e.g. 2FA) must be satisfied before the session starts.
 			setPendingChallenge({ ...result.challenge, csrfToken: result.csrfToken });
@@ -129,6 +134,7 @@ export function AuthProvider({ children, apiBaseUrl }: AuthProviderProps) {
 			// ignore
 		} finally {
 			setUser(null);
+			setSessionExpired(false);
 			setPendingChallenge(null);
 		}
 	}, []);
@@ -137,12 +143,14 @@ export function AuthProvider({ children, apiBaseUrl }: AuthProviderProps) {
 		await fetchUser();
 	}, [fetchUser]);
 
-	// A 401 anywhere in the panel API: the session ended, back to sign-in
+	// A 401 anywhere in the panel API: the session ended, back to sign-in. Unsaved input is kept
+	// below the sign-in page, for the same user
 	useEffect(() => {
 		const onUnauthorized = (event: Event) => {
 			const detail = (event as CustomEvent<{ apiBaseUrl?: string }>).detail;
 			if (detail?.apiBaseUrl && !sameApiBaseUrl(detail.apiBaseUrl, apiBaseUrl)) return;
-			setUser(null);
+			if (hasUnsavedChanges()) setSessionExpired(true);
+			else setUser(null);
 		};
 		window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
 		return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
@@ -172,6 +180,7 @@ export function AuthProvider({ children, apiBaseUrl }: AuthProviderProps) {
 	const value: AuthContextValue = {
 		user,
 		loading,
+		sessionExpired,
 		pendingChallenge,
 		login,
 		verifyChallenge,

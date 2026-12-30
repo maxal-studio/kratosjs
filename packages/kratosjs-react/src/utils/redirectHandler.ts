@@ -1,3 +1,6 @@
+/** Whether an answer sends the user to another site, which leaves the panel. */
+export const isExternalRedirect = (responseData: any): boolean => /^https?:\/\//.test(responseData?.redirect ?? '');
+
 /**
  * Handle redirect from API response
  * @param responseData - Response data from API

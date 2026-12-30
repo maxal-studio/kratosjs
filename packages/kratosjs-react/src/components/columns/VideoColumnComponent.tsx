@@ -1,85 +1,13 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState } from 'react';
 import { ColumnProps } from './TextColumnComponent';
 import { formatValue } from '../../utils/tableFormatters';
 import { getColumnMediaDimensions } from '../../utils/columnMediaDimensions';
 import { Icon } from '../utils/Icon';
+import { MediaPreviewModal } from '../utils/MediaPreviewModal';
+import { PreviewButton } from './PreviewButton';
+import { cellNameOf } from '../../table/rowKey';
 import { translate } from '../../i18n/activeLocale';
 import { compileSerializedFunction } from '../../runtime/serializedFunctions';
-
-interface VideoPreviewModalProps {
-	isOpen: boolean;
-	onClose: () => void;
-	videoUrl: string;
-	title?: string;
-	autoplay?: boolean;
-	controls?: boolean;
-	loop?: boolean;
-	muted?: boolean;
-}
-
-function VideoPreviewModal({
-	isOpen,
-	onClose,
-	videoUrl,
-	title,
-	autoplay = false,
-	controls = true,
-	loop = false,
-	muted = false,
-}: VideoPreviewModalProps) {
-	const videoRef = useRef<HTMLVideoElement>(null);
-
-	useEffect(() => {
-		if (isOpen && videoRef.current && autoplay) {
-			videoRef.current.play().catch(() => {
-				// Autoplay may be blocked by browser
-			});
-		}
-	}, [isOpen, autoplay]);
-
-	useEffect(() => {
-		// Pause video when modal closes
-		if (!isOpen && videoRef.current) {
-			videoRef.current.pause();
-		}
-	}, [isOpen]);
-
-	if (!isOpen) return null;
-
-	return (
-		<div
-			className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm"
-			onClick={onClose}>
-			<div
-				className="relative max-w-4xl w-full mx-4 bg-surface rounded-lg shadow-2xl overflow-hidden"
-				onClick={e => e.stopPropagation()}>
-				{/* Header */}
-				<div className="flex items-center justify-between px-4 py-3 border-b border-border">
-					<h3 className="text-lg font-semibold text-fg">{title || translate('core:file.video_preview')}</h3>
-					<button
-						onClick={onClose}
-						className="p-2 rounded-full bg-hover hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"
-						title={translate('core:modal.close')}>
-						<Icon name="X" size={20} className="text-fg" />
-					</button>
-				</div>
-
-				{/* Video */}
-				<div className="p-4 bg-black">
-					<video
-						ref={videoRef}
-						src={videoUrl}
-						className="w-full max-h-[70vh] object-contain"
-						controls={controls}
-						loop={loop}
-						muted={muted}
-						playsInline
-					/>
-				</div>
-			</div>
-		</div>
-	);
-}
 
 /**
  * Resolve thumbnail URL from column config
@@ -129,7 +57,7 @@ function resolveThumbnail(column: ColumnProps['column'], record: Record<string, 
 	return null;
 }
 
-export function VideoColumnComponent({ column, record }: ColumnProps) {
+export function VideoColumnComponent({ column, record, rowName }: ColumnProps) {
 	const [previewOpen, setPreviewOpen] = useState(false);
 
 	const rawValue = record[column.name];
@@ -158,12 +86,9 @@ export function VideoColumnComponent({ column, record }: ColumnProps) {
 			'flex',
 			'items-center',
 			'justify-center',
-			'cursor-pointer',
 			'overflow-hidden',
 			'bg-gray-100',
 			'dark:bg-gray-800',
-			'hover:opacity-80',
-			'transition-opacity',
 			'group',
 		];
 
@@ -178,12 +103,6 @@ export function VideoColumnComponent({ column, record }: ColumnProps) {
 		return classes.join(' ');
 	};
 
-	const handleClick = () => {
-		if (videoUrl) {
-			setPreviewOpen(true);
-		}
-	};
-
 	// If no video URL, show disabled state
 	if (!videoUrl) {
 		return (
@@ -195,7 +114,11 @@ export function VideoColumnComponent({ column, record }: ColumnProps) {
 
 	return (
 		<>
-			<div className={getContainerClasses()} style={dimensions} onClick={handleClick}>
+			<PreviewButton
+				name={cellNameOf(column, rowName)}
+				onClick={() => setPreviewOpen(true)}
+				className={getContainerClasses()}
+				style={dimensions}>
 				{thumbnailUrl ? (
 					<>
 						<img
@@ -204,27 +127,28 @@ export function VideoColumnComponent({ column, record }: ColumnProps) {
 							className="w-full h-full object-cover"
 						/>
 						{/* Play overlay */}
-						<div className="absolute inset-0 flex items-center justify-center bg-black/30 group-hover:bg-black/40 transition-colors">
-							<div className="w-8 h-8 flex items-center justify-center bg-white/90 rounded-full">
+						<span className="absolute inset-0 flex items-center justify-center bg-black/30 group-hover:bg-black/40 transition-colors">
+							<span className="w-8 h-8 flex items-center justify-center bg-white/90 rounded-full">
 								<Icon name="Play" size={16} className="text-gray-800 ml-0.5" />
-							</div>
-						</div>
+							</span>
+						</span>
 					</>
 				) : (
 					<>
 						<Icon name={placeholderIcon} size={24} className="text-gray-500 dark:text-gray-400" />
 						{/* Play indicator */}
-						<div className="absolute bottom-1 right-1 w-4 h-4 flex items-center justify-center bg-accent rounded-full">
+						<span className="absolute bottom-1 right-1 w-4 h-4 flex items-center justify-center bg-accent rounded-full">
 							<Icon name="Play" size={10} className="text-white ml-0.5" />
-						</div>
+						</span>
 					</>
 				)}
-			</div>
+			</PreviewButton>
 
-			<VideoPreviewModal
+			<MediaPreviewModal
 				isOpen={previewOpen}
 				onClose={() => setPreviewOpen(false)}
-				videoUrl={videoUrl}
+				mediaUrl={videoUrl}
+				mediaType="video"
 				title={column.previewTitle as string | undefined}
 				autoplay={column.autoplay as boolean | undefined}
 				controls={column.controls !== false}

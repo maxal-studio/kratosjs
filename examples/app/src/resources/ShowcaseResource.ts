@@ -200,7 +200,7 @@ export class ShowcaseResource extends BaseResource {
 						FileUpload.make('featuredImage')
 							.label('Featured Image')
 							.image()
-							.maxSize(5 * 1024 * 1024),
+							.maxSize(5 * 1024),
 						FileUpload.make('gallery')
 							.label('Gallery')
 							.image()

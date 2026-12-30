@@ -11,7 +11,7 @@ const initialRows = [
 function setup(saveRecord = vi.fn().mockResolvedValue(undefined), onSaveError?: (e: Error) => void) {
 	const hook = renderHook(() => {
 		const [data, setData] = useState(initialRows);
-		const editable = useEditableRows({ data, setData, saveRecord, onSaveError });
+		const editable = useEditableRows({ setData, saveRecord, onSaveError });
 		return { data, editable };
 	});
 	act(() => hook.result.current.editable.resetTracking(initialRows));
@@ -58,6 +58,39 @@ describe('useEditableRows', () => {
 
 		expect(onSaveError).toHaveBeenCalled();
 		expect(hook.result.current.editable.changedRows.has(1)).toBe(true);
+	});
+
+	it('puts unsaved changes back on the rows of a reload, and resets to what was loaded', () => {
+		const hook = setup();
+		act(() => hook.result.current.editable.handleCellChange(1, 'name', 'Janet'));
+		act(() => hook.result.current.editable.resetTracking([{ id: 1, name: 'Jane (server)' }]));
+		expect(hook.result.current.data).toEqual([{ id: 1, name: 'Janet' }]);
+		expect(hook.result.current.editable.changedRows.get(1)).toEqual({ name: 'Janet' });
+
+		act(() => hook.result.current.editable.handleResetRow(1));
+		expect(hook.result.current.data).toEqual([{ id: 1, name: 'Jane (server)' }]);
+	});
+
+	it('keeps what was typed while a save ran, and is busy until it ends', async () => {
+		let finish = () => {};
+		const saveRecord = vi.fn(() => new Promise<void>(resolve => (finish = resolve)));
+		const hook = setup(saveRecord as any);
+		act(() => hook.result.current.editable.handleCellChange(1, 'name', 'Janet'));
+		act(() => hook.result.current.editable.handleCellChange(1, 'city', 'Tirana'));
+		let save = Promise.resolve();
+		act(() => {
+			save = hook.result.current.editable.handleSaveRow(1);
+		});
+		expect(hook.result.current.editable.savingRows.has(1)).toBe(true);
+		act(() => hook.result.current.editable.handleCellChange(1, 'name', 'Janette'));
+		await act(async () => {
+			finish();
+			await save;
+		});
+		expect(hook.result.current.editable.savingRows.has(1)).toBe(false);
+		expect(hook.result.current.editable.changedRows.get(1)).toEqual({ name: 'Janette' });
+		act(() => hook.result.current.editable.handleResetRow(1));
+		expect(hook.result.current.data[0]).toMatchObject({ name: 'Janet', city: 'Tirana' });
 	});
 
 	it('does nothing when saving a row without changes', async () => {

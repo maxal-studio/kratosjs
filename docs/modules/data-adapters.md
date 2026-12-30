@@ -96,6 +96,11 @@ For each `[key, value]`:
 ### Search (`buildInternalSearchQuery(search, fields, modes)`)
 
 The search string is trimmed and split on whitespace. Fields come from `params.searchFields ?? this.searchableFields`;
+Relations and links (5.6): `isPrimaryKey(name)`, `hasProperty(name)`, `readProperty(record, name)`, `isLoadedInLists(name)`
+and `relationKeyNames(path)` (names under which a relation's key is reached; `undefined` when the path is no relation) have
+defaults in `DataAdapter`; `MikroOrmAdapter` answers from the metadata. `listRelated` filters by `params.parentValue` when set
+(converted by `storedType()`; `null` → no rows), else by the parent's id.
+
 `params.searchModes` (from the table's `searchable({ mode })` columns, `searchModesOf` in `listQuery.ts`) says how
 each matches (Gamnoid #17):
 

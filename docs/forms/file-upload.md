@@ -38,12 +38,17 @@ FileUpload.make('document').acceptedFileTypes(['.pdf', '.doc', '.docx']);
 
 ## File Size Limits
 
+Both are in kilobytes (KB):
+
 ```typescript
 FileUpload.make('avatar')
 	.image()
-	.maxSize(5 * 1024 * 1024) // 5MB
-	.minSize(1024); // 1KB
+	.maxSize(5 * 1024) // 5 MB
+	.minSize(1); // 1 KB
 ```
+
+The form refuses other files. The server does not check these two: it limits the size of the whole upload request,
+`panel.http({ uploadBodyLimit: '50mb' })` (the default). A file is sent as Base64, which makes it about a third larger.
 
 ## Storage Disk
 
@@ -65,7 +70,7 @@ FileUpload.make('avatar').image().default('https://example.com/default-avatar.pn
 FileUpload.make('profileImage')
 	.label('Profile Image')
 	.image()
-	.maxSize(5 * 1024 * 1024)
+	.maxSize(5 * 1024) // KB
 	.hint('Upload your profile image (max 5MB)')
 	.hintIcon('Image');
 ```

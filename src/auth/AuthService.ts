@@ -721,7 +721,9 @@ export class AuthService {
 				});
 			}
 		}
-		if (!row.rotatedAt) {
+		// A page asking by itself (a timer) does not count as use. Claiming it can only end a session sooner.
+		const byItself = req.headers['x-kratosjs-background'] === '1';
+		if (!row.rotatedAt && !byItself) {
 			const expiresAt = new Date(Math.min(now + guard.idleMs, row.absoluteExpiresAt.getTime()));
 			await this.options.store.sessions.touch(idHash, new Date(now), expiresAt);
 		}

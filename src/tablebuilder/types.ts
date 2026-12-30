@@ -249,6 +249,8 @@ export interface SerializedColumn {
 		page?: string;
 		id?: string; // Serialized function or static string
 		idFn?: string; // Explicitly store the function separately
+		idField?: string; // The rows carry the ids in `__links`, by column
+		tab?: string;
 		edit?: boolean;
 	};
 	[key: string]: unknown;
@@ -260,6 +262,8 @@ export interface SerializedFilter {
 	name: string;
 	label?: string;
 	default?: any;
+	/** Whether the list page's address keeps the value (default: select, ternary and date filters) */
+	inUrl?: boolean;
 	options?: Record<string, string>;
 	placeholder?: string;
 	trueLabel?: string;

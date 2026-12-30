@@ -16,8 +16,11 @@ export interface ActionResponse {
 	success?: boolean;
 	message?: string;
 	data?: any;
-	/** When true, the frontend will refetch navigation badges after the action completes */
-	refreshBadges?: boolean;
+	/**
+	 * The sidebar's badges to ask for again after the action: `true` for all, or the slugs of
+	 * the resources and pages whose badge it changed (`['refunds', 'payouts']`)
+	 */
+	refreshBadges?: boolean | string[];
 	/**
 	 * A file for the browser to save (at most 10 MB, sent inline as base64). The file name
 	 * is sanitized; a content type outside the allowlist (csv, json, txt, pdf, zip, png) is
@@ -34,7 +37,7 @@ export interface ActionResponse {
  * For single actions: records will be an array with one item
  * For bulk actions: records will be an array with multiple items
  * Use getRequestContext() from the package to get request context inside the handler
- * Return refreshBadges: true to trigger navigation badge refresh when the action finishes.
+ * Return refreshBadges: true (or slugs) to trigger navigation badge refresh when the action finishes.
  */
 export type ActionHandler = (data: ActionHandlerData) => Promise<ActionResponse | void>;
 
@@ -161,6 +164,8 @@ export interface ResourceMetadata {
 	icon?: string;
 	navigationGroup?: string;
 	navigationSort?: number;
+	/** Extra words the admin's search finds the entry by */
+	navigationKeywords?: string[];
 	hasForm: boolean;
 	hasTable: boolean;
 	hasActions: boolean;
@@ -178,6 +183,8 @@ export interface PageMetadata {
 	icon?: string;
 	navigationGroup?: string;
 	navigationSort?: number;
+	/** Extra words the admin's search finds the entry by */
+	navigationKeywords?: string[];
 	hidden?: boolean;
 	excluded?: boolean;
 }
@@ -199,8 +206,24 @@ export interface PanelMetadata {
 	resources: ResourceMetadata[];
 	pages: PageMetadata[];
 	globalSearchAvailable: boolean;
+	/** The groups of this user's navigation that start closed (absent when none does) */
+	navigation?: { collapsedGroups?: string[]; badgesEvery?: number };
 	customBlocks?: string[];
 	customFields?: string[];
 	customColumns?: string[];
 	customWidgets?: string[];
+}
+
+/** How the groups of the navigation start, see `panel.navigation()`. */
+export interface NavigationOptions {
+	/** Every group is closed until the user opens it (default `false`) */
+	collapsed?: boolean;
+	/** Single groups, by the name in `navigationGroup`; wins over `collapsed` */
+	groups?: Record<string, { collapsed?: boolean }>;
+	/**
+	 * How often an open, visible page asks for the badges again (`'5m'`, or a number of seconds; at
+	 * least 30 seconds). Unset: after a change, and when the window comes to the front. These
+	 * requests do not keep a session alive.
+	 */
+	badgesEvery?: string | number;
 }

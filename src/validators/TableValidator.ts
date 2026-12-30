@@ -91,6 +91,8 @@ export class TableValidator {
 			// Validate based on column type
 			switch (column.type) {
 				case 'textinput':
+					// (`.type('number')` sends a JSON number)
+					if (typeof value === 'number' && column.inputType === 'number' && Number.isFinite(value)) break;
 					if (typeof value !== 'string') {
 						throw new ValidationError(
 							`Column "${column.label || column.name}" must be a string`,

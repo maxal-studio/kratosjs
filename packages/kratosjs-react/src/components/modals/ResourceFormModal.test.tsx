@@ -7,6 +7,7 @@ import { ResourceFormModal } from './ResourceFormModal';
 import { ResourceModalProvider } from '../../contexts/ResourceModalContext';
 import { PanelMetadataProvider } from '../../contexts/PanelMetadataContext';
 import { FieldRegistryProvider } from '../../contexts/FieldRegistryContext';
+import { ConfirmProvider } from '../ui/ConfirmDialog';
 import { mockFetch, restoreFetch, RecordedRequest } from '../../test/mockFetch';
 
 const API = 'http://api.test/admin';
@@ -24,15 +25,17 @@ function renderModal(props: Partial<React.ComponentProps<typeof ResourceFormModa
 					resources={[{ slug: 'users', label: 'User', pluralLabel: 'Users' } as any]}
 					pages={[]}>
 					<FieldRegistryProvider>
-						<ResourceFormModal
-							isOpen
-							onClose={() => {}}
-							mode="create"
-							resourceSlug="users"
-							apiBaseUrl={API}
-							formSchema={formSchema}
-							{...props}
-						/>
+						<ConfirmProvider>
+							<ResourceFormModal
+								isOpen
+								onClose={() => {}}
+								mode="create"
+								resourceSlug="users"
+								apiBaseUrl={API}
+								formSchema={formSchema}
+								{...props}
+							/>
+						</ConfirmProvider>
 					</FieldRegistryProvider>
 				</PanelMetadataProvider>
 			</ResourceModalProvider>
@@ -72,6 +75,22 @@ describe('ResourceFormModal', () => {
 
 		const createRequest = requests.find(r => r.method === 'POST' && r.url.endsWith('/users'));
 		expect(createRequest?.body).toMatchObject({ name: 'New' });
+	});
+
+	it('asks before a changed form closes, and closes it at once when the change is undone', async () => {
+		const user = userEvent.setup();
+		const onClose = vi.fn();
+		renderModal({ onClose });
+		await user.type(screen.getByLabelText(/name/i), 'New');
+		await user.keyboard('{Escape}');
+		const question = await screen.findByRole('alertdialog');
+		expect(onClose).not.toHaveBeenCalled();
+		expect(question).toHaveTextContent(/unsaved|changes/i);
+		await user.keyboard('{Escape}'); // keep editing
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		await user.clear(screen.getByLabelText(/name/i));
+		await user.keyboard('{Escape}');
+		await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
 	});
 
 	it('edit mode: prefills from the fetched record and posts to the update endpoint', async () => {
@@ -115,5 +134,17 @@ describe('ResourceFormModal', () => {
 			const createRequest = requests.find(r => r.method === 'POST' && r.url.endsWith('/users'));
 			expect(createRequest?.body).toMatchObject({ parentId: 'p1' });
 		});
+	});
+
+	it('shows no form for a record that could not be loaded, and can try again', async () => {
+		restoreFetch();
+		let answers = 0;
+		mockFetch([{ match: '/users/7', status: 500, body: () => ({ message: `Down ${++answers}` }) }]);
+		renderModal({ mode: 'edit', recordId: 7 });
+
+		expect(await screen.findByText('Down 1')).toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: /submit/i })).toBeNull();
+		await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		expect(await screen.findByText('Down 2')).toBeInTheDocument();
 	});
 });

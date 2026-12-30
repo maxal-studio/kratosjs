@@ -144,7 +144,7 @@ Signature: `async ({ records, formData }) => result`.
 
 - `records` — the selected row(s) (single-element array for a row action).
 - `formData` — values from the action's form, if any.
-- Return `{ success?, message?, data?, redirect?, refreshBadges?, download? }` (returning nothing is a success; `success: false` answers 400 with `message`). Set `refreshBadges: true` when the mutation changes navigation badge counts (e.g. stock/status), and `redirect: '/path'` to navigate after the action.
+- Return `{ success?, message?, data?, redirect?, refreshBadges?, download? }` (returning nothing is a success; `success: false` answers 400 with `message`). Set `refreshBadges: true` when the mutation changes navigation badge counts (e.g. stock/status), or name them (5.6+): `refreshBadges: ['refunds', 'inbox']` (resource and page slugs), and `redirect: '/path'` to navigate after the action.
 - **File download** → `download: { filename, contentType?, body: Buffer | Uint8Array | string }`, at most 10 MB (inline base64). The name is sanitized; `contentType` must be one of csv, json, txt, pdf, zip, png (`text/csv`, `application/json`, …) or it is sent as `application/octet-stream`; the admin client always saves it as a download (never opens it).
 - Action form selects may use `.options(async ({ user, em }) => ({ value: label }))`: resolved per request, and `formData` must be one of that request's options.
 

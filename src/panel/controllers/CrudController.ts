@@ -17,7 +17,14 @@ import { getPanelResource } from './utils';
 import { applyUserFormSchema, authorizeRecordIds, filterRecordFor } from '../recordAccess';
 import { SchemaValidator } from '../../validators/SchemaValidator';
 import { primaryKeyOf, ROW_KEY, rowKeysFor } from '../rowKey';
-import { listedFields, listSearch, needsSearchAnswer, sanitizeListQuery, searchGiven } from '../listQuery';
+import {
+	listedFields,
+	listSearch,
+	needsSearchAnswer,
+	sanitizeListQuery,
+	searchGiven,
+	withOwnRules,
+} from '../listQuery';
 import { t } from '../../i18n/serverT';
 import { getRequestContext } from '../../RequestContextStorage';
 import { getLogger } from '../../http/logger';
@@ -31,6 +38,8 @@ import {
 	ROW_ACTIONS_KEY,
 } from '../actionState';
 import { serializeActionDownload } from '../actionDownload';
+import { refreshBadges } from '../badgeRefresh';
+import { ROW_LINKS_KEY, rowLinksFor } from '../cellLinks';
 import { actionBuilderFor, optionsContextOf } from '../perRequestOptions';
 import { resolveFormOptions } from '../../formbuilder/perRequestOptions';
 
@@ -101,7 +110,7 @@ export class CrudController {
 			const recordTitle = shown ? registered.resourceClass.computeRecordTitle?.(shown) : undefined;
 			const record = resourceInstance.formFields(shown);
 			this.panel.invalidateNavigationBadges(registered.resourceClass.getSlug());
-			reply.header('X-KratosJs-Refresh-Badges', 'true');
+			refreshBadges(reply, [registered.resourceClass.getSlug()]);
 			reply.status(201).json({
 				data: record,
 				message,
@@ -272,6 +281,7 @@ export class CrudController {
 				result.data ?? [],
 				authUser,
 			);
+			const links = await rowLinksFor(this.panel, registered, filteredTableSchema, result.data ?? [], authUser);
 
 			// The stored keys, when the rows' `id` will not hold them (a formatted `id`)
 			const primaryKey = primaryKeyOf(registered.adapter);
@@ -299,11 +309,12 @@ export class CrudController {
 
 			// Only the table's columns leave (hooks, dataFilter and formatters saw the rows as loaded)
 			result.data = resourceInstance.tableColumns(result.data ?? []);
-			if (actionStates || rowKeys) {
+			if (actionStates || rowKeys || links) {
 				result.data = result.data.map((row: any, index: number) => ({
 					...row,
 					...(rowKeys ? { [ROW_KEY]: rowKeys[index] } : {}),
 					...(actionStates ? { [ROW_ACTIONS_KEY]: actionStates[index] } : {}),
+					...(links ? { [ROW_LINKS_KEY]: links[index] } : {}),
 				}));
 			}
 
@@ -414,15 +425,7 @@ export class CrudController {
 		// none of them on a masked field
 		const query = sanitizeListQuery(this.panel.masking.table(registered, visibleSchema), req.body);
 		this.panel.masking.assertFilters(registered, query.filters);
-		const finalQueryBuilders: Record<string, any> = { ...(query.queryBuilders ?? {}) };
-
-		if (
-			tableSchema.queryBuilder &&
-			Array.isArray(tableSchema.queryBuilder) &&
-			tableSchema.queryBuilder.length > 0
-		) {
-			finalQueryBuilders.__alwaysApplied = tableSchema.queryBuilder;
-		}
+		const finalQueryBuilders = withOwnRules(query.queryBuilders, tableSchema);
 
 		return {
 			page: query.page,
@@ -722,7 +725,7 @@ export class CrudController {
 			const recordTitle = shown ? registered.resourceClass.computeRecordTitle?.(shown) : undefined;
 			const record = resourceInstance.formFields(shown);
 			this.panel.invalidateNavigationBadges(registered.resourceClass.getSlug());
-			reply.header('X-KratosJs-Refresh-Badges', 'true');
+			refreshBadges(reply, [registered.resourceClass.getSlug()]);
 			reply.json({
 				data: record,
 				message,
@@ -795,7 +798,7 @@ export class CrudController {
 				resourceSlug: registered.resourceClass.getSlug(),
 			});
 			this.panel.invalidateNavigationBadges(registered.resourceClass.getSlug());
-			reply.header('X-KratosJs-Refresh-Badges', 'true');
+			refreshBadges(reply, [registered.resourceClass.getSlug()]);
 			reply.json({
 				...result,
 				metadata: { refreshBadges: true },
@@ -983,11 +986,20 @@ export class CrudController {
 				const download = result.download ? serializeActionDownload(result.download) : undefined;
 				// The action may have changed this resource's records (or, when it asks for a
 				// badge refresh, any): drop the cached badges that may be stale
-				this.panel.invalidateNavigationBadges(result.refreshBadges ? undefined : slug);
-				if (result.refreshBadges) {
-					this.panel.invalidateNavigationBadges(registered.resourceClass.getSlug());
-					reply.header('X-KratosJs-Refresh-Badges', 'true');
-				}
+				const named = Array.isArray(result.refreshBadges);
+				const changed = named ? [slug, ...(result.refreshBadges as string[])] : [slug];
+				if (result.refreshBadges && !named) this.panel.invalidateNavigationBadges();
+				else changed.forEach(name => this.panel.invalidateNavigationBadges(name));
+				if (named) {
+					// (a user is not told of a resource or page they do not see)
+					const { resources, pages } = await this.panel.getMetadata(req.authUser);
+					const seen = new Set([...resources, ...pages].map(entry => entry.slug));
+					refreshBadges(
+						reply,
+						changed.filter(name => seen.has(name)),
+						true,
+					);
+				} else if (result.refreshBadges) refreshBadges(reply, ['*']);
 				reply.status(200).json({
 					...(result.redirect ? { redirect: result.redirect } : {}),
 					message: result.message || t('core:action.completed'),

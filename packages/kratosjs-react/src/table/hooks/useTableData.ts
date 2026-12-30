@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { QueryParams, TableApiClient } from '../../api/tableApi';
+import { PaginationMeta, QueryParams, TableApiClient } from '../../api/tableApi';
 import { translate } from '../../i18n/activeLocale';
 
 export interface TableDataApi {
@@ -26,7 +26,7 @@ export interface UseTableDataOptions {
 	/** Increment to force a refresh from outside */
 	refreshKey?: number;
 	/** Called with the fresh rows after every successful load */
-	onLoaded?: (rows: any[]) => void;
+	onLoaded?: (rows: any[], pagination: PaginationMeta) => void;
 }
 
 /**
@@ -61,7 +61,7 @@ export function useTableData({ apiClient, queryParams, refreshKey, onLoaded }: U
 				setHasNext(Boolean(result.pagination.hasNext));
 				setNeedsSearch(result.needsSearch === true);
 				setError(null);
-				onLoadedRef.current?.(result.data);
+				onLoadedRef.current?.(result.data, result.pagination);
 			} catch (err) {
 				if (cancelled) return;
 				setError(err instanceof Error ? err.message : translate('core:error.load_data'));

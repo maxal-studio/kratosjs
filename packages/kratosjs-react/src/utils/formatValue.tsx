@@ -5,14 +5,28 @@ import { getActiveLocale, translate } from '../i18n/activeLocale';
  * Utility functions for formatting field values in view mode
  */
 
+/** The day of a value without a time: `2024-03-15`, or how a `Date` made from that arrives (midnight UTC). */
+export const plainDay = (value: unknown): string | undefined =>
+	typeof value === 'string' ? value.match(/^(\d{4,6}-\d{2}-\d{2})(T00:00(:00(\.0+)?)?Z)?$/)?.[1] : undefined;
+
+/**
+ * The date of a value that is shown without its time. A day has no time to convert to the user's
+ * timezone: midnight UTC is the evening before in America.
+ */
+export const dateOfDay = (value: any): Date => {
+	const day = plainDay(value);
+	return new Date(day ? `${day}T00:00` : value);
+};
+
 /**
  * Format a date value according to the specified format
+ * @param isDay - A date without a time (default: when `format` has no time)
  */
-export function formatDate(value: any, format?: string): string {
+export function formatDate(value: any, format?: string, isDay = !!format && !/[Hhms]/.test(format)): string {
 	if (!value) return '-';
 
 	try {
-		const date = new Date(value);
+		const date = isDay ? dateOfDay(value) : new Date(value);
 		if (isNaN(date.getTime())) return String(value);
 
 		if (format) {
@@ -58,7 +72,10 @@ export function formatNumber(value: any, options?: { decimals?: number; currency
 	}
 
 	if (options?.decimals !== undefined) {
-		return num.toFixed(options.decimals);
+		return num.toLocaleString(getActiveLocale(), {
+			minimumFractionDigits: options.decimals,
+			maximumFractionDigits: options.decimals,
+		});
 	}
 
 	return num.toLocaleString(getActiveLocale());

@@ -3,6 +3,7 @@ import { SerializedForm } from '@maxal_studio/kratosjs';
 import { FormRenderer } from '../../FormRenderer';
 import { ModalDrawer } from '../ModalDrawer';
 import { ErrorAlert } from '../ui/ErrorAlert';
+import { LoadError } from '../ui/LoadError';
 import { Spinner } from '../ui/Spinner';
 import { useResourceForm, ResourceFormMode } from './useResourceForm';
 import { RecordEnvelope } from '../../api/resourceApi';
@@ -66,6 +67,7 @@ export function ResourceFormModal({
 	copyUrlPath,
 }: ResourceFormModalProps) {
 	const [urlCopied, setUrlCopied] = useState(false);
+	const [unsaved, setUnsaved] = useState(false);
 
 	const form = useResourceForm({
 		mode,
@@ -107,7 +109,8 @@ export function ResourceFormModal({
 			onCloseAll={onCloseAll}
 			backdropClosesAll={mode !== 'action'}
 			onCopyUrl={handleCopyUrl}
-			urlCopied={urlCopied}>
+			urlCopied={urlCopied}
+			unsaved={unsaved}>
 			{form.loading && (
 				<div className="flex items-center justify-center py-12">
 					<Spinner size="lg" label={translate('core:common.loading_ellipsis')} />
@@ -116,18 +119,21 @@ export function ResourceFormModal({
 
 			{form.error && <ErrorAlert className="mb-4" message={form.error} onDismiss={() => form.setError(null)} />}
 
-			{!form.loading && formSchema && (
+			{form.loadError && <LoadError message={form.loadError} onRetry={form.reload} />}
+
+			{!form.loading && !form.loadError && formSchema && (
 				<MaskedRecordProvider
 					apiBaseUrl={apiBaseUrl}
 					resource={resourceSlug}
 					recordId={mode === 'edit' ? recordId : undefined}>
 					<FormRenderer
 						schema={formSchema}
-						onSubmit={form.handleSubmit}
+						onSubmit={form.submitForm}
 						defaultValues={mode === 'edit' ? form.recordData : undefined}
 						apiBaseUrl={apiBaseUrl}
 						resource={resourceSlug}
 						operation={operation}
+						onDirtyChange={setUnsaved}
 					/>
 				</MaskedRecordProvider>
 			)}

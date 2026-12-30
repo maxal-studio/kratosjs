@@ -23,3 +23,6 @@ if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
 			dispatchEvent: () => false,
 		}) as MediaQueryList;
 }
+
+// As in Chrome, where it gives a promise: an effect must not return it (jsdom has none at all)
+if (typeof Element !== 'undefined') Element.prototype.scrollIntoView = (() => Promise.resolve()) as any;

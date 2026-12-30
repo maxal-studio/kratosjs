@@ -1,6 +1,7 @@
 import { SerializedColumn } from '@maxal_studio/kratosjs';
 import { executeSerializedFunction } from '../runtime/serializedFunctions';
 import { getActiveLocale } from '../i18n/activeLocale';
+import { dateOfDay } from './formatValue';
 
 /**
  * Format a value based on column configuration
@@ -16,7 +17,8 @@ export function formatValue(value: any, column: SerializedColumn, row?: Record<s
 
 	// Date formatting
 	if (column.dateFormat) {
-		const date = new Date(value);
+		const isDay = !['dateTime', 'time', 'since', 'until'].includes(column.dateFormat);
+		const date = isDay ? dateOfDay(value) : new Date(value);
 		if (isNaN(date.getTime())) return value;
 
 		const locale = getActiveLocale();
@@ -74,6 +76,13 @@ export function formatValue(value: any, column: SerializedColumn, row?: Record<s
 	}
 
 	return value;
+}
+
+/** A day (`YYYY-MM-DD`) as the active locale writes it; anything else as it is. */
+export function formatDay(day: string): string {
+	const [, year, month, date] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day) ?? [];
+	// From its parts: `new Date(day)` is midnight UTC, the day before in the Americas
+	return year ? new Date(+year, +month - 1, +date).toLocaleDateString(getActiveLocale()) : day;
 }
 
 /**

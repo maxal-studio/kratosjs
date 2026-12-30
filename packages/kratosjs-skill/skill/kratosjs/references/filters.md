@@ -37,3 +37,7 @@ static table() {
 - Combine with `.searchable()` (free-text search across searchable columns) and column `.sortable()` for a full list experience.
 - For grouped metrics above the table, use `.metrics([...])` and `.groupBy(field)` / `.grouping(...)` on the `TableBuilder`.
 - Relation fields use `->` (`textConstraint('author->name', 'Author')`, a filter named `author->name`); the table must declare them. On SQL the condition is joined into the list query (no extra query); on MongoDB the related ids are looked up first. Two filters on one relation both apply.
+
+## Filters in the address (5.6+)
+
+A resource's list page keeps tab, filters, sort and page in its address (`/orders?tab=late&filter.status=open&sort=-createdAt&page=2`), so reload, Back and shared links show the same rows. Build such links in emails or widgets with these names (`tab=` is "All", `filter.x=` clears a default, `filter.created.from=2026-01-01`). Never in it: the search text, query-builder rules, custom filters. `.inUrl(false)` keeps a select, ternary or date filter out (personal data: addresses end up in history and logs); `.inUrl()` opts a `CustomFilter` in when its value is a text, a list of texts or `{ from, to }`.

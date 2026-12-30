@@ -10,7 +10,17 @@ import type { RegisteredResource } from '../types';
 import { getPanelResource } from './utils';
 import { applyUserFormSchema, filterRecordFor } from '../recordAccess';
 import { primaryKeyOf, ROW_KEY, rowKeysFor } from '../rowKey';
-import { listedFields, listSearch, needsSearchAnswer, sanitizeListQuery, searchGiven } from '../listQuery';
+import {
+	listedFields,
+	listSearch,
+	needsSearchAnswer,
+	sanitizeListQuery,
+	searchGiven,
+	withOwnRules,
+} from '../listQuery';
+import { refreshBadges } from '../badgeRefresh';
+import { ROW_LINKS_KEY, rowLinksFor } from '../cellLinks';
+import { relationKeyValue } from '../relationKey';
 import { t } from '../../i18n/serverT';
 
 /**
@@ -128,7 +138,8 @@ export class RelationController {
 				sendError(reply, new NotFoundError(t('core:relation.related_not_found')));
 				return;
 			}
-			if (!(await this.authorize(req, reply, registered, id, relatedResource, 'read'))) return;
+			const parentRecord = await this.authorize(req, reply, registered, id, relatedResource, 'read');
+			if (!parentRecord) return;
 
 			const relatedResourceInstance = this.panel.createResourceInstance(relatedResource);
 			const tableSchema = relatedResourceInstance.getTableSchema();
@@ -155,6 +166,7 @@ export class RelationController {
 
 			const result = await relatedResourceInstance.listRelated({
 				parentId: id,
+				parentValue: await relationKeyValue(registered, parentRecord, id, relation),
 				relation,
 				page: query.page ?? 1,
 				perPage: query.perPage ?? 10,
@@ -164,7 +176,7 @@ export class RelationController {
 				sort: query.sort,
 				sortDirection: query.sortDirection,
 				filters: query.filters ?? {},
-				queryBuilders: query.queryBuilders ?? {},
+				queryBuilders: withOwnRules(query.queryBuilders, tableSchema),
 				populate: tableSchema.populate,
 				select: listedFields(tableSchema, this.panel.resourceTable(relatedResource)),
 				...(tableSchema.simplePagination ? { skipCount: true } : {}),
@@ -195,6 +207,7 @@ export class RelationController {
 				result.data,
 				req.authUser,
 			);
+			const links = await rowLinksFor(this.panel, relatedResource, visibleSchema, result.data, req.authUser);
 
 			// The stored keys, when the rows' `id` will not hold them (a formatted `id`)
 			const primaryKey = primaryKeyOf(relatedResource.adapter);
@@ -222,11 +235,12 @@ export class RelationController {
 
 			// Only the related table's columns leave
 			result.data = relatedResourceInstance.tableColumns(result.data);
-			if (actionStates || rowKeys) {
+			if (actionStates || rowKeys || links) {
 				result.data = result.data.map((row: any, index: number) => ({
 					...row,
 					...(rowKeys ? { [ROW_KEY]: rowKeys[index] } : {}),
 					...(actionStates ? { [ROW_ACTIONS_KEY]: actionStates[index] } : {}),
+					...(links ? { [ROW_LINKS_KEY]: links[index] } : {}),
 				}));
 			}
 
@@ -263,6 +277,16 @@ export class RelationController {
 
 			const parentRecord = await this.authorize(req, reply, registered, id, relatedResource, 'create');
 			if (!parentRecord) return;
+			if (relation.readOnly) {
+				sendError(reply, new ForbiddenError(t('core:relation.read_only'), { code: 'relation_read_only' }));
+				return;
+			}
+			const keyValue = await relationKeyValue(registered, parentRecord, id, relation);
+			if (keyValue === null) {
+				const message = t('core:relation.no_key', { field: relation.localKey });
+				sendError(reply, new BadRequestError(message, { code: 'relation_no_key' }));
+				return;
+			}
 
 			const formBuilder = this.panel.resourceForm(relatedResource);
 			const resourceInstance = this.panel.createResourceInstance(relatedResource);
@@ -284,7 +308,7 @@ export class RelationController {
 			// The foreign key is set by the server after validation (it needs no field in the
 			// form, and a client value for it is replaced): the parent's local key value, with
 			// its own type (a numeric key stays a number; the URL id is always a string)
-			const localKeyValue = parentRecord[relation.localKey || 'id'];
+			const localKeyValue = keyValue ?? parentRecord[relation.localKey || 'id'];
 			const { data: created, message } = await resourceInstance.create(relationValues, {
 				assign: { [relation.foreignKey]: localKeyValue ?? id },
 			});
@@ -310,7 +334,7 @@ export class RelationController {
 			// One envelope for single-record answers: { data: record, message, metadata }
 			this.panel.invalidateNavigationBadges(relatedResource.resourceClass.getSlug());
 			this.panel.invalidateNavigationBadges(registered.resourceClass.getSlug());
-			reply.header('X-KratosJs-Refresh-Badges', 'true');
+			refreshBadges(reply, [relatedResource.resourceClass.getSlug(), registered.resourceClass.getSlug()]);
 			reply.status(201).json({
 				data: record,
 				message,

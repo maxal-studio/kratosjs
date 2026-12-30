@@ -1,11 +1,14 @@
-import React, { useState, useRef, useEffect, KeyboardEvent } from 'react';
+import React, { useState, useRef, useEffect, useId, KeyboardEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { useFormContext, useWatch } from 'react-hook-form';
 import { getFieldError } from '../utils/fieldErrors';
-import { useFieldId } from '../hooks/useFieldId';
+import { FieldIdPrefixContext } from '../hooks/useFieldId';
+import { useFieldA11y } from '../hooks/useFieldA11y';
+import { openLayers, useEscape } from '../hooks/useEscape';
 import { FieldProps } from '../types';
 import { useValidation } from '../hooks/useValidation';
 import { cn } from '../utils/classNames';
-import { HintDisplay } from './utils/HintDisplay';
+import { FieldMessages } from './utils/FieldMessages';
 import { Icon } from './utils/Icon';
 import { ResourceFormModal } from './modals/ResourceFormModal';
 import { executeSerializedFunction } from '../runtime/serializedFunctions';
@@ -42,6 +45,8 @@ async function fetchRecordsByIds(
 	for (const record of result.data || []) byId[recordId(record)] = record;
 	return byId;
 }
+
+const stopPropagation = (event: React.SyntheticEvent) => event.stopPropagation();
 
 const isAbort = (error: unknown) => error instanceof DOMException && error.name === 'AbortError';
 
@@ -200,7 +205,6 @@ function SelectFieldViewMode({
  * Supports relationship-based data fetching from API
  */
 export function SelectField(props: FieldProps) {
-	const inputId = useFieldId(props.name);
 	// View mode: render formatted display
 	if (props.mode === 'view') {
 		const value = props.value;
@@ -237,8 +241,14 @@ export function SelectField(props: FieldProps) {
 	const validation = useValidation(props.validation?.rules || [], props.operation, props.name);
 	const error = getFieldError(errors, props.name);
 	const hasError = !!error;
+	const locked = props.disabled || props.readOnly;
 	const isMultiple = props.isMultiple || props.multiple;
 	const isCreatable = props.creatable;
+	const a11y = useFieldA11y(props.name, {
+		error,
+		required: validation.required,
+		described: props.helperText || props.hint,
+	});
 	const isNative = props.native;
 	const hasRelationship = !!props.relationship;
 
@@ -282,7 +292,9 @@ export function SelectField(props: FieldProps) {
 
 	const [isOpen, setIsOpen] = useState(false);
 	const [searchTerm, setSearchTerm] = useState('');
-	const [inputValue, setInputValue] = useState('');
+	const [activeIndex, setActiveIndex] = useState(-1);
+	const [loadError, setLoadError] = useState(false);
+	const [reloads, setReloads] = useState(0);
 	const [relationshipOptions, setRelationshipOptions] = useState<Record<string, string>>({});
 	const [relationshipRecords, setRelationshipRecords] = useState<Record<string, any>>({});
 	// Track which records were individually fetched (for edit mode) - these should be formatted
@@ -291,7 +303,23 @@ export function SelectField(props: FieldProps) {
 	const [formattedLabels, setFormattedLabels] = useState<Record<string, string>>({});
 	const [isLoadingRelationship, setIsLoadingRelationship] = useState(false);
 	const [showCreateModal, setShowCreateModal] = useState(false);
+	// Above every open drawer, so that closing it asks only about its own unsaved input
+	const [createDepth, setCreateDepth] = useState(1);
 	const dropdownRef = useRef<HTMLDivElement>(null);
+	const inputRef = useRef<HTMLInputElement>(null);
+	const listRef = useRef<HTMLDivElement>(null);
+	const isQuietFocus = useRef(false);
+	const ids = useId();
+
+	const closeList = () => {
+		setIsOpen(false);
+		setSearchTerm('');
+		setActiveIndex(-1);
+	};
+	useEscape(isOpen, closeList);
+	useEffect(() => {
+		listRef.current?.querySelector('[data-active]')?.scrollIntoView?.({ block: 'nearest' });
+	}, [activeIndex]);
 
 	// Format option label using custom formatter if provided
 	const formatOptionLabel = (value: string, label: string, record?: any): string => {
@@ -326,9 +354,11 @@ export function SelectField(props: FieldProps) {
 	useEffect(() => {
 		if (!hasRelationship || !relationshipSlug || !titleAttribute) return;
 		const controller = new AbortController();
+		// (from here on: the options shown are not those of the new search)
+		setIsLoadingRelationship(true);
+		setLoadError(false);
 
 		const fetchRelationshipData = async () => {
-			setIsLoadingRelationship(true);
 			try {
 				const body: any = { perPage: 50 };
 				if (searchTerm) {
@@ -382,7 +412,7 @@ export function SelectField(props: FieldProps) {
 			} catch (error) {
 				if (isAbort(error)) return;
 				console.error('Error fetching relationship data:', error);
-				setRelationshipOptions({});
+				setLoadError(true);
 			} finally {
 				if (!controller.signal.aborted) setIsLoadingRelationship(false);
 			}
@@ -393,7 +423,7 @@ export function SelectField(props: FieldProps) {
 			clearTimeout(timeoutId);
 			controller.abort();
 		};
-	}, [hasRelationship, searchTerm, relationshipSlug, titleAttribute, apiBaseUrl]);
+	}, [hasRelationship, searchTerm, relationshipSlug, titleAttribute, apiBaseUrl, reloads]);
 
 	// Ids already requested by primary key, so a record the server no longer has is
 	// not re-requested every time the record map changes.
@@ -450,15 +480,18 @@ export function SelectField(props: FieldProps) {
 	useEffect(() => {
 		const handleClickOutside = (event: MouseEvent) => {
 			if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-				setIsOpen(false);
-				setSearchTerm('');
-				setInputValue('');
+				closeList();
 			}
 		};
 
 		document.addEventListener('mousedown', handleClickOutside);
 		return () => document.removeEventListener('mousedown', handleClickOutside);
 	}, []);
+
+	// A native select shows its value only once the option is there
+	useEffect(() => {
+		if (isNative && hasRelationship && selectedIdsRef.current.length > 0) setValue(props.name, currentValue);
+	}, [isNative, hasRelationship, relationshipOptions, props.name, setValue]);
 
 	// Use relationship options if available, otherwise use static options
 	const effectiveOptions = hasRelationship ? relationshipOptions : props.options || {};
@@ -468,26 +501,30 @@ export function SelectField(props: FieldProps) {
 		return (
 			<div className="mb-4">
 				{props.label && (
-					<label
-						htmlFor={inputId}
-						className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+					<label {...a11y.label} className="block text-sm font-medium text-fg-secondary mb-1">
 						{props.label}
-						{validation.required && <span className="text-red-500 dark:text-red-400 ml-1">*</span>}
+						{validation.required && (
+							<span className="text-danger-text ml-1" aria-hidden="true">
+								*
+							</span>
+						)}
 					</label>
 				)}
 
 				<select
-					id={inputId}
+					{...a11y.control}
 					{...register(props.name, validation)}
-					disabled={props.disabled}
+					// (it would clear a stored value that is no longer an option)
+					onBlur={undefined}
+					disabled={locked}
 					multiple={isMultiple}
 					className={cn(
 						'w-full px-3 py-2 border rounded-lg shadow-sm',
 						'k-input',
 						'focus:outline-none focus:ring-2 focus:ring-ring',
 						'transition duration-150 ease-in-out',
-						hasError && 'border-red-500 dark:border-red-400 focus:ring-red-500 dark:focus:ring-red-400',
-						props.disabled && 'opacity-60 cursor-not-allowed',
+						hasError && 'border-danger focus:ring-danger',
+						locked && 'opacity-60 cursor-not-allowed',
 						isMultiple && 'min-h-[120px]',
 					)}>
 					{props.placeholder && !isMultiple && props.selectablePlaceholder !== false && (
@@ -502,18 +539,10 @@ export function SelectField(props: FieldProps) {
 						))}
 				</select>
 
-				{hasError && <p className="mt-1 text-sm text-red-600 dark:text-red-400">{error?.message as string}</p>}
-
-				{props.helperText && (
-					<p className="mt-1 text-sm text-gray-500 dark:text-gray-400">{props.helperText}</p>
-				)}
-
-				{!hasError && <HintDisplay hint={props.hint} hintIcon={props.hintIcon} hintColor={props.hintColor} />}
+				<FieldMessages {...props} {...a11y.messages} error={error} />
 
 				{isMultiple && !hasError && (
-					<p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-						Hold Ctrl/Cmd to select multiple options
-					</p>
+					<p className="mt-1 text-xs text-fg-muted">{translate('core:select.hold_ctrl')}</p>
 				)}
 			</div>
 		);
@@ -540,11 +569,12 @@ export function SelectField(props: FieldProps) {
 			});
 
 	// Check if we can create a new option
+	const newTerm = searchTerm.trim();
 	const canCreateNew =
 		isCreatable &&
-		searchTerm &&
-		!optionEntries.some(([value, label]) => label.toLowerCase() === searchTerm.toLowerCase()) &&
-		!selectedValues.includes(searchTerm);
+		newTerm &&
+		!optionEntries.some(([value, label]) => label.toLowerCase() === newTerm.toLowerCase()) &&
+		!selectedValues.includes(newTerm);
 
 	// Check if we can create a new relationship record
 	const canCreateRelationship = hasRelationship && props.createOptionForm;
@@ -567,8 +597,11 @@ export function SelectField(props: FieldProps) {
 			setValue(props.name, newValues, { shouldValidate: true });
 		} else {
 			setValue(props.name, value, { shouldValidate: true });
-			setIsOpen(false);
+			closeList();
+		}
+		if (searchTerm) {
 			setSearchTerm('');
+			setActiveIndex(-1);
 		}
 	};
 
@@ -582,18 +615,17 @@ export function SelectField(props: FieldProps) {
 	};
 
 	const createNewOption = () => {
-		if (!canCreateNew || !searchTerm) return;
+		if (!canCreateNew) return;
 
-		const trimmedValue = searchTerm.trim();
 		if (isMultiple) {
-			const newValues = [...selectedValues, trimmedValue];
+			const newValues = [...selectedValues, newTerm];
 			setValue(props.name, newValues, { shouldValidate: true });
 		} else {
-			setValue(props.name, trimmedValue, { shouldValidate: true });
+			setValue(props.name, newTerm, { shouldValidate: true });
 			setIsOpen(false);
 		}
 		setSearchTerm('');
-		setInputValue('');
+		setActiveIndex(-1);
 	};
 
 	const handleCreateRelationshipSuccess = (newRecord: any) => {
@@ -616,19 +648,72 @@ export function SelectField(props: FieldProps) {
 		}
 
 		setShowCreateModal(false);
-		setIsOpen(false);
-		setSearchTerm('');
+		closeList();
+	};
+
+	// The rows of the open list, in the order the arrow keys go through them
+	const showsOptions = !isLoadingRelationship && !loadError;
+	const rows: Array<{ key: string; label: string; value?: string; choose: () => void }> = [
+		...(showsOptions
+			? filteredOptions.map(([value, label]) => ({
+					key: `option-${value}`,
+					label: formatOptionLabel(value, label, relationshipRecords[value]),
+					value,
+					choose: () => toggleOption(value),
+				}))
+			: []),
+		...(canCreateNew && !canCreateRelationship
+			? [
+					{
+						key: 'create',
+						label: translate('core:select.create', { term: newTerm }),
+						choose: createNewOption,
+					},
+				]
+			: []),
+		...(canCreateRelationship
+			? [
+					{
+						key: 'create-record',
+						label: props.createOptionModalHeading || translate('core:select.create_new'),
+						choose: () => {
+							// (the input gets the focus back from the drawer)
+							isQuietFocus.current = true;
+							setCreateDepth(openLayers());
+							setShowCreateModal(true);
+							closeList();
+						},
+					},
+				]
+			: []),
+	];
+	const activeRow = isOpen ? rows[activeIndex] : undefined;
+	const rowId = (index: number) => `${ids}row${index}`;
+	const chosenId = (index: number) => `${ids}chosen${index}`;
+
+	const openList = () => {
+		if (locked || isOpen) return;
+		setActiveIndex(rows.findIndex(row => row.value !== undefined && selectedValues.includes(row.value)));
+		setIsOpen(true);
 	};
 
 	const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-		if (e.key === 'Enter') {
+		// An input method uses these keys itself
+		if (e.nativeEvent.isComposing) return;
+		if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
 			e.preventDefault();
-			if (canCreateNew) {
-				createNewOption();
-			} else if (filteredOptions.length === 1) {
-				toggleOption(filteredOptions[0][0]);
-				setSearchTerm('');
-			}
+			if (!isOpen) return openList();
+			if (rows.length === 0) return;
+			const step = e.key === 'ArrowDown' ? 1 : -1;
+			setActiveIndex(
+				activeIndex < 0 && step < 0 ? rows.length - 1 : (activeIndex + step + rows.length) % rows.length,
+			);
+		} else if (e.key === 'Enter') {
+			e.preventDefault();
+			if (!isOpen) openList();
+			else if (activeRow) activeRow.choose();
+			else if (canCreateNew) createNewOption();
+			else if (showsOptions && filteredOptions.length === 1) toggleOption(filteredOptions[0][0]);
 		} else if (e.key === 'Backspace' && !searchTerm && selectedValues.length > 0 && isMultiple) {
 			removeValue(selectedValues[selectedValues.length - 1]);
 		}
@@ -643,49 +728,87 @@ export function SelectField(props: FieldProps) {
 		return effectiveOptions[value] || value;
 	};
 
+	const field = register(props.name, validation);
+	/** Focus the input without opening its list. */
+	const focusInput = () => {
+		isQuietFocus.current = true;
+		inputRef.current?.focus();
+		isQuietFocus.current = false;
+	};
+
 	return (
 		<div className="mb-4">
 			{props.label && (
-				<label htmlFor={inputId} className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+				<label {...a11y.label} className="block text-sm font-medium text-fg-secondary mb-1">
 					{props.label}
-					{validation.required && <span className="text-red-500 dark:text-red-400 ml-1">*</span>}
+					{validation.required && (
+						<span className="text-danger-text ml-1" aria-hidden="true">
+							*
+						</span>
+					)}
 				</label>
 			)}
 
-			{/* Hidden input for form registration */}
-			<input type="hidden" {...register(props.name, validation)} />
+			{/* Hidden input for form registration; a failed submit focuses the one that is seen */}
+			<input
+				type="hidden"
+				{...field}
+				ref={element => {
+					if (element) Object.defineProperty(element, 'focus', { configurable: true, value: focusInput });
+					field.ref(element);
+				}}
+			/>
 
-			<div ref={dropdownRef} className="relative">
+			<div
+				ref={dropdownRef}
+				className="relative"
+				onBlur={e => {
+					if (isOpen && e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) closeList();
+				}}>
 				{/* Selected values display / Input */}
 				<div
-					onClick={() => !props.disabled && setIsOpen(!isOpen)}
+					// The focus stays in the input: it has the list's keys
+					onMouseDown={e => {
+						if (e.target !== inputRef.current) e.preventDefault();
+					}}
+					onClick={() => {
+						if (locked) return;
+						inputRef.current?.focus();
+						if (isOpen) closeList();
+						else openList();
+					}}
 					className={cn(
-						'w-full min-h-[42px] px-3 py-2 border rounded-lg shadow-sm cursor-pointer',
+						'w-full min-h-[42px] px-3 py-2 border rounded-lg shadow-sm',
 						'k-input',
-						'focus-within:outline-none focus-within:ring-2 focus-within:ring-ring ',
+						'focus-within:outline-none focus-within:ring-2',
 						'transition duration-150 ease-in-out',
-						hasError &&
-							'border-red-500 dark:border-red-400 focus-within:ring-red-500 dark:focus-within:ring-red-400',
-						props.disabled && 'opacity-60 cursor-not-allowed bg-muted',
+						hasError ? 'border-danger focus-within:ring-danger' : 'focus-within:ring-ring',
+						locked ? 'opacity-60 cursor-not-allowed bg-muted' : 'cursor-pointer',
 					)}>
 					<div className="flex flex-wrap gap-2 items-center">
 						{/* Display selected values as chips */}
-						{selectedValues.map((value: string) => {
+						{selectedValues.map((value, index) => {
 							const displayLabel = getDisplayLabel(value);
 
 							return (
 								<span
 									key={value}
-									className="inline-flex items-center gap-1 px-2 py-1 rounded text-sm font-medium bg-accent-soft dark:bg-accent-soft text-accent">
-									<span>{displayLabel}</span>
-									{!props.disabled && (
+									className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded text-sm font-medium bg-accent-soft text-accent-text">
+									<span id={chosenId(index)} className="py-0.5 pr-1">
+										{displayLabel}
+									</span>
+									{!locked && (
 										<button
 											type="button"
 											onClick={e => {
 												e.stopPropagation();
 												removeValue(value);
+												focusInput();
 											}}
-											className="hover:text-accent-hover transition-colors">
+											aria-label={translate('core:common.remove_item', {
+												label: displayLabel,
+											})}
+											className="inline-flex h-6 w-6 items-center justify-center rounded hover:text-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors">
 											<Icon name="X" size={14} />
 										</button>
 									)}
@@ -694,141 +817,170 @@ export function SelectField(props: FieldProps) {
 						})}
 
 						{/* Search/Input field */}
-						{!props.disabled && (
-							<input
-								type="text"
-								value={searchTerm}
-								onChange={e => {
-									setSearchTerm(e.target.value);
-									if (!isOpen) setIsOpen(true);
-								}}
-								onKeyDown={handleKeyDown}
-								onClick={e => {
-									e.stopPropagation();
-									setIsOpen(true);
-								}}
-								onFocus={() => setIsOpen(true)}
-								placeholder={
-									selectedValues.length === 0
-										? props.placeholder || translate('core:select.placeholder')
-										: ''
-								}
-								className="flex-1 min-w-[120px] outline-none bg-transparent text-fg"
-								disabled={props.disabled}
-							/>
-						)}
+						<input
+							ref={inputRef}
+							{...a11y.control}
+							type="text"
+							role="combobox"
+							aria-label={props.label ? undefined : props.placeholder || props.name}
+							aria-expanded={isOpen}
+							aria-controls={isOpen ? `${ids}list` : undefined}
+							aria-activedescendant={activeRow && rowId(activeIndex)}
+							aria-autocomplete="list"
+							aria-describedby={
+								[...selectedValues.map((_, index) => chosenId(index)), a11y.control['aria-describedby']]
+									.filter(Boolean)
+									.join(' ') || undefined
+							}
+							autoComplete="off"
+							value={searchTerm}
+							onChange={e => {
+								setSearchTerm(e.target.value);
+								setActiveIndex(-1);
+								setIsOpen(true);
+							}}
+							onKeyDown={handleKeyDown}
+							onFocus={() => {
+								// (the list would cover the error below the field)
+								if (!isQuietFocus.current && !hasError) openList();
+								isQuietFocus.current = false;
+							}}
+							onClick={e => {
+								e.stopPropagation();
+								openList();
+							}}
+							placeholder={
+								selectedValues.length === 0
+									? props.placeholder || translate('core:select.placeholder')
+									: ''
+							}
+							className={cn(
+								'outline-none bg-transparent text-fg',
+								locked && selectedValues.length > 0 ? 'w-0' : 'flex-1 min-w-[120px]',
+							)}
+							disabled={locked}
+						/>
 
 						{/* Dropdown arrow */}
 						<Icon
 							name={isOpen ? 'ChevronUp' : 'ChevronDown'}
 							size={16}
-							className="text-gray-400 shrink-0"
+							className="text-fg-muted shrink-0"
 						/>
 					</div>
 				</div>
 
 				{/* Dropdown menu */}
-				{isOpen && !props.disabled && (
-					<div className="absolute z-50 w-full mt-1 bg-white dark:bg-gray-800 border border-border rounded-lg shadow-lg max-h-60 overflow-auto">
-						{isLoadingRelationship && (
-							<div className="px-3 py-2 text-sm text-fg-secondary flex items-center gap-2">
-								<Icon name="Loader2" size={16} className="animate-spin" />
-								<span>{translate('core:select.loading')}</span>
-							</div>
-						)}
-
-						{!isLoadingRelationship &&
-							filteredOptions.length === 0 &&
-							!canCreateNew &&
-							!canCreateRelationship && (
-								<div className="px-3 py-2 text-sm text-fg-secondary">
-									{searchTerm
-										? translate('core:select.no_matching')
-										: translate('core:filters.no_options')}
+				{isOpen && !locked && (
+					<div
+						ref={listRef}
+						onMouseDown={e => e.preventDefault()}
+						className="absolute z-50 w-full mt-1 bg-raised border border-border rounded-lg shadow-lg max-h-60 overflow-auto">
+						<div role="status">
+							{isLoadingRelationship ? (
+								<div className="px-3 py-2 text-sm text-fg-secondary flex items-center gap-2">
+									<Icon name="Loader2" size={16} className="animate-spin" />
+									<span>{translate('core:select.loading')}</span>
 								</div>
+							) : loadError ? (
+								<div className="flex items-center justify-between gap-2 px-3 py-2 text-sm text-danger-text">
+									<span>{translate('core:select.load_failed')}</span>
+									<button
+										type="button"
+										onClick={() => {
+											setReloads(count => count + 1);
+											inputRef.current?.focus();
+										}}
+										className="shrink-0 rounded px-2 py-1 font-medium text-accent-text hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+										{translate('core:common.retry')}
+									</button>
+								</div>
+							) : (
+								rows.length === 0 && (
+									<div className="px-3 py-2 text-sm text-fg-secondary">
+										{searchTerm
+											? translate('core:select.no_matching')
+											: translate('core:filters.no_options')}
+									</div>
+								)
 							)}
+						</div>
 
-						{!isLoadingRelationship &&
-							filteredOptions.map(([value, label]) => {
-								const record = relationshipRecords[value];
-								const displayLabel = formatOptionLabel(value, label, record);
+						<div
+							id={`${ids}list`}
+							role="listbox"
+							aria-label={props.label || props.placeholder || props.name}
+							aria-multiselectable={isMultiple || undefined}>
+							{rows.map((row, index) => {
+								const isSelected = row.value !== undefined && selectedValues.includes(row.value);
+								const isCreate = row.value === undefined;
 
 								return (
 									<div
-										key={value}
-										onClick={() => {
-											toggleOption(value);
-											setSearchTerm('');
-										}}
+										key={row.key}
+										id={rowId(index)}
+										role="option"
+										aria-selected={isSelected}
+										data-active={index === activeIndex || undefined}
+										onClick={row.choose}
 										className={cn(
-											'px-3 py-2 cursor-pointer text-sm transition-colors text-fg',
-											'hover:bg-gray-100 dark:hover:bg-gray-700',
-											selectedValues.includes(value) && 'bg-accent-soft text-accent',
+											'px-3 py-2 cursor-pointer text-sm transition-colors hover:bg-hover',
+											isSelected && 'bg-accent-soft',
+											isSelected || isCreate ? 'text-accent-text' : 'text-fg',
+											isCreate && 'font-medium',
+											isCreate && index > 0 && 'border-t border-border',
+											index === activeIndex && 'ring-2 ring-inset ring-ring',
 										)}>
-										<div className="flex items-center justify-between">
-											<span>{displayLabel}</span>
-											{selectedValues.includes(value) && <Icon name="Check" size={16} />}
-										</div>
+										{isCreate ? (
+											<div className="flex items-center gap-2">
+												<Icon name="Plus" size={16} />
+												<span>{row.label}</span>
+											</div>
+										) : (
+											<div className="flex items-center justify-between">
+												<span>{row.label}</span>
+												{isSelected && <Icon name="Check" size={16} />}
+											</div>
+										)}
 									</div>
 								);
 							})}
-
-						{/* Create new simple option */}
-						{canCreateNew && !canCreateRelationship && (
-							<div
-								onClick={createNewOption}
-								className={cn(
-									'px-3 py-2 cursor-pointer text-sm transition-colors hover:bg-gray-100 dark:hover:bg-gray-700 text-accent font-medium',
-									filteredOptions.length > 0 && 'border-t border-border',
-								)}>
-								<div className="flex items-center gap-2">
-									<Icon name="Plus" size={16} />
-									<span>{translate('core:select.create', { term: searchTerm })}</span>
-								</div>
-							</div>
-						)}
-
-						{/* Create new relationship record */}
-						{canCreateRelationship && (
-							<div
-								onClick={() => {
-									setShowCreateModal(true);
-									setIsOpen(false);
-								}}
-								className={cn(
-									'px-3 py-2 cursor-pointer text-sm transition-colors hover:bg-gray-100 dark:hover:bg-gray-700 text-accent font-medium',
-									filteredOptions.length > 0 && 'border-t border-border',
-								)}>
-								<div className="flex items-center gap-2">
-									<Icon name="Plus" size={16} />
-									<span>{props.createOptionModalHeading || translate('core:select.create_new')}</span>
-								</div>
-							</div>
-						)}
+						</div>
 					</div>
 				)}
 			</div>
 
-			{hasError && <p className="mt-1 text-sm text-red-600 dark:text-red-400">{error?.message as string}</p>}
+			<FieldMessages {...props} {...a11y.messages} error={error} />
 
-			{props.helperText && <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">{props.helperText}</p>}
-
-			{!hasError && <HintDisplay hint={props.hint} hintIcon={props.hintIcon} hintColor={props.hintColor} />}
-
-			{/* Create relationship modal */}
-			{canCreateRelationship && showCreateModal && (
-				<ResourceFormModal
-					isOpen={showCreateModal}
-					onClose={() => setShowCreateModal(false)}
-					mode="create"
-					resourceName={props.createOptionModalHeading || translate('core:common.record')}
-					resourceSlug={props.relationship!.resource || props.relationship!.name}
-					apiBaseUrl={(props as any).apiBaseUrl}
-					formSchema={{ type: 'form', components: props.createOptionForm || [] } as any}
-					onSuccess={handleCreateRelationshipSuccess}
-					depth={1}
-				/>
-			)}
+			{/* Create relationship modal. On the page's body: inside this form its submit would also
+			    submit this one (React's events cross a portal, so they are stopped) */}
+			{canCreateRelationship &&
+				showCreateModal &&
+				createPortal(
+					<div
+						className="relative z-[80]"
+						onSubmit={stopPropagation}
+						onClick={stopPropagation}
+						onKeyDown={stopPropagation}
+						onChange={stopPropagation}
+						onBlur={stopPropagation}
+						onFocus={stopPropagation}>
+						<FieldIdPrefixContext.Provider value={ids}>
+							<ResourceFormModal
+								isOpen={showCreateModal}
+								onClose={() => setShowCreateModal(false)}
+								mode="create"
+								resourceName={props.createOptionModalHeading || translate('core:common.record')}
+								resourceSlug={props.relationship!.resource || props.relationship!.name}
+								apiBaseUrl={(props as any).apiBaseUrl}
+								formSchema={{ type: 'form', components: props.createOptionForm || [] } as any}
+								onSuccess={handleCreateRelationshipSuccess}
+								depth={createDepth}
+							/>
+						</FieldIdPrefixContext.Provider>
+					</div>,
+					document.body,
+				)}
 		</div>
 	);
 }

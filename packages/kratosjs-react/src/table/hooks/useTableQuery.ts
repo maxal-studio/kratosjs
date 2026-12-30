@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { SerializedTable } from '@maxal_studio/kratosjs';
 import { QueryParams } from '../../api/tableApi';
+import { tableDefaults, type ListAddress } from '../listAddress';
 
 /** Delay between the last search keystroke and the list request. */
 export const SEARCH_DEBOUNCE_MS = 300;
@@ -24,8 +25,19 @@ export interface TableQueryApi extends TableQueryState {
 	handleClearFilters: () => void;
 	handlePageChange: (page: number) => void;
 	handlePageSizeChange: (size: number) => void;
+	/** Whether a search, filter or tab leaves rows out */
+	isFiltered: boolean;
 	/** Request payload for TableApiClient.fetchData, with tab rules merged in */
 	queryParams: QueryParams;
+}
+
+export interface TableQueryOptions {
+	/** Filters always sent on top of the user's */
+	fixedFilters?: Record<string, any>;
+	/** What the table starts with instead of its defaults (read once) */
+	start?: ListAddress;
+	/** Send the open tab's rules (`queryBuilders.__activeTab`) instead of its key: for an app's own endpoint */
+	sendsTabRules?: boolean;
 }
 
 /**
@@ -33,49 +45,35 @@ export interface TableQueryApi extends TableQueryState {
  * tabs, and pagination — plus the handlers that keep them consistent
  * (changing any criterion resets to page 1; manual filtering clears the tab).
  */
-export function useTableQuery(schema: SerializedTable, fixedFilters?: Record<string, any>): TableQueryApi {
+export function useTableQuery(
+	schema: SerializedTable,
+	{ fixedFilters, start, sendsTabRules }: TableQueryOptions = {},
+): TableQueryApi {
 	// Filters always sent on top of the user's (e.g. a TableBlock's recordIds); compared by value
 	const fixedKey = fixedFilters ? JSON.stringify(fixedFilters) : '';
 	// Filter defaults come from the schema
-	const initialFilters = useMemo(() => {
-		const defaults: Record<string, any> = {};
-		schema.filters?.forEach(filter => {
-			if (filter.default !== undefined && filter.type !== 'queryBuilder') {
-				defaults[filter.name] = filter.default;
-			}
-		});
-		return defaults;
-	}, [schema.filters]);
-
-	const initialQueryBuilders = useMemo(() => {
-		const defaults: Record<string, any[]> = {};
-		schema.filters?.forEach(filter => {
-			if (filter.type === 'queryBuilder' && Array.isArray(filter.default)) {
-				defaults[filter.name] = filter.default;
-			}
-		});
-		return defaults;
-	}, [schema.filters]);
+	const defaults = useMemo(() => tableDefaults(schema), [schema]);
+	const { filters: initialFilters, queryBuilders: initialQueryBuilders } = defaults;
 
 	// searchQuery drives the input; debouncedSearch drives the request.
 	const [searchQuery, setSearchQuery] = useState('');
 	const [debouncedSearch, setDebouncedSearch] = useState('');
-	const [sortColumn, setSortColumn] = useState<string | undefined>(schema.defaultSort?.column);
-	const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>(schema.defaultSort?.direction || 'asc');
-	const [filters, setFilters] = useState<Record<string, any>>(initialFilters);
+	const [sortColumn, setSortColumn] = useState(start?.sortColumn ?? defaults.sortColumn);
+	const [sortDirection, setSortDirection] = useState(start?.sortDirection ?? defaults.sortDirection);
+	const [filters, setFilters] = useState<Record<string, any>>(start?.filters ?? initialFilters);
 	const [queryBuilders, setQueryBuilders] = useState<Record<string, any[]>>(initialQueryBuilders);
-	const [activeTab, setActiveTab] = useState<string | null>(() => {
-		const tabs = schema.tabs as Array<{ default?: boolean; key: string }> | undefined;
-		return tabs?.find(tab => tab.default === true)?.key ?? null;
-	});
-	const [currentPage, setCurrentPage] = useState(1);
-	const [perPage, setPerPage] = useState(schema.recordsPerPage || 10);
+	const [activeTab, setActiveTab] = useState(start?.activeTab !== undefined ? start.activeTab : defaults.activeTab);
+	const [currentPage, setCurrentPage] = useState(start?.currentPage ?? 1);
+	const [perPage, setPerPage] = useState(start?.perPage ?? defaults.perPage);
 
 	// Reset filters to defaults when the schema changes
+	const resetFor = useRef(schema.filters);
 	useEffect(() => {
+		if (resetFor.current === schema.filters) return;
+		resetFor.current = schema.filters;
 		setFilters(initialFilters);
 		setQueryBuilders(initialQueryBuilders);
-	}, [initialFilters, initialQueryBuilders]);
+	}, [schema.filters, initialFilters, initialQueryBuilders]);
 
 	useEffect(() => {
 		if (searchQuery === debouncedSearch) return;
@@ -144,16 +142,15 @@ export function useTableQuery(schema: SerializedTable, fixedFilters?: Record<str
 		setCurrentPage(1);
 	};
 
+	const tabRules = (schema.tabs as Array<{ key: string; queryBuilder?: any[] }> | undefined)?.find(
+		tab => tab.key === activeTab,
+	)?.queryBuilder;
 	const queryParams = useMemo<QueryParams>(() => {
-		// Merge the active tab's query-builder rules into the request
+		// The server looks up the rules of a resource's tab by its key (they may be other ones by
+		// now). They are sent for an endpoint of the app, and for a server before 5.6: it knows no
+		// key and would list every row
 		const finalQueryBuilders = { ...queryBuilders };
-		const tabs = schema.tabs as Array<{ key: string; queryBuilder?: any[] }> | undefined;
-		if (activeTab && tabs) {
-			const selectedTab = tabs.find(tab => tab.key === activeTab);
-			if (selectedTab?.queryBuilder && selectedTab.queryBuilder.length > 0) {
-				finalQueryBuilders.__activeTab = selectedTab.queryBuilder;
-			}
-		}
+		if (tabRules?.length) finalQueryBuilders.__activeTab = tabRules;
 
 		return {
 			page: currentPage,
@@ -163,11 +160,13 @@ export function useTableQuery(schema: SerializedTable, fixedFilters?: Record<str
 			sortDirection,
 			filters: fixedKey ? { ...filters, ...JSON.parse(fixedKey) } : filters,
 			queryBuilders: Object.keys(finalQueryBuilders).length > 0 ? finalQueryBuilders : undefined,
+			...(activeTab && !sendsTabRules ? { tab: activeTab } : {}),
 		};
 	}, [
 		fixedKey,
 		queryBuilders,
-		schema.tabs,
+		tabRules,
+		sendsTabRules,
 		activeTab,
 		currentPage,
 		perPage,
@@ -193,6 +192,12 @@ export function useTableQuery(schema: SerializedTable, fixedFilters?: Record<str
 		handleClearFilters,
 		handlePageChange,
 		handlePageSizeChange,
+		isFiltered: Boolean(
+			queryParams.search ||
+			queryParams.queryBuilders ||
+			tabRules?.length ||
+			Object.values(filters).some(value => value != null),
+		),
 		queryParams,
 	};
 }

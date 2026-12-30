@@ -49,6 +49,9 @@ const en = {
 	// Relations.
 	'relation.not_found': 'Relation not found',
 	'relation.related_not_found': 'Related resource not found',
+	'relation.read_only': 'This list only shows the records: they cannot be added here',
+	'relation.no_key': 'This record has no "{field}" to link the new one to: fill it in first',
+	'list.tab_unknown': 'This tab no longer exists. Reload the page',
 	'relation.update_unsupported':
 		'Update relation not supported. Update the related record directly using its resource endpoint.',
 
@@ -208,6 +211,25 @@ const en = {
 	'jobs.worker.alive': 'Running',
 	'jobs.worker.silent': 'Not seen for {minutes} min',
 	'jobs.readonly': 'Jobs are changed by their workers and the row actions, not edited here',
+	'operator.equals': 'Equals',
+	'operator.not_equals': 'Does not equal',
+	'operator.contains': 'Contains',
+	'operator.starts_with': 'Starts with',
+	'operator.ends_with': 'Ends with',
+	'operator.is_empty': 'Is null',
+	'operator.is_not_empty': 'Is not null',
+	'operator.greater_than': 'Greater than',
+	'operator.greater_than_or_equal': 'Greater than or equal',
+	'operator.less_than': 'Less than',
+	'operator.less_than_or_equal': 'Less than or equal',
+	'operator.between': 'Between',
+	'operator.not_between': 'Not between',
+	'operator.is': 'Is',
+	'operator.is_not': 'Is not',
+	'operator.any_of': 'Is any of',
+	'operator.none_of': 'Is none of',
+	'operator.before': 'Before',
+	'operator.after': 'After',
 };
 
 export default en;

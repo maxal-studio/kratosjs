@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { SerializedForm, SerializedTable } from '@maxal_studio/kratosjs';
-import { TableApiClient } from '../../api/tableApi';
+import { QueryParams, TableApiClient } from '../../api/tableApi';
 import { executeAction, executeBulkAction } from '../../api/actionsApi';
 import { downloadExport } from '../../api/exportApi';
 import { rowKeyOf } from '../rowKey';
@@ -26,6 +26,8 @@ export interface TableActionsApi {
 	handleRowSelect: (id: any) => void;
 	handleSelectAll: () => void;
 	clearSelection: () => void;
+	/** After a load: rows that are gone are no longer selected */
+	keepSelected: (rows: any[]) => void;
 	handleRowAction: (actionName: string, rowId: any) => Promise<void>;
 	handleBulkAction: (actionName: string, selectedIds: any[]) => Promise<void>;
 	handleHeaderAction: (actionName: string) => Promise<void>;
@@ -46,15 +48,17 @@ export interface UseTableActionsOptions {
 	canView: boolean;
 	data: any[];
 	reload: () => Promise<void>;
-	setError: (error: string | null) => void;
 	setIsLoading: (loading: boolean) => void;
-	/** Current table query (search/filters/sort), used by header exports. */
-	getQueryParams?: () => Record<string, any>;
+	/** Current table query (search/filters/sort): what a header export covers */
+	queryParams: QueryParams;
 	onRowAction?: (action: string, rowId: any) => Promise<void> | void;
 	onBulkAction?: (action: string, selectedIds: any[]) => Promise<void> | void;
 	onEditClick?: (rowId: any) => void;
 	onViewClick?: (rowId: any) => void;
 }
+
+/** Whether an action's colour (Tailwind classes, or a name) says it destroys something. */
+const isDangerColor = (color: unknown) => typeof color === 'string' && /danger|\bred\b/.test(color);
 
 /**
  * Row selection plus the row/bulk action pipeline: view/edit modal routing,
@@ -75,9 +79,8 @@ export function useTableActions(options: UseTableActionsOptions): TableActionsAp
 		canView,
 		data,
 		reload,
-		setError,
 		setIsLoading,
-		getQueryParams,
+		queryParams,
 		onRowAction,
 		onBulkAction,
 		onEditClick,
@@ -105,12 +108,25 @@ export function useTableActions(options: UseTableActionsOptions): TableActionsAp
 	};
 
 	const handleSelectAll = () => {
-		setSelectedRows(prev =>
-			prev.size === data.length && data.length > 0 ? new Set() : new Set(data.map(rowKeyOf)),
-		);
+		const ids = data.map(rowKeyOf);
+		setSelectedRows(prev => (ids.every(id => prev.has(id)) ? new Set() : new Set(ids)));
 	};
 
 	const clearSelection = () => setSelectedRows(new Set());
+
+	const keepSelected = (rows: any[]) => {
+		const ids = new Set(rows.map(rowKeyOf));
+		setSelectedRows(prev => {
+			const left = [...prev].filter(id => ids.has(id));
+			return left.length === prev.size ? prev : new Set(left);
+		});
+	};
+
+	// Another page, search, filter or tab shows other rows: an action must not reach the ones out of sight
+	const shownRows = JSON.stringify({ ...queryParams, sort: undefined, sortDirection: undefined });
+	useEffect(() => {
+		setSelectedRows(prev => (prev.size > 0 ? new Set() : prev));
+	}, [shownRows]);
 
 	/** For relation tables, mutations go to the related resource's own endpoint */
 	const clientForMutations = () => {
@@ -127,31 +143,36 @@ export function useTableActions(options: UseTableActionsOptions): TableActionsAp
 	/** Run an export (download) action, optionally scoped to selected record ids. */
 	const runExport = async (format: string, actionName: string, recordIds?: any[]) => {
 		setIsLoading(true);
-		setError(null);
 		try {
 			await downloadExport(actionApiUrl(), apiBaseUrl, {
 				format,
 				action: actionName,
-				query: recordIds && recordIds.length > 0 ? undefined : getQueryParams?.() || {},
+				query: recordIds && recordIds.length > 0 ? undefined : queryParams,
 				recordIds,
 			});
 		} catch (err: any) {
-			setError(err.message || translate('core:error.export_failed'));
+			toast.error(err.message || translate('core:error.export_failed'));
 			console.error('Error exporting:', err);
 		} finally {
 			setIsLoading(false);
 		}
 	};
 
-	const deleteRecords = async (ids: any[]) => {
+	/** Whether the records were deleted */
+	const deleteRecords = async (ids: any[]): Promise<boolean> => {
 		setIsLoading(true);
-		setError(null);
 		try {
 			await clientForMutations().deleteRecords(ids);
-			toast.success(ids.length === 1 ? 'Item deleted successfully' : `${ids.length} items deleted successfully`);
+			toast.success(
+				ids.length === 1
+					? translate('core:toast.deleted')
+					: translate('core:toast.deleted_count', { count: ids.length }),
+			);
+			return true;
 		} catch (err: any) {
-			setError(err.message || translate('core:error.delete_failed'));
+			toast.error(err.message || translate('core:error.delete_failed'));
 			console.error('Error deleting:', err);
+			return false;
 		} finally {
 			await reload();
 			setIsLoading(false);
@@ -212,15 +233,16 @@ export function useTableActions(options: UseTableActionsOptions): TableActionsAp
 			if (actionConfig.requiresConfirmation) {
 				const confirmed = await confirm({
 					title: actionConfig.label || actionName,
+					confirmLabel: actionConfig.label,
+					danger: isDangerColor(actionConfig.color),
 					message:
 						actionConfig.modalDescription ||
-						translate('core:confirm.action_single', { action: actionName }),
+						translate('core:confirm.action_single', { action: actionConfig.label || actionName }),
 				});
 				if (!confirmed) return;
 			}
 
 			setIsLoading(true);
-			setError(null);
 			try {
 				const result = await executeAction(actionApiUrl(), actionName, rowId, {});
 
@@ -233,10 +255,10 @@ export function useTableActions(options: UseTableActionsOptions): TableActionsAp
 						toast.success(result.message);
 					}
 				} else {
-					setError(result.message || translate('core:form.action_failed'));
+					toast.error(result.message || translate('core:form.action_failed'));
 				}
 			} catch (err: any) {
-				setError(err.message || translate('core:error.action_failed'));
+				toast.error(err.message || translate('core:error.action_failed'));
 				console.error('Error executing action:', err);
 			} finally {
 				await reload();
@@ -262,8 +284,7 @@ export function useTableActions(options: UseTableActionsOptions): TableActionsAp
 				danger: true,
 			});
 			if (!confirmed) return;
-			clearSelection();
-			await deleteRecords(selectedIds);
+			if (await deleteRecords(selectedIds)) clearSelection();
 			return;
 		}
 
@@ -291,15 +312,19 @@ export function useTableActions(options: UseTableActionsOptions): TableActionsAp
 			if (actionConfig.requiresConfirmation) {
 				const confirmed = await confirm({
 					title: actionConfig.label || actionName,
+					confirmLabel: actionConfig.label,
+					danger: isDangerColor(actionConfig.color),
 					message:
 						actionConfig.modalDescription ||
-						translate('core:form.confirm_bulk', { action: actionName, count: selectedIds.length }),
+						translate('core:form.confirm_bulk', {
+							action: actionConfig.label || actionName,
+							count: selectedIds.length,
+						}),
 				});
 				if (!confirmed) return;
 			}
 
 			setIsLoading(true);
-			setError(null);
 			try {
 				const result = await executeBulkAction(actionApiUrl(), actionName, selectedIds, {});
 
@@ -311,10 +336,10 @@ export function useTableActions(options: UseTableActionsOptions): TableActionsAp
 						clearSelection();
 					}
 				} else {
-					setError(result.message || translate('core:error.bulk_action_failed'));
+					toast.error(result.message || translate('core:error.bulk_action_failed'));
 				}
 			} catch (err: any) {
-				setError(err.message || translate('core:error.action_failed_bulk'));
+				toast.error(err.message || translate('core:error.action_failed_bulk'));
 				console.error('Error executing bulk action:', err);
 			} finally {
 				await reload();
@@ -358,24 +383,25 @@ export function useTableActions(options: UseTableActionsOptions): TableActionsAp
 			if (actionConfig.requiresConfirmation) {
 				const confirmed = await confirm({
 					title: actionConfig.label || actionName,
+					confirmLabel: actionConfig.label,
+					danger: isDangerColor(actionConfig.color),
 					message:
 						actionConfig.modalDescription ||
-						translate('core:confirm.action_generic', { action: actionName }),
+						translate('core:confirm.action_generic', { action: actionConfig.label || actionName }),
 				});
 				if (!confirmed) return;
 			}
 
 			setIsLoading(true);
-			setError(null);
 			try {
 				const result = await executeBulkAction(actionApiUrl(), actionName, [], {});
 				if (result.success) {
 					if (result.message) toast.success(result.message);
 				} else {
-					setError(result.message || translate('core:form.action_failed'));
+					toast.error(result.message || translate('core:form.action_failed'));
 				}
 			} catch (err: any) {
-				setError(err.message || translate('core:error.action_failed'));
+				toast.error(err.message || translate('core:error.action_failed'));
 				console.error('Error executing header action:', err);
 			} finally {
 				await reload();
@@ -389,6 +415,7 @@ export function useTableActions(options: UseTableActionsOptions): TableActionsAp
 		handleRowSelect,
 		handleSelectAll,
 		clearSelection,
+		keepSelected,
 		handleRowAction,
 		handleBulkAction,
 		handleHeaderAction,

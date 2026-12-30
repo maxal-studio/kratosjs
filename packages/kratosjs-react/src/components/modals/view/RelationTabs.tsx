@@ -3,6 +3,7 @@ import { SerializedRelation } from '../../../types';
 import { Icon } from '../../utils/Icon';
 import { cn } from '../../../utils/classNames';
 import { pillTabClass } from '../../ui/PillButton';
+import { tabListKeys } from '../../../utils/tabListKeys';
 import { translate } from '../../../i18n/activeLocale';
 import { Slot } from '../../../slots/Slot';
 
@@ -55,7 +56,13 @@ function TabButton({
 	children: React.ReactNode;
 }) {
 	return (
-		<button type="button" role="tab" aria-selected={active} onClick={onClick} className={pillTabClass(active)}>
+		<button
+			type="button"
+			role="tab"
+			aria-selected={active}
+			tabIndex={active ? 0 : -1}
+			onClick={onClick}
+			className={pillTabClass(active)}>
 			{icon && <Icon name={icon as any} className="h-4 w-4 shrink-0" />}
 			<span>{children}</span>
 		</button>
@@ -84,6 +91,7 @@ export function RelationTabs({ grouped, activeTopTab, onTopTabChange, hasActionB
 				className="flex gap-1 overflow-x-auto overscroll-x-contain"
 				style={{ WebkitOverflowScrolling: 'touch' }}
 				role="tablist"
+				onKeyDown={tabListKeys}
 				aria-label={translate('core:modal.sections')}>
 				<TabButton active={activeTopTab === 'details'} onClick={() => onTopTabChange('details')}>
 					{translate('core:common.details')}
@@ -129,7 +137,8 @@ export function GroupInnerTabs({ group, current, onChange }: GroupInnerTabsProps
 				className="flex gap-1 overflow-x-auto overscroll-x-contain"
 				style={{ WebkitOverflowScrolling: 'touch' }}
 				role="tablist"
-				aria-label={`${group.label} relations`}>
+				onKeyDown={tabListKeys}
+				aria-label={group.label}>
 				{group.relations.map(rel => (
 					<TabButton
 						key={rel.name}

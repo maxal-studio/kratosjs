@@ -37,7 +37,7 @@ export function TableSearchBar({
 						value={searchQuery}
 						onChange={e => onSearchChange(e.target.value)}
 						className={cn(
-							'h-9 w-full rounded-full border border-border bg-input/60 pl-9 pr-4 text-sm text-fg',
+							'h-9 w-full rounded-full border border-input-border bg-input/60 pl-9 pr-4 text-sm text-fg',
 							'placeholder:text-fg-muted',
 							'focus:border-accent focus:outline-none focus:ring-2 focus:ring-ring',
 						)}

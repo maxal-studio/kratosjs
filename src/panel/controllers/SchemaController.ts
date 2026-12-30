@@ -5,6 +5,7 @@ import { getFilteredCapabilities, isResourceAuthorized } from '../access';
 import { sendError } from '../../http/errors';
 import { ForbiddenError } from '../../http/HttpError';
 import { t } from '../../i18n/serverT';
+import { withFollowableLinks } from '../cellLinks';
 import { enrichFormSchemaRelationships } from '../enrichFormSchema';
 import { getPanelResource } from './utils';
 import { actionsNamed, applyHeaderActionStates, inlineActionHandler, withoutWritingActions } from '../actionState';
@@ -159,6 +160,7 @@ export class SchemaController {
 
 		// Actions that write are not offered to a user who cannot edit
 		if (!capabilities.canEdit) schema = withoutWritingActions(schema);
+		schema = await withFollowableLinks(this.panel, schema, req.authUser);
 
 		// Header actions' visible/disabled conditions (without a record), then the
 		// per-request options of the select filters and the actions' forms

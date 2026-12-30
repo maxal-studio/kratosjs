@@ -4,8 +4,12 @@ import { useEffect, useRef } from 'react';
 const layers: Array<{ current: () => void }> = [];
 
 const onKeyDown = (event: KeyboardEvent) => {
-	if (event.key === 'Escape') layers[layers.length - 1]?.current();
+	// (an input method takes Escape for itself)
+	if (event.key === 'Escape' && !event.isComposing) layers[layers.length - 1]?.current();
 };
+
+/** How many layers are open. */
+export const openLayers = () => layers.length;
 
 /** Escape closes only the layer on top: a dialog above a drawer must not take the drawer with it. */
 export function useEscape(active: boolean, onEscape: () => void): void {

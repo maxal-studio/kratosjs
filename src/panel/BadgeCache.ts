@@ -23,13 +23,14 @@ const MAX_ENTRIES_PER_SLUG = 500;
 export class BadgeCache {
 	private entries = new Map<string, Map<string, Entry>>();
 
-	/** The badge from the cache while fresh, else `compute()` (kept for `ttlSeconds`). */
+	/** The badge from the cache while fresh, else (or with `fresh`) `compute()`, kept for `ttlSeconds`. */
 	get(
 		kind: 'resource' | 'page',
 		slug: string,
 		user: AuthUser | undefined,
 		ttlSeconds: number | undefined,
 		compute: () => Promise<BadgeResult>,
+		fresh = false,
 	): Promise<BadgeResult> {
 		if (!ttlSeconds || ttlSeconds <= 0) return compute();
 
@@ -42,7 +43,7 @@ export class BadgeCache {
 		const key = JSON.stringify([user?.id ?? null, getRequestContext()?.activeLocale ?? null]);
 		const now = Date.now();
 		const cached = bucket.get(key);
-		if (cached && cached.expires > now) return cached.value;
+		if (!fresh && cached && cached.expires > now) return cached.value;
 
 		const value = compute();
 		bucket.delete(key);
@@ -57,9 +58,9 @@ export class BadgeCache {
 		return value;
 	}
 
-	/** Drop the cached badges of one resource (or page), or all of them without a slug. */
-	invalidate(slug?: string, kind: 'resource' | 'page' = 'resource'): void {
+	/** Drop the cached badges of what has this slug (a resource, a page or both), or all of them without one. */
+	invalidate(slug?: string): void {
 		if (slug === undefined) this.entries.clear();
-		else this.entries.delete(`${kind}:${slug}`);
+		else for (const kind of ['resource', 'page']) this.entries.delete(`${kind}:${slug}`);
 	}
 }

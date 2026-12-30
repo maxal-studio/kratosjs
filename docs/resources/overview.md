@@ -58,6 +58,7 @@ export class UserResource extends BaseResource {
 | `icon`                         | `string`       | Lucide icon name (e.g., `'Users'`)                                             |
 | `navigationGroup`              | `string`       | Sidebar group name                                                             |
 | `navigationSort`               | `number`       | Sort order within the group                                                    |
+| `navigationKeywords`           | `string[]`     | More words the search finds the entry by; see [Navigation](./navigation.md)    |
 | `globallySearchableAttributes` | `string[]`     | Fields included in global search                                               |
 | `recordTitleAttribute`         | `string \| fn` | How a record's title is displayed in edit/view                                 |
 | `maskedFields`                 | `object`       | Fields shown as `j••••••@example.com`; see [Masked Fields](./masked-fields.md) |

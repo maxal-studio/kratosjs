@@ -38,7 +38,7 @@ static table() {
 - `.badge(condition?)` — render the value in a colored badge.
 - `.color(color)` — colored swatch/value.
 - `.sortable(cond?)` / `.searchable(cond?)` — enable sorting / per-column search.
-- `.deeplink({ resource | page, id, edit? })` — make the cell link to a record (see below).
+- `.deeplink({ resource, id | idField | tab, edit? })` or `.deeplink({ page })` — make the cell link to a record, list or page (see below).
 - `TextColumn` extras: `.limit(n)`, `.limitedListExpandable()`, `.weight(...)`, `.lineClamp(n)`, `.rowIndex()`.
 
 ## Deeplinks
@@ -47,10 +47,16 @@ static table() {
 TextColumn.make('brandCard')
 	.formatStateUsing(async (_, row) => brandCell(this.getPanel(), row.brand))
 	.stripHtml(false)
-	.deeplink({ resource: 'brands', id: (_, row) => String(row.brand?.id ?? '') });
+	.deeplink({ resource: 'brands', idField: 'brand.id' }); // 5.6+; before: id: (_, row) => String(row.brand?.id ?? '')
 ```
 
-`DeeplinkConfig`: `{ resource?: slug, page?: slug, id?: string | (value, row) => string, edit?: boolean }`. `resource` and `page` are mutually exclusive; for a resource, `id` is required. If `id` resolves to a falsy value, the link falls back to the resource **list** — a common source of the "goes to the list, not the record" bug (see `references/gotchas.md`).
+`DeeplinkConfig`: `{ resource?: slug, page?: slug, id?: string | (value, row) => string, idField?: string, tab?: string, edit?: boolean }`. `resource` and `page` are mutually exclusive; a resource takes exactly one of:
+
+- `idField` (5.6+, prefer it): the row field with the id (`'brandId'`, or a relation's key `'brand.id'`). Read on the server: no column or `extraFields` needed; a relation's other fields (`'brand.owner.id'`) need that relation in `populate()`. An empty one shows plain text. Refused at start when a list can't load it (hidden, lazy, masked, not populated).
+- `tab` (5.6+): opens the resource's list on that tab.
+- `id`: a string, or a function that runs **in the browser** on the row as sent.
+
+Since 5.6 a user who may not open the target sees plain text (the resource's read access, `pageAccessCheck`), and `edit: true` falls back to the view. If `id` resolves to a falsy value, the link falls back to the resource **list** — a common source of the "goes to the list, not the record" bug (see `references/gotchas.md`).
 
 ## Projecting extra fields — `extraFields` + `populate`
 
@@ -77,6 +83,6 @@ See `references/actions.md`. Do not add view/edit/delete here — they're built 
 
 ## Query & layout methods
 
-`.searchable()`, `.paginate(n)`, `.simplePagination()` (no count query; previous/next only — for large tables), `.requireSearch()` (v5: no rows until a search, or a key filter `filters.id`, is given; answers `needsSearch: true`; relation selects of the resource use the same list), `.paginationPageOptions([...])`, `.defaultSort(field, 'asc'|'desc')`, `.filters([...])` (→ `references/filters.md`), `.groupBy(field)` / `.grouping(...)`, `.metrics([...])`, `.tabs([...])`, `.poll(ms)`, `.striped()`, `.exportable()`, `.queryBuilder(...)`, `.defaultLayout(...)`, `.gridColumns(...)`, `.showColumnSettings()`.
+`.searchable()`, `.paginate(n)`, `.simplePagination()` (no count query; previous/next only — for large tables), `.requireSearch()` (v5: no rows until a search, or a key filter `filters.id`, is given; answers `needsSearch: true`; relation selects of the resource use the same list), `.paginationPageOptions([...])`, `.defaultSort(field, 'asc'|'desc')`, `.filters([...])` (→ `references/filters.md`), `.groupBy(field)` / `.grouping(...)`, `.metrics([...])`, `.tabs([...])` (5.6+: the page sends the tab's key, the server applies the rules of now, so `new Date()` in a rule stays right), `.poll(ms)`, `.striped()`, `.exportable()`, `.queryBuilder(...)`, `.defaultLayout(...)`, `.gridColumns(...)`, `.showColumnSettings()`.
 
 Column search modes (v5): `TextColumn.make('email').searchable({ mode: 'exact' })` (whole search text), `'prefix'`, or `'contains'` (default). `contains`/`prefix` are case-insensitive everywhere and treat `%`/`_` literally.

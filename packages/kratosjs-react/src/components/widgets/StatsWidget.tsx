@@ -1,4 +1,6 @@
 import React from 'react';
+import { getActiveLocale } from '../../i18n/activeLocale';
+import { formatNumber } from '../../utils/formatValue';
 import { WidgetShell } from './WidgetShell';
 
 export interface StatsWidgetProps {
@@ -28,7 +30,7 @@ export function StatsWidget({ widget, data }: StatsWidgetProps) {
 
 		switch (format) {
 			case 'currency':
-				formatted = new Intl.NumberFormat(undefined, {
+				formatted = new Intl.NumberFormat(getActiveLocale(), {
 					style: 'currency',
 					currency: currency || 'USD',
 					minimumFractionDigits: precision,
@@ -37,12 +39,13 @@ export function StatsWidget({ widget, data }: StatsWidgetProps) {
 				break;
 
 			case 'percentage':
-				formatted = `${value.toFixed(precision)}%`;
+				// (the value is already in percent)
+				formatted = `${formatNumber(value, { decimals: precision })}%`;
 				break;
 
 			case 'number':
 			default:
-				formatted = new Intl.NumberFormat(undefined, {
+				formatted = new Intl.NumberFormat(getActiveLocale(), {
 					minimumFractionDigits: precision,
 					maximumFractionDigits: precision,
 				}).format(value);

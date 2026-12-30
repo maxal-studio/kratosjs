@@ -16,6 +16,7 @@ import { resolveFormOptions } from '../../formbuilder/perRequestOptions';
 import { optionsContextOf } from '../perRequestOptions';
 import { getRequestContext } from '../../RequestContextStorage';
 import { checkOperationAccess } from '../access';
+import { withFollowableLinks } from '../cellLinks';
 
 /**
  * Page endpoints: the serialized page definition with executed widget data
@@ -252,6 +253,10 @@ export class PageController {
 								user,
 							});
 							return color !== undefined ? { ...block, widget: { ...block.widget, color } } : block;
+						}
+						// (a block of a resource loads the resource's table schema)
+						if (block?.type === 'table' && block.table) {
+							return { ...block, table: await withFollowableLinks(this.panel, block.table, user) };
 						}
 						if (block?.type === 'tabs' && Array.isArray(block.tabs)) {
 							return {

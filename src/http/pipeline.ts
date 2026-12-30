@@ -242,11 +242,13 @@ export function buildPanelRouteTable(panel: Panel): RouteDefinition[] {
 		'GET',
 		'/meta/badges',
 		async (req, reply) => {
-			// `?resources=a,b&pages=c` asks for some badges only (all by default)
+			// `?resources=a,b&pages=c` asks for some badges only (all by default),
+			// `&changed=a` for a's badge as it is after a write
 			const list = (value: unknown) => (typeof value === 'string' ? value.split(',').filter(Boolean) : undefined);
 			const badges = await panel.getBadges(req.authUser, {
 				resources: list(req.query.resources),
 				pages: list(req.query.pages),
+				changed: auth && !req.authUser ? undefined : list(req.query.changed)?.slice(0, 50),
 			});
 			reply.json(badges);
 		},

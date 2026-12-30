@@ -109,6 +109,7 @@ The resource methods return **stored rows** (Gamnoid #32). The controllers cut a
 - Labels: `getLabel()` returns `label`, or else the slug capitalised and made singular by its English ending (`ies`→`y`, `sses/xes/zes/ches/shes`→drop `es`, a final `s` not after `s`→dropped; `staff` stays; fixed in 5.0: it cut the last character whatever it was). `getPluralLabel()` returns `pluralLabel`, or `label + 's'`, or the capitalised slug (`:259-264`).
 - `getRelations()`: `type` is always `'hasMany'`. Label, plural label and icon default to the related resource's. `relatedKey` defaults to `'_id'` (`:402`).
 - `getSearchableFields()`: columns with `searchable: true`, using `searchColumns` when it is set, de-duplicated (`:342-361`).
+- `RelationConfig` (5.6): `readOnly` (UI without Add/edit/delete, `ReadOnlyCell`s; `handleCreateRelation` answers 403 `relation_read_only`; the related resource's own rights are unchanged), `headerActions: false`, `tab` (key or `null`). `localKey`: `relationKeyValue()` in `src/panel/relationKey.ts` (undefined = the parent's primary key, filter by id as before; `null` = no key: empty list, create 400 `relation_no_key`; else the parent's value). `Resource.listRelated` pins `parentValue` again after the hooks.
 - `QueryParams` (`types.ts`): `page, perPage, search, searchFields, searchModes, sort, sortDirection, filters, queryBuilders, populate, select, skipCount, grouping, scope`. The client-side limits are applied in `listQuery.ts` (see `controllers.md`).
 
 ## Gotchas

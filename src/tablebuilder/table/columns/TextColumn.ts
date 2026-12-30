@@ -1,5 +1,6 @@
 import { Column } from '../../Column';
 import { SerializedColumn } from '../../types';
+import { serializeDeeplink } from '../../concerns/CanHaveDeeplink';
 import { CanBeSearchable } from '../../concerns/CanBeSearchable';
 import { CanFormatDate } from '../../concerns/CanFormatDate';
 import { CanFormatMoney } from '../../concerns/CanFormatMoney';
@@ -158,22 +159,7 @@ class BaseTextColumn extends Column {
 
 		// Add deeplink if present
 		const deeplink = (this as any).getDeeplink?.();
-		if (deeplink) {
-			json.deeplink = {
-				resource: deeplink.resource,
-				page: deeplink.page,
-				edit: deeplink.edit,
-			};
-
-			// Serialize id function if present
-			if (deeplink.id) {
-				if (typeof deeplink.id === 'function') {
-					json.deeplink.idFn = deeplink.id.toString();
-				} else {
-					json.deeplink.id = deeplink.id;
-				}
-			}
-		}
+		if (deeplink) json.deeplink = serializeDeeplink(deeplink);
 
 		return json;
 	}

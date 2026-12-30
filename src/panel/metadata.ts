@@ -1,7 +1,10 @@
 import type { Panel } from '../Panel';
-import { NavigationBadge, PanelMetadata, ResourceMetadata } from './types';
+import { NavigationBadge, NavigationOptions, PanelMetadata, ResourceMetadata } from './types';
 import { AuthUser } from '../auth/types';
 import { checkOperationAccess, isResourceAuthorized } from './access';
+import type { PageAccessCheckHook } from './PanelHooks';
+import { getLogger } from '../http/logger';
+import { parseDuration } from '../auth/duration';
 
 /**
  * Build panel metadata for frontend consumption.
@@ -26,7 +29,7 @@ export function buildPanelMetadata(panel: Panel, user?: AuthUser): PanelMetadata
 
 	const resources: PanelMetadata['resources'] = [];
 	const pages: PanelMetadata['pages'] = [];
-	let globalSearchAvailable = false;
+	const searchable = new Set<string>();
 
 	for (const [slug, registered] of panel.getResources()) {
 		// Skip excluded resources
@@ -37,7 +40,7 @@ export function buildPanelMetadata(panel: Panel, user?: AuthUser): PanelMetadata
 		// Check if this resource has globally searchable attributes
 		const searchableFields = registered.resourceClass.getGloballySearchableAttributes();
 		if (searchableFields && searchableFields.length > 0) {
-			globalSearchAvailable = true;
+			searchable.add(slug);
 		}
 
 		const entry = {
@@ -47,6 +50,10 @@ export function buildPanelMetadata(panel: Panel, user?: AuthUser): PanelMetadata
 			icon: registered.resourceClass.getIcon(),
 			navigationGroup: registered.resourceClass.getNavigationGroup(),
 			navigationSort: registered.resourceClass.getNavigationSort(),
+			// (a hidden entry is not found by the search)
+			navigationKeywords: registered.resourceClass.hidden
+				? undefined
+				: registered.resourceClass.getNavigationKeywords(),
 			hidden: registered.resourceClass.hidden,
 		} as ResourceMetadata;
 		// The has* flags build the resource's form and table (the request's builds, shared
@@ -74,6 +81,7 @@ export function buildPanelMetadata(panel: Panel, user?: AuthUser): PanelMetadata
 			icon: PageClass.icon,
 			navigationGroup: PageClass.navigationGroup,
 			navigationSort: PageClass.navigationSort,
+			navigationKeywords: PageClass.hidden ? undefined : PageClass.navigationKeywords,
 			hidden: PageClass.hidden,
 		});
 	}
@@ -97,31 +105,112 @@ export function buildPanelMetadata(panel: Panel, user?: AuthUser): PanelMetadata
 		basePath: panel.getBasePath(),
 		resources,
 		pages,
-		globalSearchAvailable,
+		globalSearchAvailable: searchable.size > 0,
 		...(customBlocks.length > 0 ? { customBlocks } : {}),
 		...(customFields.length > 0 ? { customFields } : {}),
 		...(customColumns.length > 0 ? { customColumns } : {}),
 		...(customWidgets.length > 0 ? { customWidgets } : {}),
 	};
 
-	const finish = (result: PanelMetadata) =>
-		panel.hooks.metadataFilter ? panel.hooks.metadataFilter(result, user) : result;
-	// Resources with their own authorize(): out of the navigation of users it refuses
+	const finish = (result: PanelMetadata) => {
+		const answer = panel.hooks.metadataFilter ? panel.hooks.metadataFilter(result, user) : result;
+		return answer instanceof Promise ? answer.then(forUser) : forUser(answer);
+	};
+	// What depends on the entries this user keeps
+	const options = navigationOptions(panel, [...resources, ...pages]);
+	const forUser = (answer: PanelMetadata): PanelMetadata => ({
+		...answer,
+		globalSearchAvailable: answer.globalSearchAvailable && answer.resources.some(r => searchable.has(r.slug)),
+		...navigationOf(answer, options),
+	});
+	// Entries this user may not open are out of the navigation: resources with their own
+	// authorize(), and pages the pageAccessCheck hook refuses
 	const guarded = [...panel.getResources().values()].filter(
 		r => typeof (r.resourceClass as any).authorize === 'function',
 	);
-	if (guarded.length > 0) {
-		return Promise.all(
-			guarded.map(
-				async r =>
-					[r.resourceClass.getSlug(), await isResourceAuthorized(panel, r.resourceClass, user)] as const,
-			),
-		).then(results => {
-			const refused = new Set(results.filter(([, ok]) => !ok).map(([slug]) => slug));
-			return finish({ ...metadata, resources: metadata.resources.filter(r => !refused.has(r.slug)) });
-		});
+	const { pageAccessCheck } = panel.hooks;
+	if (guarded.length > 0 || (pageAccessCheck && pages.length > 0)) {
+		const refusedResources = guarded.map(async r =>
+			(await isResourceAuthorized(panel, r.resourceClass, user)) ? undefined : r.resourceClass.getSlug(),
+		);
+		const refusedPages = pages.map(async ({ slug }) =>
+			!pageAccessCheck || (await isPageAllowed(pageAccessCheck, slug, user)) ? undefined : slug,
+		);
+		return Promise.all([Promise.all(refusedResources), Promise.all(refusedPages)]).then(([noResources, noPages]) =>
+			finish({
+				...metadata,
+				resources: metadata.resources.filter(r => !noResources.includes(r.slug)),
+				pages: metadata.pages.filter(p => !noPages.includes(p.slug)),
+			}),
+		);
 	}
 	return finish(metadata);
+}
+
+async function isPageAllowed(check: PageAccessCheckHook, slug: string, user?: AuthUser): Promise<boolean> {
+	try {
+		return Boolean(await check(slug, user));
+	} catch (error) {
+		getLogger().error(`Page "${slug}" left out of the navigation: its access check failed`, { error });
+		return false; // fail closed
+	}
+}
+
+/** Seconds between two requests for the badges, at least and (a browser's timer ends at 24 days) at most. */
+const MIN_BADGES_EVERY = 30;
+const MAX_BADGES_EVERY = 86_400;
+
+/** `panel.navigation()` for the page. Closed groups: only those of this user, as a name may tell something. */
+function navigationOf(metadata: PanelMetadata, options: NavigationOptions): Pick<PanelMetadata, 'navigation'> {
+	const names = new Set<string>();
+	for (const { navigationGroup, hidden } of [...metadata.resources, ...metadata.pages]) {
+		if (navigationGroup && !hidden && startsCollapsed(options, navigationGroup)) names.add(navigationGroup);
+	}
+	const navigation = {
+		...(names.size > 0 ? { collapsedGroups: [...names] } : {}),
+		...(options.badgesEvery
+			? {
+					badgesEvery: Math.min(
+						MAX_BADGES_EVERY,
+						Math.max(MIN_BADGES_EVERY, parseDuration(options.badgesEvery)),
+					),
+				}
+			: {}),
+	};
+	return Object.keys(navigation).length > 0 ? { navigation } : {};
+}
+
+function startsCollapsed({ groups, collapsed = false }: NavigationOptions, name: string): boolean {
+	const own = groups && Object.keys(groups).includes(name) ? groups[name].collapsed : undefined;
+	return own ?? collapsed;
+}
+
+/** The unknown group names already reported: a typo is told once, not on every request. */
+const reported = new WeakMap<Panel, Set<string>>();
+
+/** `panel.navigation()` for this request; a failing function leaves the groups open. */
+function navigationOptions(panel: Panel, entries: { navigationGroup?: string }[]): NavigationOptions {
+	let options: NavigationOptions;
+	try {
+		options = panel.resolveNavigation();
+		if (options.badgesEvery) parseDuration(options.badgesEvery);
+	} catch (error) {
+		getLogger().error('panel.navigation() failed, its defaults are used', { error });
+		return {};
+	}
+	if (!options.groups || process.env.NODE_ENV === 'production') return options;
+	const known = new Set(entries.map(entry => entry.navigationGroup));
+	const told = reported.get(panel) ?? new Set();
+	reported.set(panel, told);
+	for (const name of Object.keys(options.groups)) {
+		if (known.has(name) || told.has(name)) continue;
+		told.add(name);
+		getLogger().warn(
+			`panel.navigation(): no resource or page has the navigationGroup "${name}". ` +
+				`A translated group name needs the function form: navigation(() => ({ groups: { [t('…')]: … } })).`,
+		);
+	}
+	return options;
 }
 
 /** A boolean metadata flag computed on first read (an enumerable property, so JSON has it). */
@@ -141,6 +230,11 @@ function lazyFlag(entry: ResourceMetadata, key: keyof ResourceMetadata, compute:
 export interface BadgeSelection {
 	resources?: string[];
 	pages?: string[];
+	/**
+	 * Slugs whose badge a write changed, or `['*']`: computed again for this user, not taken from the
+	 * cache. The write may have been answered by another server process, whose cache alone it dropped.
+	 */
+	changed?: string[];
 }
 
 type BadgeEntry = { value: string | number | null; color?: string } | null;
@@ -163,40 +257,63 @@ export async function buildPanelBadges(
 	const resources: Record<string, BadgeEntry> = {};
 	const pages: Record<string, BadgeEntry> = {};
 	const wanted = (list: string[] | undefined, slug: string) => !list || list.includes(slug);
+	const changed = (slug: string) =>
+		!!selection.changed && (selection.changed.includes(slug) || selection.changed.includes('*'));
+
+	// Each badge on its own: one that fails is left out, the others are answered
+	const safely = async (kind: string, slug: string, badge: () => Promise<BadgeEntry>) => {
+		try {
+			return [slug, await badge()] as const;
+		} catch (error) {
+			getLogger().error(`The navigation badge of the ${kind} "${slug}" failed`, { error });
+			return [slug, null] as const;
+		}
+	};
 
 	const resourcePromises = metadata.resources
 		.filter(r => wanted(selection.resources, r.slug))
-		.map(async r => {
-			const registered = panel.getResources().get(r.slug);
-			if (!registered || typeof registered.resourceClass.getNavigationBadge !== 'function') {
-				return [r.slug, null] as const;
-			}
-			// A badge (often a count) only for resources the user may view
-			if (!(await checkOperationAccess(panel, registered, 'read', user)).allowed) {
-				return [r.slug, null] as const;
-			}
-			const ResourceClass = registered.resourceClass;
-			const result = await panel.badgeCache.get('resource', r.slug, user, ResourceClass.navigationBadgeTtl, () =>
-				ResourceClass.getNavigationBadge!(),
-			);
-			return [r.slug, toEntry(result)] as const;
-		});
+		.map(r =>
+			safely('resource', r.slug, async () => {
+				const registered = panel.getResources().get(r.slug);
+				if (!registered || typeof registered.resourceClass.getNavigationBadge !== 'function') {
+					return null;
+				}
+				// A badge (often a count) only for resources the user may view
+				if (!(await checkOperationAccess(panel, registered, 'read', user)).allowed) {
+					return null;
+				}
+				const ResourceClass = registered.resourceClass;
+				const result = await panel.badgeCache.get(
+					'resource',
+					r.slug,
+					user,
+					ResourceClass.navigationBadgeTtl,
+					() => ResourceClass.getNavigationBadge!(),
+					changed(r.slug),
+				);
+				return toEntry(result);
+			}),
+		);
 
 	const pagePromises = metadata.pages
 		.filter(p => wanted(selection.pages, p.slug))
-		.map(async p => {
-			const PageClass = panel.getPages().get(p.slug);
-			if (!PageClass || typeof (PageClass as any).getNavigationBadge !== 'function') {
-				return [p.slug, null] as const;
-			}
-			if (panel.hooks.pageAccessCheck && !(await panel.hooks.pageAccessCheck(p.slug, user))) {
-				return [p.slug, null] as const;
-			}
-			const result = await panel.badgeCache.get('page', p.slug, user, PageClass.navigationBadgeTtl, () =>
-				(PageClass as any).getNavigationBadge(),
-			);
-			return [p.slug, toEntry(result)] as const;
-		});
+		.map(p =>
+			safely('page', p.slug, async () => {
+				const PageClass = panel.getPages().get(p.slug);
+				if (!PageClass || typeof (PageClass as any).getNavigationBadge !== 'function') {
+					return null;
+				}
+				const result = await panel.badgeCache.get(
+					'page',
+					p.slug,
+					user,
+					PageClass.navigationBadgeTtl,
+					() => (PageClass as any).getNavigationBadge(),
+					changed(p.slug),
+				);
+				return toEntry(result);
+			}),
+		);
 
 	const [resourceResults, pageResults] = await Promise.all([
 		Promise.all(resourcePromises),

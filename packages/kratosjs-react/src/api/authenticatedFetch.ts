@@ -93,8 +93,12 @@ export async function authenticatedFetch(
 		window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT, { detail: { apiBaseUrl } }));
 	}
 
-	if (response.ok && response.headers.get('X-KratosJs-Refresh-Badges')) {
-		window.dispatchEvent(new CustomEvent('kratosjs-refresh-badges'));
+	const refresh = response.ok && response.headers.get('X-KratosJs-Refresh-Badges');
+	if (refresh) {
+		const changed = response.headers.get('X-KratosJs-Changed-Badges')?.split(',');
+		window.dispatchEvent(
+			new CustomEvent('kratosjs-refresh-badges', { detail: { changed, only: refresh === 'changed' } }),
+		);
 	}
 
 	return response;

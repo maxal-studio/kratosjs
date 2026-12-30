@@ -85,6 +85,12 @@ export abstract class BaseResource {
 	static navigationSort?: number;
 
 	/**
+	 * Extra words the search at the top of the admin finds this entry by, besides its label
+	 * and group: what people may call it. A getter is read for each request, so `t()` works.
+	 */
+	static navigationKeywords?: string[];
+
+	/**
 	 * The panel instance this resource belongs to
 	 * Set automatically when resource is registered with a panel
 	 */
@@ -342,6 +348,13 @@ export abstract class BaseResource {
 	}
 
 	/**
+	 * Get the extra words the admin's search finds the navigation entry by
+	 */
+	static getNavigationKeywords(): string[] | undefined {
+		return this.navigationKeywords;
+	}
+
+	/**
 	 * Optional: return a badge for the resource in the navigation (e.g. count and color).
 	 * Override in subclasses; used by GET /meta/badges.
 	 * Can use this.getPanel().getEm().count(this.entity, {...}) for counts.
@@ -465,6 +478,9 @@ export abstract class BaseResource {
 				groupKey: config.group?.key,
 				groupLabel: config.group?.label,
 				groupIcon: config.group?.icon,
+				...(config.readOnly ? { readOnly: true } : {}),
+				...(config.headerActions === false ? { headerActions: false } : {}),
+				...(config.tab !== undefined ? { tab: config.tab } : {}),
 			};
 		});
 	}

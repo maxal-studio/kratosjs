@@ -121,6 +121,17 @@ A "resource" route answers 404 `resource_not_found` for an unknown slug (`pipeli
 - **Schemas** carry `masked: true | { reveal: { ttl, form? } }` per user (`describe`; `form` with this request's select options, `revealForm`).
 - **Reveal** (`RevealController`): signed in → `canView` → the field has a `reveal` → `actionAccessCheck('reveal:<field>')` → the user sees the field in their table or form → fresh auth → `reveal.form` validated against `formData` (400, no reveal counted) → counters in the **auth store** (all instances) → `findById` + `dataFilter` → `runOnReveal` (with the validated `formData`) → `{ value, expiresIn }`, `no-store`. Codes: `reveal_denied` 403, `reveal_limit` 429 with `Retry-After`.
 
+## Cell links (`src/panel/cellLinks.ts`, 5.6)
+
+- `withFollowableLinks(panel, schema, user)` drops `deeplink`s to a resource without read access or a page `pageAccessCheck` refuses, and sets `edit: false` without update access; a check that throws counts as refused. Used by the table schema and by table blocks on pages.
+- `rowLinksFor(...)` reads `idField`s of the rows on the server into `row.__links = { [column]: id }`, only for columns the user sees and may follow. Lists and relation lists. `linkFields(table)` adds the fields to the query (`listedFields`), not to the answer.
+- The key of a relation (`game.id`, `adapter.relationKeyNames(path)`) is read from the unloaded reference (`linkedKey`); any other path needs its relation in the table's `populate()`.
+- `assertLinks` refuses at start an `idField` that is masked (at any step of the path), that lists do not load (`adapter.isLoadedInLists`), or whose relation is not populated.
+
+## Badge refresh headers (`src/panel/badgeRefresh.ts`, 5.6)
+
+`X-KratosJs-Refresh-Badges: true` (all) or `changed` (only those named), with `X-KratosJs-Changed-Badges: a,b` or `*`. The page sends the names back as `GET /meta/badges?changed=`; these are computed again **for the asking user** instead of read from this process's cache. An action's named slugs are filtered to what the user sees.
+
 ## List query parsing (`listQuery.ts:104-179`)
 
 `sanitizeListQuery(visibleTableSchema, body)` is called with the table **after** `tableSchemaFilter`. Callers are list and widgets (through `buildListParams`), export, and the relation list.
@@ -130,8 +141,10 @@ A "resource" route answers 404 `resource_not_found` for an unknown slug (`pipeli
 - `search`: non-blank strings only, cut to 200 chars (`:7`, `:123-125`). Global search trims and cuts to 200, and stops below 2 chars (`SearchController.ts:9`, `:34-37`).
 - `sort`: accepted when the value is the name or the `sortColumn` of a `sortable` column, or `defaultSort.column`. Anything else is **ignored silently** and the table default applies (`:128-138`). `sortDirection` is `'desc'`, or else `'asc'`.
 - `filters`: must be a plain object. Each non-empty key must be a declared non-queryBuilder filter or `id`/`_id` (`KEY_FILTERS`, `:9`), or the request gets **400 `ValidationError` rule `list_query`** (`:25-33`). A value must be a scalar, an array of scalars, or `{from,to}` of scalars. A custom filter (`type === 'custom'` or one with a `component`) may also send an object, as long as no key starts with `$` (checked to depth 5, `:36-62`).
-- `queryBuilders`: a client `__alwaysApplied` is ignored. `__activeTab` must equal one of `table.tabs[].queryBuilder` by `JSON.stringify` (else 400), and the **server's copy** is used (`:162-168`). Any other key must be a declared `queryBuilder` filter, and every rule (`or` groups included, depth 5) must target one of its `constraints` with scalar or array-of-scalar values (`:65-84`).
-- `buildListParams` (`CrudController.ts:340-374`) then adds `__alwaysApplied = tableSchema.queryBuilder` and `populate`. It sets `select = listedFields(tableSchema, table)` (columns, `extraFields` and the columns' `needs()`), adds `skipCount` when the table uses `simplePagination` and passes `grouping`. It also removes the search fields of columns hidden from the user (`hiddenColumnSearchFields`, `:38-54`).
+- `tab` (5.6): the key of one of the visible table's tabs; its rules (built for this request) become `queryBuilders.__activeTab`. An `__activeTab` in the same request is ignored: the page sends both, for a server before 5.6 behind the same load balancer. Unknown → 400 `tab_unknown`. Lists, widgets, export and relation lists.
+- `queryBuilders`: a client `__alwaysApplied` is ignored. `__activeTab` (clients before 5.6, `dataUrl()` tables) must equal one of `table.tabs[].queryBuilder` by `JSON.stringify` (else 400), and the **server's copy** is used (`:162-168`). Any other key must be a declared `queryBuilder` filter, and every rule (`or` groups included, depth 5) must target one of its `constraints` with scalar or array-of-scalar values (`:65-84`).
+- `withOwnRules(asked, tableSchema)` adds `__alwaysApplied = tableSchema.queryBuilder`, for lists and (5.6) relation lists.
+- `buildListParams` then adds `populate`. It sets `select = listedFields(tableSchema, table)` (columns, `extraFields` and the columns' `needs()`), adds `skipCount` when the table uses `simplePagination` and passes `grouping`. It also removes the search fields of columns hidden from the user (`hiddenColumnSearchFields`, `:38-54`).
 - Export: `MAX_EXPORT_ROWS = 10000` (`:386`). It forces `page 1, perPage 10000` after sanitising, and `recordIds` is cut to 10000 (`:451`).
 
 ## Per-controller notes

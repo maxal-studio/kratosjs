@@ -274,6 +274,18 @@ browser, or finds it in `extraFields`, which are sent. The whole row is loaded i
 of these fields is a computed property (`persist: false`, a formula or an embeddable);
 `lazy` properties are never loaded by a list.
 
+### Rules that always apply
+
+`queryBuilder()` narrows the list for everyone, whatever tab or filter is chosen:
+
+```typescript
+table.queryBuilder([{ field: 'archived', operator: 'eq', value: false }]);
+```
+
+The server adds the rules, so they can't be removed in the browser. They hold in the resource's list, in an export and, since
+5.6, where the table is shown as a [relation](/resources/relations). To keep records from a user altogether, use the
+[`dataFilter`](/resources/hooks) hook: it covers opening and editing a record too.
+
 ### Filters
 
 ```typescript

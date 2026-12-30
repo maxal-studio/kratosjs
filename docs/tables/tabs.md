@@ -42,6 +42,18 @@ Each tab requires:
 - **`queryBuilder`**: Array of query builder rules that define the filter
 - **`default`**: Select the default tab
 
+## The open tab
+
+The list page keeps the open tab in its address (`/admin/orders?tab=late`), with the page, sort and filters (see
+[Filters](./filters.md#filters-in-the-address)). A reload or a link opens the same tab, and `?tab=` with nothing after it opens
+"All".
+
+The page sends the tab's key, and the server applies the rules the table has at that moment. A rule with a date in it
+(`beforeRule('dueOn', new Date(), 'date')`) is therefore right on a page that has been open since yesterday. A tab the table no
+longer has answers `400` with the code `tab_unknown`.
+
+A table with its own `dataUrl()` gets the open tab's rules instead, as `queryBuilders.__activeTab`.
+
 ## Query Builder Rules
 
 Tabs use query builder rules to define filters. KratosJs provides helper functions:

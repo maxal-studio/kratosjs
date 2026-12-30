@@ -1,16 +1,7 @@
 import React, { createContext, useContext, ReactNode } from 'react';
-import type { ResourceMetadata } from '../components/layout/Sidebar';
+import type { PageMetadata, ResourceMetadata } from '../components/layout/Sidebar';
 
-export interface PageMetadata {
-	slug: string;
-	label: string;
-	icon?: string;
-	navigationGroup?: string;
-	navigationSort?: number;
-	hidden?: boolean;
-	badge?: string | number | null;
-	badgeColor?: string;
-}
+export type { PageMetadata };
 
 interface PanelMetadataContextType {
 	resources: ResourceMetadata[];

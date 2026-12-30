@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AuthProvider, useAuth } from './AuthContext';
+import { ProtectedRoute } from './ProtectedRoute';
+import { useUnsavedChanges } from '../hooks/useUnsavedChanges';
 import { LoginPage } from './LoginPage';
 import { AuthChallengeRegistryProvider } from '../contexts/AuthChallengeRegistryContext';
 import { resolveRegistries } from '../app';
@@ -338,7 +340,54 @@ describe('LoginPage challenge rendering', () => {
 		await userEvent.type(screen.getByPlaceholderText('Enter your password'), 'secret');
 		await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
 
-		expect(await screen.findByText(/No UI is registered for challenge type/)).toBeTruthy();
+		expect(await screen.findByText(/cannot show the sign-in step/)).toBeTruthy();
+	});
+});
+
+describe('a session that ends', () => {
+	function Form({ dirty }: { dirty: boolean }) {
+		useUnsavedChanges(dirty, 0);
+		return <input aria-label="note" defaultValue="" />;
+	}
+	const show = async (dirty: boolean, next = authResp) => {
+		const me = vi.fn(() => resp({ user: authResp.user, csrfToken: 'session-token' }));
+		vi.stubGlobal('fetch', makeFetch({ me, login: () => resp(next), other: () => resp({}, false, 401) }));
+		render(
+			<AuthProvider apiBaseUrl="/api">
+				<ProtectedRoute apiBaseUrl="/api">
+					<Form dirty={dirty} />
+				</ProtectedRoute>
+			</AuthProvider>,
+		);
+		await userEvent.type(await screen.findByLabelText('note'), 'typed');
+		await act(async () => void (await authenticatedFetch('/api/orders', {}, '/api')));
+		await screen.findByPlaceholderText('you@company.com');
+	};
+	const signIn = async () => {
+		await userEvent.type(screen.getByPlaceholderText('you@company.com'), 'a@b.c');
+		await userEvent.type(screen.getByPlaceholderText('Enter your password'), 'secret');
+		await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+	};
+
+	it('keeps unsaved input below the sign-in page', async () => {
+		await show(true);
+		expect(screen.getByRole('alert')).toHaveTextContent('Your session has ended');
+		expect(screen.getByLabelText('note')).not.toBeVisible();
+		await signIn();
+		await waitFor(() => expect(screen.getByLabelText('note')).toBeVisible());
+		expect(screen.getByLabelText('note')).toHaveValue('typed');
+	});
+
+	it('gives another user nothing of it', async () => {
+		await show(true, { ...authResp, user: { id: '2', email: 'bob@example.com' } });
+		await signIn();
+		await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+		expect(screen.getByLabelText('note')).toHaveValue('');
+	});
+
+	it('without unsaved input leaves nothing of the panel in the page', async () => {
+		await show(false);
+		expect(screen.queryByLabelText('note')).toBeNull();
 	});
 });
 

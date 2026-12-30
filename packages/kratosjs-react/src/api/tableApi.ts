@@ -11,6 +11,8 @@ export interface QueryParams {
 	sortDirection?: 'asc' | 'desc';
 	filters?: Record<string, any>;
 	queryBuilders?: Record<string, any[]>;
+	/** The open tab's key: the server applies the rules */
+	tab?: string;
 }
 
 /**

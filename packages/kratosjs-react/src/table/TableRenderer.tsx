@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { SerializedTable, SerializedForm } from '@maxal_studio/kratosjs';
 import { cn } from '../utils/classNames';
-import { TableApiClient } from '../api/tableApi';
+import { PaginationMeta, TableApiClient } from '../api/tableApi';
 import { getFormSchema } from '../api/resourceApi';
 import { deriveApiBaseUrl, resourceSlugFromUrl, resourceStorageKey } from '../api/urls';
 import { useResourceModal } from '../contexts/ResourceModalContext';
@@ -21,12 +21,17 @@ import { useTableLayout } from './hooks/useTableLayout';
 import { useTableActions } from './hooks/useTableActions';
 import { buildRowActions } from './defaultRowActions';
 import { rowKeyOf } from './rowKey';
+import { readListAddress, writeListAddress } from './listAddress';
+import { rememberList } from '../navigation/listAddress';
 import { TableProvider, TableContextValue } from './TableContext';
 import { TableToolbar } from './components/TableToolbar';
 import { Slot } from '../slots/Slot';
 import { MaskedRecordProvider } from '../masked/MaskedRecord';
 import { TableView } from './components/TableView';
 import { FiltersPanel } from './components/FiltersPanel';
+import { GridSort } from './components/GridSort';
+import { useToast } from '../components/ui/Toast';
+import { translate } from '../i18n/activeLocale';
 
 export interface TableRendererProps {
 	schema: SerializedTable & {
@@ -62,6 +67,13 @@ export interface TableRendererProps {
 	refreshKey?: number;
 	// Filters always sent with the list query (e.g. a TableBlock's recordIds)
 	fixedFilters?: Record<string, any>;
+	/** The tab it opens on (`null` for "All"; default: the table's own default tab) */
+	initialTab?: string | null;
+	/**
+	 * For the table a page consists of: its address keeps the tab, page, sort and filters.
+	 * `search` is what the table starts with, `id` tells its history entries from those of others
+	 */
+	address?: { path: string; search: string; id: string };
 }
 
 export function TableRenderer({
@@ -85,8 +97,11 @@ export function TableRenderer({
 	canView = true,
 	refreshKey,
 	fixedFilters,
+	initialTab,
+	address,
 }: TableRendererProps) {
-	const { openModal, closeModal } = useResourceModal();
+	const { closeModal } = useResourceModal();
+	const toast = useToast();
 
 	// Derived identifiers
 	const computedApiBaseUrl = apiBaseUrl || deriveApiBaseUrl(apiUrl);
@@ -102,13 +117,28 @@ export function TableRenderer({
 	);
 
 	// Query + data + change tracking
-	const query = useTableQuery(schema, fixedFilters);
-	const editableRef = useRef<(rows: any[]) => void>(() => {});
+	const [start] = useState(() => {
+		if (address) return readListAddress(schema, address.search);
+		if (initialTab === undefined) return undefined;
+		if (initialTab === null || schema.tabs?.some((tab: any) => tab.key === initialTab)) {
+			return { activeTab: initialTab };
+		}
+		console.warn(`The table "${resourceSlug}" has no tab "${initialTab}"`);
+		return undefined;
+	});
+	const query = useTableQuery(schema, { fixedFilters, start, sendsTabRules: !isResource });
+	const shownAddress = address && writeListAddress(schema, query, address.search);
+	React.useEffect(() => {
+		if (address && shownAddress !== undefined) {
+			rememberList({ path: address.path, id: address.id, search: shownAddress });
+		}
+	}, [address?.path, address?.id, shownAddress]);
+	const onLoadedRef = useRef<(rows: any[], pagination: PaginationMeta) => void>(() => {});
 	const table = useTableData({
 		apiClient,
 		queryParams: query.queryParams,
 		refreshKey,
-		onLoaded: rows => editableRef.current(rows),
+		onLoaded: (rows, pagination) => onLoadedRef.current(rows, pagination),
 	});
 
 	// Widgets load apart from the rows: paging and sorting do not recompute them
@@ -125,7 +155,6 @@ export function TableRenderer({
 	});
 
 	const editable = useEditableRows({
-		data: table.data,
 		setData: table.setData,
 		saveRecord: async (rowId, changes) => {
 			// Relation tables save through the related resource's own endpoint
@@ -136,10 +165,10 @@ export function TableRenderer({
 			} else {
 				await apiClient.updateRecord(rowId, changes);
 			}
+			toast.success(translate('core:toast.saved'));
 		},
-		onSaveError: () => table.setError('Failed to save changes. Please try again.'),
+		onSaveError: error => toast.error(error.message || translate('core:form.update_failed')),
 	});
-	editableRef.current = editable.resetTracking;
 
 	// Presentation state
 	const columns = useColumnVisibility(schema.columns, resourceKey);
@@ -160,17 +189,26 @@ export function TableRenderer({
 		canView,
 		data: table.data,
 		reload: table.reload,
-		setError: table.setError,
 		setIsLoading: table.setIsLoading,
-		getQueryParams: () => query.queryParams,
+		queryParams: query.queryParams,
 		onRowAction,
 		onBulkAction,
 		onEditClick,
 		onViewClick,
 	});
 
-	// Create modal
-	const [createModalOpen, setCreateModalOpen] = useState(false);
+	onLoadedRef.current = (rows, { total, counted, hasNext }) => {
+		editable.resetTracking(rows);
+		actions.keepSelected(rows);
+		// The last row of the last page is gone: go to the page that is the last one now
+		const uncounted = counted === false || schema.simplePagination;
+		const lastPage = uncounted ? query.currentPage - 1 : Math.ceil(total / query.perPage);
+		if (rows.length === 0 && !hasNext && query.currentPage > Math.max(1, lastPage)) {
+			query.handlePageChange(Math.max(1, lastPage));
+		}
+	};
+
+	// The create form. Only this drawer: it posts to the table's resource and reloads the table
 	const [createFormSchema, setCreateFormSchema] = useState<SerializedForm | null>(null);
 
 	const handleCreateModalOpen = async () => {
@@ -179,18 +217,16 @@ export function TableRenderer({
 			setCreateFormSchema(await getFormSchema(computedApiBaseUrl, resourceSlug));
 		} catch (err) {
 			console.error('Error loading form schema:', err);
+			toast.error((err instanceof Error && err.message) || translate('core:error.load_data'));
 		}
-		openModal(resourceSlug, 'create');
-		setCreateModalOpen(true);
 	};
 
-	// Reset the cached create schema when the resource changes
 	React.useEffect(() => {
 		setCreateFormSchema(null);
 	}, [apiUrl]);
 
 	const handleCloseAll = () => {
-		setCreateModalOpen(false);
+		setCreateFormSchema(null);
 		onCloseAll?.();
 	};
 
@@ -212,8 +248,11 @@ export function TableRenderer({
 		needsSearch: table.needsSearch,
 		error: table.error,
 		setError: table.setError,
+		onRetry: table.reload,
+		cellsAreEditable: canEdit,
 		selectedRows: actions.selectedRows,
 		changedRows: editable.changedRows,
+		savingRows: editable.savingRows,
 		openActionsRowId,
 		onToggleActions: id => setOpenActionsRowId(openActionsRowId === id ? null : id),
 		onRowSelect: actions.handleRowSelect,
@@ -311,25 +350,32 @@ export function TableRenderer({
 						{layoutState.layout === 'table' ? (
 							<TableView query={query} embedded />
 						) : (
-							<GridView
-								schema={schema}
-								data={table.data}
-								visibleColumns={columns.visibleColumns}
-								selectedRows={actions.selectedRows}
-								changedRows={editable.changedRows}
-								openActionsRowId={openActionsRowId}
-								onRowSelect={actions.handleRowSelect}
-								onCellChange={editable.handleCellChange}
-								onRowAction={actions.handleRowAction}
-								onSaveRow={editable.handleSaveRow}
-								onResetRow={editable.handleResetRow}
-								onToggleActions={id => setOpenActionsRowId(openActionsRowId === id ? null : id)}
-								isLoading={table.isLoading}
-								needsSearch={table.needsSearch}
-								error={table.error}
-								visibleActions={visibleActions}
-								embedded
-							/>
+							<>
+								<GridSort columns={columns.visibleColumns} query={query} />
+								<GridView
+									schema={schema}
+									data={table.data}
+									visibleColumns={columns.visibleColumns}
+									selectedRows={actions.selectedRows}
+									changedRows={editable.changedRows}
+									savingRows={editable.savingRows}
+									openActionsRowId={openActionsRowId}
+									onRowSelect={actions.handleRowSelect}
+									onCellChange={editable.handleCellChange}
+									onRowAction={actions.handleRowAction}
+									onSaveRow={editable.handleSaveRow}
+									onResetRow={editable.handleResetRow}
+									onToggleActions={id => setOpenActionsRowId(openActionsRowId === id ? null : id)}
+									isLoading={table.isLoading}
+									needsSearch={table.needsSearch}
+									error={table.error}
+									onRetry={table.reload}
+									isFiltered={query.isFiltered}
+									visibleActions={visibleActions}
+									cellsAreEditable={canEdit}
+									embedded
+								/>
+							</>
 						)}
 					</MaskedRecordProvider>
 
@@ -353,16 +399,13 @@ export function TableRenderer({
 				/>
 
 				{/* Create Modal */}
-				{createModalOpen && createFormSchema && (
+				{createFormSchema && (
 					<ResourceFormModal
-						isOpen={createModalOpen}
-						onClose={() => {
-							setCreateModalOpen(false);
-							closeModal();
-						}}
+						isOpen
+						onClose={() => setCreateFormSchema(null)}
 						mode="create"
-						resourceSlug={resourceSlugFromUrl(apiUrl)}
-						resourceName={(schema.resource as string) || resourceSlugFromUrl(apiUrl)}
+						resourceSlug={resourceSlug}
+						resourceName={(schema.resource as string) || resourceSlug}
 						apiBaseUrl={computedApiBaseUrl}
 						formSchema={createFormSchema}
 						onSuccess={() => table.reload()}

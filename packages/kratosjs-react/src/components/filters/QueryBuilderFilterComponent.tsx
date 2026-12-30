@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { SerializedFilter } from '@maxal_studio/kratosjs';
-import { cn } from '../../utils/classNames';
+import { ChevronDown, Filter, Trash2, X } from 'lucide-react';
 import { PillButton } from '../ui/PillButton';
+import { FilterPopup } from './FilterPopup';
+import { useFilterDraft } from './filterDrafts';
 import { translate } from '../../i18n/activeLocale';
 
 interface QueryBuilderFilterProps {
@@ -10,6 +12,170 @@ interface QueryBuilderFilterProps {
 	onChange: (value: any[] | undefined) => void;
 	/** Expand inline instead of a nested popover (for filters dropdown panel). */
 	embedded?: boolean;
+}
+
+const INPUT_CLASS =
+	'w-full h-9 px-2 text-sm rounded-md border bg-input text-fg border-input-border focus:outline-none focus:ring-2 focus:ring-ring';
+
+const isList = (rule: any) => ['in', 'notIn', 'not_in'].includes(rule.data?.operator);
+const isBetween = (rule: any) => ['between', 'notBetween'].includes(rule.data?.operator);
+const needsValue = (rule: any) => !['isNull', 'is_null', 'isNotNull', 'is_not_null'].includes(rule.data?.operator);
+
+/** The two values of a "between" rule: `[from, to]` (numbers) or `{ from, to }` (dates) */
+const rangeOf = (value: any): [string, string] =>
+	Array.isArray(value) ? [value[0] ?? '', value[1] ?? ''] : [value?.from || '', value?.to || ''];
+
+/** Whether a rule says enough to filter by */
+function isComplete(rule: any): boolean {
+	if (!rule.type || !rule.data?.operator) return false;
+	if (!needsValue(rule)) return true;
+	const value = rule.data.settings?.value;
+	if (isList(rule)) return Array.isArray(value) && value.length > 0;
+	if (!isBetween(rule) || !['date', 'number'].includes(rule.dataType)) return value != null && value !== '';
+	const range = rangeOf(value);
+	return rule.dataType === 'date' ? range.every(Boolean) : range.some(end => end !== '');
+}
+
+/** One value, a list and a range have different shapes: a value fits only operators of its own */
+const shapeOf = (rule: any) => (isBetween(rule) ? 'range' : isList(rule) ? 'list' : 'one');
+
+/** The choices of a rule's field: `selectConstraint()` puts them on its list operators */
+const choicesOf = (constraint: any): [string, string][] => {
+	if (constraint?.dataType === 'boolean') {
+		return [
+			['true', translate('core:common.yes')],
+			['false', translate('core:common.no')],
+		];
+	}
+	return Object.entries(
+		constraint?.operators?.find((operator: any) => operator.settings?.options)?.settings.options ?? {},
+	);
+};
+
+interface RuleValueProps {
+	rule: any;
+	choices: [string, string][];
+	onChange: (value: any) => void;
+}
+
+/** The value input(s) of a rule, by its data type and operator */
+function RuleValue({ rule, choices, onChange }: RuleValueProps) {
+	const type = ['date', 'number'].includes(rule.dataType) ? rule.dataType : 'text';
+	const value = rule.data?.settings?.value;
+
+	if (isBetween(rule) && type !== 'text') {
+		const [from, to] = rangeOf(value);
+		const change = (nextFrom: string, nextTo: string) =>
+			onChange(type === 'date' ? { from: nextFrom, to: nextTo } : [nextFrom, nextTo]);
+		return (
+			<div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+				<input
+					type={type}
+					value={from}
+					onChange={e => change(e.target.value, to)}
+					aria-label={translate('core:filters.label_from')}
+					placeholder={translate('core:filters.from')}
+					className={INPUT_CLASS}
+				/>
+				<input
+					type={type}
+					value={to}
+					onChange={e => change(from, e.target.value)}
+					aria-label={translate('core:filters.label_to')}
+					placeholder={translate('core:filters.to')}
+					className={INPUT_CLASS}
+				/>
+			</div>
+		);
+	}
+
+	const chosen: string[] = Array.isArray(value) ? value.map(String) : [];
+	if (isList(rule) && choices.length > 0) {
+		return (
+			<div
+				role="group"
+				aria-label={translate('core:filters.rule_value')}
+				className="max-h-40 space-y-1 overflow-y-auto rounded-md border border-input-border bg-input p-2">
+				{choices.map(([key, label]) => (
+					<label key={key} className="flex cursor-pointer items-center gap-2 text-sm text-fg">
+						<input
+							type="checkbox"
+							className="accent-accent"
+							checked={chosen.includes(key)}
+							onChange={e =>
+								onChange(e.target.checked ? [...chosen, key] : chosen.filter(item => item !== key))
+							}
+						/>
+						{label}
+					</label>
+				))}
+			</div>
+		);
+	}
+	if (isList(rule)) return <ListInput values={chosen} onChange={onChange} />;
+	if (choices.length > 0 && !isBetween(rule)) {
+		return (
+			<RuleSelect
+				aria-label={translate('core:filters.rule_value')}
+				value={value ?? ''}
+				onChange={e => onChange(e.target.value)}>
+				<option value="">{translate('core:filters.value')}</option>
+				{choices.map(([key, label]) => (
+					<option key={key} value={key}>
+						{label}
+					</option>
+				))}
+			</RuleSelect>
+		);
+	}
+
+	return (
+		<input
+			type={type}
+			value={value ?? ''}
+			onChange={e => onChange(e.target.value)}
+			aria-label={translate('core:filters.rule_value')}
+			placeholder={translate('core:filters.value')}
+			className={INPUT_CLASS}
+		/>
+	);
+}
+
+/** Several values as text, separated by commas */
+function ListInput({ values, onChange }: { values: string[]; onChange: (value: string[]) => void }) {
+	const [text, setText] = useState(values.join(', '));
+	const valuesOf = (list: string) =>
+		list
+			.split(',')
+			.map(item => item.trim())
+			.filter(Boolean);
+	// The rule before was removed: this input shows another one now
+	const shown = valuesOf(text).join() === values.join() ? text : values.join(', ');
+	return (
+		<input
+			type="text"
+			value={shown}
+			onChange={e => {
+				setText(e.target.value);
+				onChange(valuesOf(e.target.value));
+			}}
+			aria-label={translate('core:filters.rule_value')}
+			placeholder={translate('core:filters.values')}
+			className={INPUT_CLASS}
+		/>
+	);
+}
+
+/** A select of a rule with its arrow */
+function RuleSelect({ children, ...rest }: React.SelectHTMLAttributes<HTMLSelectElement>) {
+	return (
+		<div className="relative">
+			<select {...rest} className={`${INPUT_CLASS} pr-8 appearance-none`}>
+				{children}
+			</select>
+			<ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-3 h-3 text-fg-secondary pointer-events-none" />
+		</div>
+	);
 }
 
 export function QueryBuilderFilterComponent({ filter, value, onChange, embedded = false }: QueryBuilderFilterProps) {
@@ -61,9 +227,17 @@ export function QueryBuilderFilterComponent({ filter, value, onChange, embedded 
 		setIsOpen(false);
 	};
 
-	const handleOpen = () => {
+	const applyDraft = () => {
+		const rules = localRules.filter(rule => appliedRules.includes(rule) || isComplete(rule));
+		if (JSON.stringify(rules) !== JSON.stringify(appliedRules)) onChange(rules.length > 0 ? rules : undefined);
+		setIsOpen(false);
+	};
+	useFilterDraft(isOpen && embedded, applyDraft);
+
+	const handleToggle = () => {
+		if (isOpen) return applyDraft();
 		setLocalRules(appliedRules);
-		setIsOpen(embedded ? !isOpen : true);
+		setIsOpen(true);
 	};
 
 	const getConstraint = (name: string) => {
@@ -71,432 +245,145 @@ export function QueryBuilderFilterComponent({ filter, value, onChange, embedded 
 	};
 
 	return (
-		<div className="relative">
-			<button
-				onClick={handleOpen}
-				type="button"
-				className={cn(
-					'w-full h-10 px-3 pr-10 text-sm text-left rounded-lg border transition-colors',
-					'bg-input text-fg border-border',
-					'focus:outline-none focus:ring-2 focus:ring-ring focus:border-accent',
-					appliedRules.length > 0 && 'ring-2 ring-ring border-accent',
-				)}>
-				<div className="flex items-center justify-between">
-					<span>{appliedRules.length > 0 ? `${appliedRules.length} rule(s) active` : 'Add rules...'}</span>
-					<div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1">
-						{appliedRules.length > 0 && (
-							<span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 text-xs font-bold text-accent-fg bg-accent rounded-full">
-								{appliedRules.length}
-							</span>
-						)}
-						<svg
-							className="w-4 h-4 text-fg-secondary"
-							fill="none"
-							stroke="currentColor"
-							viewBox="0 0 24 24">
-							<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-						</svg>
-					</div>
-				</div>
-			</button>
+		<FilterPopup
+			label={filter.label || translate('core:filters.advanced_search')}
+			text={
+				appliedRules.length > 0
+					? translate('core:filters.rules_active', { count: appliedRules.length })
+					: translate('core:filters.add_rules')
+			}
+			count={appliedRules.length}
+			isOpen={isOpen}
+			onToggle={handleToggle}
+			onClose={() => setIsOpen(false)}
+			embedded={embedded}
+			popupClassName="absolute left-0 right-0 top-full mt-2 max-h-[500px]">
+			<div className="flex items-center justify-between p-4 border-b border-border shrink-0">
+				<h3 className="text-sm font-semibold text-fg">{translate('core:filters.query_builder')}</h3>
+				<button
+					onClick={() => setIsOpen(false)}
+					type="button"
+					aria-label={translate('core:common.close')}
+					title={translate('core:common.close')}
+					className="p-1 rounded-md text-fg-secondary hover:text-fg hover:bg-hover">
+					<X className="w-5 h-5" />
+				</button>
+			</div>
 
-			{isOpen && (
-				<>
-					{!embedded && <div className="fixed inset-0 z-[60]" onClick={() => setIsOpen(false)} />}
-
-					<div
-						className={cn(
-							'flex flex-col overflow-hidden border border-border bg-surface',
-							embedded
-								? 'mt-2 rounded-xl'
-								: 'absolute left-0 right-0 top-full z-[70] mt-2 max-h-[500px] rounded-lg shadow-xl',
-						)}>
-						<div className="flex items-center justify-between p-4 border-b border-border shrink-0">
-							<h3 className="text-base font-semibold text-fg">
-								{translate('core:filters.query_builder')}
-							</h3>
-							<button
-								onClick={() => setIsOpen(false)}
-								type="button"
-								className="p-1 rounded-md text-fg-secondary hover:text-fg hover:bg-hover">
-								<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-									<path
-										strokeLinecap="round"
-										strokeLinejoin="round"
-										strokeWidth={2}
-										d="M6 18L18 6M6 6l12 12"
-									/>
-								</svg>
-							</button>
-						</div>
-
-						<div className="p-4 space-y-3 overflow-y-auto flex-1">
-							{localRules.map((rule, index) => {
-								const constraint = getConstraint(rule.type);
-								const operators = constraint?.operators || [];
-
-								return (
-									<div key={index} className="p-3 rounded-lg border border-border bg-muted space-y-3">
-										<div className="flex items-center justify-between">
-											<span className="text-xs font-medium text-fg-secondary uppercase tracking-wide">
-												Rule {index + 1}
-											</span>
-											<button
-												onClick={() => removeRule(index)}
-												type="button"
-												className="p-1 text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 rounded">
-												<svg
-													className="w-4 h-4"
-													fill="none"
-													stroke="currentColor"
-													viewBox="0 0 24 24">
-													<path
-														strokeLinecap="round"
-														strokeLinejoin="round"
-														strokeWidth={2}
-														d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-													/>
-												</svg>
-											</button>
-										</div>
-
-										{/* Responsive grid - stack on mobile */}
-										{(() => {
-											const isBetweenOperator =
-												rule.data?.operator === 'between' ||
-												rule.data?.operator === 'notBetween';
-											const isDateType = rule.dataType === 'date';
-											const isNumberType = rule.dataType === 'number';
-
-											return (
-												<div className="space-y-2">
-													{/* Field and Operator in a grid */}
-													<div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-														{/* Field selector */}
-														<div className="relative">
-															<select
-																value={rule.type}
-																onChange={e => {
-																	const newConstraint = getConstraint(e.target.value);
-																	updateRule(index, {
-																		type: e.target.value,
-																		dataType: newConstraint?.dataType || 'text',
-																		data: {
-																			...rule.data,
-																			operator:
-																				newConstraint?.operators?.[0]?.name ||
-																				'',
-																			settings: {
-																				...rule.data.settings,
-																				field: e.target.value,
-																			},
-																		},
-																	});
-																}}
-																className="w-full h-9 px-2 pr-8 text-sm rounded-md border appearance-none bg-input text-fg border-border focus:outline-none focus:ring-2 focus:ring-ring">
-																{filter.constraints?.map(c => (
-																	<option key={c.name} value={c.name}>
-																		{c.label || c.name}
-																	</option>
-																))}
-															</select>
-															<svg
-																className="absolute right-2 top-1/2 -translate-y-1/2 w-3 h-3 text-fg-secondary pointer-events-none"
-																fill="none"
-																stroke="currentColor"
-																viewBox="0 0 24 24">
-																<path
-																	strokeLinecap="round"
-																	strokeLinejoin="round"
-																	strokeWidth={2}
-																	d="M19 9l-7 7-7-7"
-																/>
-															</svg>
-														</div>
-
-														{/* Operator selector */}
-														<div className="relative">
-															<select
-																value={rule.data?.operator || ''}
-																onChange={e =>
-																	updateRule(index, {
-																		data: {
-																			...rule.data,
-																			operator: e.target.value,
-																		},
-																	})
-																}
-																className="w-full h-9 px-2 pr-8 text-sm rounded-md border appearance-none bg-input text-fg border-border focus:outline-none focus:ring-2 focus:ring-ring">
-																{operators.map((op: any) => (
-																	<option key={op.name} value={op.name}>
-																		{op.label || op.name}
-																	</option>
-																))}
-															</select>
-															<svg
-																className="absolute right-2 top-1/2 -translate-y-1/2 w-3 h-3 text-fg-secondary pointer-events-none"
-																fill="none"
-																stroke="currentColor"
-																viewBox="0 0 24 24">
-																<path
-																	strokeLinecap="round"
-																	strokeLinejoin="round"
-																	strokeWidth={2}
-																	d="M19 9l-7 7-7-7"
-																/>
-															</svg>
-														</div>
-													</div>
-
-													{/* Value input - based on dataType and operator */}
-													{isBetweenOperator && isDateType ? (
-														// For "between" operator with date type, show two date inputs
-														<div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-															{(() => {
-																const fromValue = Array.isArray(
-																	rule.data?.settings?.value,
-																)
-																	? rule.data.settings.value[0]
-																	: typeof rule.data?.settings?.value === 'object' &&
-																		  rule.data?.settings?.value?.from
-																		? rule.data.settings.value.from
-																		: '';
-																const toValue = Array.isArray(
-																	rule.data?.settings?.value,
-																)
-																	? rule.data.settings.value[1]
-																	: typeof rule.data?.settings?.value === 'object' &&
-																		  rule.data?.settings?.value?.to
-																		? rule.data.settings.value.to
-																		: '';
-
-																return (
-																	<>
-																		<input
-																			type="date"
-																			value={fromValue}
-																			onChange={e => {
-																				const newValue = {
-																					from: e.target.value,
-																					to: toValue,
-																				};
-																				updateRule(index, {
-																					data: {
-																						...rule.data,
-																						settings: {
-																							...rule.data.settings,
-																							value: newValue,
-																						},
-																					},
-																				});
-																			}}
-																			placeholder={translate(
-																				'core:filters.from_date',
-																			)}
-																			className="w-full h-9 px-2 text-sm rounded-md border bg-input text-fg border-border focus:outline-none focus:ring-2 focus:ring-ring"
-																		/>
-																		<input
-																			type="date"
-																			value={toValue}
-																			onChange={e => {
-																				const newValue = {
-																					from: fromValue,
-																					to: e.target.value,
-																				};
-																				updateRule(index, {
-																					data: {
-																						...rule.data,
-																						settings: {
-																							...rule.data.settings,
-																							value: newValue,
-																						},
-																					},
-																				});
-																			}}
-																			placeholder={translate(
-																				'core:filters.to_date',
-																			)}
-																			className="w-full h-9 px-2 text-sm rounded-md border bg-input text-fg border-border focus:outline-none focus:ring-2 focus:ring-ring"
-																		/>
-																	</>
-																);
-															})()}
-														</div>
-													) : isBetweenOperator && isNumberType ? (
-														// For "between" operator with number type, show two number inputs
-														<div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-															{(() => {
-																const fromValue = Array.isArray(
-																	rule.data?.settings?.value,
-																)
-																	? rule.data.settings.value[0]
-																	: '';
-																const toValue = Array.isArray(
-																	rule.data?.settings?.value,
-																)
-																	? rule.data.settings.value[1]
-																	: '';
-
-																return (
-																	<>
-																		<input
-																			type="number"
-																			value={fromValue}
-																			onChange={e => {
-																				const newValue = [
-																					e.target.value || '',
-																					toValue,
-																				];
-																				updateRule(index, {
-																					data: {
-																						...rule.data,
-																						settings: {
-																							...rule.data.settings,
-																							value: newValue,
-																						},
-																					},
-																				});
-																			}}
-																			placeholder={translate('core:filters.from')}
-																			className="w-full h-9 px-2 text-sm rounded-md border bg-input text-fg border-border focus:outline-none focus:ring-2 focus:ring-ring"
-																		/>
-																		<input
-																			type="number"
-																			value={toValue}
-																			onChange={e => {
-																				const newValue = [
-																					fromValue,
-																					e.target.value || '',
-																				];
-																				updateRule(index, {
-																					data: {
-																						...rule.data,
-																						settings: {
-																							...rule.data.settings,
-																							value: newValue,
-																						},
-																					},
-																				});
-																			}}
-																			placeholder={translate('core:filters.to')}
-																			className="w-full h-9 px-2 text-sm rounded-md border bg-input text-fg border-border focus:outline-none focus:ring-2 focus:ring-ring"
-																		/>
-																	</>
-																);
-															})()}
-														</div>
-													) : isDateType ? (
-														// Single date input for date type
-														<input
-															type="date"
-															value={rule.data?.settings?.value || ''}
-															onChange={e =>
-																updateRule(index, {
-																	data: {
-																		...rule.data,
-																		settings: {
-																			...rule.data.settings,
-																			value: e.target.value,
-																		},
-																	},
-																})
-															}
-															placeholder={translate('core:filters.date')}
-															className="w-full h-9 px-2 text-sm rounded-md border bg-input text-fg border-border focus:outline-none focus:ring-2 focus:ring-ring"
-														/>
-													) : rule.dataType === 'number' ? (
-														// Number input for number type
-														<input
-															type="number"
-															value={rule.data?.settings?.value || ''}
-															onChange={e =>
-																updateRule(index, {
-																	data: {
-																		...rule.data,
-																		settings: {
-																			...rule.data.settings,
-																			value: e.target.value,
-																		},
-																	},
-																})
-															}
-															placeholder={translate('core:filters.value')}
-															className="w-full h-9 px-2 text-sm rounded-md border bg-input text-fg border-border focus:outline-none focus:ring-2 focus:ring-ring"
-														/>
-													) : (
-														// Regular text input for text, select, and other types
-														<input
-															type="text"
-															value={rule.data?.settings?.value || ''}
-															onChange={e =>
-																updateRule(index, {
-																	data: {
-																		...rule.data,
-																		settings: {
-																			...rule.data.settings,
-																			value: e.target.value,
-																		},
-																	},
-																})
-															}
-															placeholder={translate('core:filters.value')}
-															className="w-full h-9 px-2 text-sm rounded-md border bg-input text-fg border-border focus:outline-none focus:ring-2 focus:ring-ring"
-														/>
-													)}
-												</div>
-											);
-										})()}
-									</div>
-								);
-							})}
-
-							{localRules.length === 0 && (
-								<div className="text-center py-8 text-fg-secondary">
-									<svg
-										className="w-12 h-12 mx-auto mb-3 opacity-50"
-										fill="none"
-										stroke="currentColor"
-										viewBox="0 0 24 24">
-										<path
-											strokeLinecap="round"
-											strokeLinejoin="round"
-											strokeWidth={1.5}
-											d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z"
-										/>
-									</svg>
-									<p className="text-sm mb-1">{translate('core:filters.no_rules')}</p>
-									<p className="text-xs">{translate('core:filters.add_rule_hint')}</p>
-								</div>
-							)}
-
-							<PillButton
-								type="button"
-								onClick={addRule}
-								className="w-full border-dashed border-accent/40 bg-transparent text-accent hover:bg-accent-soft">
-								+ Add Rule
-							</PillButton>
-						</div>
-
-						<div className="flex items-center justify-between p-4 border-t border-border shrink-0">
-							<button
-								onClick={clearAll}
-								type="button"
-								className="text-sm font-medium text-fg-secondary hover:text-fg"
-								disabled={localRules.length === 0}>
-								{translate('core:common.clear_all')}
-							</button>
-							<div className="flex gap-2">
-								<PillButton type="button" onClick={() => setIsOpen(false)}>
-									{translate('core:common.cancel')}
-								</PillButton>
-								<PillButton type="button" variant="primary" onClick={applyChanges}>
-									{translate('core:common.apply')}
-								</PillButton>
+			<div className="p-4 space-y-3 overflow-y-auto flex-1">
+				{localRules.map((rule, index) => {
+					const number = index + 1;
+					return (
+						<div
+							key={index}
+							role="group"
+							aria-label={translate('core:filters.rule_number', { number })}
+							className="p-3 rounded-lg border border-border bg-muted space-y-3">
+							<div className="flex items-center justify-between">
+								<span className="text-xs font-medium text-fg-secondary uppercase tracking-wide">
+									{translate('core:filters.rule_number', { number })}
+								</span>
+								<button
+									onClick={() => removeRule(index)}
+									type="button"
+									aria-label={translate('core:filters.remove_rule', { number })}
+									title={translate('core:filters.remove_rule', { number })}
+									className="p-1 text-danger-text hover:bg-danger-soft rounded">
+									<Trash2 className="w-4 h-4" />
+								</button>
 							</div>
+
+							{/* Responsive grid - stack on mobile */}
+							<div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+								<RuleSelect
+									aria-label={translate('core:filters.rule_field')}
+									value={rule.type}
+									onChange={e => {
+										const newConstraint = getConstraint(e.target.value);
+										updateRule(index, {
+											type: e.target.value,
+											dataType: newConstraint?.dataType || 'text',
+											data: {
+												...rule.data,
+												operator: newConstraint?.operators?.[0]?.name || '',
+												// (a value of the field before may not fit)
+												settings: { field: e.target.value, value: '' },
+											},
+										});
+									}}>
+									{filter.constraints?.map(c => (
+										<option key={c.name} value={c.name}>
+											{c.label || c.name}
+										</option>
+									))}
+								</RuleSelect>
+								<RuleSelect
+									aria-label={translate('core:filters.rule_operator')}
+									value={rule.data?.operator || ''}
+									onChange={e => {
+										const next = { ...rule, data: { ...rule.data, operator: e.target.value } };
+										if (shapeOf(next) !== shapeOf(rule)) {
+											next.data.settings = { ...rule.data.settings, value: '' };
+										}
+										updateRule(index, next);
+									}}>
+									{(getConstraint(rule.type)?.operators || []).map((op: any) => (
+										<option key={op.name} value={op.name}>
+											{op.label || op.name}
+										</option>
+									))}
+								</RuleSelect>
+							</div>
+
+							{needsValue(rule) && (
+								<RuleValue
+									key={`${rule.type}-${shapeOf(rule)}`}
+									rule={rule}
+									choices={choicesOf(getConstraint(rule.type))}
+									onChange={value =>
+										updateRule(index, {
+											data: { ...rule.data, settings: { ...rule.data.settings, value } },
+										})
+									}
+								/>
+							)}
 						</div>
+					);
+				})}
+
+				{localRules.length === 0 && (
+					<div className="text-center py-8 text-fg-secondary">
+						<Filter className="w-12 h-12 mx-auto mb-3 opacity-50" strokeWidth={1.5} />
+						<p className="text-sm mb-1">{translate('core:filters.no_rules')}</p>
+						<p className="text-xs">{translate('core:filters.add_rule_hint')}</p>
 					</div>
-				</>
-			)}
-		</div>
+				)}
+
+				<PillButton
+					type="button"
+					onClick={addRule}
+					className="w-full border-dashed border-accent/40 bg-transparent text-accent-text hover:bg-accent-soft">
+					+ {translate('core:filters.add_rule')}
+				</PillButton>
+			</div>
+
+			<div className="flex items-center justify-between p-4 border-t border-border shrink-0">
+				<button
+					onClick={clearAll}
+					type="button"
+					className="text-sm font-medium text-fg-secondary hover:text-fg"
+					disabled={localRules.length === 0}>
+					{translate('core:common.clear_all')}
+				</button>
+				<div className="flex gap-2">
+					<PillButton type="button" onClick={() => setIsOpen(false)}>
+						{translate('core:common.cancel')}
+					</PillButton>
+					<PillButton type="button" variant="primary" onClick={applyChanges}>
+						{translate('core:common.apply')}
+					</PillButton>
+				</div>
+			</div>
+		</FilterPopup>
 	);
 }

@@ -35,7 +35,7 @@ describe('apiFetch', () => {
 		const error = await apiGet(`${API}/things`, API).catch(e => e);
 		expect(error).toBeInstanceOf(ApiError);
 		expect(error.isUnauthorized).toBe(true);
-		expect(error.message).toBe('Unauthorized - Please login again');
+		expect(error.message).toBe('Your session has ended. Sign in to go on.');
 	});
 
 	it('tolerates empty response bodies', async () => {

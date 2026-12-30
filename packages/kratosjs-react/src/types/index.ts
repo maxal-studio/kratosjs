@@ -64,6 +64,10 @@ export interface FieldProps {
 	cols?: number;
 	format?: string;
 	displayFormat?: string;
+	/** Of a date-time picker: the timezone a moment is shown and typed in (default: the user's) */
+	timezone?: string;
+	/** Of a date-time picker: its property holds a moment (a `Date`), so the value is sent with its timezone */
+	instant?: boolean;
 	minDate?: string;
 	maxDate?: string;
 	enableTime?: boolean;
@@ -140,6 +144,8 @@ export interface FormRendererProps {
 
 	/** The submit button's text (default: "Submit") */
 	submitLabel?: string;
+	/** Called when the form gets unsaved input (`true`), and when it has none again: undone, saved or reset */
+	onDirtyChange?: (dirty: boolean) => void;
 
 	/** Children to render inside FormProvider (for watching form values) */
 	children?: React.ReactNode;
@@ -204,6 +210,12 @@ export interface SerializedRelation {
 	groupKey?: string;
 	groupLabel?: string;
 	groupIcon?: string;
+	/** Only shows the records: nothing can be added, edited or deleted in it */
+	readOnly?: boolean;
+	/** `false` hides the header actions of the related table here */
+	headerActions?: false;
+	/** The tab the table opens on (`null` for "All") */
+	tab?: string | null;
 }
 
 /**

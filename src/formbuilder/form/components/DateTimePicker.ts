@@ -33,6 +33,7 @@ export class DateTimePicker extends Field {
 		return this;
 	}
 
+	/** Show and take the time in this timezone (`'America/New_York'`). Default: the user's own. */
 	timezone(timezone: string): this {
 		this._timezone = timezone;
 		return this;

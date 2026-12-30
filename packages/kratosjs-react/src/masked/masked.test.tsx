@@ -176,9 +176,9 @@ describe('masked fields in a record', () => {
 		type('email', 'new@example.com');
 		const heading = screen.getByText('Contact');
 		fireEvent.click(heading);
-		await waitFor(() => expect(document.querySelector('input[name="email"]')).toBeNull());
+		await waitFor(() => expect(document.querySelector('input[name="email"]')).not.toBeVisible());
 		fireEvent.click(heading);
-		await waitFor(() => expect(document.querySelector('input[name="email"]')).toBeTruthy());
+		await waitFor(() => expect(document.querySelector('input[name="email"]')).toBeVisible());
 		expect(document.querySelector<HTMLInputElement>('input[name="email"]')!.value).toBe('new@example.com');
 		expect(screen.queryByText(MASKED)).toBeNull();
 		await sends(onSubmit, { name: 'Jane', email: 'new@example.com' });
@@ -399,7 +399,7 @@ describe('a reveal that asks for something first', () => {
 		expect(screen.getByText(MASKED)).toBeTruthy();
 	});
 
-	it('focuses a select, and lets a click elsewhere in the dialog close its list', async () => {
+	it('lets a click elsewhere in the dialog close the list of a select', async () => {
 		const user = userEvent.setup();
 		const select = {
 			type: 'select',
@@ -424,7 +424,7 @@ describe('a reveal that asks for something first', () => {
 		await user.click(screen.getByRole('button', { name: 'Show Email' }));
 		const panel = screen.getByRole('dialog', { name: 'Show Email' });
 		expect(panel.contains(document.activeElement)).toBe(true);
-		// The focus opens its list
+		await user.click(within(panel).getByRole('combobox', { name: 'Tags' }));
 		expect(within(panel).getByText('Second')).toBeTruthy();
 		await user.click(within(panel).getByRole('heading'));
 		expect(within(panel).queryByText('Second')).toBeNull();

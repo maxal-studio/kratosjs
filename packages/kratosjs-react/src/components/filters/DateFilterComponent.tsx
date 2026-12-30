@@ -1,7 +1,10 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import { SerializedFilter } from '@maxal_studio/kratosjs';
 import { cn } from '../../utils/classNames';
 import { PillButton } from '../ui/PillButton';
+import { formatDay } from '../../utils/tableFormatters';
+import { FilterPopup } from './FilterPopup';
+import { useFilterDraft } from './filterDrafts';
 import { translate } from '../../i18n/activeLocale';
 
 /** Date filter value sent to API: always from/to (YYYY-MM-DD) */
@@ -109,19 +112,12 @@ export function DateFilterComponent({ filter, value, onChange, embedded = false 
 
 	const formatDisplay = (): string => {
 		if (!value || typeof value !== 'object') return '';
-		const from = (value as any).from;
-		const to = (value as any).to;
+		const from = value.from && formatDay(value.from);
+		const to = value.to && formatDay(value.to);
 		if (from && to) return `${from} – ${to}`;
 		if (from) return translate('core:filters.from_value', { date: from });
 		if (to) return translate('core:filters.until_value', { date: to });
 		return '';
-	};
-
-	const handleOpen = () => {
-		setLocalPreset(inferredPreset);
-		setLocalFromDate(customFrom);
-		setLocalToDate(customTo);
-		setIsOpen(embedded ? !isOpen : true);
 	};
 
 	const clearFilter = () => {
@@ -132,141 +128,126 @@ export function DateFilterComponent({ filter, value, onChange, embedded = false 
 		setIsOpen(false);
 	};
 
+	/** What the popup says now */
+	const draft = (): DateFilterValue => {
+		if (localPreset !== 'custom') return getDateRangeForPreset(localPreset) ?? undefined;
+		const from = localFromDate || undefined;
+		const to = localToDate || undefined;
+		return from || to ? { from, to } : undefined;
+	};
+
 	const applyChanges = () => {
-		if (localPreset !== 'custom') {
-			const range = getDateRangeForPreset(localPreset);
-			onChange(range ? { from: range.from, to: range.to } : undefined);
-		} else {
-			const from = localFromDate || undefined;
-			const to = localToDate || undefined;
-			onChange(from || to ? { from, to } : undefined);
-		}
+		onChange(draft());
 		setIsOpen(false);
 	};
 
+	const applyDraft = () => {
+		const next = draft();
+		if ((next?.from || '') !== customFrom || (next?.to || '') !== customTo) applyChanges();
+		else setIsOpen(false);
+	};
+	useFilterDraft(isOpen && embedded, applyDraft);
+
+	const handleToggle = () => {
+		if (isOpen) return applyDraft();
+		setLocalPreset(inferredPreset);
+		setLocalFromDate(customFrom);
+		setLocalToDate(customTo);
+		setIsOpen(true);
+	};
+
+	const id = useId();
+	const label = filter.label || filter.name;
+	const inputClass = cn(
+		'w-full h-10 px-3 text-sm rounded-lg border transition-colors',
+		'bg-input text-fg border-input-border',
+		'focus:outline-none focus:ring-2 focus:ring-ring focus:border-accent',
+	);
+
 	return (
 		<div className="space-y-1.5">
-			<label className="block text-sm font-medium text-fg">{filter.label || filter.name}</label>
-			<div className="relative">
-				<button
-					onClick={handleOpen}
-					type="button"
-					className={cn(
-						'w-full h-10 px-3 pr-10 text-sm text-left rounded-lg border transition-colors',
-						'bg-input text-fg border-border',
-						'focus:outline-none focus:ring-2 focus:ring-ring focus:border-accent',
-						hasValue && 'ring-2 ring-ring border-accent',
-					)}>
-					<div className="flex items-center justify-between">
-						<span className="truncate">
-							{hasValue
-								? inferredPreset !== 'custom'
-									? getPresetLabel(inferredPreset)
-									: formatDisplay()
-								: filter.placeholder || translate('core:filters.select_range')}
-						</span>
-						<div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1">
-							{hasValue && (
-								<span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 text-xs font-bold text-accent-fg bg-accent rounded-full">
-									1
-								</span>
-							)}
-							<svg
-								className="w-4 h-4 text-fg-secondary"
-								fill="none"
-								stroke="currentColor"
-								viewBox="0 0 24 24">
-								<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-							</svg>
-						</div>
+			<span className="block text-sm font-medium text-fg">{label}</span>
+			<FilterPopup
+				label={label}
+				text={
+					hasValue
+						? inferredPreset !== 'custom'
+							? getPresetLabel(inferredPreset)
+							: formatDisplay()
+						: filter.placeholder || translate('core:filters.select_range')
+				}
+				count={hasValue ? 1 : 0}
+				isOpen={isOpen}
+				onToggle={handleToggle}
+				onClose={() => setIsOpen(false)}
+				embedded={embedded}
+				popupClassName="fixed inset-x-4 top-1/2 mx-auto max-w-sm -translate-y-1/2 sm:absolute sm:inset-x-0 sm:top-full sm:mt-2 sm:max-w-none sm:translate-y-0">
+				<div className="p-4 space-y-3">
+					{/* Preset dropdown */}
+					<div>
+						<label htmlFor={`${id}range`} className="block text-xs font-medium text-fg-secondary mb-1.5">
+							{translate('core:filters.range')}
+						</label>
+						<select
+							id={`${id}range`}
+							value={localPreset}
+							onChange={e => setLocalPreset(e.target.value as any)}
+							className={inputClass}>
+							{PRESET_OPTIONS.map(opt => (
+								<option key={opt.value} value={opt.value}>
+									{translate(opt.labelKey)}
+								</option>
+							))}
+						</select>
 					</div>
-				</button>
 
-				{isOpen && (
-					<>
-						{!embedded && <div className="fixed inset-0 z-[60]" onClick={() => setIsOpen(false)} />}
-
-						<div
-							className={cn(
-								'flex flex-col overflow-hidden border border-border bg-surface',
-								embedded
-									? 'mt-2 rounded-xl'
-									: 'fixed inset-x-4 top-1/2 z-[70] mx-auto max-w-sm -translate-y-1/2 sm:absolute sm:inset-x-0 sm:top-full sm:mt-2 sm:max-w-none sm:translate-y-0 rounded-lg shadow-xl',
-							)}>
-							<div className="p-4 space-y-3">
-								{/* Preset dropdown */}
-								<div>
-									<label className="block text-xs font-medium text-fg-secondary mb-1.5">
-										{translate('core:filters.range')}
-									</label>
-									<select
-										value={localPreset}
-										onChange={e => setLocalPreset(e.target.value as any)}
-										className={cn(
-											'w-full h-10 px-3 text-sm rounded-lg border transition-colors',
-											'bg-input text-fg border-border',
-											'focus:outline-none focus:ring-2 focus:ring-ring focus:border-accent',
-										)}>
-										{PRESET_OPTIONS.map(opt => (
-											<option key={opt.value} value={opt.value}>
-												{translate(opt.labelKey)}
-											</option>
-										))}
-									</select>
-								</div>
-
-								{/* Custom from/to - only when Custom is selected */}
-								{localPreset === 'custom' && (
-									<>
-										<div className="relative">
-											<label className="block text-xs font-medium text-fg-secondary mb-1.5">
-												{translate('core:filters.label_from')}
-											</label>
-											<input
-												type="date"
-												value={localFromDate}
-												onChange={e => setLocalFromDate(e.target.value)}
-												className={cn(
-													'w-full h-10 px-3 text-sm rounded-lg border transition-colors',
-													'bg-input text-fg border-border',
-													'focus:outline-none focus:ring-2 focus:ring-ring focus:border-accent',
-												)}
-											/>
-										</div>
-										<div className="relative">
-											<label className="block text-xs font-medium text-fg-secondary mb-1.5">
-												{translate('core:filters.label_to')}
-											</label>
-											<input
-												type="date"
-												value={localToDate}
-												onChange={e => setLocalToDate(e.target.value)}
-												className={cn(
-													'w-full h-10 px-3 text-sm rounded-lg border transition-colors',
-													'bg-input text-fg border-border',
-													'focus:outline-none focus:ring-2 focus:ring-ring focus:border-accent',
-												)}
-											/>
-										</div>
-									</>
-								)}
+					{/* Custom from/to - only when Custom is selected */}
+					{localPreset === 'custom' && (
+						<>
+							<div className="relative">
+								<label
+									htmlFor={`${id}from`}
+									className="block text-xs font-medium text-fg-secondary mb-1.5">
+									{translate('core:filters.label_from')}
+								</label>
+								<input
+									id={`${id}from`}
+									type="date"
+									value={localFromDate}
+									onChange={e => setLocalFromDate(e.target.value)}
+									className={inputClass}
+								/>
 							</div>
-
-							<div className="flex items-center justify-between p-4 border-t border-border shrink-0">
-								<button
-									onClick={clearFilter}
-									type="button"
-									className="text-sm font-medium text-fg-secondary hover:text-fg">
-									{translate('core:common.clear')}
-								</button>
-								<PillButton type="button" variant="primary" onClick={applyChanges}>
-									{translate('core:common.apply')}
-								</PillButton>
+							<div className="relative">
+								<label
+									htmlFor={`${id}to`}
+									className="block text-xs font-medium text-fg-secondary mb-1.5">
+									{translate('core:filters.label_to')}
+								</label>
+								<input
+									id={`${id}to`}
+									type="date"
+									value={localToDate}
+									onChange={e => setLocalToDate(e.target.value)}
+									className={inputClass}
+								/>
 							</div>
-						</div>
-					</>
-				)}
-			</div>
+						</>
+					)}
+				</div>
+
+				<div className="flex items-center justify-between p-4 border-t border-border shrink-0">
+					<button
+						onClick={clearFilter}
+						type="button"
+						className="text-sm font-medium text-fg-secondary hover:text-fg">
+						{translate('core:common.clear')}
+					</button>
+					<PillButton type="button" variant="primary" onClick={applyChanges}>
+						{translate('core:common.apply')}
+					</PillButton>
+				</div>
+			</FilterPopup>
 		</div>
 	);
 }

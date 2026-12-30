@@ -27,7 +27,7 @@ export function TagsColumnComponent({ column, record }: ColumnProps) {
 					key={idx}
 					className={cn(
 						'inline-flex items-center px-2 py-0.5 rounded text-xs font-medium',
-						'bg-accent-soft dark:bg-accent-soft text-accent',
+						'bg-accent-soft dark:bg-accent-soft text-accent-text',
 					)}>
 					{String(tag)}
 				</span>

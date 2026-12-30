@@ -16,8 +16,14 @@ export interface TableContextValue {
 	needsSearch?: boolean;
 	error: string | null;
 	setError: (error: string | null) => void;
+	/** Loads the rows again (after a failed load) */
+	onRetry?: () => void;
 	selectedRows: Set<any>;
 	changedRows: Map<any, any>;
+	/** Whether editable columns take input here (default); else they show their value */
+	cellsAreEditable?: boolean;
+	/** The rows whose inline edits are being saved */
+	savingRows?: Set<any>;
 	openActionsRowId: any;
 	onToggleActions: (rowId: any) => void;
 	onRowSelect: (rowId: any) => void;

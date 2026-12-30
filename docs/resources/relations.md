@@ -36,7 +36,7 @@ Each relation requires:
 - **`label`**: Singular label for the relation
 - **`pluralLabel`**: Plural label for the relation
 - **`icon`**: Lucide icon name
-- **`localKey`**: Field on the current resource (usually `'_id'`)
+- **`localKey`**: Field on the current resource whose value the foreign key holds (usually `'id'` or `'_id'`; see [Keys other than the id](#keys-other-than-the-id))
 - **`foreignKey`**: Field on the related resource that references the current resource
 - **`relatedKey`**: Field on the related resource (usually `'_id'`)
 
@@ -46,6 +46,9 @@ Optional properties:
     - `group.key`: Internal key for the group
     - `group.label`: Display label for the group
     - `group.icon`: Display icon for the group (Lucide icon name)
+- **`readOnly`**: `true` only shows the records (see [Showing records without changing them](#showing-records-without-changing-them))
+- **`headerActions`**: `false` hides the related table's header actions here
+- **`tab`**: The key of the [tab](/tables/tabs) the table opens on, or `null` for "All" (default: the table's own default tab)
 
 ## One-to-Many Relations
 
@@ -131,6 +134,58 @@ static relations(): RelationConfig[] {
 	];
 }
 ```
+
+## Keys other than the id
+
+The foreign key may hold another field of the parent than its id, such as a code or a number from another system:
+
+```typescript
+{
+	name: 'refunds',
+	resource: RefundResource,
+	label: 'Refund',
+	pluralLabel: 'Refunds',
+	localKey: 'orderNumber', // Order.orderNumber
+	foreignKey: 'orderNumber', // Refund.orderNumber → holds Order.orderNumber
+}
+```
+
+The list shows the records whose foreign key holds the parent's value, and a record added here gets that value. The two
+fields may differ in type (a number here, text there): the value is converted to the foreign key's type.
+
+A parent without a value has no related records, and adding one is refused (`400`, code `relation_no_key`).
+
+> Before 5.6 such a relation filled in the value when a record was added, but listed the records by the parent's id.
+
+## Which records are listed
+
+The records whose `foreignKey` holds the parent's `localKey` value, as far as the related table shows them: its
+[`queryBuilder()`](/tables/overview#rules-that-always-apply) rules, filters and tabs apply here too. A table with a rule "not archived" hides archived records
+in a relation as well.
+
+> Before 5.6 the rules of `queryBuilder()` were left out here.
+
+## Showing records without changing them
+
+```typescript
+{
+	name: 'payments',
+	resource: PaymentResource,
+	label: 'Payment',
+	pluralLabel: 'Payments',
+	localKey: 'id',
+	foreignKey: 'order',
+	readOnly: true,
+	headerActions: false,
+	tab: null, // open on "All"
+}
+```
+
+A `readOnly` relation has no Add button, no edit or delete buttons, and shows editable columns as plain values. The server
+refuses to add a record through it (`403`, code `relation_read_only`). The table's own row and bulk actions stay.
+
+It is about this list, not about rights: a user who may edit payments can still do so in the payments' own list, or after
+opening one from here. To forbid that, set `static readOnly = true` on the related resource, or use the permissions plugin.
 
 ## Accessing Relations
 

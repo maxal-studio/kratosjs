@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { SerializedTable } from '@maxal_studio/kratosjs';
 import { Columns3Cog, LayoutDashboard } from 'lucide-react';
 import { TableSearchBar } from '../../components/table/TableSearchBar';
@@ -52,6 +52,7 @@ export function TableToolbar({
 	widgetsExpanded,
 	onWidgetsToggle,
 }: TableToolbarProps) {
+	const columnToggle = useRef<HTMLDivElement>(null);
 	const [isColumnToggleOpen, setIsColumnToggleOpen] = useState(false);
 	const filtersLayout = schema.filtersLayout || 'inline';
 	const hasFilters = !!schema.filters && schema.filters.length > 0;
@@ -112,7 +113,7 @@ export function TableToolbar({
 						id="widgets-toggle"
 						className={cn(
 							'relative',
-							widgetsExpanded && 'bg-raised text-accent shadow-soft-sm ring-1 ring-accent/30',
+							widgetsExpanded && 'bg-raised text-accent-text shadow-soft-sm ring-1 ring-accent/30',
 						)}
 						onClick={onWidgetsToggle}
 						aria-expanded={widgetsExpanded}
@@ -143,16 +144,18 @@ export function TableToolbar({
 				)}
 
 				{schema.showColumnSettings !== false && (
-					<div className="relative">
+					<div ref={columnToggle}>
 						<TableToolbarIconButton
 							className={cn(isColumnToggleOpen && 'bg-raised text-fg shadow-soft-sm')}
 							aria-label={translate('core:table.column_settings')}
 							title={translate('core:table.column_settings')}
+							aria-haspopup="dialog"
 							aria-expanded={isColumnToggleOpen}
 							onClick={() => setIsColumnToggleOpen(!isColumnToggleOpen)}>
 							<Columns3Cog className="h-4 w-4" />
 						</TableToolbarIconButton>
 						<ColumnTogglePopup
+							anchor={columnToggle}
 							columns={schema.columns}
 							visibleColumnNames={visibleColumnNames}
 							onToggle={onColumnToggle}

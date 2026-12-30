@@ -104,6 +104,8 @@ Make the section collapsible (expandable/collapsible). When collapsible, section
 Section.make('userInfo').heading('User Information').collapsible();
 ```
 
+A section without `collapsible()` is always open. When a form can't be saved, the closed section with the first error opens.
+
 ## Collapsed
 
 Control the initial collapsed state. By default, collapsible sections start collapsed. Use `.collapsed(false)` to start expanded:

@@ -1,3 +1,4 @@
+import { t } from '../../../i18n/serverT';
 import { Filter } from './Filter';
 import { Resolvable } from '../../types';
 
@@ -118,13 +119,13 @@ export function textConstraint(name: string, label: string): Constraint {
 		label,
 		dataType: 'text',
 		operators: [
-			{ name: 'equals', label: 'Equals' },
-			{ name: 'notEquals', label: 'Does not equal' },
-			{ name: 'contains', label: 'Contains' },
-			{ name: 'startsWith', label: 'Starts with' },
-			{ name: 'endsWith', label: 'Ends with' },
-			{ name: 'isNull', label: 'Is null' },
-			{ name: 'isNotNull', label: 'Is not null' },
+			{ name: 'equals', label: t('core:operator.equals') },
+			{ name: 'notEquals', label: t('core:operator.not_equals') },
+			{ name: 'contains', label: t('core:operator.contains') },
+			{ name: 'startsWith', label: t('core:operator.starts_with') },
+			{ name: 'endsWith', label: t('core:operator.ends_with') },
+			{ name: 'isNull', label: t('core:operator.is_empty') },
+			{ name: 'isNotNull', label: t('core:operator.is_not_empty') },
 		],
 	};
 }
@@ -138,16 +139,16 @@ export function numberConstraint(name: string, label: string): Constraint {
 		label,
 		dataType: 'number',
 		operators: [
-			{ name: 'equals', label: 'Equals' },
-			{ name: 'notEquals', label: 'Does not equal' },
-			{ name: 'greaterThan', label: 'Greater than' },
-			{ name: 'greaterThanOrEqual', label: 'Greater than or equal' },
-			{ name: 'lessThan', label: 'Less than' },
-			{ name: 'lessThanOrEqual', label: 'Less than or equal' },
-			{ name: 'between', label: 'Between' },
-			{ name: 'notBetween', label: 'Not between' },
-			{ name: 'isNull', label: 'Is null' },
-			{ name: 'isNotNull', label: 'Is not null' },
+			{ name: 'equals', label: t('core:operator.equals') },
+			{ name: 'notEquals', label: t('core:operator.not_equals') },
+			{ name: 'greaterThan', label: t('core:operator.greater_than') },
+			{ name: 'greaterThanOrEqual', label: t('core:operator.greater_than_or_equal') },
+			{ name: 'lessThan', label: t('core:operator.less_than') },
+			{ name: 'lessThanOrEqual', label: t('core:operator.less_than_or_equal') },
+			{ name: 'between', label: t('core:operator.between') },
+			{ name: 'notBetween', label: t('core:operator.not_between') },
+			{ name: 'isNull', label: t('core:operator.is_empty') },
+			{ name: 'isNotNull', label: t('core:operator.is_not_empty') },
 		],
 	};
 }
@@ -161,8 +162,8 @@ export function booleanConstraint(name: string, label: string): Constraint {
 		label,
 		dataType: 'boolean',
 		operators: [
-			{ name: 'equals', label: 'Is' },
-			{ name: 'notEquals', label: 'Is not' },
+			{ name: 'equals', label: t('core:operator.is') },
+			{ name: 'notEquals', label: t('core:operator.is_not') },
 		],
 	};
 }
@@ -176,10 +177,10 @@ export function selectConstraint(name: string, label: string, options: Record<st
 		label,
 		dataType: 'select',
 		operators: [
-			{ name: 'equals', label: 'Is' },
-			{ name: 'notEquals', label: 'Is not' },
-			{ name: 'in', label: 'Is any of', settings: { options } },
-			{ name: 'notIn', label: 'Is none of', settings: { options } },
+			{ name: 'equals', label: t('core:operator.is') },
+			{ name: 'notEquals', label: t('core:operator.is_not') },
+			{ name: 'in', label: t('core:operator.any_of'), settings: { options } },
+			{ name: 'notIn', label: t('core:operator.none_of'), settings: { options } },
 		],
 	};
 }
@@ -193,13 +194,13 @@ export function dateConstraint(name: string, label: string): Constraint {
 		label,
 		dataType: 'date',
 		operators: [
-			{ name: 'equals', label: 'Is' },
-			{ name: 'notEquals', label: 'Is not' },
-			{ name: 'before', label: 'Before' },
-			{ name: 'after', label: 'After' },
-			{ name: 'between', label: 'Between' },
-			{ name: 'isNull', label: 'Is null' },
-			{ name: 'isNotNull', label: 'Is not null' },
+			{ name: 'equals', label: t('core:operator.is') },
+			{ name: 'notEquals', label: t('core:operator.is_not') },
+			{ name: 'before', label: t('core:operator.before') },
+			{ name: 'after', label: t('core:operator.after') },
+			{ name: 'between', label: t('core:operator.between') },
+			{ name: 'isNull', label: t('core:operator.is_empty') },
+			{ name: 'isNotNull', label: t('core:operator.is_not_empty') },
 		],
 	};
 }

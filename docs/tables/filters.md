@@ -402,6 +402,34 @@ TableBuilder.make()
 	]);
 ```
 
+## Filters in the address
+
+A resource's list page keeps its state in the address: `/admin/orders?tab=late&filter.status=open&sort=-createdAt&page=2`.
+A reload, the Back button and a link you send show the same rows. The address says only what differs from how the table starts.
+
+| In the address                           | Meaning                                                |
+| ---------------------------------------- | ------------------------------------------------------ |
+| `tab=late`, `tab=`                       | The open [tab](./tabs.md); empty for "All"             |
+| `filter.status=open`, `filter.status=`   | A filter's value; empty for a default that was cleared |
+| `filter.created.from=2026-01-01`, `.to=` | The ends of a date filter                              |
+| `sort=createdAt`, `sort=-createdAt`      | The sorted column; `-` for descending                  |
+| `page=2`, `perPage=50`                   | The page, and the page size when it was changed        |
+
+An address ends up in the browser's history, in links and in server logs. So the search text, custom filters and the rules of
+a query builder are never in it, and while one of these is active the page number is not either. Select, ternary and date
+filters are. Turn it off for one that is personal, and on for a custom filter with a plain value:
+
+```typescript
+SelectFilter.make('patient')
+	.options(async () => patients())
+	.inUrl(false);
+CustomFilter.make('region').component('RegionFilter').inUrl();
+```
+
+A custom filter's value must be a text, a list of texts, or `{ from, to }`; a number comes back as text.
+
+Tables on pages, in relations and in dialogs leave the address alone.
+
 ## What a client may send
 
 The list routes (a resource's list, export and related lists) accept only what the
@@ -413,8 +441,9 @@ table offers the user, after the panel's `tableSchemaFilter`:
   column or a `relation->field` path the table does not declare answers `400`. A
   `CustomFilter` may send a structured value for your hooks, still without operators.
 - **Query builders**: each rule must use one of its `QueryBuilderFilter`'s constraints
-  (and nested groups too). A tab's rules are accepted only when they are one of the
-  table's own tabs; the table's copy is used.
+  (and nested groups too).
+- **Tab**: the key of one of the table's [tabs](./tabs.md) (`tab`). The rules themselves, as pages before 5.6 send them, are
+  accepted only when they are one of the table's own tabs; the table's copy is used.
 - **Sort**: a `sortable()` column (or the default sort); any other sort is ignored.
 - **Paging**: `page` from 1; `perPage` from 1 up to 100, or up to the largest page size
   the table offers (`recordsPerPageOptions`).

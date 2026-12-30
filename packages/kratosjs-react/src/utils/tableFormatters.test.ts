@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { formatValue, stripHtml } from './tableFormatters';
 
 const column = (overrides: Record<string, unknown> = {}) => overrides as any;
@@ -13,6 +13,14 @@ describe('formatValue', () => {
 		const value = '2026-01-15T10:30:00';
 		expect(formatValue(value, column({ dateFormat: 'date' }))).toBe(new Date(value).toLocaleDateString());
 		expect(formatValue(value, column({ dateFormat: 'dateTime' }))).toBe(new Date(value).toLocaleString());
+	});
+
+	it('a day without a time is that day in every timezone', () => {
+		vi.stubEnv('TZ', 'America/New_York');
+		const day = new Date(2024, 2, 15).toLocaleDateString();
+		expect(formatValue('2024-03-15T00:00:00.000Z', column({ dateFormat: 'date' }))).toBe(day);
+		expect(formatValue('2024-03-15', column({ dateFormat: 'date' }))).toBe(day);
+		vi.unstubAllEnvs();
 	});
 
 	it('returns the raw value for invalid dates', () => {

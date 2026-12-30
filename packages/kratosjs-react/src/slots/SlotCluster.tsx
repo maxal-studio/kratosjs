@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import { IconButton } from '../components/ui';
 import { cn } from '../utils/classNames';
+import { useEscape } from '../hooks/useEscape';
 import { translate } from '../i18n/activeLocale';
 import { useSlot } from '../contexts/SlotRegistryContext';
 import { renderSlot } from './Slot';
@@ -25,16 +26,10 @@ function OverflowMenu({
 		const onClick = (event: MouseEvent) => {
 			if (ref.current && !ref.current.contains(event.target as Node)) setOpen(false);
 		};
-		const onEsc = (event: KeyboardEvent) => {
-			if (event.key === 'Escape') setOpen(false);
-		};
 		document.addEventListener('mousedown', onClick);
-		document.addEventListener('keydown', onEsc);
-		return () => {
-			document.removeEventListener('mousedown', onClick);
-			document.removeEventListener('keydown', onEsc);
-		};
+		return () => document.removeEventListener('mousedown', onClick);
 	}, [open]);
+	useEscape(open, () => setOpen(false));
 
 	if (items.length === 0) return null;
 

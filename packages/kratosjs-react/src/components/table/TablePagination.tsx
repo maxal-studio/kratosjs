@@ -17,9 +17,15 @@ interface TablePaginationProps {
 	className?: string;
 }
 
+/** The page sizes to choose from, with the table's own and the one in use: a select without it would show another as chosen. */
+const pageSizesOf = (schema: SerializedTable, perPage: number): number[] =>
+	[...new Set([...(schema.recordsPerPageOptions ?? []), schema.recordsPerPage ?? perPage, perPage].map(Number))].sort(
+		(a, b) => a - b,
+	);
+
 export function TablePagination({
 	schema,
-	currentPage,
+	currentPage: askedPage,
 	perPage,
 	totalRecords,
 	hasNext = false,
@@ -31,7 +37,7 @@ export function TablePagination({
 		return (
 			<SimplePagination
 				schema={schema}
-				currentPage={currentPage}
+				currentPage={askedPage}
 				perPage={perPage}
 				totalRecords={totalRecords}
 				hasNext={hasNext}
@@ -47,6 +53,8 @@ export function TablePagination({
 	}
 
 	const lastPage = Math.ceil(totalRecords / perPage);
+	// A page beyond the last (its rows were deleted) counts as the last
+	const currentPage = Math.min(askedPage, lastPage);
 
 	const pages: (number | 'ellipsis-start' | 'ellipsis-end')[] = [];
 	const totalPages = lastPage;
@@ -125,7 +133,7 @@ export function TablePagination({
 								onChange={e => onPageSizeChange(Number(e.target.value))}
 								className="h-8 min-w-[4.5rem] appearance-none rounded-full border border-border bg-input/60 pl-3 pr-9 text-sm text-fg focus:outline-none focus:ring-2 focus:ring-ring"
 								aria-label={translate('core:pagination.per_page')}>
-								{schema.recordsPerPageOptions.map(option => (
+								{pageSizesOf(schema, perPage).map(option => (
 									<option key={option} value={option}>
 										{option}
 									</option>
@@ -227,7 +235,7 @@ function SimplePagination({
 								onChange={e => onPageSizeChange(Number(e.target.value))}
 								className="h-8 min-w-[4.5rem] appearance-none rounded-full border border-border bg-input/60 pl-3 pr-9 text-sm text-fg focus:outline-none focus:ring-2 focus:ring-ring"
 								aria-label={translate('core:pagination.per_page')}>
-								{schema.recordsPerPageOptions.map(option => (
+								{pageSizesOf(schema, perPage).map(option => (
 									<option key={option} value={option}>
 										{option}
 									</option>

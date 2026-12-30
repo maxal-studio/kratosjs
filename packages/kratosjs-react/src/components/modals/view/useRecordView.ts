@@ -12,6 +12,11 @@ export interface RecordViewApi {
 	actionStates: Record<string, { visible?: boolean; disabled?: boolean }> | undefined;
 	relations: SerializedRelation[];
 	relationSchemas: Record<string, SerializedTable>;
+	/** Why the list of relations could not be loaded */
+	relationsError: string | null;
+	/** Why a relation's table could not be loaded, by relation name */
+	relationErrors: Record<string, string>;
+	reloadRelations: () => Promise<void>;
 	loading: boolean;
 	error: string | null;
 	/** Re-fetch only the record (after edits/actions) */
@@ -35,6 +40,8 @@ export function useRecordView(
 	const [actionStates, setActionStates] = useState<RecordViewApi['actionStates']>(undefined);
 	const [relations, setRelations] = useState<SerializedRelation[]>([]);
 	const [relationSchemas, setRelationSchemas] = useState<Record<string, SerializedTable>>({});
+	const [relationsError, setRelationsError] = useState<string | null>(null);
+	const [relationErrors, setRelationErrors] = useState<Record<string, string>>({});
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
 	const prevModalStackRef = useRef(modalStack);
@@ -59,54 +66,62 @@ export function useRecordView(
 		}
 	};
 
-	// Initial load: record + relations + relation table schemas (in parallel)
+	/** The relations and the schemas of their tables; each failure is kept to be shown in its place. */
+	const loadRelations = async (isCurrent: () => boolean) => {
+		setRelationsError(null);
+		setRelationErrors({});
+		try {
+			const found: SerializedRelation[] = await getRelations(apiBaseUrl!, resourceSlug);
+			if (!isCurrent()) return;
+			setRelations(found);
+
+			const schemas: Record<string, SerializedTable> = {};
+			const errors: Record<string, string> = {};
+			await Promise.all(
+				found.map(async relation => {
+					try {
+						schemas[relation.name] = await getTableSchema(apiBaseUrl!, relation.resourceSlug);
+					} catch (err: any) {
+						errors[relation.name] = err?.message || translate('core:error.load_schema');
+					}
+				}),
+			);
+			if (!isCurrent()) return;
+			setRelationSchemas(schemas);
+			setRelationErrors(errors);
+		} catch (err: any) {
+			if (isCurrent()) setRelationsError(err?.message || translate('core:error.load_data'));
+		}
+	};
+
+	// Initial load: the record and, at the same time, its relations
+	const currentLoad = useRef(0);
 	useEffect(() => {
 		if (!isOpen) return;
+		const load = ++currentLoad.current;
+		const isCurrent = () => load === currentLoad.current;
 
-		let cancelled = false;
 		const fetchAll = async () => {
 			setLoading(true);
 			setError(null);
+			const relationsLoaded = loadRelations(isCurrent);
 			try {
-				const recordPromise = getRecord(apiBaseUrl!, resourceSlug, recordId, { actions: true });
-				const relationsPromise = getRelations(apiBaseUrl!, resourceSlug).catch(() => []);
-
-				const record = await recordPromise;
-				if (cancelled) return;
+				const record = await getRecord(apiBaseUrl!, resourceSlug, recordId, { actions: true });
+				if (!isCurrent()) return;
 				setRecordData(record.data);
 				setRecordTitle(record.metadata?.recordTitle);
 				setActionStates(record.metadata?.actions);
-
-				const rels: SerializedRelation[] = await relationsPromise;
-				if (cancelled) return;
-				setRelations(rels);
-
-				const schemaResults = await Promise.all(
-					rels.map(async relation => {
-						try {
-							const schema = await getTableSchema(apiBaseUrl!, relation.resourceSlug);
-							return { relationName: relation.name, schema: schema as SerializedTable };
-						} catch {
-							return { relationName: relation.name, schema: null };
-						}
-					}),
-				);
-				if (cancelled) return;
-				const schemas: Record<string, SerializedTable> = {};
-				for (const { relationName, schema } of schemaResults) {
-					if (schema) schemas[relationName] = schema;
-				}
-				setRelationSchemas(schemas);
+				await relationsLoaded;
 			} catch (err: unknown) {
-				if (!cancelled) setError(err instanceof Error ? err.message : String(err));
+				if (isCurrent()) setError(err instanceof Error ? err.message : String(err));
 			} finally {
-				if (!cancelled) setLoading(false);
+				if (isCurrent()) setLoading(false);
 			}
 		};
 
 		fetchAll();
 		return () => {
-			cancelled = true;
+			currentLoad.current++;
 		};
 	}, [isOpen, resourceSlug, recordId, apiBaseUrl]);
 
@@ -136,5 +151,20 @@ export function useRecordView(
 		}
 	}, [isOpen]);
 
-	return { recordData, recordTitle, actionStates, relations, relationSchemas, loading, error, refreshRecord };
+	return {
+		recordData,
+		recordTitle,
+		actionStates,
+		relations,
+		relationSchemas,
+		relationsError,
+		relationErrors,
+		reloadRelations: () => {
+			const load = currentLoad.current;
+			return loadRelations(() => load === currentLoad.current);
+		},
+		loading,
+		error,
+		refreshRecord,
+	};
 }

@@ -1,8 +1,8 @@
 import { Utils } from '@mikro-orm/core';
 import type { Panel } from '../Panel';
 import type { ResourceClass } from '../BaseResource';
-import type { SerializedForm } from '../formbuilder/types';
-import { traverseFormComponents } from '../utils/formSchemaTraversal';
+import type { SerializedComponent, SerializedForm } from '../formbuilder/types';
+import { getChildComponents, isArrayScope, traverseFormComponents } from '../utils/formSchemaTraversal';
 
 const RELATION_KINDS = new Set(['m:1', '1:1', 'm:n', '1:m']);
 
@@ -21,8 +21,8 @@ export function buildEntityResourceSlugMap(panel: Panel): Map<string, string> {
 }
 
 /**
- * Resolve missing `relationship.resource` slugs on select fields by inspecting
- * the parent resource's MikroORM entity metadata.
+ * Add to a form what the resource's MikroORM entity knows: date-time pickers of `Date` properties
+ * get `instant`, and select fields their missing `relationship.resource` slug.
  *
  * Without this, the frontend falls back to the relation property name (e.g. `post`)
  * instead of the actual resource slug (e.g. `posts`), causing 404s on /:resource/list.
@@ -51,6 +51,15 @@ export function enrichFormSchemaRelationships(
 
 	const slugMap = buildEntityResourceSlugMap(panel);
 
+	// A date-time picker of a `Date` property: the browser sends the moment, not a time on the wall
+	for (const component of schema.components ?? []) {
+		visitOwnFields(component, field => {
+			if (field.type === 'date-time-picker' && meta.properties[field.name as string]?.runtimeType === 'Date') {
+				field.instant = true;
+			}
+		});
+	}
+
 	traverseFormComponents(schema, component => {
 		if (component.type !== 'select') return;
 
@@ -75,4 +84,11 @@ export function enrichFormSchemaRelationships(
 	});
 
 	return schema;
+}
+
+/** The fields that are the record's own: not those of a Repeater's rows. */
+function visitOwnFields(component: SerializedComponent, visit: (field: SerializedComponent) => void): void {
+	visit(component);
+	if (isArrayScope(component)) return;
+	for (const child of getChildComponents(component)) visitOwnFields(child, visit);
 }

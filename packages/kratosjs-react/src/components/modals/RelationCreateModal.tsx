@@ -3,6 +3,7 @@ import { SerializedForm } from '@maxal_studio/kratosjs';
 import { getFormSchema, createRelationRecord } from '../../api/resourceApi';
 import { SerializedRelation } from '../../types';
 import { ModalDrawer } from '../ModalDrawer';
+import { LoadError } from '../ui/LoadError';
 import { Spinner } from '../ui/Spinner';
 import { ResourceFormModal } from './ResourceFormModal';
 import { translate } from '../../i18n/activeLocale';
@@ -36,21 +37,20 @@ export function RelationCreateModal({
 	onCloseAll,
 }: RelationCreateModalProps) {
 	const [fetchedFormSchema, setFetchedFormSchema] = useState<SerializedForm | null>(null);
-	const [loadingSchema, setLoadingSchema] = useState(false);
+	const [loadError, setLoadError] = useState<string | null>(null);
+	const [attempt, setAttempt] = useState(0);
 
 	useEffect(() => {
 		if (!isOpen) return;
 
 		let cancelled = false;
 		const fetchSchema = async () => {
-			setLoadingSchema(true);
+			setLoadError(null);
 			try {
 				const schema = await getFormSchema(apiBaseUrl, relation.resourceSlug);
 				if (!cancelled) setFetchedFormSchema(schema);
-			} catch (err) {
-				console.error('Error fetching form schema:', err);
-			} finally {
-				if (!cancelled) setLoadingSchema(false);
+			} catch (err: any) {
+				if (!cancelled) setLoadError(err.message || translate('core:error.load_data'));
 			}
 		};
 
@@ -58,7 +58,7 @@ export function RelationCreateModal({
 		return () => {
 			cancelled = true;
 		};
-	}, [isOpen, relation.resourceSlug, apiBaseUrl]);
+	}, [isOpen, relation.resourceSlug, apiBaseUrl, attempt]);
 
 	// Inject a hidden input for the parent foreign key; drop any visible FK field
 	const formSchema: SerializedForm = useMemo(() => {
@@ -74,17 +74,21 @@ export function RelationCreateModal({
 		};
 	}, [relation, parentId, fetchedFormSchema]);
 
-	if (loadingSchema) {
+	if (!fetchedFormSchema) {
 		return (
 			<ModalDrawer
 				isOpen={isOpen}
 				onClose={onClose}
-				title={`Add ${relation.label}`}
+				title={translate('core:relation.add', { label: relation.label })}
 				depth={depth}
 				onCloseAll={onCloseAll}>
-				<div className="flex items-center justify-center py-8">
-					<Spinner size="lg" label={translate('core:common.loading_ellipsis')} />
-				</div>
+				{loadError ? (
+					<LoadError message={loadError} onRetry={() => setAttempt(count => count + 1)} />
+				) : (
+					<div className="flex items-center justify-center py-8">
+						<Spinner size="lg" label={translate('core:common.loading_ellipsis')} />
+					</div>
+				)}
 			</ModalDrawer>
 		);
 	}

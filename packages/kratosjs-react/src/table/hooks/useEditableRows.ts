@@ -1,17 +1,18 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { rowKeyOf } from '../rowKey';
 
 export interface EditableRowsApi {
 	changedRows: Map<any, any>;
+	/** The rows whose changes are being saved */
+	savingRows: Set<any>;
 	handleCellChange: (rowId: any, columnName: string, newValue: any) => void;
 	handleSaveRow: (rowId: any) => Promise<void>;
 	handleResetRow: (rowId: any) => void;
-	/** Reset change tracking after a (re)load */
+	/** Takes in the rows of a (re)load: changes that are not saved are put back on them */
 	resetTracking: (rows: any[]) => void;
 }
 
 export interface UseEditableRowsOptions {
-	data: any[];
 	setData: React.Dispatch<React.SetStateAction<any[]>>;
 	/** Persists the changed cells of one row */
 	saveRecord: (rowId: any, changes: any) => Promise<void>;
@@ -23,66 +24,74 @@ export interface UseEditableRowsOptions {
  * Change tracking for inline-editable columns: per-row dirty state,
  * optimistic cell updates, save and reset.
  */
-export function useEditableRows({ data, setData, saveRecord, onSaveError }: UseEditableRowsOptions): EditableRowsApi {
+export function useEditableRows({ setData, saveRecord, onSaveError }: UseEditableRowsOptions): EditableRowsApi {
 	const [changedRows, setChangedRows] = useState<Map<any, any>>(new Map());
-	const [originalData, setOriginalData] = useState<Map<any, any>>(new Map());
+	const [savingRows, setSavingRows] = useState<Set<any>>(new Set());
+	// Read after a request, when the state of the render that sent it is old
+	const changes = useRef(changedRows);
+	const saving = useRef(savingRows);
+	const originals = useRef<Map<any, any>>(new Map());
+
+	/** Set the changed cells of a row (none: the row is clean). */
+	const setChanges = (rowId: any, cells: Record<string, any>) => {
+		const next = new Map(changes.current);
+		if (Object.keys(cells).length > 0) next.set(rowId, cells);
+		else next.delete(rowId);
+		changes.current = next;
+		setChangedRows(next);
+	};
+
+	const setSaving = (rowId: any, isSaving: boolean) => {
+		const next = new Set(saving.current);
+		if (isSaving) next.add(rowId);
+		else next.delete(rowId);
+		saving.current = next;
+		setSavingRows(next);
+	};
 
 	const resetTracking = (rows: any[]) => {
-		const originalMap = new Map();
-		rows.forEach(row => originalMap.set(rowKeyOf(row), { ...row }));
-		setOriginalData(originalMap);
-		setChangedRows(new Map());
+		originals.current = new Map(rows.map(row => [rowKeyOf(row), row]));
+		if (rows.some(row => changes.current.has(rowKeyOf(row)))) {
+			setData(rows.map(row => ({ ...row, ...changes.current.get(rowKeyOf(row)) })));
+		}
 	};
 
 	const handleCellChange = (rowId: any, columnName: string, newValue: any) => {
 		// Optimistic UI update
 		setData(prevData => prevData.map(row => (rowKeyOf(row) === rowId ? { ...row, [columnName]: newValue } : row)));
-
-		setChangedRows(prev => {
-			const next = new Map(prev);
-			next.set(rowId, { ...(next.get(rowId) || {}), [columnName]: newValue });
-			return next;
-		});
+		setChanges(rowId, { ...changes.current.get(rowId), [columnName]: newValue });
 	};
 
 	const handleSaveRow = async (rowId: any) => {
-		const changes = changedRows.get(rowId);
-		if (!changes) return;
+		const saved = changes.current.get(rowId);
+		if (!saved || saving.current.has(rowId)) return;
 
+		setSaving(rowId, true);
 		try {
-			await saveRecord(rowId, changes);
+			await saveRecord(rowId, saved);
 
-			// The saved row becomes the new original
-			setOriginalData(prev => {
-				const next = new Map(prev);
-				const currentRow = data.find(row => rowKeyOf(row) === rowId);
-				if (currentRow) {
-					next.set(rowId, { ...currentRow });
-				}
-				return next;
-			});
-			setChangedRows(prev => {
-				const next = new Map(prev);
-				next.delete(rowId);
-				return next;
-			});
+			// The saved cells become the new original; what was typed meanwhile is still to be saved
+			const original = originals.current.get(rowId);
+			if (original) originals.current.set(rowId, { ...original, ...saved });
+			const left = Object.entries(changes.current.get(rowId) ?? {}).filter(
+				([name, value]) => value !== saved[name],
+			);
+			setChanges(rowId, Object.fromEntries(left));
 		} catch (err) {
 			console.error('Error saving row:', err);
-			onSaveError?.(err instanceof Error ? err : new Error('Failed to save changes'));
+			onSaveError?.(err instanceof Error ? err : new Error(String(err)));
+		} finally {
+			setSaving(rowId, false);
 		}
 	};
 
 	const handleResetRow = (rowId: any) => {
-		const original = originalData.get(rowId);
-		if (!original) return;
+		const original = originals.current.get(rowId);
+		if (!original || saving.current.has(rowId)) return;
 
 		setData(prevData => prevData.map(row => (rowKeyOf(row) === rowId ? { ...original } : row)));
-		setChangedRows(prev => {
-			const next = new Map(prev);
-			next.delete(rowId);
-			return next;
-		});
+		setChanges(rowId, {});
 	};
 
-	return { changedRows, handleCellChange, handleSaveRow, handleResetRow, resetTracking };
+	return { changedRows, savingRows, handleCellChange, handleSaveRow, handleResetRow, resetTracking };
 }

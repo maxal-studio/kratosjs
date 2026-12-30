@@ -1,6 +1,11 @@
 import React, { useState, useEffect, memo } from 'react';
 import { ViewModal } from './ViewModal';
 import { ResourceFormModal } from './modals/ResourceFormModal';
+import { ModalDrawer } from './ModalDrawer';
+import { LoadError } from './ui/LoadError';
+import { Spinner } from './ui/Spinner';
+import { usePanelMetadata } from '../contexts/PanelMetadataContext';
+import { translate } from '../i18n/activeLocale';
 import { fetchSchema } from '../api/schemaCache';
 import { SerializedForm } from '@maxal_studio/kratosjs';
 import { ModalState } from '../contexts/ResourceModalContext';
@@ -21,15 +26,19 @@ interface ResourceModalRendererProps {
 const ResourceModalRendererComponent = ({ modal, apiBaseUrl, onClose, onCloseAll }: ResourceModalRendererProps) => {
 	const [formSchema, setFormSchema] = useState<SerializedForm | null>(null);
 	const [resourceName, setResourceName] = useState<string>('');
-	const [loading, setLoading] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	const [attempt, setAttempt] = useState(0);
 	const { refreshTable } = useTableRefresh();
+	const { getResourceLabel } = usePanelMetadata();
 
 	// Fetch form schema when modal opens
 	useEffect(() => {
+		let cancelled = false;
 		const fetchFormSchema = async () => {
-			setLoading(true);
+			setError(null);
 			try {
 				const data = await fetchSchema(apiBaseUrl, modal.resource, 'form');
+				if (cancelled) return;
 				// API returns 'schema' not 'formSchema'
 				setFormSchema({
 					...data.schema,
@@ -40,19 +49,35 @@ const ResourceModalRendererComponent = ({ modal, apiBaseUrl, onClose, onCloseAll
 				});
 				setResourceName(data.resource || data.resourceName || modal.resource);
 			} catch (error) {
-				console.error('Error fetching form schema:', error);
-				onClose(); // Close modal on error
-			} finally {
-				setLoading(false);
+				if (!cancelled) setError(error instanceof Error ? error.message : String(error));
 			}
 		};
 
 		fetchFormSchema();
-	}, [modal.resource, modal.recordId, modal.mode, apiBaseUrl, onClose]);
+		return () => {
+			cancelled = true;
+		};
+	}, [modal.resource, modal.recordId, modal.mode, apiBaseUrl, attempt]);
 
-	// Don't render until schema is loaded
-	if (loading || !formSchema) {
-		return null;
+	if (!formSchema) {
+		// (an action's drawer is drawn by the table or record it belongs to)
+		if (modal.mode === 'action') return null;
+		return (
+			<ModalDrawer
+				isOpen
+				onClose={onClose}
+				onCloseAll={onCloseAll}
+				depth={modal.depth}
+				title={getResourceLabel(modal.resource) || modal.resource}>
+				{error ? (
+					<LoadError message={error} onRetry={() => setAttempt(count => count + 1)} />
+				) : (
+					<div className="flex items-center justify-center py-12">
+						<Spinner size="lg" label={translate('core:common.loading_ellipsis')} />
+					</div>
+				)}
+			</ModalDrawer>
+		);
 	}
 
 	// The form closes itself after this (`onClose`): closing here too would close the view below it
@@ -71,6 +96,7 @@ const ResourceModalRendererComponent = ({ modal, apiBaseUrl, onClose, onCloseAll
 				resourceName={resourceName}
 				depth={modal.depth}
 				onCloseAll={onCloseAll}
+				onChanged={handleSuccess}
 			/>
 		);
 	}

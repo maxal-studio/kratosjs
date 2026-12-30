@@ -44,7 +44,7 @@ export function PageRenderer({ pageSlug, apiBaseUrl }: PageRendererProps) {
 				if (!response.ok) {
 					// 401: the session ended (AuthProvider shows the sign-in page)
 					if (response.status === 401) {
-						throw new Error('Unauthorized - Please login again');
+						throw new Error(translate('core:error.session_expired'));
 					}
 					const error = await response.json();
 					throw new Error(`Failed to fetch page: ${error.message || response.statusText}`);

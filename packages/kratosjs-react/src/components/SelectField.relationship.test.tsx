@@ -122,7 +122,7 @@ describe('SelectField relationship loading', () => {
 				<SelectField name="authors" label="Authors" multiple relationship={relationship} {...extra} />
 			</WithForm>,
 		);
-		const input = screen.getByRole('textbox');
+		const input = screen.getByRole('combobox');
 		fireEvent.change(input, { target: { value: 'a' } });
 		await waitFor(() => expect(calls.some(c => c.body?.search === 'a')).toBe(true), { timeout: 1000 });
 		act(() => {

@@ -1,7 +1,15 @@
 import { EntityManager, EntityMetadata, EntityName, MikroORM, Utils, raw, wrap } from '@mikro-orm/core';
 import { DataAdapter, type AdapterReadOptions } from './DataAdapter';
 import { NotFoundError } from '../../http/HttpError';
-import { QueryParams, QueryResult, RelationQueryParams, QueryBuilderRule, SearchMode } from '../../resource/types';
+import {
+	QueryParams,
+	QueryResult,
+	RelationQueryParams,
+	QueryBuilderRule,
+	SearchMode,
+	ValidationError,
+} from '../../resource/types';
+import { formatValidationMessage } from '../../validation/messages';
 import type {
 	CountMetric,
 	SumMetric,
@@ -93,6 +101,12 @@ const NUMERIC_TYPES = new Set([
 
 /** Related-row properties never sent without an explicit `select` (they look like secrets). */
 const SECRET_PROPERTY = /pass(word)?|secret|token|api_?key|hash|salt|otp|recovery/i;
+
+/** Whether an entity has a stored property of this name beside its key (MongoDB's `id` stands for `_id`). */
+const isOtherProperty = (meta: any, name: string): boolean => {
+	const prop = meta.properties[name];
+	return prop !== undefined && !prop.serializedPrimaryKey && prop.persist !== false;
+};
 
 export class MikroOrmAdapter extends DataAdapter {
 	private orm: MikroORM;
@@ -220,10 +234,35 @@ export class MikroOrmAdapter extends DataAdapter {
 			if (value === undefined) continue;
 			const mapped = this.mapField(key);
 			if (this.meta.properties[mapped]) {
-				result[mapped] = value;
+				result[mapped] = this.storedType(mapped, value);
 			}
 		}
 		return result;
+	}
+
+	/**
+	 * A text input sends "5" for a number, and a relation's key may be a number that a text
+	 * property holds. MikroORM refuses the other type with an error that would reach the client
+	 * as a 500.
+	 */
+	private storedType(field: string, value: any): any {
+		const prop: any = this.meta.properties[field];
+		if (prop.kind === 'scalar' && !prop.array && prop.runtimeType === 'string') {
+			return typeof value === 'number' || typeof value?.toHexString === 'function' ? String(value) : value;
+		}
+		if (typeof value !== 'string' || prop.kind !== 'scalar' || prop.array || prop.runtimeType !== 'number') {
+			return value;
+		}
+		if (value.trim() === '') return null;
+		const number = Number(value);
+		if (Number.isFinite(number)) return number;
+		throw new ValidationError({
+			message: formatValidationMessage('validation.numeric', { label: field }),
+			field,
+			rule: 'numeric',
+			messageKey: 'validation.numeric',
+			params: { label: field },
+		});
 	}
 
 	/**
@@ -251,6 +290,45 @@ export class MikroOrmAdapter extends DataAdapter {
 			options.refresh ? ({ refresh: true } as any) : undefined,
 		);
 		return entity ? this.serialize(entity) : null;
+	}
+
+	isPrimaryKey(name: string): boolean {
+		return !this.hasCompositeKey() && this.mapField(name) === this.pk;
+	}
+
+	hasProperty(name: string): boolean {
+		return this.meta.properties[this.mapField(name)] !== undefined;
+	}
+
+	async readProperty(id: any, name: string): Promise<unknown> {
+		const prop: any = this.meta.properties[this.mapField(name)];
+		if (!prop || prop.kind === '1:m' || prop.kind === 'm:n' || !this.isUsableId(id)) return undefined;
+		const entity: any = await this.em.findOne(this.entity, { [this.pk]: this.coerceId(id) } as any, {
+			// (a lazy property is loaded on request only)
+			...(prop.lazy ? { populate: [prop.name] as any } : {}),
+		});
+		const value = entity?.[prop.name];
+		// A relation: the key of the record it points to
+		return value && prop.targetMeta ? wrap(value, true).getPrimaryKey() : value;
+	}
+
+	isLoadedInLists(name: string): boolean | undefined {
+		const prop: any = this.meta.properties[this.mapField(name)];
+		if (!prop) return undefined;
+		return !prop.hidden && !prop.lazy && prop.kind !== '1:m' && prop.kind !== 'm:n';
+	}
+
+	relationKeyNames(path: string): string[] | undefined {
+		let meta: any = this.meta;
+		for (const [index, name] of path.split('.').entries()) {
+			const prop: any = meta?.properties[index === 0 ? this.mapField(name) : name];
+			if (!prop?.targetMeta || prop.kind === '1:m' || prop.kind === 'm:n') return undefined;
+			meta = prop.targetMeta;
+		}
+		// (a composite key is no id to open a record by)
+		if (meta.primaryKeys.length !== 1) return [];
+		const [pk] = meta.primaryKeys as string[];
+		return [pk, ...['id', '_id'].filter(name => name !== pk && !isOtherProperty(meta, name))];
 	}
 
 	/**
@@ -580,6 +658,15 @@ export class MikroOrmAdapter extends DataAdapter {
 					default:
 						break;
 				}
+			}
+
+			// A number property compared with text, as a select or a list sends it, finds nothing in MongoDB
+			if ((this.meta.properties[this.mapField(field)] as any)?.runtimeType === 'number') {
+				const asNumber = (item: unknown) =>
+					typeof item === 'string' && item.trim() !== '' && Number.isFinite(Number(item))
+						? Number(item)
+						: item;
+				value = Array.isArray(value) ? value.map(asNumber) : asNumber(value);
 			}
 
 			switch (operator) {
@@ -1424,13 +1511,22 @@ export class MikroOrmAdapter extends DataAdapter {
 	 * Query related records based on relation configuration
 	 */
 	async listRelated(params: RelationQueryParams): Promise<QueryResult> {
-		const { parentId, relation, ...queryParams } = params;
+		const { parentId, parentValue, relation, ...queryParams } = params;
 
-		// Coerce the parent id to the related entity's FK type when numeric
-		const fkProp = this.meta.properties[this.mapField(relation.foreignKey)];
-		let parent = parentId;
-		if (fkProp && fkProp.targetMeta) {
-			parent = this.coerceId(parentId, fkProp.targetMeta);
+		const fkProp: any = this.meta.properties[this.mapField(relation.foreignKey)];
+		let parent = parentValue === undefined ? parentId : parentValue;
+		if (parentValue === null) {
+			parent = []; // the parent has no key: it has no related records
+		} else if (fkProp && fkProp.targetMeta) {
+			// Coerce the parent id to the related entity's FK type when numeric
+			parent = this.coerceId(parent, fkProp.targetMeta);
+		} else if (parentValue !== undefined) {
+			// The two properties may have different types (a number and a text column)
+			if (fkProp?.runtimeType === 'string') parent = String(parentValue);
+			else if (fkProp?.runtimeType === 'number') {
+				const number = Number(parentValue);
+				parent = Number.isNaN(number) ? [] : number; // (text is no number: nothing has it)
+			}
 		}
 
 		const mergedParams: QueryParams = {

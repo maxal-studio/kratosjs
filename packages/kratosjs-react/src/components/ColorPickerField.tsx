@@ -1,11 +1,11 @@
 import React from 'react';
 import { useFormContext, useWatch } from 'react-hook-form';
 import { getFieldError } from '../utils/fieldErrors';
-import { useFieldId } from '../hooks/useFieldId';
+import { useFieldA11y } from '../hooks/useFieldA11y';
 import { FieldProps } from '../types';
 import { useValidation } from '../hooks/useValidation';
 import { cn } from '../utils/classNames';
-import { HintDisplay } from './utils/HintDisplay';
+import { FieldMessages } from './utils/FieldMessages';
 import { ViewFieldWrapper } from './utils/ViewFieldWrapper';
 import { translate } from '../i18n/activeLocale';
 
@@ -14,7 +14,6 @@ import { translate } from '../i18n/activeLocale';
  * Renders a color input with preview
  */
 export function ColorPickerField(props: FieldProps) {
-	const inputId = useFieldId(props.name);
 	// View mode: render formatted display
 	if (props.mode === 'view') {
 		const value = props.value || '#000000';
@@ -37,6 +36,12 @@ export function ColorPickerField(props: FieldProps) {
 	const validation = useValidation(props.validation?.rules || [], props.operation, props.name);
 	const error = getFieldError(errors, props.name);
 	const hasError = !!error;
+	const locked = props.disabled || props.readOnly;
+	const a11y = useFieldA11y(props.name, {
+		error,
+		required: validation.required,
+		described: props.helperText || props.hint,
+	});
 
 	// Watch the color value for preview
 	const colorValue = useWatch({ control, name: props.name, defaultValue: props.default || '#000000' });
@@ -44,33 +49,40 @@ export function ColorPickerField(props: FieldProps) {
 	return (
 		<div className="mb-4">
 			{props.label && (
-				<label htmlFor={inputId} className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+				<label {...a11y.label} className="block text-sm font-medium text-fg-secondary mb-1">
 					{props.label}
-					{validation.required && <span className="text-red-500 dark:text-red-400 ml-1">*</span>}
+					{validation.required && (
+						<span className="text-danger-text ml-1" aria-hidden="true">
+							*
+						</span>
+					)}
 				</label>
 			)}
 
 			<div className="flex items-center gap-3">
 				<input
-					id={inputId}
+					{...a11y.control}
 					type="color"
 					{...register(props.name, validation)}
-					disabled={props.disabled}
+					// (it would store black for a value the input cannot show)
+					onBlur={undefined}
+					disabled={locked}
 					className={cn(
 						'h-10 w-20 border rounded-lg cursor-pointer',
 						'k-input',
 						'focus:outline-none focus:ring-2 focus:ring-ring',
 						'transition duration-150 ease-in-out',
-						hasError && 'border-red-500 dark:border-red-400',
-						props.disabled && 'opacity-60 cursor-not-allowed',
+						hasError && 'border-danger focus:ring-danger',
+						locked && 'opacity-60 cursor-not-allowed',
 					)}
 				/>
 
 				<div className="flex-1">
 					<input
 						type="text"
-						value={colorValue}
+						value={colorValue ?? ''}
 						readOnly
+						aria-label={translate('core:a11y.color_value')}
 						className={cn(
 							'w-full px-3 py-2 border rounded-lg shadow-sm',
 							'bg-muted text-fg border-border text-sm font-mono',
@@ -85,11 +97,7 @@ export function ColorPickerField(props: FieldProps) {
 				/>
 			</div>
 
-			{hasError && <p className="mt-1 text-sm text-red-600 dark:text-red-400">{error?.message as string}</p>}
-
-			{props.helperText && <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">{props.helperText}</p>}
-
-			{!hasError && <HintDisplay hint={props.hint} hintIcon={props.hintIcon} hintColor={props.hintColor} />}
+			<FieldMessages {...props} {...a11y.messages} error={error} />
 		</div>
 	);
 }

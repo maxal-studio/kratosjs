@@ -60,7 +60,7 @@ import type {
 import { ResourceClass } from './BaseResource';
 import { Resource } from './Resource';
 import { ResourceHooks } from './resource/types';
-import { AdapterClass, RegisteredResource, PanelMetadata } from './panel/types';
+import { AdapterClass, NavigationOptions, RegisteredResource, PanelMetadata } from './panel/types';
 import { DataAdapter } from './adapters/database/DataAdapter';
 import { MikroOrmAdapter } from './adapters/database/MikroOrmAdapter';
 import type { AuthUser, AuthHooks, AuthChallengeProvider } from './auth/types';
@@ -127,6 +127,7 @@ import {
 	MediaHooks,
 	MediaHookContext,
 } from './panel/PanelHooks';
+import { assertLinks } from './panel/cellLinks';
 import { buildPanelMetadata, buildPanelBadges, type BadgeSelection } from './panel/metadata';
 import { BadgeCache } from './panel/BadgeCache';
 import { applyFormConfiguration, applyTableConfiguration } from './panel/applyGlobalConfiguration';
@@ -271,6 +272,7 @@ export class Panel {
 	private _title?: string;
 	private _icon?: string;
 	private _favicon?: string;
+	private _navigation: NavigationOptions | (() => NavigationOptions) = {};
 	private _basePath: string = '/kratosjs/api';
 	private _panelPath: string = '/';
 	private _adapterClass?: AdapterClass;
@@ -451,6 +453,28 @@ export class Panel {
 	 */
 	getFavicon(): string {
 		return this._favicon ?? DEFAULT_PANEL_FAVICON;
+	}
+
+	/**
+	 * How the groups of the sidebar start. A user opens and closes them as they like, and the
+	 * browser remembers it; the group of the open page is always open. Calling it again
+	 * replaces the earlier options.
+	 *
+	 * @example
+	 * ```typescript
+	 * panel.navigation({ collapsed: true, groups: { Shop: { collapsed: false } } });
+	 * // Group names translated per request:
+	 * panel.navigation(() => ({ groups: { [t('app:nav.logs')]: { collapsed: true } } }));
+	 * ```
+	 */
+	navigation(options: NavigationOptions | (() => NavigationOptions)): this {
+		this._navigation = options;
+		return this;
+	}
+
+	/** The navigation options for the current request. @internal */
+	resolveNavigation(): NavigationOptions {
+		return typeof this._navigation === 'function' ? this._navigation() : this._navigation;
 	}
 
 	/**
@@ -1905,6 +1929,7 @@ export class Panel {
 		await this.initializeOrm();
 		// After the plugins' boot(): they may register the onReveal hook a masked field needs
 		this.masking.assertConfiguration();
+		for (const registered of this._resources.values()) assertLinks(this, registered);
 		await this.bootJobs();
 
 		// Expired sessions, tokens and codes leave the auth store at start and every 24 hours

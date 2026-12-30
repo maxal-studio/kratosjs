@@ -233,6 +233,7 @@ export type {
 	ActionRequest,
 	ActionResponse,
 	NavigationBadge,
+	NavigationOptions,
 } from './panel/types';
 export type { ActionDownload, SerializedActionDownload } from './panel/actionDownload';
 export { ACTION_DOWNLOAD_CONTENT_TYPES, MAX_ACTION_DOWNLOAD_BYTES } from './panel/actionDownload';

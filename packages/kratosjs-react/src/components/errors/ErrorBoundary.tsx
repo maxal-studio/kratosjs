@@ -45,8 +45,9 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
 		return (
 			<div className="m-4 rounded-lg border border-danger/30 bg-danger-soft p-4">
-				<p className="text-sm font-semibold text-danger">
-					{this.props.label ? `Something went wrong in ${this.props.label}` : 'Something went wrong'}
+				<p className="text-sm font-semibold text-danger-text">
+					{translate('core:error.something_wrong')}
+					{this.props.label && `: ${this.props.label}`}
 				</p>
 				<p className="mt-1 text-sm k-text-secondary break-words">{error.message}</p>
 				<PillButton type="button" variant="default" onClick={this.reset} className="mt-3">

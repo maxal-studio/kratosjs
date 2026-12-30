@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Moon, Sun, Menu, User, LogOut, ChevronDown } from 'lucide-react';
+import { useEscape } from '../../hooks/useEscape';
 import { cn } from '../../utils/classNames';
 import { GlobalSearch } from '../GlobalSearch';
 import { useAuth } from '../../auth/AuthContext';
@@ -32,6 +33,8 @@ export interface HeaderProps {
 	onMobileMenuToggle?: () => void;
 	apiBaseUrl?: string;
 	globalSearchAvailable?: boolean;
+	/** Shown in the browser's tab after the page's title */
+	panelTitle?: string;
 }
 
 function useCurrentPageTitle(): string | undefined {
@@ -58,10 +61,18 @@ export function Header({
 	onMobileMenuToggle,
 	apiBaseUrl,
 	globalSearchAvailable = false,
+	panelTitle,
 }: HeaderProps) {
 	const { user, logout } = useAuth();
 	const { t } = useTranslation();
 	const pageTitle = useCurrentPageTitle();
+	const { resources, pages } = usePanelMetadata();
+	// Tabs, bookmarks and the history can be told apart. (Not by record: its title may be personal data)
+	useEffect(() => {
+		const title = [pageTitle, panelTitle].filter(Boolean).join(' – ');
+		if (title) document.title = title;
+	}, [pageTitle, panelTitle]);
+	const hasNavigation = [...resources, ...pages].some(entry => !entry.hidden);
 	const [userMenuOpen, setUserMenuOpen] = useState(false);
 	const userMenuRef = useRef<HTMLDivElement>(null);
 
@@ -72,22 +83,15 @@ export function Header({
 			}
 		};
 
-		const handleEscape = (event: KeyboardEvent) => {
-			if (event.key === 'Escape') {
-				setUserMenuOpen(false);
-			}
-		};
-
 		if (userMenuOpen) {
 			document.addEventListener('mousedown', handleClickOutside);
-			document.addEventListener('keydown', handleEscape);
 		}
 
 		return () => {
 			document.removeEventListener('mousedown', handleClickOutside);
-			document.removeEventListener('keydown', handleEscape);
 		};
 	}, [userMenuOpen]);
+	useEscape(userMenuOpen, () => setUserMenuOpen(false));
 
 	const handleLogout = async () => {
 		await logout();
@@ -117,7 +121,9 @@ export function Header({
 
 			<div className="flex shrink-0 items-center gap-1 sm:gap-2">
 				<SlotCluster name="header.right" context={{ user }} />
-				{apiBaseUrl && globalSearchAvailable && <GlobalSearch apiBaseUrl={apiBaseUrl} />}
+				{apiBaseUrl && (globalSearchAvailable || hasNavigation) && (
+					<GlobalSearch apiBaseUrl={apiBaseUrl} recordsAvailable={globalSearchAvailable} />
+				)}
 
 				<IconButton
 					variant="ghost"
@@ -128,7 +134,7 @@ export function Header({
 					className="h-9 w-9 shrink-0">
 					<span className="inline-flex h-4 w-4 items-center justify-center">
 						{darkMode ? (
-							<Sun className="h-4 w-4 text-warning" />
+							<Sun className="h-4 w-4 text-warning-text" />
 						) : (
 							<Moon className="h-4 w-4 text-fg-secondary" />
 						)}

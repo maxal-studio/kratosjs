@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import React, { useState } from 'react';
-import { render, fireEvent } from '@testing-library/react';
+import { render, fireEvent, screen } from '@testing-library/react';
 import { TableView } from './TableView';
 import { TableProvider, TableContextValue } from '../TableContext';
 import { ColumnRegistryProvider } from '../../contexts/ColumnRegistryContext';
@@ -60,14 +60,14 @@ function Harness() {
 describe('TableView row memoization', () => {
 	it('selecting a row re-renders only that row', () => {
 		const registry = { counting: CountingColumn };
-		const { container } = render(
+		render(
 			<ColumnRegistryProvider registry={registry}>
 				<Harness />
 			</ColumnRegistryProvider>,
 		);
 		const before = { ...renders };
-		fireEvent.click(container.querySelector('#checkbox-a')!);
-		expect((container.querySelector('#checkbox-a') as HTMLInputElement).checked).toBe(true);
+		fireEvent.click(screen.getByRole('checkbox', { name: 'Select row 1' }));
+		expect(screen.getByRole('checkbox', { name: 'Select row 1' })).toBeChecked();
 		expect(renders.a).toBe(before.a + 1);
 		expect(renders.b).toBe(before.b);
 		expect(renders.c).toBe(before.c);

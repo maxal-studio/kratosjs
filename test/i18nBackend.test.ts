@@ -1,6 +1,7 @@
 import { describe, expect, it, beforeAll } from 'vitest';
-import { BaseResource, TextInput, FormBuilder, StatsWidget, Panel, t } from '../src';
+import { BaseResource, TextInput, FormBuilder, StatsWidget, Panel, t, textConstraint } from '../src';
 import { registerServerI18n } from '../src/i18n/serverT';
+import { coreResources } from '../src/i18n/locales/core';
 import { createI18n } from '../src/i18n/KratosI18n';
 import { requestContextStorage } from '../src/RequestContextStorage';
 import type { RequestContext } from '../src/RequestContext';
@@ -35,6 +36,7 @@ describe('backend t() in builders', () => {
 			locales: ['en', 'sq'],
 			defaultLocale: 'en',
 			resources: {
+				core: coreResources,
 				app: {
 					en: {
 						'users.label': 'Users',
@@ -66,6 +68,11 @@ describe('backend t() in builders', () => {
 		const sqEmail = (sq.components as any[]).find(c => c.statePath === 'email' || c.name === 'email');
 		expect(enEmail.label).toBe('Email');
 		expect(sqEmail.label).toBe('Email-i');
+	});
+
+	it("a query builder's operators are in the reader's language", () => {
+		const first = () => textConstraint('name', 'Name').operators[0].label;
+		expect([inLocale('en', first), inLocale('sq', first)]).toEqual(['Equals', 'Është e barabartë me']);
 	});
 
 	it('plain string labels (no t()) pass through unchanged', () => {

@@ -1,3 +1,4 @@
+import { serializeDeeplink } from '../../concerns/CanHaveDeeplink';
 import { Column } from '../../Column';
 import { SerializedColumn } from '../../types';
 
@@ -178,22 +179,7 @@ export class ImageColumn extends Column {
 
 		// Add deeplink if present
 		const deeplink = this.getDeeplink?.();
-		if (deeplink) {
-			json.deeplink = {
-				resource: deeplink.resource,
-				page: deeplink.page,
-				edit: deeplink.edit,
-			};
-
-			// Serialize id function if present
-			if (deeplink.id) {
-				if (typeof deeplink.id === 'function') {
-					json.deeplink.idFn = deeplink.id.toString();
-				} else {
-					json.deeplink.id = deeplink.id;
-				}
-			}
-		}
+		if (deeplink) json.deeplink = serializeDeeplink(deeplink);
 
 		return json;
 	}

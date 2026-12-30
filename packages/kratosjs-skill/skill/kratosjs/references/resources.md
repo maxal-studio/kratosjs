@@ -54,6 +54,7 @@ Register it on the panel: `.resources([ProductResource])`.
 | `icon`                                            | `string`                       | Lucide icon name (e.g. `'Package'`, `'Users'`).                                                                                    |
 | `navigationGroup`                                 | `string`                       | Sidebar group heading.                                                                                                             |
 | `navigationSort`                                  | `number`                       | Order within the group.                                                                                                            |
+| `navigationKeywords`                              | `string[]`                     | 5.6+. More words the top search finds the sidebar entry by.                                                                        |
 | `recordTitleAttribute`                            | `string \| (record) => string` | Title in edit/view modals. Rendered as text (v4: HTML shows as tags).                                                              |
 | `recordFeaturedImageAttribute`                    | `string`                       | Media field used as the record thumbnail.                                                                                          |
 | `globallySearchableAttributes`                    | `string[]`                     | Fields included in global search.                                                                                                  |
@@ -66,7 +67,7 @@ Register it on the panel: `.resources([ProductResource])`.
 | `navigationBadgeTtl`                              | `number` (seconds)             | Cache `getNavigationBadge()` per user+locale; a write to the resource drops it.                                                    |
 | `maskedFields`                                    | `MaskedFields`                 | v5.4: `{ email: mask.email() }`: the panel sends `j••••••@example.com` instead of the value; see "Masked fields" below.            |
 
-After writes outside the panel (jobs, your own routes) drop cached badges with `panel.invalidateNavigationBadges(slug?)` (no slug = all). Pages take `navigationBadgeTtl` too.
+After writes outside the panel (jobs, your own routes) drop cached badges with `panel.invalidateNavigationBadges(slug?)` (no slug = all). Pages take `navigationBadgeTtl` too. Since 5.6 the admin asks for badges again when its window comes to the front, and with `panel.navigation({ badgesEvery: 300 })` every 300 s while visible (30 at least; it does not keep an idle session alive); a badge that throws is logged and left out.
 
 > **Note:** the current search config member is `globallySearchableAttributes`, not `searchableColumns`. Per-column search is enabled with `.searchable()` on a `TextColumn` (see `references/tables.md`). Global search, relation panels and exports apply the same access as the resource routes (capabilities + `dataFilter`); global search returns only table columns, and `POST /:slug/export` runs as one of the table's `exportsTo(format)` actions.
 

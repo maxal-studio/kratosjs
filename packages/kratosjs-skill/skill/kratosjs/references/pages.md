@@ -31,7 +31,7 @@ export class DashboardPage extends Page {
 
 ## Page config
 
-`static slug` (required, URL segment), `static label`, `static icon` (Lucide), `static navigationSort`, `static navigationGroup`. `static async blocks()` returns the block list.
+`static slug` (required, URL segment), `static label`, `static icon` (Lucide), `static navigationSort`, `static navigationGroup`, `static navigationKeywords` (5.6+: more words the top search finds the page by). `static async blocks()` returns the block list.
 
 ## Blocks
 

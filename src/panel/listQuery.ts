@@ -1,5 +1,8 @@
 import type { TableBuilder } from '../tablebuilder/table/TableBuilder';
 import type { Panel } from '../Panel';
+import { BadRequestError } from '../http/HttpError';
+import { t } from '../i18n/serverT';
+import { linkFields } from './cellLinks';
 import type { RegisteredResource } from './types';
 import type { SerializedTable } from '../tablebuilder/types';
 import { ValidationError, type QueryResult, type SearchMode } from '../resource/types';
@@ -137,8 +140,9 @@ function checkRules(name: string, rules: unknown, fields: Set<string>, depth = 0
  *   relation paths the table does not declare. A custom filter may send a
  *   structured value, still without operators.
  * - `queryBuilders`: only the table's query-builder filters, each rule on one of
- *   that filter's constraints; the active tab's rules only when they are one of the
- *   table's own tabs (the table's copy is used).
+ *   that filter's constraints. `__activeTab` (what 5.5 and older pages send) only when it
+ *   equals the rules of one of the table's own tabs.
+ * - `tab`: the key of the open tab, whose rules the server applies.
  * - `sort`: only a sortable column (else the table's default sort applies).
  * - `page` from 1; `perPage` from 1 up to the largest page size the table offers
  *   (100 by default); `search` text up to 200 characters.
@@ -211,6 +215,8 @@ export function sanitizeListQuery(table: SerializedTable, body: Record<string, a
 		for (const [name, rules] of Object.entries(input.queryBuilders as Record<string, unknown>)) {
 			if (name === '__alwaysApplied') continue; // the server adds the table's own
 			if (name === '__activeTab') {
+				// (a page sends its tab's rules too, for a server before 5.6 beside this one)
+				if (typeof input.tab === 'string' && input.tab !== '') continue;
 				const sent = JSON.stringify(rules);
 				const tab = (table.tabs ?? []).find(t => JSON.stringify(t.queryBuilder) === sent);
 				if (!tab) refuse('tab');
@@ -227,18 +233,34 @@ export function sanitizeListQuery(table: SerializedTable, body: Record<string, a
 		if (Object.keys(builders).length > 0) out.queryBuilders = builders;
 	}
 
+	// The open tab, by its key: its rules are the table's of now (they may hold today's date)
+	if (typeof input.tab === 'string' && input.tab !== '') {
+		const tab = (table.tabs ?? []).find(({ key }) => key === input.tab);
+		if (!tab) throw new BadRequestError(t('core:list.tab_unknown'), { code: 'tab_unknown' });
+		const builders = { ...out.queryBuilders };
+		if (tab.queryBuilder?.length) builders.__activeTab = tab.queryBuilder;
+		out.queryBuilders = Object.keys(builders).length > 0 ? builders : undefined;
+	}
+
 	return out;
+}
+
+/** The rules of a list request with the table's own (`queryBuilder()`), which always apply. */
+export function withOwnRules(asked: Record<string, any[]> | undefined, tableSchema: any): Record<string, any[]> {
+	const own = tableSchema?.queryBuilder;
+	return { ...asked, ...(Array.isArray(own) && own.length > 0 ? { __alwaysApplied: own } : {}) };
 }
 
 /**
  * The record fields a table's list reads: its columns and `extraFields` (what its answer keeps)
- * and the fields its columns' formatters read (`needs()`, which are not sent).
+ * and the fields its columns' formatters (`needs()`) and links (`idField`) read, which are not sent.
  */
 export function listedFields(tableSchema: any, table: TableBuilder): string[] {
 	return [
 		...(tableSchema.columns ?? []).map((column: any) => column?.name),
 		...((tableSchema.extraFields as string[] | undefined) ?? []),
 		...table.getColumns().flatMap((column: any) => column.getNeeds?.() ?? []),
+		...linkFields(table),
 	].filter((name): name is string => typeof name === 'string' && name !== '');
 }
 

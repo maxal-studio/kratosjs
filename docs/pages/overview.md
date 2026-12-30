@@ -29,7 +29,8 @@ export class DashboardPage extends Page {
 - **`label`**: Display label in navigation
 - **`icon`**: Lucide icon name
 - **`navigationSort`**: Control the order in navigation
-- **`navigationGroup`**: Group pages in the sidebar
+- **`navigationGroup`**: Group pages in the sidebar (see [Navigation](../resources/navigation.md) for folding groups)
+- **`navigationKeywords`**: More words the search finds the page by
 - **`hidden`**: Hides the page from the Sidebar, but can be accessed via url
 - **`excluded`**: When true, the page will not have routes registered in the React app
 

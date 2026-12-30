@@ -38,6 +38,9 @@ const sq = {
 
 	'relation.not_found': 'Relacioni nuk u gjet',
 	'relation.related_not_found': 'Burimi i lidhur nuk u gjet',
+	'relation.read_only': 'Kjo listë vetëm i shfaq regjistrimet: këtu nuk mund të shtohen',
+	'relation.no_key': 'Ky regjistrim nuk ka "{field}" me të cilin të lidhet i riu: plotësojeni më parë',
+	'list.tab_unknown': 'Kjo skedë nuk ekziston më. Ringarkoni faqen',
 	'relation.update_unsupported':
 		'Përditësimi i relacionit nuk mbështetet. Përditësoni regjistrimin e lidhur drejtpërdrejt përmes endpoint-it të tij.',
 
@@ -233,6 +236,25 @@ const sq = {
 	'jobs.worker.alive': 'Në punë',
 	'jobs.worker.silent': 'Pa u parë prej {minutes} min',
 	'jobs.readonly': 'Punët ndryshohen nga punëtorët dhe veprimet e rreshtave, jo këtu',
+	'operator.equals': 'Është e barabartë me',
+	'operator.not_equals': 'Nuk është e barabartë me',
+	'operator.contains': 'Përmban',
+	'operator.starts_with': 'Fillon me',
+	'operator.ends_with': 'Mbaron me',
+	'operator.is_empty': 'Është bosh',
+	'operator.is_not_empty': 'Nuk është bosh',
+	'operator.greater_than': 'Më e madhe se',
+	'operator.greater_than_or_equal': 'Më e madhe ose e barabartë me',
+	'operator.less_than': 'Më e vogël se',
+	'operator.less_than_or_equal': 'Më e vogël ose e barabartë me',
+	'operator.between': 'Ndërmjet',
+	'operator.not_between': 'Jo ndërmjet',
+	'operator.is': 'Është',
+	'operator.is_not': 'Nuk është',
+	'operator.any_of': 'Është një nga',
+	'operator.none_of': 'Nuk është asnjë nga',
+	'operator.before': 'Para',
+	'operator.after': 'Pas',
 };
 
 export default sq;

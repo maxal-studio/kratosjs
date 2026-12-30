@@ -4,6 +4,8 @@ import { formatValue } from '../../utils/tableFormatters';
 import { getColumnMediaDimensions } from '../../utils/columnMediaDimensions';
 import { Icon } from '../utils/Icon';
 import { MediaPreviewModal } from '../utils/MediaPreviewModal';
+import { PreviewButton } from './PreviewButton';
+import { cellNameOf } from '../../table/rowKey';
 import { translate } from '../../i18n/activeLocale';
 import { openInNewTab } from '../../utils/openExternal';
 import { compileSerializedFunction } from '../../runtime/serializedFunctions';
@@ -85,7 +87,7 @@ function resolveThumbnail(column: ColumnProps['column'], record: Record<string, 
 	return null;
 }
 
-export function MediaColumnComponent({ column, record }: ColumnProps) {
+export function MediaColumnComponent({ column, record, rowName }: ColumnProps) {
 	const [previewOpen, setPreviewOpen] = useState(false);
 
 	const rawValue = record[column.name];
@@ -129,10 +131,6 @@ export function MediaColumnComponent({ column, record }: ColumnProps) {
 			classes.push('rounded');
 		}
 
-		if (isClickable && mediaUrl) {
-			classes.push('cursor-pointer', 'hover:opacity-80', 'transition-opacity');
-		}
-
 		if (mediaType === 'video') {
 			classes.push('bg-gray-100', 'dark:bg-gray-800', 'group');
 		}
@@ -141,13 +139,19 @@ export function MediaColumnComponent({ column, record }: ColumnProps) {
 	};
 
 	const handleClick = () => {
-		if (!isClickable || !mediaUrl) return;
+		if (!mediaUrl) return;
 
 		if (column.clickAction === 'link') {
 			openInNewTab(mediaUrl);
 		} else {
 			setPreviewOpen(true);
 		}
+	};
+
+	const buttonProps = {
+		name: cellNameOf(column, rowName),
+		onClick: isClickable ? handleClick : undefined,
+		style: dimensions,
 	};
 
 	// If media type is null (hidden), show nothing
@@ -160,24 +164,12 @@ export function MediaColumnComponent({ column, record }: ColumnProps) {
 		// For images, check default image URL
 		if (mediaType === 'image' && defaultImageUrl) {
 			return (
-				<>
-					<img
-						src={defaultImageUrl}
-						alt=""
-						className={`object-cover ${getContainerClasses()}`}
-						style={dimensions}
-						onClick={handleClick}
-					/>
-					{isClickable && (
-						<MediaPreviewModal
-							isOpen={previewOpen}
-							onClose={() => setPreviewOpen(false)}
-							mediaUrl={defaultImageUrl}
-							mediaType="image"
-							title={column.previewTitle as string | undefined}
-						/>
-					)}
-				</>
+				<img
+					src={defaultImageUrl}
+					alt=""
+					className={`object-cover ${getContainerClasses()}`}
+					style={dimensions}
+				/>
 			);
 		}
 
@@ -199,10 +191,7 @@ export function MediaColumnComponent({ column, record }: ColumnProps) {
 	if (mediaType === 'video') {
 		return (
 			<>
-				<div
-					className={`${getContainerClasses()} bg-gray-100 dark:bg-gray-800`}
-					style={dimensions}
-					onClick={handleClick}>
+				<PreviewButton {...buttonProps} className={`${getContainerClasses()} bg-gray-100 dark:bg-gray-800`}>
 					{thumbnailUrl ? (
 						<>
 							<img
@@ -211,22 +200,22 @@ export function MediaColumnComponent({ column, record }: ColumnProps) {
 								className="w-full h-full object-cover"
 							/>
 							{/* Play overlay */}
-							<div className="absolute inset-0 flex items-center justify-center bg-black/30 group-hover:bg-black/40 transition-colors">
-								<div className="w-8 h-8 flex items-center justify-center bg-white/90 rounded-full">
+							<span className="absolute inset-0 flex items-center justify-center bg-black/30 group-hover:bg-black/40 transition-colors">
+								<span className="w-8 h-8 flex items-center justify-center bg-white/90 rounded-full">
 									<Icon name="Play" size={16} className="text-gray-800 ml-0.5" />
-								</div>
-							</div>
+								</span>
+							</span>
 						</>
 					) : (
 						<>
 							<Icon name={placeholderIcon} size={24} className="text-gray-500 dark:text-gray-400" />
 							{/* Play indicator */}
-							<div className="absolute bottom-1 right-1 w-4 h-4 flex items-center justify-center bg-accent rounded-full">
+							<span className="absolute bottom-1 right-1 w-4 h-4 flex items-center justify-center bg-accent rounded-full">
 								<Icon name="Play" size={10} className="text-white ml-0.5" />
-							</div>
+							</span>
 						</>
 					)}
-				</div>
+				</PreviewButton>
 
 				<MediaPreviewModal
 					isOpen={previewOpen}
@@ -247,16 +236,15 @@ export function MediaColumnComponent({ column, record }: ColumnProps) {
 	if (mediaType === 'audio') {
 		return (
 			<>
-				<div
-					className={`${getContainerClasses()} bg-linear-to-br from-blue-600 to-purple-600`}
-					style={dimensions}
-					onClick={handleClick}>
+				<PreviewButton
+					{...buttonProps}
+					className={`${getContainerClasses()} bg-linear-to-br from-blue-600 to-purple-600`}>
 					<Icon name={placeholderIcon} size={24} className="text-white" />
 					{/* Play indicator */}
-					<div className="absolute bottom-1 right-1 w-4 h-4 flex items-center justify-center bg-white/90 rounded-full">
+					<span className="absolute bottom-1 right-1 w-4 h-4 flex items-center justify-center bg-white/90 rounded-full">
 						<Icon name="Play" size={10} className="text-gray-800 ml-0.5" />
-					</div>
-				</div>
+					</span>
+				</PreviewButton>
 
 				<MediaPreviewModal
 					isOpen={previewOpen}
@@ -275,13 +263,9 @@ export function MediaColumnComponent({ column, record }: ColumnProps) {
 	// Render single image
 	return (
 		<>
-			<img
-				src={mediaUrl}
-				alt=""
-				className={`object-cover ${getContainerClasses()}`}
-				style={dimensions}
-				onClick={handleClick}
-			/>
+			<PreviewButton {...buttonProps} className={getContainerClasses()}>
+				<img src={mediaUrl} alt="" className="h-full w-full object-cover" />
+			</PreviewButton>
 			<MediaPreviewModal
 				isOpen={previewOpen}
 				onClose={() => setPreviewOpen(false)}

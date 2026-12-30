@@ -13,10 +13,13 @@ export interface ViewFieldWrapperProps {
  */
 export function ViewFieldWrapper({ label, children, className }: ViewFieldWrapperProps) {
 	return (
-		<div className={cn('grid grid-cols-3 gap-4 pb-2', className)}>
-			{label && <div className="font-medium text-fg-secondary">{label}:</div>}
-			<div className={cn('text-fg', label ? 'col-span-2' : 'col-span-3')}>
-				{children || <span className="text-fg-secondary">-</span>}
+		// Side by side only where there is room: not on a phone, nor in a narrow column of a group
+		<div className={cn('@container pb-2', className)}>
+			<div className="grid grid-cols-1 gap-x-4 gap-y-0.5 @sm:grid-cols-3">
+				{label && <div className="min-w-0 break-words font-medium text-fg-secondary">{label}:</div>}
+				<div className={cn('min-w-0 text-fg', label ? '@sm:col-span-2' : '@sm:col-span-3')}>
+					{children || <span className="text-fg-secondary">-</span>}
+				</div>
 			</div>
 		</div>
 	);

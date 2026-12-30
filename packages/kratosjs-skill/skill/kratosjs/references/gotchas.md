@@ -88,7 +88,7 @@ Relation create needs no FK field in the child form (v4): the server sets `forei
 
 ## 4. Deeplink id must be a non-empty string
 
-`deeplink({ resource, id })` routes to the list when `id` resolves to a falsy value. Coerce and guard: `id: (_, row) => String(row.brand?.id ?? '')`. A falsy id is the usual cause of "clicking the cell goes to the list, not the record."
+`deeplink({ resource, id })` routes to the list when `id` resolves to a falsy value. Use `idField: 'brand.id'` (5.6+: an empty one is plain text), or coerce and guard: `id: (_, row) => String(row.brand?.id ?? '')`. A falsy id is the usual cause of "clicking the cell goes to the list, not the record."
 
 ## 5. After-delete hooks only get ids
 

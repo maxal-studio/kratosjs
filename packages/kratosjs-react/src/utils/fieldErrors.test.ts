@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FieldErrors } from 'react-hook-form';
-import { getFieldError } from './fieldErrors';
+import { getFieldError, hasErrorIn, listFieldErrors } from './fieldErrors';
 
 describe('getFieldError', () => {
 	it('resolves a flat field error', () => {
@@ -31,5 +31,24 @@ describe('getFieldError', () => {
 	it('is safe with undefined inputs', () => {
 		expect(getFieldError(undefined, 'a')).toBeUndefined();
 		expect(getFieldError({} as FieldErrors, undefined)).toBeUndefined();
+	});
+});
+
+describe('listFieldErrors, hasErrorIn', () => {
+	const errors = {
+		items: Object.assign([undefined, { type: { type: 'required', message: 'x' } }], {
+			root: { type: 'minItems', message: 'more' },
+		}),
+	} as unknown as FieldErrors;
+
+	it('find the error of a list and those of its rows, also of a field named `type`', () => {
+		expect(getFieldError(errors, 'items')?.message).toBe('more');
+		expect(listFieldErrors(errors).map(({ name }) => name)).toEqual(['items.1.type', 'items']);
+	});
+
+	it('look for the fields inside a component', () => {
+		const section = (name: string) => [{ type: 'section', isLayout: true, schema: [{ type: 'repeater', name }] }];
+		expect(hasErrorIn(section('items') as any, errors)).toBe(true);
+		expect(hasErrorIn(section('item') as any, errors)).toBe(false);
 	});
 });

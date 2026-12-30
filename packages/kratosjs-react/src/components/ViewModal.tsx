@@ -12,7 +12,7 @@ import { Slot } from '../slots/Slot';
 import { RelationPanel } from './modals/view/RelationPanel';
 import { RelationTabs, GroupInnerTabs, groupRelations } from './modals/view/RelationTabs';
 import { Spinner } from './ui/Spinner';
-import { ErrorAlert } from './ui/ErrorAlert';
+import { LoadError } from './ui/LoadError';
 import { useConfirm } from './ui/ConfirmDialog';
 import { useToast } from './ui/Toast';
 import { bulkDelete } from '../api/resourceApi';
@@ -45,6 +45,8 @@ interface ViewModalProps {
 	depth?: number;
 	/** Close all modals */
 	onCloseAll?: () => void;
+	/** After the record was deleted or an action changed it: the list behind shows it too */
+	onChanged?: () => void;
 }
 
 export function ViewModal({
@@ -57,6 +59,7 @@ export function ViewModal({
 	formSchema,
 	depth = 0,
 	onCloseAll,
+	onChanged,
 }: ViewModalProps) {
 	const navigate = useNavigate();
 	const confirm = useConfirm();
@@ -133,6 +136,7 @@ export function ViewModal({
 		try {
 			await bulkDelete(apiBaseUrl!, resourceSlug, [recordId]);
 			toast.success(translate('core:toast.deleted'));
+			onChanged?.();
 			onClose();
 		} catch (error: any) {
 			toast.error(error.message || translate('core:toast.delete_failed'));
@@ -159,6 +163,8 @@ export function ViewModal({
 				message:
 					action.modalDescription ||
 					translate('core:confirm.action_generic', { action: action.label.toLowerCase() }),
+				confirmLabel: action.label,
+				danger: action.color === 'danger',
 			});
 			if (!confirmed) return;
 		}
@@ -177,6 +183,7 @@ export function ViewModal({
 					toast.success(result.message);
 				}
 				view.refreshRecord();
+				onChanged?.();
 			} else {
 				toast.error(result.message || translate('core:form.action_failed'));
 			}
@@ -199,6 +206,8 @@ export function ViewModal({
 		<RelationPanel
 			relation={relation}
 			schema={view.relationSchemas[relation.name]}
+			error={view.relationErrors[relation.name]}
+			onRetry={view.reloadRelations}
 			apiBaseUrl={apiBaseUrl}
 			parentResourceSlug={resourceSlug}
 			parentRecordId={recordId}
@@ -229,7 +238,7 @@ export function ViewModal({
 
 					{view.error && (
 						<div className="p-6">
-							<ErrorAlert message={view.error} />
+							<LoadError message={view.error} onRetry={view.refreshRecord} />
 						</div>
 					)}
 
@@ -245,6 +254,12 @@ export function ViewModal({
 								resourceSlug={resourceSlug}
 								record={view.recordData}
 							/>
+
+							{view.relationsError && (
+								<div className="px-6 pt-4">
+									<LoadError message={view.relationsError} onRetry={view.reloadRelations} />
+								</div>
+							)}
 
 							{view.relations.length > 0 && (
 								<RelationTabs
@@ -347,7 +362,10 @@ export function ViewModal({
 					modalDescription={actionFormModal.modalDescription}
 					apiBaseUrl={apiBaseUrl || ''}
 					resourceSlug={resourceSlug}
-					onSuccess={() => view.refreshRecord()}
+					onSuccess={() => {
+						view.refreshRecord();
+						onChanged?.();
+					}}
 					depth={depth + 1}
 					onCloseAll={onCloseAll}
 				/>

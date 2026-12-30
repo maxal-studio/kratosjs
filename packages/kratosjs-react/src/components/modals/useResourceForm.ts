@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
-import { ApiError } from '../../api/http';
 import { createRecord, getRecord, updateRecord, RecordEnvelope } from '../../api/resourceApi';
 import { executeAction, executeBulkAction } from '../../api/actionsApi';
-import { handleRedirect } from '../../utils/redirectHandler';
+import { handleRedirect, isExternalRedirect } from '../../utils/redirectHandler';
 import { useConfirm } from '../ui/ConfirmDialog';
 import { useToast } from '../ui/Toast';
 import { usePanelMetadata } from '../../contexts/PanelMetadataContext';
@@ -42,8 +42,14 @@ export interface ResourceFormApi {
 	setError: (error: string | null) => void;
 	/** True while fetching the record in edit mode */
 	loading: boolean;
+	/** Why the record could not be fetched: there is nothing to edit then */
+	loadError: string | null;
+	reload: () => void;
 	recordData: Record<string, any>;
+	/** Submits; a failure is in `error` */
 	handleSubmit: (formData: any) => Promise<void>;
+	/** Submits and rejects when it fails or is cancelled, for a `FormRenderer`: it marks the field an error is about */
+	submitForm: (formData: any) => Promise<void>;
 }
 
 /**
@@ -80,6 +86,8 @@ export function useResourceForm(options: UseResourceFormOptions): ResourceFormAp
 
 	const [error, setError] = useState<string | null>(null);
 	const [loading, setLoading] = useState(mode === 'edit');
+	const [loadError, setLoadError] = useState<string | null>(null);
+	const [attempt, setAttempt] = useState(0);
 	const [recordData, setRecordData] = useState<Record<string, any>>({});
 	const [recordTitle, setRecordTitle] = useState<string | undefined>(undefined);
 
@@ -117,14 +125,14 @@ export function useResourceForm(options: UseResourceFormOptions): ResourceFormAp
 		let cancelled = false;
 		const fetchRecord = async () => {
 			setLoading(true);
-			setError(null);
+			setLoadError(null);
 			try {
 				const result = await getRecord(apiBaseUrl, resourceSlug, recordId);
 				if (cancelled) return;
 				setRecordData(result.data || {});
 				setRecordTitle(result.metadata?.recordTitle);
 			} catch (err: any) {
-				if (!cancelled) setError(err.message);
+				if (!cancelled) setLoadError(err.message || translate('core:error.load_record'));
 			} finally {
 				if (!cancelled) setLoading(false);
 			}
@@ -134,9 +142,22 @@ export function useResourceForm(options: UseResourceFormOptions): ResourceFormAp
 		return () => {
 			cancelled = true;
 		};
-	}, [mode, isOpen, recordId, apiBaseUrl, resourceSlug]);
+	}, [mode, isOpen, recordId, apiBaseUrl, resourceSlug, attempt]);
 
-	const handleSubmit = async (formData: any) => {
+	/** Follow the redirect of an answer and close the form; false when there is none. */
+	const follow = (...answers: any[]): boolean => {
+		const external = answers.find(isExternalRedirect);
+		if (external) {
+			// The saved form goes first: the browser would ask about its input when the page is left
+			flushSync(onClose);
+			return handleRedirect(external, navigate);
+		}
+		if (!answers.some(answer => handleRedirect(answer, navigate))) return false;
+		onClose();
+		return true;
+	};
+
+	const submitForm = async (formData: any) => {
 		setError(null);
 		const payload = transformPayload ? transformPayload(formData) : formData;
 
@@ -147,10 +168,14 @@ export function useResourceForm(options: UseResourceFormOptions): ResourceFormAp
 					message:
 						modalDescription ||
 						(isBulk
-							? translate('core:form.confirm_bulk', { action: actionName, count: recordIds.length })
-							: translate('core:confirm.action_single', { action: actionName })),
+							? translate('core:form.confirm_bulk', {
+									action: actionLabel || actionName,
+									count: recordIds.length,
+								})
+							: translate('core:confirm.action_single', { action: actionLabel || actionName })),
 				});
-				if (!confirmed) return;
+				// (not a failure, but nothing was saved either: the form keeps its changes)
+				if (!confirmed) throw new DOMException('Cancelled', 'AbortError');
 			}
 
 			try {
@@ -163,10 +188,7 @@ export function useResourceForm(options: UseResourceFormOptions): ResourceFormAp
 					throw new Error(result.message || translate('core:form.action_failed'));
 				}
 
-				if (handleRedirect(result, navigate) || (result.data && handleRedirect(result.data, navigate))) {
-					onClose();
-					return;
-				}
+				if (follow(result, result.data)) return;
 
 				if (result.message) {
 					toast.success(result.message);
@@ -175,6 +197,7 @@ export function useResourceForm(options: UseResourceFormOptions): ResourceFormAp
 				onClose();
 			} catch (err: any) {
 				setError(err.message || translate('core:form.action_failed'));
+				throw err; // (the form marks the field it is about)
 			}
 			return;
 		}
@@ -186,23 +209,33 @@ export function useResourceForm(options: UseResourceFormOptions): ResourceFormAp
 					? await createRecord(apiBaseUrl, resourceSlug, payload)
 					: await updateRecord(apiBaseUrl, resourceSlug, recordId, payload);
 
-			if (handleRedirect(result, navigate) || handleRedirect(result.data, navigate)) {
-				onClose();
-				return;
-			}
+			if (follow(result, result.data)) return;
 
 			if (result.metadata?.recordTitle) {
 				setRecordTitle(result.metadata.recordTitle);
 			}
 
+			toast.success(translate(mode === 'create' ? 'core:toast.created' : 'core:toast.saved'));
 			onSuccess?.(result.data ?? result);
 			onClose();
 		} catch (err: any) {
 			const fallback =
 				mode === 'create' ? translate('core:form.create_failed') : translate('core:form.update_failed');
-			setError(err instanceof ApiError ? err.message : err.message || fallback);
+			setError(err.message || fallback);
+			throw err;
 		}
 	};
 
-	return { modalTitle, error, setError, loading, recordData, handleSubmit };
+	return {
+		modalTitle,
+		error,
+		setError,
+		loading,
+		loadError,
+		reload: () => setAttempt(count => count + 1),
+		recordData,
+		submitForm,
+		// (`error` tells about a failure)
+		handleSubmit: formData => submitForm(formData).catch(() => {}),
+	};
 }

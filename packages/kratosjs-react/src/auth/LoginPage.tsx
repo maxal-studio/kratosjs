@@ -105,7 +105,7 @@ function ChallengeStep({ challenge }: { challenge: PendingChallenge }) {
 	if (!ChallengeComponent) {
 		return (
 			<div className="space-y-4">
-				<ErrorAlert message={`No UI is registered for challenge type "${challenge.type}".`} />
+				<ErrorAlert message={t('core:error.challenge_unsupported', { type: challenge.type })} />
 				<Button
 					type="button"
 					variant="ghost"
@@ -373,7 +373,7 @@ export function LoginPage({ apiBaseUrl, onSuccess }: LoginPageProps) {
 		return (
 			<div className="flex min-h-screen items-center justify-center bg-base px-6">
 				<div className="text-center">
-					<Spinner size="lg" className="mx-auto text-accent" />
+					<Spinner size="lg" className="mx-auto text-accent-text" />
 					<p className="mt-4 text-sm text-fg-secondary">{translate('core:auth.preparing')}</p>
 				</div>
 			</div>
@@ -394,7 +394,7 @@ export function LoginPage({ apiBaseUrl, onSuccess }: LoginPageProps) {
 				title={darkMode ? t('core:panel.toggle_light') : t('core:panel.toggle_dark')}
 				onClick={() => setDarkMode(!darkMode)}
 				className="absolute right-4 top-4 z-10 sm:right-6 sm:top-6">
-				{darkMode ? <Sun className="h-4 w-4 text-warning" /> : <Moon className="h-4 w-4" />}
+				{darkMode ? <Sun className="h-4 w-4 text-warning-text" /> : <Moon className="h-4 w-4" />}
 			</IconButton>
 
 			<div className="relative w-full max-w-[420px]">
@@ -439,7 +439,7 @@ export function LoginPage({ apiBaseUrl, onSuccess }: LoginPageProps) {
 						<div className="space-y-4">
 							<ProviderButton provider={activeProvider} onSelect={handleProviderSelect} />
 							<p className="text-center text-xs text-fg-muted">
-								You will be redirected to {activeProvider.label} to complete sign in.
+								{t('core:auth.redirect_notice', { provider: activeProvider.label })}
 							</p>
 						</div>
 					)}

@@ -63,6 +63,12 @@ export abstract class Page {
 	static navigationSort?: number;
 
 	/**
+	 * Extra words the search at the top of the admin finds this entry by, besides its label
+	 * and group: what people may call it. A getter is read for each request, so `t()` works.
+	 */
+	static navigationKeywords?: string[];
+
+	/**
 	 * Hide from navigation
 	 */
 	static hidden?: boolean;

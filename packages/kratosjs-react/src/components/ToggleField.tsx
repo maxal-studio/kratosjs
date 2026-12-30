@@ -1,12 +1,13 @@
 import React from 'react';
 import { useFormContext, useWatch } from 'react-hook-form';
 import { getFieldError } from '../utils/fieldErrors';
-import { useFieldId } from '../hooks/useFieldId';
+import { useFieldA11y } from '../hooks/useFieldA11y';
 import { FieldProps } from '../types';
 import { useValidation } from '../hooks/useValidation';
+import { lockedRules } from '../utils/lockedRules';
 import { cn } from '../utils/classNames';
 import { Icon } from './utils/Icon';
-import { HintDisplay } from './utils/HintDisplay';
+import { FieldMessages } from './utils/FieldMessages';
 import { ViewFieldWrapper } from './utils/ViewFieldWrapper';
 import { formatBoolean } from '../utils/formatValue';
 
@@ -15,15 +16,14 @@ import { formatBoolean } from '../utils/formatValue';
  * Renders a toggle switch with custom colors
  */
 export function ToggleField(props: FieldProps) {
-	const inputId = useFieldId(props.name);
 	// View mode: render formatted display
 	if (props.mode === 'view') {
 		const value = props.value;
 		const displayValue = formatBoolean(value);
 		const isChecked = Boolean(value);
 
-		const onColor = 'text-green-600';
-		const offColor = 'text-red-600';
+		const onColor = 'text-success-text';
+		const offColor = 'text-danger-text';
 
 		return (
 			<ViewFieldWrapper label={props.label}>
@@ -43,6 +43,12 @@ export function ToggleField(props: FieldProps) {
 	const validation = useValidation(props.validation?.rules || [], props.operation, props.name);
 	const error = getFieldError(errors, props.name);
 	const hasError = !!error;
+	const locked = props.disabled || props.readOnly;
+	const a11y = useFieldA11y(props.name, {
+		error,
+		required: validation.required,
+		described: props.helperText || props.hint,
+	});
 
 	// Watch the toggle state
 	const isChecked = useWatch({ control, name: props.name, defaultValue: props.default || false });
@@ -67,37 +73,43 @@ export function ToggleField(props: FieldProps) {
 	};
 
 	const onColor = resolveTrackColor(props.onColor, 'bg-accent');
-	const offColor = resolveTrackColor(props.offColor, 'bg-gray-200 dark:bg-gray-700');
+	const offColor = resolveTrackColor(props.offColor, 'bg-input-border');
 
 	return (
 		<div className="mb-4">
-			<div className="flex items-center justify-between">
+			<div className="relative flex items-center justify-between">
 				<div className="flex-1">
 					{props.label && (
-						<label htmlFor={inputId} className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+						<label {...a11y.label} className="block text-sm font-medium text-fg-secondary">
 							{props.label}
-							{validation.required && <span className="text-red-500 dark:text-red-400 ml-1">*</span>}
+							{validation.required && (
+								<span className="text-danger-text ml-1" aria-hidden="true">
+									*
+								</span>
+							)}
 						</label>
 					)}
 				</div>
 
-				<button
-					type="button"
+				{/* The switch for the keyboard and screen readers; the label after it is what is seen */}
+				<input
+					{...a11y.control}
+					aria-label={props.label ? undefined : props.name}
+					type="checkbox"
 					role="switch"
-					aria-checked={isChecked}
-					disabled={props.disabled}
-					onClick={() => {
-						const checkbox = document.getElementById(inputId!) as HTMLInputElement;
-						if (checkbox) {
-							checkbox.click();
-						}
-					}}
+					{...register(props.name, locked ? lockedRules(validation) : validation)}
+					disabled={locked}
+					className="peer sr-only"
+				/>
+				<label
+					htmlFor={a11y.control.id}
 					className={cn(
-						'relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent',
+						'relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent',
 						'transition-colors duration-200 ease-in-out',
-						'focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 dark:focus:ring-offset-gray-900',
+						'peer-focus-visible:ring-2 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-surface',
+						hasError ? 'ring-2 ring-danger peer-focus-visible:ring-danger' : 'peer-focus-visible:ring-ring',
 						...(isChecked ? onColor : offColor),
-						props.disabled && 'opacity-60 cursor-not-allowed',
+						locked ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer',
 					)}>
 					<span
 						className={cn(
@@ -107,20 +119,13 @@ export function ToggleField(props: FieldProps) {
 						)}>
 						{props.onIcon && isChecked && <Icon name={props.onIcon} size={12} className="text-green-600" />}
 						{props.offIcon && !isChecked && (
-							<Icon name={props.offIcon} size={12} className="text-gray-400" />
+							<Icon name={props.offIcon} size={12} className="text-gray-500" />
 						)}
 					</span>
-				</button>
-
-				{/* Hidden checkbox for form integration */}
-				<input id={inputId} type="checkbox" {...register(props.name, validation)} className="sr-only" />
+				</label>
 			</div>
 
-			{hasError && <p className="mt-1 text-sm text-red-600 dark:text-red-400">{error?.message as string}</p>}
-
-			{props.helperText && <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">{props.helperText}</p>}
-
-			{!hasError && <HintDisplay hint={props.hint} hintIcon={props.hintIcon} hintColor={props.hintColor} />}
+			<FieldMessages {...props} {...a11y.messages} error={error} />
 		</div>
 	);
 }

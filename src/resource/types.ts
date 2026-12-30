@@ -111,6 +111,12 @@ export interface QueryParams {
 export interface RelationQueryParams extends QueryParams {
 	/** The ID of the parent record */
 	parentId: any;
+	/**
+	 * What the related records hold in `relation.foreignKey` for this parent, when that is not its
+	 * id (the relation's `localKey` is another property). `null`: the parent has no such value, and
+	 * so no related records.
+	 */
+	parentValue?: unknown;
 	/** The relation configuration */
 	relation: SerializedRelation;
 }
@@ -207,9 +213,20 @@ export interface RelationConfig {
 	};
 
 	// Relation keys
-	localKey: string; // e.g., '_id' on User
+	localKey: string; // the parent's property the foreign key holds, e.g. '_id' or 'code' on User
 	foreignKey: string; // e.g., 'userId' on Post
 	relatedKey?: string; // e.g., '_id' on Post (optional, defaults to '_id')
+
+	/**
+	 * Only show the related records here: no Add, no edit or delete buttons, no editable cells, and
+	 * the server refuses to add one through this relation. What a user may do in the related
+	 * resource itself stays as it is.
+	 */
+	readOnly?: boolean;
+	/** `false`: the related table's header actions are not shown here. */
+	headerActions?: boolean;
+	/** The tab of the related table it opens on, by its key; `null` for "All" (default: the table's own) */
+	tab?: string | null;
 }
 
 /**
@@ -233,6 +250,10 @@ export interface SerializedRelation {
 	localKey: string;
 	foreignKey: string;
 	relatedKey: string;
+
+	readOnly?: boolean;
+	headerActions?: boolean;
+	tab?: string | null;
 }
 
 /**

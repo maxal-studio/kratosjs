@@ -1,58 +1,16 @@
 import React, { useState } from 'react';
 import { ColumnProps } from './TextColumnComponent';
 import { formatValue } from '../../utils/tableFormatters';
+import { cn } from '../../utils/classNames';
 import { getColumnMediaDimensions } from '../../utils/columnMediaDimensions';
-import { Icon } from '../utils/Icon';
+import { MediaPreviewModal } from '../utils/MediaPreviewModal';
+import { PreviewButton } from './PreviewButton';
+import { cellNameOf } from '../../table/rowKey';
 import { DeeplinkWrapper } from './DeeplinkWrapper';
 import { translate } from '../../i18n/activeLocale';
 import { openInNewTab } from '../../utils/openExternal';
 
-interface ImagePreviewModalProps {
-	isOpen: boolean;
-	onClose: () => void;
-	imageUrl: string;
-	title?: string;
-}
-
-function ImagePreviewModal({ isOpen, onClose, imageUrl, title }: ImagePreviewModalProps) {
-	if (!isOpen) return null;
-
-	return (
-		<div
-			className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm"
-			onClick={onClose}>
-			<div
-				className="relative max-w-4xl max-h-[90vh] p-2 bg-surface rounded-lg shadow-2xl"
-				onClick={e => e.stopPropagation()}>
-				{/* Header */}
-				{title && (
-					<div className="px-4 py-2 border-b border-border">
-						<h3 className="text-lg font-semibold text-fg">{title}</h3>
-					</div>
-				)}
-
-				{/* Close button */}
-				<button
-					onClick={onClose}
-					className="absolute top-2 right-2 p-2 rounded-full bg-hover hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors z-10"
-					title={translate('core:modal.close')}>
-					<Icon name="X" size={20} className="text-fg" />
-				</button>
-
-				{/* Image */}
-				<div className="p-4">
-					<img
-						src={imageUrl}
-						alt={title || translate('core:common.preview')}
-						className="max-w-full max-h-[80vh] object-contain rounded"
-					/>
-				</div>
-			</div>
-		</div>
-	);
-}
-
-export function ImageColumnComponent({ column, record }: ColumnProps) {
+export function ImageColumnComponent({ column, record, rowName }: ColumnProps) {
 	const [previewOpen, setPreviewOpen] = useState(false);
 	const [previewUrl, setPreviewUrl] = useState<string>('');
 
@@ -88,35 +46,7 @@ export function ImageColumnComponent({ column, record }: ColumnProps) {
 		return <span className="text-fg-secondary">{translate('core:file.no_image')}</span>;
 	}
 
-	const getImageClasses = (circular: boolean) => {
-		if (circular) {
-			return 'h-full w-full object-cover';
-		}
-
-		const classes = ['object-cover'];
-
-		if (column.square) {
-			classes.push('rounded-none');
-		} else {
-			classes.push('rounded');
-		}
-
-		if (column.clickable || hasDeeplink) {
-			classes.push('cursor-pointer hover:opacity-80 transition-opacity');
-		}
-
-		return classes.join(' ');
-	};
-
-	const handleImageClick = (url: string) => {
-		// If there's a deeplink, don't handle the click here - DeeplinkWrapper will handle it
-		if (hasDeeplink) {
-			return;
-		}
-
-		// Fall back to existing clickable behavior
-		if (!column.clickable) return;
-
+	const openImage = (url: string) => {
 		if (column.clickAction === 'link') {
 			openInNewTab(url);
 		} else {
@@ -128,41 +58,54 @@ export function ImageColumnComponent({ column, record }: ColumnProps) {
 
 	const dimensions = getColumnMediaDimensions(column, 40);
 	const isCircular = !!column.circular;
+	const shape = isCircular ? 'rounded-full' : column.square ? 'rounded-none' : 'rounded';
 
 	// Render single image helper
-	const renderImage = (url: string, fullUrl: string = url, extraClasses: string = '') => {
-		const interactive = column.clickable || hasDeeplink;
-
-		const imgElement = isCircular ? (
-			<span
-				className={`inline-flex shrink-0 overflow-hidden rounded-full ${interactive ? 'cursor-pointer hover:opacity-80 transition-opacity' : ''} ${extraClasses}`.trim()}
-				style={dimensions}
-				onClick={() => handleImageClick(fullUrl)}>
-				<img src={url} alt="" loading="lazy" decoding="async" className={getImageClasses(true)} />
-			</span>
-		) : (
-			<img
-				src={url}
-				alt=""
-				loading="lazy"
-				decoding="async"
-				className={`${getImageClasses(false)} ${extraClasses}`.trim()}
-				style={dimensions}
-				onClick={() => handleImageClick(fullUrl)}
-			/>
+	const renderImage = (url: string, fullUrl: string = url, extraClasses: string = '', number?: number) => {
+		const name = cellNameOf(column, rowName) + (number ? ` ${number}` : '');
+		const image = (
+			<PreviewButton
+				name={name}
+				// A deeplink handles the click itself
+				onClick={column.clickable && !hasDeeplink ? () => openImage(fullUrl) : undefined}
+				className={cn('inline-flex shrink-0 overflow-hidden align-middle', shape, extraClasses)}
+				style={dimensions}>
+				<img
+					src={url}
+					// The only content of a deeplink: its name
+					alt={hasDeeplink ? name : ''}
+					loading="lazy"
+					decoding="async"
+					className="h-full w-full object-cover"
+				/>
+			</PreviewButton>
 		);
 
 		// Wrap in deeplink if exists
 		if (hasDeeplink) {
 			return (
-				<DeeplinkWrapper column={column} record={record} value={value} className="inline-block">
-					{imgElement}
+				<DeeplinkWrapper
+					column={column}
+					record={record}
+					value={value}
+					className="inline-block transition-opacity hover:opacity-80">
+					{image}
 				</DeeplinkWrapper>
 			);
 		}
 
-		return imgElement;
+		return image;
 	};
+
+	const preview = (
+		<MediaPreviewModal
+			isOpen={previewOpen}
+			onClose={() => setPreviewOpen(false)}
+			mediaUrl={previewUrl}
+			mediaType="image"
+			title={column.previewTitle as string | undefined}
+		/>
+	);
 
 	// Handle arrays (stacked images)
 	if (Array.isArray(imageUrl)) {
@@ -174,7 +117,7 @@ export function ImageColumnComponent({ column, record }: ColumnProps) {
 					<div className="flex -space-x-2">
 						{images.map((url, idx) => (
 							<React.Fragment key={idx}>
-								{renderImage(url, fullUrls?.[idx], 'ring-2 ring-white dark:ring-gray-800')}
+								{renderImage(url, fullUrls?.[idx], 'ring-2 ring-surface', idx + 1)}
 							</React.Fragment>
 						))}
 						{column.limit && imageUrl.length > column.limit && (
@@ -185,12 +128,7 @@ export function ImageColumnComponent({ column, record }: ColumnProps) {
 							</div>
 						)}
 					</div>
-					<ImagePreviewModal
-						isOpen={previewOpen}
-						onClose={() => setPreviewOpen(false)}
-						imageUrl={previewUrl}
-						title={column.previewTitle as string | undefined}
-					/>
+					{preview}
 				</>
 			);
 		}
@@ -199,15 +137,10 @@ export function ImageColumnComponent({ column, record }: ColumnProps) {
 			<>
 				<div className="flex gap-2">
 					{images.map((url, idx) => (
-						<React.Fragment key={idx}>{renderImage(url, fullUrls?.[idx])}</React.Fragment>
+						<React.Fragment key={idx}>{renderImage(url, fullUrls?.[idx], '', idx + 1)}</React.Fragment>
 					))}
 				</div>
-				<ImagePreviewModal
-					isOpen={previewOpen}
-					onClose={() => setPreviewOpen(false)}
-					imageUrl={previewUrl}
-					title={column.previewTitle as string | undefined}
-				/>
+				{preview}
 			</>
 		);
 	}
@@ -215,12 +148,7 @@ export function ImageColumnComponent({ column, record }: ColumnProps) {
 	return (
 		<>
 			{renderImage(imageUrl, fullUrls as string)}
-			<ImagePreviewModal
-				isOpen={previewOpen}
-				onClose={() => setPreviewOpen(false)}
-				imageUrl={previewUrl}
-				title={column.previewTitle as string | undefined}
-			/>
+			{preview}
 		</>
 	);
 }

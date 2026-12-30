@@ -18,9 +18,9 @@ export function HintDisplay({ hint, hintIcon, hintColor }: HintDisplayProps) {
 	return (
 		<div className="mt-1 flex items-center gap-1.5">
 			{hintIcon && (
-				<Icon name={hintIcon} size={14} className={cn('mt-0.5 shrink-0', hintColor || 'text-accent')} />
+				<Icon name={hintIcon} size={14} className={cn('mt-0.5 shrink-0', hintColor || 'text-accent-text')} />
 			)}
-			<p className={cn('text-sm', hintColor || 'text-accent')}>{hint}</p>
+			<p className={cn('text-sm', hintColor || 'text-accent-text')}>{hint}</p>
 		</div>
 	);
 }

@@ -50,6 +50,7 @@ function getThemeColors() {
 			grid: 'rgba(148, 163, 184, 0.2)',
 			tick: 'rgba(148, 163, 184, 0.85)',
 			tooltipBg: 'rgba(15, 23, 42, 0.92)',
+			surface: '#ffffff',
 			palette: defaultPalette,
 			paletteSoft: defaultPaletteSoft,
 		};
@@ -82,6 +83,7 @@ function getThemeColors() {
 		grid: fgMuted,
 		tick: fgMuted,
 		tooltipBg: surface,
+		surface,
 		palette,
 		paletteSoft,
 	};
@@ -92,23 +94,48 @@ function colorForIndex(theme: ReturnType<typeof getThemeColors>, index: number, 
 	return colors[index % colors.length] ?? colors[0];
 }
 
-/** Prefer stable semantic colors for common labels (e.g. admin/editor roles). */
-function colorForLabel(theme: ReturnType<typeof getThemeColors>, label: string, index: number, soft = false): string {
-	const semanticIndex: Record<string, number> = {
-		admin: 3,
-		editor: 0,
-		active: 1,
-		inactive: 4,
-		published: 1,
-		draft: 4,
-	};
-	const mapped = semanticIndex[label.toLowerCase()];
-	return colorForIndex(theme, mapped ?? index, soft);
+/** Common labels (e.g. admin/editor roles) have the same colour in every chart. */
+const SEMANTIC_COLORS = new Map([
+	['admin', 3],
+	['editor', 0],
+	['active', 1],
+	['inactive', 4],
+	['published', 1],
+	['draft', 4],
+]);
+
+/** The palette index of each label. No two labels share a colour while unused ones are left. */
+export function colorIndexes(labels: string[], paletteSize: number): number[] {
+	const used = new Set<number>();
+	const indexes = labels.map(label => {
+		const semantic = SEMANTIC_COLORS.get(String(label).toLowerCase());
+		if (semantic === undefined || used.has(semantic)) return undefined;
+		used.add(semantic);
+		return semantic;
+	});
+	return indexes.map((index, position) => {
+		if (index !== undefined) return index;
+		for (let next = 0; next < paletteSize; next++) {
+			if (used.has(next)) continue;
+			used.add(next);
+			return next;
+		}
+		return position % paletteSize;
+	});
 }
 
 export function ChartWidget({ widget, data }: ChartWidgetProps) {
 	const theme = useMemo(() => getThemeColors(), []);
 	const showLegend = widget.showLegend ?? false;
+
+	const colors = useMemo(
+		() =>
+			colorIndexes(
+				(data ?? []).map(item => item.label),
+				theme.palette.length,
+			),
+		[data, theme],
+	);
 
 	const legendItems = useMemo<ChartLegendItem[]>(() => {
 		if (!data || data.length === 0) {
@@ -119,10 +146,7 @@ export function ChartWidget({ widget, data }: ChartWidgetProps) {
 			return [{ label: widget.label || translate('core:widget.data_label'), color: theme.accent }];
 		}
 
-		return data.map((item, index) => ({
-			label: item.label,
-			color: colorForLabel(theme, item.label, index),
-		}));
+		return data.map((item, index) => ({ label: item.label, color: colorForIndex(theme, colors[index]) }));
 	}, [data, widget.chartType, widget.label, theme]);
 
 	const chartData = useMemo(() => {
@@ -136,9 +160,10 @@ export function ChartWidget({ widget, data }: ChartWidgetProps) {
 				datasets: [
 					{
 						data: data.map(item => item.value),
-						backgroundColor: data.map((item, index) => colorForLabel(theme, item.label, index)),
-						borderColor: 'transparent',
-						borderWidth: 0,
+						backgroundColor: colors.map(index => colorForIndex(theme, index)),
+						// (parts of the same colour stay apart)
+						borderColor: theme.surface,
+						borderWidth: 2,
 					},
 				],
 			};
@@ -151,8 +176,8 @@ export function ChartWidget({ widget, data }: ChartWidgetProps) {
 					{
 						label: widget.label || translate('core:widget.data_label'),
 						data: data.map(item => item.value),
-						backgroundColor: data.map((item, index) => colorForLabel(theme, item.label, index, true)),
-						borderColor: data.map((item, index) => colorForLabel(theme, item.label, index)),
+						backgroundColor: colors.map(index => colorForIndex(theme, index, true)),
+						borderColor: colors.map(index => colorForIndex(theme, index)),
 						borderWidth: 2,
 						borderRadius: 6,
 					},
@@ -177,7 +202,7 @@ export function ChartWidget({ widget, data }: ChartWidgetProps) {
 				},
 			],
 		};
-	}, [data, widget.label, widget.chartType, theme]);
+	}, [data, widget.label, widget.chartType, theme, colors]);
 
 	const options: ChartOptions<'line' | 'bar' | 'pie'> = useMemo(() => {
 		if (widget.chartType === 'pie') {

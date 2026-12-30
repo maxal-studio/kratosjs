@@ -48,6 +48,37 @@ export abstract class DataAdapter {
 		return 'id';
 	}
 
+	/** Whether this is a name of the records' primary key (`id` and `_id` always are). */
+	isPrimaryKey(name: string): boolean {
+		return name === 'id' || name === '_id' || name === this.getPrimaryKeyName();
+	}
+
+	/** Whether the records have this property; false also when the adapter cannot tell. */
+	hasProperty(_name: string): boolean {
+		return false;
+	}
+
+	/**
+	 * The stored value of one property of a record, of a relation its key; undefined when there is
+	 * no such property, or when the adapter cannot tell (the record as read is used then).
+	 */
+	async readProperty(_id: any, _name: string): Promise<unknown> {
+		return undefined;
+	}
+
+	/** Whether a list's rows can hold this property; undefined when the adapter cannot tell. */
+	isLoadedInLists(_name: string): boolean | undefined {
+		return undefined;
+	}
+
+	/**
+	 * When `path` (`game`, `sale.game`) is a relation to one record: the names its key goes by,
+	 * the primary key's own first. Undefined for anything else, or when the adapter cannot tell.
+	 */
+	relationKeyNames(_path: string): string[] | undefined {
+		return undefined;
+	}
+
 	/** Whether several properties make up the primary key: `getPrimaryKeyName()` is only the first then. */
 	hasCompositeKey(): boolean {
 		return false;

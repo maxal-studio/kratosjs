@@ -61,11 +61,15 @@ DateTimePicker.make('publishedAt').format('YYYY-MM-DD').displayFormat('MM/DD/YYY
 
 ## Timezone
 
-Set the timezone:
+When the property is a `Date`, the field holds a moment. It is shown and typed in the user's own timezone, and stored as that
+moment, so users in several countries see the right time. To show and take the time of one place instead, whoever looks at it:
 
 ```typescript
 DateTimePicker.make('publishedAt').timezone('America/New_York');
 ```
+
+Say so in the label or with `.hint('New York time')`. A field without a time (`format('YYYY-MM-DD')`) is a day and the same day
+everywhere; one of a text property keeps the text as it was typed.
 
 ## Native Picker
 

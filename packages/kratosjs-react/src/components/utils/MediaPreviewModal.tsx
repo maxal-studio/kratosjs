@@ -1,5 +1,7 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useId, useRef } from 'react';
 import { Icon } from './Icon';
+import { useEscape } from '../../hooks/useEscape';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { translate } from '../../i18n/activeLocale';
 
 export type MediaType = 'image' | 'video' | 'audio';
@@ -27,6 +29,10 @@ export function MediaPreviewModal({
 	loop = false,
 	muted = false,
 }: MediaPreviewModalProps) {
+	const panel = useRef<HTMLDivElement>(null);
+	const titleId = useId();
+	useEscape(isOpen, onClose);
+	useFocusTrap(panel, isOpen);
 	const mediaRef = useRef<HTMLVideoElement | HTMLAudioElement | null>(null);
 
 	useEffect(() => {
@@ -51,21 +57,28 @@ export function MediaPreviewModal({
 			className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm"
 			onClick={onClose}>
 			<div
-				className="relative max-w-4xl w-full mx-4 bg-surface rounded-lg shadow-2xl overflow-hidden"
+				ref={panel}
+				tabIndex={-1}
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby={titleId}
+				className="relative max-w-4xl w-full mx-4 bg-surface rounded-lg shadow-2xl overflow-hidden focus:outline-none"
 				onClick={e => e.stopPropagation()}>
 				{/* Header */}
 				<div className="flex items-center justify-between px-4 py-3 border-b border-border">
-					<h3 className="text-lg font-semibold text-fg">
+					<h3 id={titleId} className="text-lg font-semibold text-fg">
 						{title ||
 							(mediaType === 'video'
-								? 'Video Preview'
+								? translate('core:file.video_preview')
 								: mediaType === 'audio'
-									? 'Audio Player'
-									: 'Image Preview')}
+									? translate('core:file.audio_player')
+									: translate('core:file.image_preview'))}
 					</h3>
 					<button
+						type="button"
 						onClick={onClose}
-						className="p-2 rounded-full bg-hover hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"
+						aria-label={translate('core:modal.close')}
+						className="p-2 rounded-full bg-hover hover:bg-muted transition-colors"
 						title={translate('core:modal.close')}>
 						<Icon name="X" size={20} className="text-fg" />
 					</button>
