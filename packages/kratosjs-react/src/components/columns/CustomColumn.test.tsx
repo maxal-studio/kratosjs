@@ -23,7 +23,6 @@ function renderRow(registry: Record<string, any>) {
 						schema={{ columns: [column] } as any}
 						row={{ rating: 4 }}
 						rowIndex={0}
-						totalRows={1}
 						rowId={1}
 						visibleColumns={[column]}
 						isSelected={false}

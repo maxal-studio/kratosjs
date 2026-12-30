@@ -32,9 +32,12 @@ export class LogResource extends BaseResource {
 	static canCreate = false;
 	static canEdit = false;
 	static canDelete = false;
-	// canView left at its default — records are still viewable
+	// canView left at its default: each record still has its page
 }
 ```
+
+"View" opens [the page of the record](./creating-resources.md#the-page-of-a-record): the fields of the form, or the
+columns of the table for a resource without one.
 
 The `.actions()` array is only for your own custom row actions (below).
 
@@ -48,7 +51,7 @@ import { Action, FormBuilder, Toggle, TextInput } from '@maxal_studio/kratosjs';
 Action.make('verify')
 	.label('Verify')
 	.icon('BadgeCheck')
-	.color('text-green-600')
+	.color('success')
 	.form(
 		FormBuilder.make().schema([
 			Toggle.make('isVerified').label('Is Verified').default(false),
@@ -81,8 +84,15 @@ Action.make('archive').icon('Archive');
 #### Color
 
 ```typescript
-Action.make('archive').color('text-gray-600');
+Action.make('archive').color('gray');
 ```
+
+The colour of the action's text, in menus, on the record's page, above the table and in the bar of a selection: `danger`,
+`warning`, `success`, `primary` or `gray`. These are readable in the light and the dark theme. `danger` also makes the
+button of its confirmation red.
+
+CSS classes work too. They must exist in the built stylesheet (KratosJs's own or your `panel.css`), and be readable in
+both themes: `.color('text-purple-700 dark:text-purple-300')`.
 
 #### Requires Confirmation
 
@@ -115,6 +125,12 @@ Action.make('verify').form(
 		TextInput.make('reason').label('Reason').required(),
 	]),
 );
+```
+
+The button that sends the form has the action's label ("Verify"). `submitLabel()` gives it a text of its own:
+
+```typescript
+Action.make('closePayouts').label('Close payouts…').submitLabel('Close now').form(/* … */);
 ```
 
 #### Per-record visibility: `visible` / `hidden` / `disabled`
@@ -174,7 +190,7 @@ import { BulkAction } from '@maxal_studio/kratosjs';
 BulkAction.make('delete')
 	.label('Delete Selected')
 	.icon('Trash2')
-	.color('text-red-600')
+	.color('danger')
 	.requiresConfirmation()
 	.modalDescription('Are you sure you want to delete the selected records?');
 ```
@@ -360,7 +376,7 @@ static table() {
 			Action.make('verify')
 				.label('Verify')
 				.icon('BadgeCheck')
-				.color('text-green-600')
+				.color('success')
 				.form(
 					FormBuilder.make().schema([
 						Toggle.make('isVerified').label('Is Verified').default(false),
@@ -377,16 +393,16 @@ static table() {
 			BulkAction.make('delete')
 				.label('Delete Selected')
 				.icon('Trash2')
-				.color('text-red-600')
+				.color('danger')
 				.requiresConfirmation(),
 			BulkAction.make('export')
 				.label('Export')
 				.icon('Download')
-				.color('text-green-600'),
+				.color('success'),
 			BulkAction.make('verify')
 				.label('Verify Selected')
 				.icon('BadgeCheck')
-				.color('text-green-600')
+				.color('success')
 				.form(
 					FormBuilder.make().schema([
 						Toggle.make('isVerified').label('Is Verified').default(false),

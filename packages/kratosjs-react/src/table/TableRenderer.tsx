@@ -424,6 +424,7 @@ export function TableRenderer({
 						}}
 						actionName={actions.actionFormModal.actionName}
 						actionLabel={actions.actionFormModal.actionLabel || actions.actionFormModal.actionName}
+						submitLabel={actions.actionFormModal.submitLabel}
 						formSchema={actions.actionFormModal.formSchema}
 						recordIds={actions.actionFormModal.recordIds}
 						isBulk={actions.actionFormModal.isBulk}

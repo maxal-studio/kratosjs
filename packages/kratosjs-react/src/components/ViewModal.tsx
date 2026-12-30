@@ -18,6 +18,8 @@ import { useToast } from './ui/Toast';
 import { bulkDelete } from '../api/resourceApi';
 import { executeAction } from '../api/actionsApi';
 import { handleRedirect } from '../utils/redirectHandler';
+import { isDangerColor } from '../utils/actionColor';
+import { recordPath } from '../utils/modalUrl';
 import { withPanelBase } from '../utils/panelPath';
 import { usePanelMetadata } from '../contexts/PanelMetadataContext';
 import { useResourceModal } from '../contexts/ResourceModalContext';
@@ -83,6 +85,7 @@ export function ViewModal({
 	const [actionFormModal, setActionFormModal] = useState<{
 		actionName: string;
 		actionLabel: string;
+		submitLabel?: string;
 		formSchema: SerializedForm;
 		requiresConfirmation: boolean;
 		modalDescription?: string;
@@ -117,7 +120,7 @@ export function ViewModal({
 
 	const handleCopyUrl = () => {
 		navigator.clipboard
-			.writeText(`${window.location.origin}${withPanelBase(`/${resourceSlug}/${recordId}`)}`)
+			.writeText(`${window.location.origin}${withPanelBase(recordPath(resourceSlug, recordId))}`)
 			.then(() => {
 				setUrlCopied(true);
 				setTimeout(() => setUrlCopied(false), 2000);
@@ -149,6 +152,7 @@ export function ViewModal({
 			setActionFormModal({
 				actionName: action.name,
 				actionLabel: action.label,
+				submitLabel: action.submitLabel,
 				formSchema: action.form,
 				requiresConfirmation: action.requiresConfirmation || false,
 				modalDescription: action.modalDescription,
@@ -164,7 +168,7 @@ export function ViewModal({
 					action.modalDescription ||
 					translate('core:confirm.action_generic', { action: action.label.toLowerCase() }),
 				confirmLabel: action.label,
-				danger: action.color === 'danger',
+				danger: isDangerColor(action.color),
 			});
 			if (!confirmed) return;
 		}
@@ -355,6 +359,7 @@ export function ViewModal({
 					}}
 					actionName={actionFormModal.actionName}
 					actionLabel={actionFormModal.actionLabel}
+					submitLabel={actionFormModal.submitLabel}
 					formSchema={actionFormModal.formSchema}
 					recordIds={[recordId]}
 					isBulk={false}

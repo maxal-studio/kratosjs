@@ -1,15 +1,9 @@
 import { EntityManager, EntityMetadata, EntityName, MikroORM, Utils, raw, wrap } from '@mikro-orm/core';
 import { DataAdapter, type AdapterReadOptions } from './DataAdapter';
+import { explainWriteError, refuseValue, toColumnValue, USE_DEFAULT } from './columnValues';
+import { joinKeyParts, keyPartsOf, readKeyPart, splitKeyParts } from './recordKeys';
 import { NotFoundError } from '../../http/HttpError';
-import {
-	QueryParams,
-	QueryResult,
-	RelationQueryParams,
-	QueryBuilderRule,
-	SearchMode,
-	ValidationError,
-} from '../../resource/types';
-import { formatValidationMessage } from '../../validation/messages';
+import { QueryParams, QueryResult, RelationQueryParams, QueryBuilderRule, SearchMode } from '../../resource/types';
 import type {
 	CountMetric,
 	SumMetric,
@@ -226,50 +220,50 @@ export class MikroOrmAdapter extends DataAdapter {
 	}
 
 	/**
-	 * Keep only properties known to the entity (mapping `_id`/`id` aliases to the pk)
+	 * Keep only properties known to the entity (mapping `_id`/`id` aliases to the pk), each as its
+	 * column holds it. A value the column cannot take is refused with the field's name.
 	 */
-	private pickKnownProps(data: Record<string, any>): Record<string, any> {
+	private pickKnownProps(data: Record<string, any>, operation: 'create' | 'update'): Record<string, any> {
 		const result: Record<string, any> = {};
 		for (const [key, value] of Object.entries(data)) {
 			if (value === undefined) continue;
 			const mapped = this.mapField(key);
-			if (this.meta.properties[mapped]) {
-				result[mapped] = this.storedType(mapped, value);
+			const prop: any = this.meta.properties[mapped];
+			if (!prop || (operation === 'update' && prop.primary)) continue;
+			const stored = toColumnValue(prop, value, { operation, dialect: this.searchDialect(), native: true });
+			if ('messageKey' in stored) throw refuseValue(key, stored);
+			if (stored.value !== USE_DEFAULT) result[mapped] = stored.value;
+		}
+		return result;
+	}
+
+	toColumnValues(data: Record<string, any>, operation: 'create' | 'update'): Record<string, any> {
+		if (data === null || typeof data !== 'object' || Array.isArray(data)) return data;
+		const result: Record<string, any> = {};
+		for (const [key, value] of Object.entries(data)) {
+			const prop: any = this.meta.properties[this.mapField(key)];
+			const stored =
+				prop && value !== undefined && toColumnValue(prop, value, { operation, dialect: this.searchDialect() });
+			if (stored && 'value' in stored) {
+				if (stored.value !== USE_DEFAULT) result[key] = stored.value;
+			} else {
+				// (an empty field a hook may fill in: the write refuses it if none does)
+				const isEmpty = stored && stored.messageKey === 'validation.required';
+				result[key] = isEmpty ? null : value;
 			}
 		}
 		return result;
 	}
 
-	/**
-	 * A text input sends "5" for a number, and a relation's key may be a number that a text
-	 * property holds. MikroORM refuses the other type with an error that would reach the client
-	 * as a 500.
-	 */
-	private storedType(field: string, value: any): any {
-		const prop: any = this.meta.properties[field];
-		if (prop.kind === 'scalar' && !prop.array && prop.runtimeType === 'string') {
-			return typeof value === 'number' || typeof value?.toHexString === 'function' ? String(value) : value;
-		}
-		if (typeof value !== 'string' || prop.kind !== 'scalar' || prop.array || prop.runtimeType !== 'number') {
-			return value;
-		}
-		if (value.trim() === '') return null;
-		const number = Number(value);
-		if (Number.isFinite(number)) return number;
-		throw new ValidationError({
-			message: formatValidationMessage('validation.numeric', { label: field }),
-			field,
-			rule: 'numeric',
-			messageKey: 'validation.numeric',
-			params: { label: field },
-		});
+	explainError(error: unknown, operation: 'save' | 'delete', saved?: Record<string, any>): unknown {
+		return explainWriteError(error, this.meta, operation, saved);
 	}
 
 	/**
 	 * Create a new record
 	 */
 	async create(data: any): Promise<any> {
-		const payload = this.pickKnownProps(data);
+		const payload = this.pickKnownProps(data, 'create');
 		const entity = this.em.create(this.entity, payload as never);
 		this.em.persist(entity);
 		await this.em.flush();
@@ -282,14 +276,15 @@ export class MikroOrmAdapter extends DataAdapter {
 	 * `options.scope` is ANDed into the lookup.
 	 */
 	async findById(id: any, options: AdapterReadOptions = {}): Promise<any | null> {
-		if (!this.isUsableId(id)) return null;
-		const where = await this.scopedWhere({ [this.pk]: this.coerceId(id) }, options.scope);
-		const entity = await this.em.findOne(
-			this.entity,
-			where as any,
-			options.refresh ? ({ refresh: true } as any) : undefined,
-		);
-		return entity ? this.serialize(entity) : null;
+		const byKey = this.keyWhere(id);
+		if (!byKey) return null;
+		const where = await this.scopedWhere(byKey, options.scope);
+		const populate = this.buildPopulate(options.populate);
+		const entity = await this.em.findOne(this.entity, where as any, {
+			...(options.refresh ? { refresh: true } : {}),
+			...(populate.length > 0 ? { populate: populate as any } : {}),
+		});
+		return entity ? this.reducePopulated(this.serialize(entity), options.populate) : null;
 	}
 
 	isPrimaryKey(name: string): boolean {
@@ -302,8 +297,10 @@ export class MikroOrmAdapter extends DataAdapter {
 
 	async readProperty(id: any, name: string): Promise<unknown> {
 		const prop: any = this.meta.properties[this.mapField(name)];
-		if (!prop || prop.kind === '1:m' || prop.kind === 'm:n' || !this.isUsableId(id)) return undefined;
-		const entity: any = await this.em.findOne(this.entity, { [this.pk]: this.coerceId(id) } as any, {
+		if (!prop || prop.kind === '1:m' || prop.kind === 'm:n') return undefined;
+		const where = this.keyWhere(id);
+		if (!where) return undefined;
+		const entity: any = await this.em.findOne(this.entity, where as any, {
 			// (a lazy property is loaded on request only)
 			...(prop.lazy ? { populate: [prop.name] as any } : {}),
 		});
@@ -336,16 +333,48 @@ export class MikroOrmAdapter extends DataAdapter {
 	 * the input IDs; ids that are missing, malformed or out of `options.scope` are left out.
 	 */
 	async findByIds(ids: any[], options: AdapterReadOptions = {}): Promise<any[]> {
-		const usable = ids.filter(id => this.isUsableId(id));
-		if (usable.length === 0) return [];
-		const coerced = usable.map(id => this.coerceId(id));
-		const where = await this.scopedWhere({ [this.pk]: { $in: coerced } }, options.scope);
-		const entities = await this.em.find(this.entity, where as any);
+		const where = this.keysWhere(ids);
+		if (!where) return [];
+		const entities = await this.em.find(this.entity, (await this.scopedWhere(where, options.scope)) as any);
 		const map = new Map<string, any>();
 		for (const entity of entities) {
-			map.set(String((entity as any)[this.pk]), this.serialize(entity));
+			const record = this.serialize(entity);
+			map.set(String(this.hasCompositeKey() ? this.recordKey(record) : (entity as any)[this.pk]), record);
 		}
-		return usable.map(id => map.get(String(id))).filter((doc): doc is any => doc !== undefined);
+		return ids.map(id => map.get(String(id))).filter((doc): doc is any => doc !== undefined);
+	}
+
+	/** The condition for one record's key; undefined when no record can have it. */
+	private keyWhere(id: any, meta: EntityMetadata = this.meta): Record<string, any> | undefined {
+		const keys = meta.primaryKeys as string[];
+		if (keys.length === 1) return this.isUsableId(id, meta) ? { [keys[0]]: this.coerceId(id, meta) } : undefined;
+		const parts = keyPartsOf(meta);
+		const texts = splitKeyParts(id, parts.length);
+		if (!texts) return undefined;
+		const where: Record<string, any> = {};
+		for (const [index, { path, prop }] of parts.entries()) {
+			const value = toColumnValue(prop, texts[index], {
+				operation: 'update',
+				dialect: this.searchDialect(),
+				native: true,
+			});
+			if ('messageKey' in value) return undefined;
+			const holder = path.slice(0, -1).reduce((at, name) => (at[name] ??= {}), where);
+			holder[path[path.length - 1]] = prop.runtimeType === 'Date' ? new Date(texts[index]) : value.value;
+		}
+		return where;
+	}
+
+	/** The condition for several records' keys; undefined when no record can have one of them. */
+	private keysWhere(ids: any[]): Record<string, any> | undefined {
+		const each = ids.map(id => this.keyWhere(id)).filter(where => where !== undefined);
+		if (each.length === 0) return undefined;
+		return this.hasCompositeKey() ? { $or: each } : { [this.pk]: { $in: each.map(where => where[this.pk]) } };
+	}
+
+	recordKey(record: any): unknown {
+		if (!this.hasCompositeKey()) return super.recordKey(record);
+		return joinKeyParts(keyPartsOf(this.meta).map(part => readKeyPart(record, part)));
 	}
 
 	/**
@@ -353,11 +382,12 @@ export class MikroOrmAdapter extends DataAdapter {
 	 * (or an ObjectId) for a Mongo ObjectId key. Such an id matches no record; any other id
 	 * is queried, and a failing query is an error, not "not found".
 	 */
-	private isUsableId(id: any): boolean {
+	private isUsableId(id: any, meta: EntityMetadata = this.meta): boolean {
 		if (id === null || id === undefined || id === '') return false;
-		if (this.hasNumericPk()) return !Number.isNaN(Number(id));
-		const prop: any = this.meta.properties[this.pk];
+		const prop: any = (meta.properties as any)[meta.primaryKeys[0]];
 		const type = String(prop?.type ?? '').toLowerCase();
+		const isNumeric = NUMERIC_TYPES.has(type) || String(prop?.runtimeType ?? '').toLowerCase() === 'number';
+		if (isNumeric) return !Number.isNaN(Number(id));
 		// Only an ObjectId key needs 24 hex characters: a string `_id` (a slug, a UUID) is any string
 		if (this.isMongo() && type === 'objectid') {
 			if (typeof id === 'string') return /^[0-9a-f]{24}$/i.test(id);
@@ -381,26 +411,18 @@ export class MikroOrmAdapter extends DataAdapter {
 		return this.meta.primaryKeys.length > 1;
 	}
 
-	private hasNumericPk(): boolean {
-		const prop = this.meta.properties[this.pk];
-		const type = String(prop?.type ?? '').toLowerCase();
-		return NUMERIC_TYPES.has(type) || String((prop as any)?.runtimeType ?? '').toLowerCase() === 'number';
-	}
-
 	/**
 	 * Update a single record
 	 */
 	async update(id: any, data: any): Promise<any> {
-		const entity = await this.em.findOne(this.entity, {
-			[this.pk]: this.coerceId(id),
-		} as any);
+		const where = this.keyWhere(id);
+		const entity = where && (await this.em.findOne(this.entity, where as any));
 
 		if (!entity) {
 			throw new NotFoundError(`Record with id ${id} not found`, { code: 'record_not_found' });
 		}
 
-		const payload = this.pickKnownProps(data);
-		delete payload[this.pk];
+		const payload = this.pickKnownProps(data, 'update');
 
 		if (Object.keys(payload).length > 0) {
 			this.em.assign(entity, payload as never);
@@ -414,8 +436,8 @@ export class MikroOrmAdapter extends DataAdapter {
 	 * Delete one or more records
 	 */
 	async delete(ids: any[]): Promise<{ deleted: any[] }> {
-		const coerced = ids.map(id => this.coerceId(id));
-		await this.em.nativeDelete(this.entity, { [this.pk]: { $in: coerced } } as any);
+		const where = this.keysWhere(ids);
+		if (where) await this.em.nativeDelete(this.entity, where as any);
 		return { deleted: ids };
 	}
 
@@ -503,6 +525,12 @@ export class MikroOrmAdapter extends DataAdapter {
 
 		for (const [rawKey, value] of Object.entries(filters)) {
 			if (value === undefined) {
+				continue;
+			}
+
+			// The keys of records with a composite key
+			if (this.hasCompositeKey() && ['id', '_id'].includes(rawKey) && !this.meta.properties[rawKey]) {
+				query.$or = [this.keysWhere([value].flat()) ?? this.matchNothing()];
 				continue;
 			}
 
@@ -1519,7 +1547,10 @@ export class MikroOrmAdapter extends DataAdapter {
 			parent = []; // the parent has no key: it has no related records
 		} else if (fkProp && fkProp.targetMeta) {
 			// Coerce the parent id to the related entity's FK type when numeric
-			parent = this.coerceId(parent, fkProp.targetMeta);
+			parent =
+				fkProp.targetMeta.primaryKeys.length > 1
+					? (this.keyWhere(parent, fkProp.targetMeta) ?? [])
+					: this.coerceId(parent, fkProp.targetMeta);
 		} else if (parentValue !== undefined) {
 			// The two properties may have different types (a number and a text column)
 			if (fkProp?.runtimeType === 'string') parent = String(parentValue);

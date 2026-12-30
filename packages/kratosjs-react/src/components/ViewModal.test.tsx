@@ -95,3 +95,56 @@ it('a drawer whose form cannot be loaded stays open with the reason', async () =
 	expect(await screen.findByText('Schema broken')).toBeInTheDocument();
 	expect(screen.getByRole('dialog', { name: 'User' })).toBeInTheDocument();
 });
+
+const withSchema = (schema: object, data: object, metadata: object = {}) =>
+	mockFetch([
+		{ match: '/users/schema/form', body: { schema: { ...form, components: [], ...schema }, resource: 'User' } },
+		{ match: '/users/relations', body: { relations: [] } },
+		{ match: '/users/1', body: { data, metadata } },
+	]);
+
+it('a resource without a form shows the columns of its list', async () => {
+	const requests = withSchema(
+		{
+			viewColumns: [
+				{ type: 'text', name: 'hash', label: 'Checksum', limit: 5 },
+				{ type: 'text', name: 'active' },
+				{ type: 'textinput', name: 'stock', label: 'Stock' },
+				{ type: 'text', name: 'email', label: 'Email', masked: { reveal: {} } },
+				{ type: 'text', name: 'note', label: 'Note' },
+			],
+		},
+		{
+			id: '1',
+			hash: 'abcdefghij',
+			active: false,
+			stock: 3,
+			email: { masked: true, value: 'a***@x.test' },
+			note: null,
+		},
+	);
+	show();
+	// The whole text, not the list's five letters
+	expect(await screen.findByText('abcdefghij')).toBeInTheDocument();
+	expect(screen.getByText('Checksum:')).toBeInTheDocument();
+	expect(screen.getByText('active:')).toBeInTheDocument();
+	expect(screen.getByText('No')).toBeInTheDocument();
+	expect(screen.getByText('3')).toBeInTheDocument();
+	expect(screen.queryByRole('textbox')).toBeNull();
+	expect(screen.getByText('-')).toBeInTheDocument();
+	expect(screen.queryByText('No fields to display')).toBeNull();
+	expect(requests.some(request => /\/users\/1\?.*view=1/.test(request.url))).toBe(true);
+});
+
+it("a resource with view() shows those fields, not the form's", async () => {
+	withSchema(
+		{
+			components: form.components,
+			view: { type: 'form', components: [{ type: 'text-input', name: 'ip', label: 'Address' }] },
+		},
+		{ id: '1', ip: '10.0.0.1' },
+	);
+	show();
+	expect(await screen.findByText('10.0.0.1')).toBeInTheDocument();
+	expect(screen.queryByText('Name')).toBeNull();
+});

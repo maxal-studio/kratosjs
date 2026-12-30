@@ -57,6 +57,9 @@ panel
   `reveal:<field>` (5.2). Tabs and page blocks show unless hidden.
 - **Super admins** bypass every check: a role whose slug is `admin`, or ids in
   `{ superAdminRoleIds: [...] }` / `PermissionsPlugin.markSuperAdminRole(id)`.
+- A list follows the role's **columns**, the page of a record its **fields**. A column a role may not see can still be read on the
+  record's page when the form (or `view()`) has a field of the same name: take both away. A resource without a form has no
+  fields, and its record page follows the columns too.
 - Only a super admin can open the **Permissions** page, create, edit or delete roles, or set a
   user's `role`, whatever a role was granted: a role that could do any of these could grant
   itself anything. A role change (the role select, or a new user with a role) needs a recent

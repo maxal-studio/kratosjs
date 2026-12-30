@@ -122,6 +122,8 @@ const existingFiles = (value: any): FileItem[] =>
 const isImageUrl = (url?: string): boolean => {
 	if (!url) return false;
 	if (url.startsWith('blob:')) return true;
+	// (no SVG: it can hold scripts)
+	if (/^data:image\/(png|jpeg|webp|avif|gif);base64,/i.test(url)) return true;
 	return /\.(jpg|jpeg|png|gif|webp|svg|bmp)$/i.test(url);
 };
 

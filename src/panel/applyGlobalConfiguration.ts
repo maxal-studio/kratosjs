@@ -40,7 +40,20 @@ export function applyTableConfiguration(tableBuilder: TableBuilder): void {
 		...tableBuilder.getHeaderActions(),
 	]) {
 		Action.applyConfiguration(action);
+		configureFormOnce(action.getFormBuilder());
 	}
+}
+
+const configured = new WeakSet<FormBuilder>();
+
+/**
+ * {@link applyFormConfiguration} for a form that belongs to no resource: an action's or a page
+ * block's. Once per form, which may be a constant of the app that is used again.
+ */
+export function configureFormOnce(formBuilder: FormBuilder | undefined): void {
+	if (!formBuilder || configured.has(formBuilder)) return;
+	configured.add(formBuilder);
+	applyFormConfiguration(formBuilder);
 }
 
 /**

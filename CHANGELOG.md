@@ -2,9 +2,10 @@
 
 ## 5.6.0 (unreleased)
 
-No action needed, but look at the first fix if a relation of yours has a `localKey` other than the id. The official plugins keep
-their versions and work unchanged. Finding your way in a large admin, seven wishes of an app's panel, and a check
-of the whole admin for ease of use: by keyboard, with a screen reader, in both themes, on a phone, in other languages.
+No action needed, but look at the first fix if a relation of yours has a `localKey` other than the id. The official plugins work
+unchanged; permissions 5.2.2 adds the fields of `view()` to its editor. Finding your way in a large admin, seven wishes of an app's
+panel, and a check of the whole admin for ease of use: by keyboard, with a screen reader, in both themes, on a phone, in other
+languages.
 
 ### Added
 
@@ -23,6 +24,15 @@ Shop: { collapsed: false } } })` says which are closed at first. A closed group 
 - **Relations that only show: `readOnly: true`** in a `relations()` entry. No Add, edit or delete buttons, plain values instead of
   inputs, and the server refuses to add a record through it. `headerActions: false` hides the related table's header actions there,
   and `tab: 'open'` (or `null` for "All") says on which tab it opens.
+- **A resource without a form has a page for its records**: "View" shows the columns of the table there, with their formatters, links and
+  masks, instead of "No fields to display". `static view()` gives the page fields of its own, for any resource. Both follow what the
+  user may see.
+- **`TextBlock`** for pages: text with a title, a tone and a link.
+- **`Action.submitLabel('Close now')`**: the button of an action's form. It has the action's label by default; before, every one said
+  "Submit".
+- **Dotted columns**: `TextColumn.make('author.name')` reads a populated relation.
+- **Entities with a primary key of several properties** can be opened, edited, deleted and used in actions and relations. Their
+  key is one text, `red~ann`, in addresses and in `__key`.
 - **Links in cells by a field of the row: `deeplink({ resource: 'games', idField: 'game.id' })`.** The server reads the id, so it needs
   no column of its own. `deeplink({ resource: 'refunds', tab: 'late' })` opens a list on a tab. A link is shown only to a user who may
   open its target, and has a real address, so it can be opened in a new browser tab.
@@ -30,7 +40,8 @@ Shop: { collapsed: false } } })` says which are closed at first. A closed group 
   `panel.navigation({ badgesEvery: 300 })` every five minutes while the page is visible, without keeping an idle session alive.
   An action can name what changed: `refreshBadges: ['refunds']`.
 - Data adapters of your own: `isPrimaryKey`, `hasProperty`, `readProperty` and `isLoadedInLists` have defaults, so nothing needs to change.
-  Overwrite them, and `relationKeyNames`, for `localKey` and `idField` on other fields.
+  Overwrite them, and `relationKeyNames`, for `localKey` and `idField` on other fields. New with defaults too: `recordKey`,
+  `toColumnValues` and `explainError`.
 - Colour tokens for text: `--kratos-accent-text`, `--kratos-danger-text`, `--kratos-success-text`, `--kratos-warning-text`.
   They have enough contrast on every surface; `--kratos-danger` and the others stay the colours of filled areas.
 
@@ -40,6 +51,25 @@ Shop: { collapsed: false } } })` says which are closed at first. A closed group 
   got the value of `localKey`. Both use the parent's value now, converted to the type of the foreign key.
 - **A relation's list left out the related table's own `queryBuilder()` rules.** They apply now, as in its own list: with a rule
   "not archived", archived records are gone from the relation too.
+- **An empty number, date or relation in a form answered 500** on PostgreSQL (MySQL and SQLite stored a 0 or an empty text), and so did a
+  number changed in one. Every value is now made what its column holds, and one that can't be answers 400 with its field: so do a value that is
+  already taken and a related record that is gone. Deleting a record that others point to answers 409 `record_in_use`.
+- **A column that a `tableSchemaFilter` hook takes away was still in the answers** of lists, relation lists and search when no
+  `dataFilter` hook removed it too: as a field, through `extraFields`, inside a loaded relation, or as the title of the record.
+  The permissions plugin removes a role's plain columns in both; what a dotted column showed stayed in the loaded relation.
+- **A select without a placeholder sent its first option although nobody had chosen it**, and `required()` could not tell. It shows
+  "Select..." now and sends an empty value.
+- **`.color('danger')` on an action was black on the dark menu.** `danger`, `warning`, `success`, `primary` and `gray` are colours readable in
+  both themes, also on header actions, which had none. CSS classes work as before.
+- **Rows of an entity with a composite key sent their position as their key**, so a button could reach another record. A row without
+  a key now has no buttons.
+- **Fastify answered 414 to a key over 100 characters.** The limit is 2000 now. A key with `/`, `?` or `%` in it can be
+  opened, on every adapter.
+- **`Field.configureUsing` did not reach the forms of actions and page blocks.**
+- **Smaller things on record pages and lists**: long values break instead of leaving the drawer, a bar with many actions wraps, `false` shows
+  "No" and 0 shows 0, a filter without `label()` has its column's label, a `data:image/…` value is shown as a picture (not an SVG), "No
+  records found" stands in the middle of what is seen, the menu of a row with many
+  actions opens where there is room (it could run off the top of the window), and the first screen names the panel instead of KratosJs.
 - **The rules of a tab were those of when the page was loaded.** A tab with `new Date()` in a rule showed yesterday's rows in a
   page left open. The page sends the tab's key now and the server applies the table's rules.
 - **A badge that throws** no longer empties all of them: it is left out and logged.

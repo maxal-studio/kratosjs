@@ -16,7 +16,6 @@ interface TableRowProps {
 	schema: SerializedTable;
 	row: any;
 	rowIndex: number;
-	totalRows: number;
 	rowId: any;
 	visibleColumns: any[];
 	isSelected: boolean;
@@ -43,7 +42,6 @@ export const TableRow = React.memo(function TableRow({
 	schema,
 	row,
 	rowIndex,
-	totalRows,
 	rowId,
 	visibleColumns,
 	isSelected,
@@ -75,11 +73,13 @@ export const TableRow = React.memo(function TableRow({
 			)}>
 			{schema.bulkActions && schema.bulkActions.length > 0 && (
 				<td className="w-12 px-4 py-3">
-					<Checkbox
-						aria-label={translate('core:table.select_row', { row: rowName })}
-						checked={isSelected}
-						onChange={() => onRowSelect(rowId)}
-					/>
+					{rowId !== undefined && (
+						<Checkbox
+							aria-label={translate('core:table.select_row', { row: rowName })}
+							checked={isSelected}
+							onChange={() => onRowSelect(rowId)}
+						/>
+					)}
 				</td>
 			)}
 
@@ -117,7 +117,7 @@ export const TableRow = React.memo(function TableRow({
 								field={column.name}
 								label={column.label}
 								masked={column.masked}
-								recordId={rowId}
+								recordId={rowId ?? ''}
 							/>
 						</td>
 					);
@@ -127,7 +127,7 @@ export const TableRow = React.memo(function TableRow({
 
 				return (
 					<td key={column.name} className="px-4 py-3 text-sm text-fg whitespace-nowrap" style={widthStyle}>
-						{isEditable && !cellsAreEditable ? (
+						{isEditable && (!cellsAreEditable || rowId === undefined) ? (
 							<ReadOnlyCell column={column} value={row[column.name]} />
 						) : (
 							<ColumnComponent
@@ -166,13 +166,11 @@ export const TableRow = React.memo(function TableRow({
 							<div className="hidden h-5 w-px bg-border sm:block" aria-hidden />
 						</>
 					)}
-					{schema.actions && schema.actions.length > 0 && (
+					{rowId !== undefined && schema.actions && schema.actions.length > 0 && (
 						<TableActionsDropdown
 							schema={schema}
 							rowId={rowId}
 							row={row}
-							rowIndex={rowIndex}
-							totalRows={totalRows}
 							isOpen={isActionsOpen}
 							onToggle={() => onToggleActions(rowId)}
 							onAction={onRowAction}

@@ -3,10 +3,20 @@ import { Filter } from './filters/Filter';
 import { Action } from './actions/Action';
 import { BulkAction } from './actions/BulkAction';
 import { ActionRegistry } from './actions/ActionRegistry';
-import { SerializedTable, PopulateOption, GroupingConfig, MetricDefinition } from '../types';
+import { SerializedFilter, SerializedTable, PopulateOption, GroupingConfig, MetricDefinition } from '../types';
 import { TabDefinition } from './tabs/TabDefinition';
 import { QueryBuilderRule } from './filters/QueryBuilderFilter';
 import { makeConfigurable } from '../../utils/configurable';
+
+/** `reviewState`, `review_state`, `review.state` and `review->state` as people write it: `Review state`. */
+function inWords(name: string): string {
+	const words = name
+		.replace(/([a-z\d])([A-Z])/g, '$1 $2')
+		.replace(/(->|[._-])+/g, ' ')
+		.trim()
+		.toLowerCase();
+	return words.charAt(0).toUpperCase() + words.slice(1);
+}
 
 /**
  * TableBuilder class for creating table schemas
@@ -499,6 +509,13 @@ export class TableBuilder {
 		return this._grouping;
 	}
 
+	/** A filter without a label is called like the column of its name, else by its name in words. */
+	private labelled(filter: SerializedFilter): SerializedFilter {
+		if (filter.label || filter.type === 'queryBuilder') return filter;
+		const column = this._columns.find((c: any) => c.getName() === filter.name) as any;
+		return { ...filter, label: column?.getLabel?.() ?? inWords(filter.name) };
+	}
+
 	/**
 	 * Serialize table to JSON
 	 */
@@ -506,7 +523,7 @@ export class TableBuilder {
 		return {
 			type: 'table',
 			columns: this._columns.map(col => col.toJSON()),
-			filters: this._filters.length > 0 ? this._filters.map(f => f.toJSON()) : undefined,
+			filters: this._filters.length > 0 ? this._filters.map(f => this.labelled(f.toJSON())) : undefined,
 			actions: this._actions.length > 0 ? this._actions.map(a => a.toJSON()) : undefined,
 			bulkActions: this._bulkActions.length > 0 ? this._bulkActions.map(a => a.toJSON()) : undefined,
 			headerActions: this._headerActions.length > 0 ? this._headerActions.map(a => a.toJSON()) : undefined,

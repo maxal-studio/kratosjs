@@ -169,6 +169,42 @@ See [Relations](./relations.md) for one-to-many, many-to-many (via a join resour
 
 See [Hooks](./hooks.md) for lifecycle hooks like `beforeCreate`, `afterUpdate`, etc.
 
+## The Page of a Record
+
+"View" opens a page with the record's values. What it shows depends on the resource:
+
+| The resource has            | Its record page shows                                                          |
+| --------------------------- | ------------------------------------------------------------------------------ |
+| `static view()`             | those fields                                                                   |
+| a `form()` with fields      | the fields of the form                                                         |
+| neither (an empty `form()`) | the columns of `table()`, with their formatters, links and masks, in full text |
+
+`view()` returns a form that is only ever shown, never sent, so the page can have more on it than people may edit:
+
+```typescript
+export class SignInResource extends BaseResource {
+	static slug = 'sign-ins';
+	static entity = SignIn;
+	static readOnly = true;
+
+	static form() {
+		return FormBuilder.make().schema([]);
+	}
+
+	static view() {
+		return FormBuilder.make().schema([
+			TextInput.make('user').label('User'),
+			TextInput.make('ip').label('Address'),
+			Textarea.make('userAgent').label('Browser'),
+		]);
+	}
+}
+```
+
+What a user may not see in the form or the table is not on the page, and not in the answer it comes from: fields and columns
+taken away by a `formSchemaFilter`, `tableSchemaFilter` or `dataFilter` hook (the permissions plugin uses these), and the
+stored text of [masked fields](./masked-fields.md).
+
 ## Read-Only Resources
 
 A resource whose records are written elsewhere (an audit log, an append-only ledger) can be
@@ -183,6 +219,9 @@ export class AuditLogResource extends BaseResource {
 	static readOnly = true;
 }
 ```
+
+The form of a read-only resource is never saved. It may still have one, or a [`view()`](#the-page-of-a-record), to say what
+the page of a record shows; without either the page shows the columns of the table.
 
 If the database itself refuses a write (PostgreSQL `42501`, MySQL `1142`, for example a
 trigger that guards an append-only table), any resource answers 403 `read_only` instead of

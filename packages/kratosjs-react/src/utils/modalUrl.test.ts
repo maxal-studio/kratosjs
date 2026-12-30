@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildModalPath } from './modalUrl';
+import { buildModalPath, keyInPath, recordPath } from './modalUrl';
 import { ModalState } from '../contexts/ResourceModalContext';
 
 function modal(partial: Partial<ModalState> & Pick<ModalState, 'resource' | 'mode'>): ModalState {
@@ -28,5 +28,19 @@ describe('buildModalPath', () => {
 	it('returns null when a view/edit modal is missing its record id', () => {
 		expect(buildModalPath(modal({ resource: 'products', mode: 'view' }))).toBeNull();
 		expect(buildModalPath(modal({ resource: 'products', mode: 'edit' }))).toBeNull();
+	});
+});
+
+describe('a key in an address', () => {
+	it.each(['a/b c', 'red~ann', '100%', '?x=1#y', 'ë', '0'])('%s comes back as it was', key => {
+		const path = recordPath('things', key);
+		expect(path.split('/')).toHaveLength(3);
+		expect(path).not.toMatch(/[?# ]/);
+		expect(keyInPath(path.split('/')[2])).toBe(key);
+	});
+
+	it('0 is a key, and a broken address keeps its text', () => {
+		expect(buildModalPath(modal({ resource: 'things', mode: 'view', recordId: 0 as any }))).toBe('/things/0');
+		expect(keyInPath('100%')).toBe('100%');
 	});
 });

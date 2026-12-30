@@ -1,8 +1,9 @@
 import { SerializedForm } from './formbuilder/types';
 import { SerializedTable } from './tablebuilder/types';
-import { DataAdapter } from './adapters/database/DataAdapter';
+import { AdapterReadOptions, DataAdapter } from './adapters/database/DataAdapter';
 import { SchemaValidator } from './validators/SchemaValidator';
-import { TableValidator } from './validators/TableValidator';
+import { withoutPath } from './utils/readPath';
+import { hiddenColumns, TableValidator } from './validators/TableValidator';
 import {
 	ResourceConfig,
 	QueryParams,
@@ -20,7 +21,11 @@ import {
 	ScopeEvent,
 	ScopeOperation,
 	ResourceHandlerContext,
+	ValidationError,
 } from './resource/types';
+import { formatValidationMessage } from './validation/messages';
+import { recordKeyOf } from './panel/rowKey';
+import { fieldLabel } from './utils/formSchemaTraversal';
 import type { BaseResource } from './BaseResource';
 import type { RequestContext } from './RequestContext';
 import { getRequestContext } from './RequestContextStorage';
@@ -45,7 +50,7 @@ function isPermissionError(error: unknown, depth = 0): boolean {
 }
 
 /** A write's error as the client gets it: a database permission error is a 403 `read_only`. */
-function writeError(error: unknown): unknown {
+function permissionError(error: unknown): unknown {
 	if (isHttpError(error) || !isPermissionError(error)) return error;
 	return new ForbiddenError(t('core:record.read_only'), { code: 'read_only', cause: error });
 }
@@ -292,8 +297,31 @@ export class Resource {
 	/** The key of a record a create handler returned (an entity or a plain object). */
 	private keyOf(record: any): unknown {
 		if (record === null || typeof record !== 'object') return record ?? undefined;
-		const pk = this.adapter.getPrimaryKeyName?.() ?? 'id';
-		return record[pk] ?? record.id ?? record._id;
+		return recordKeyOf(this.adapter, record);
+	}
+
+	/** Submitted values as the columns hold them (`""` in a number's field is no number). */
+	private asStored(data: any, operation: 'create' | 'update'): any {
+		return data && typeof data === 'object' ? (this.adapter.toColumnValues?.(data, operation) ?? data) : data;
+	}
+
+	/** A failed write as the client gets it, with the field's label of the form. */
+	private writeError(error: unknown, operation: 'save' | 'delete', saved?: Record<string, any>): unknown {
+		const known = permissionError(error);
+		const explained = isHttpError(known) ? known : (this.adapter.explainError?.(known, operation, saved) ?? known);
+		if (!(explained instanceof ValidationError) || !explained.field || !explained.messageKey) return explained;
+		const label = this.formSchema && fieldLabel(this.formSchema, explained.field);
+		if (!label || explained.params?.label !== explained.field) return explained;
+		const params = { ...explained.params, label };
+		const { field, rule, messageKey } = explained;
+		return new ValidationError({
+			message: formatValidationMessage(messageKey, params),
+			field,
+			rule,
+			messageKey,
+			params,
+			cause: (explained as { cause?: unknown }).cause,
+		});
 	}
 
 	/** Whether the resource has `scope` hooks. */
@@ -439,7 +467,7 @@ export class Resource {
 					ctx.input.data?.[0] ?? data,
 					options.assign,
 				);
-				ctx.input.data = [{ ...validated, ...(options.assign ?? {}) }];
+				ctx.input.data = [{ ...this.asStored(validated, 'create'), ...(options.assign ?? {}) }];
 				await this.executeHooks('afterValidate', ctx);
 			} else if (options.assign) {
 				ctx.input.data = [{ ...(ctx.input.data?.[0] ?? data), ...options.assign }];
@@ -465,7 +493,7 @@ export class Resource {
 					result = await this.adapter.create(toSave);
 				}
 			} catch (error) {
-				throw writeError(error);
+				throw this.writeError(error, 'save', this.handlers?.create ? undefined : toSave);
 			}
 
 			// afterCreate sees the stored row (every property); the answer is cut down to the
@@ -519,7 +547,7 @@ export class Resource {
 					validated = TableValidator.validateEditableColumns(this.tableSchema!, toValidate);
 					TableValidator.validateColumnValues(this.tableSchema!, validated);
 				}
-				ctx.input.data = [validated];
+				ctx.input.data = [this.asStored(validated, 'update')];
 				await this.executeHooks('afterValidate', ctx);
 			}
 
@@ -542,7 +570,7 @@ export class Resource {
 					result = await this.adapter.update(id, toSave);
 				}
 			} catch (error) {
-				throw writeError(error);
+				throw this.writeError(error, 'save', this.handlers?.update ? undefined : toSave);
 			}
 
 			// afterUpdate sees the stored row and the changed form fields
@@ -565,14 +593,18 @@ export class Resource {
 	/**
 	 * Find a single record by ID
 	 * @param id - The record ID to find
-	 * @param user - Optional authenticated user
+	 * @param options - `populate`: relations to load with it, as a list does
 	 */
-	async findById(id: any): Promise<any> {
-		return this.findOne(id, await this.resolveScope('findById'));
+	async findById(id: any, options: Pick<AdapterReadOptions, 'populate'> = {}): Promise<any> {
+		return this.findOne(id, await this.resolveScope('findById'), options);
 	}
 
 	/** `findById` with the resource's scope already resolved (findManyById resolves it once). */
-	private async findOne(id: any, resourceScope: Where | undefined): Promise<any> {
+	private async findOne(
+		id: any,
+		resourceScope: Where | undefined,
+		options: Pick<AdapterReadOptions, 'populate'> = {},
+	): Promise<any> {
 		const context = this.buildContext('findById', { ids: [String(id)] });
 
 		return this.runOperation(context, async ctx => {
@@ -584,7 +616,10 @@ export class Resource {
 
 			// The resource's scope and the hook's ctx.scope
 			if (ctx.scope !== undefined) assertScope(ctx.scope, 'ctx.scope');
-			const result = await this.adapter.findById(recordId, scoped(andScopes(resourceScope, ctx.scope)));
+			const result = await this.adapter.findById(recordId, {
+				...scoped(andScopes(resourceScope, ctx.scope)),
+				...options,
+			});
 
 			if (!result) {
 				return null;
@@ -623,9 +658,8 @@ export class Resource {
 		if (!this.hasFindHooks()) {
 			const rows = await this.adapter.findByIds(ids, scoped(resourceScope));
 			const fullRecords = new Map<string, any>();
-			const pk = this.adapter.getPrimaryKeyName?.() ?? 'id';
 			for (const row of rows) {
-				const id = String(row?.[pk] ?? row?.id ?? row?._id);
+				const id = String(this.keyOf(row));
 				fullRecords.set(id, row);
 				records.set(id, row);
 			}
@@ -791,7 +825,7 @@ export class Resource {
 					result = await this.adapter.delete(ids);
 				}
 			} catch (error) {
-				throw writeError(error);
+				throw this.writeError(error, 'delete');
 			}
 
 			// afterDelete - populate output.records with deleted records
@@ -824,9 +858,7 @@ export class Resource {
 			'action',
 			{
 				data: records,
-				ids: records
-					.map(r => String(r?.[this.adapter.getPrimaryKeyName?.() ?? 'id'] ?? r?.id ?? r?._id ?? ''))
-					.filter(Boolean),
+				ids: records.map(r => String(this.keyOf(r) ?? '')).filter(Boolean),
 			},
 			{ action: { name, formData: handlerData.formData } },
 		);
@@ -857,12 +889,19 @@ export class Resource {
 	}
 
 	/**
-	 * Rows as the table shows them: its columns, `extraFields` and `id`/`_id`. The list
+	 * Rows as the user's table shows them: its columns, `extraFields` and `id`/`_id`. The list
 	 * operations return rows as loaded; answers are cut down with this just before they leave.
+	 * A column that `visible` (the table after the panel's filter hook) lacks is not in them, also
+	 * when `extraFields` names it.
 	 */
-	tableColumns(rows: any[]): any[] {
-		if (!this.tableSchema || rows.length === 0) return rows;
-		return TableValidator.filterColumns(this.tableSchema, rows);
+	tableColumns(rows: any[], visible: SerializedTable | undefined = this.tableSchema): any[] {
+		if (!this.tableSchema || !visible || rows.length === 0) return rows;
+		const hidden = new Set(hiddenColumns(this.tableSchema, visible));
+		const extraFields = visible.extraFields?.filter(name => !hidden.has(name));
+		// A relation is sent as loaded (`populate()`): without what the hidden columns show of it
+		const paths = [...hidden].filter(name => name.includes('.')).map(name => name.split('.'));
+		const sent = TableValidator.filterColumns({ ...visible, extraFields }, rows);
+		return paths.length === 0 ? sent : sent.map(row => paths.reduce(withoutPath, row));
 	}
 
 	/**

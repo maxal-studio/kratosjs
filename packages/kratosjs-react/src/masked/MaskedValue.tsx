@@ -30,7 +30,7 @@ export function MaskedValue({ mask, field, label, masked, recordId, className }:
 	const target = useMaskedRecord();
 	const id = recordId ?? target.recordId;
 	const reveal = masked !== true && masked?.reveal;
-	if (!reveal || id === undefined || !target.apiBaseUrl || !target.resource) {
+	if (!reveal || id === undefined || id === '' || !target.apiBaseUrl || !target.resource) {
 		return <span className={className}>{mask}</span>;
 	}
 	return (

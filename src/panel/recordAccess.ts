@@ -3,6 +3,8 @@ import type { Resource } from '../Resource';
 import type { RegisteredResource } from './types';
 import type { AuthUser } from '../auth/types';
 import type { DataFilterDetails, DataOperation } from './PanelHooks';
+import type { FormBuilder } from '../formbuilder';
+import type { SerializedTable } from '../tablebuilder/types';
 import { hasPerRequestOptions, resolveFormOptions } from '../formbuilder/perRequestOptions';
 import { collectFieldNames } from '../utils/formSchemaTraversal';
 import { getRequestContext } from '../RequestContextStorage';
@@ -18,13 +20,15 @@ export async function applyUserFormSchema(
 	registered: RegisteredResource,
 	instance: Resource,
 	user: AuthUser | undefined,
+	/** The fields of the record's page instead, when the resource has a `view()` */
+	builder?: FormBuilder,
 ): Promise<void> {
-	let schema = instance.getFormSchema();
+	let schema = builder?.toJSON() ?? instance.getFormSchema();
 	// Selects whose options are resolved per request (`options(async …)`) validate
 	// against this request's options
 	if (hasPerRequestOptions(schema)) {
 		schema =
-			(await resolveFormOptions(panel.resourceForm(registered), schema, {
+			(await resolveFormOptions(builder ?? panel.resourceForm(registered), schema, {
 				user,
 				em: getRequestContext()?.em,
 			})) ?? schema;
@@ -36,8 +40,47 @@ export async function applyUserFormSchema(
 }
 
 /**
+ * The part of a user's table that a record's page shows when the resource has no form: its
+ * columns without the hidden ones and the row number. A relation the table loads (`populate()`)
+ * is not sent whole: only what the columns show of it.
+ */
+export function recordColumns(visibleTable: SerializedTable): SerializedTable {
+	const columns = (visibleTable?.columns ?? []).filter(column => !column?.hidden && !column?.rowIndex);
+	const loaded = new Set((visibleTable?.populate ?? []).map((relation: any) => relation?.path ?? relation));
+	const extraFields = visibleTable?.extraFields?.filter(name => !loaded.has(name));
+	return { ...visibleTable, columns, extraFields };
+}
+
+/** A row without some of its fields. */
+export function withoutFields(row: any, fields: string[]): any {
+	if (!row || typeof row !== 'object' || !fields.some(field => field in row)) return row;
+	const copy = { ...row };
+	for (const field of fields) delete copy[field];
+	return copy;
+}
+
+/**
+ * The fields of a resource's table, form and record page that the panel's schema filter hooks
+ * leave in none of them for this user.
+ */
+export async function fieldsHiddenFrom(
+	panel: Panel,
+	registered: RegisteredResource,
+	user: AuthUser | undefined,
+): Promise<string[]> {
+	if (!panel.hooks.tableSchemaFilter && !panel.hooks.formSchemaFilter) return [];
+	const instance = panel.createResourceInstance(registered);
+	const names = (instance.getTableSchema()?.columns ?? []).map(column => column.name);
+	for (const form of [instance.getFormSchema(), panel.resourceView(registered)?.toJSON()]) {
+		for (const component of form?.components ?? []) collectFieldNames(component, names);
+	}
+	const shown = await fieldsShownTo(panel, registered, instance, user);
+	return [...new Set(names)].filter(name => name && !shown.has(name));
+}
+
+/**
  * The names of the fields a user sees of a resource: the columns of their table and the fields
- * of their form, after the panel's schema filter hooks.
+ * of their form and of the record's page (`view()`), after the panel's schema filter hooks.
  */
 export async function fieldsShownTo(
 	panel: Panel,
@@ -51,11 +94,11 @@ export async function fieldsShownTo(
 	const { formSchemaFilter, tableSchemaFilter } = panel.hooks;
 	let table: any = instance.getTableSchema();
 	if (tableSchemaFilter) table = await tableSchemaFilter({ ...table }, slug, user);
-	let form: any = instance.getFormSchema();
-	if (formSchemaFilter) form = await formSchemaFilter(form, slug, user);
-
 	const names: string[] = [];
-	for (const component of form?.components ?? []) collectFieldNames(component, names);
+	for (const schema of [instance.getFormSchema(), panel.resourceView(registered)?.toJSON()]) {
+		const form = schema && formSchemaFilter ? await formSchemaFilter(schema, slug, user) : schema;
+		for (const component of form?.components ?? []) collectFieldNames(component, names);
+	}
 	for (const column of table?.columns ?? []) if (column?.name) names.push(column.name);
 	if (extraFields) names.push(...(table?.extraFields ?? []));
 	return new Set(names);

@@ -1,3 +1,4 @@
+import { readAdminSettings } from '../utils/adminSettings';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AlertTriangle, Loader2 } from 'lucide-react';
@@ -30,6 +31,7 @@ function AdminPanelContent({ apiBaseUrl, panelId }: { apiBaseUrl: string; panelI
 	const { t } = useTranslation();
 	const { locale } = useLocale();
 	const { user } = useAuth();
+	const { title: panelTitle } = readAdminSettings();
 	const [darkMode, setDarkMode] = useState(() => {
 		const stored = localStorage.getItem('darkMode');
 		if (stored !== null) {
@@ -59,7 +61,11 @@ function AdminPanelContent({ apiBaseUrl, panelId }: { apiBaseUrl: string; panelI
 			<div className="min-h-screen bg-base flex items-center justify-center">
 				<div className="text-center">
 					<Loader2 className="w-12 h-12 text-accent-text animate-spin mx-auto" />
-					<p className="mt-4 text-fg-secondary">{t('core:panel.loading')}</p>
+					<p className="mt-4 text-fg-secondary">
+						{panelTitle
+							? t('core:panel.loading', { title: panelTitle })
+							: t('core:common.loading_ellipsis')}
+					</p>
 				</div>
 			</div>
 		);

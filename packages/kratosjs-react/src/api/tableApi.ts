@@ -94,7 +94,7 @@ export class TableApiClient {
 	 * Update a single record. Unwraps the `{ data, metadata }` envelope.
 	 */
 	async updateRecord(id: any, data: any): Promise<any> {
-		const result = await apiPost<any>(`${this.baseUrl}/update/${id}`, data, this.apiBaseUrl);
+		const result = await apiPost<any>(`${this.baseUrl}/update/${encodeURIComponent(id)}`, data, this.apiBaseUrl);
 		return result?.data || result;
 	}
 

@@ -307,6 +307,8 @@ export interface AdminClientSettings {
 	apiBasePath: string;
 	/** The admin UI mount path, e.g. '/' or '/admin'. */
 	panelPath: string;
+	/** The panel's name (`panel.title()`), if it has one. */
+	title?: string;
 	/** The client i18n config: locales and every catalog. */
 	i18n: unknown;
 }
@@ -352,6 +354,7 @@ export function transformAdminIndexHtml(panel: Panel, html: string): string {
 	const settings: AdminClientSettings = {
 		apiBasePath: panel.getBasePath(),
 		panelPath: panel.getPanelPath(),
+		...(panelTitle ? { title: panelTitle } : {}),
 		i18n: panel.getClientI18nConfig(),
 	};
 	html = replacePlaceholder(

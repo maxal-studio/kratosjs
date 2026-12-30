@@ -84,7 +84,13 @@ adapter (see [HTTP options](#http-options)); they are applied with Fastify's per
 `413` so it never reads the rest of an oversized body; a client still sending a large body may
 see a connection reset instead of the response.
 
-Mount onto an existing instance with `new FastifyAdapter({ app })`.
+Mount onto an existing instance with `new FastifyAdapter({ app })`, when your own routes share it. The adapter then looks after the
+panel's own routes and files only, not every response of the instance. Give it room for long keys in addresses
+yourself, since Fastify answers 414 to a parameter over 100 characters (the adapter's own instance takes 2000):
+
+```typescript
+const app = fastify({ routerOptions: { maxParamLength: 2000 } });
+```
 
 ### Hapi
 

@@ -121,7 +121,8 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 		const method = (req.method || 'GET').toUpperCase();
 		const url = req.url || '/';
 		const queryIndex = url.indexOf('?');
-		const pathname = decodeURIComponent(queryIndex === -1 ? url : url.slice(0, queryIndex));
+		const rawPathname = queryIndex === -1 ? url : url.slice(0, queryIndex);
+		const pathname = decodeURIComponent(rawPathname);
 
 		// Security headers on every response (a handler's own value wins)
 		for (const [name, value] of Object.entries(this.ctx.securityHeaders ?? {})) res.setHeader(name, value);
@@ -138,7 +139,7 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 		}
 
 		// 1. Routes (registration order = match precedence)
-		const matched = this.matchRoute(method, pathname);
+		const matched = this.matchRoute(method, rawPathname);
 		if (matched) {
 			await this.dispatch(matched, req, res, url);
 			return;
@@ -265,7 +266,7 @@ export class InMemoryHttpAdapter extends KratosHttpAdapter {
 	}
 
 	private matchRoute(method: string, pathname: string): MatchedRoute | undefined {
-		const pathSegments = pathname.split('/').filter(Boolean);
+		const pathSegments = pathname.split('/').filter(Boolean).map(decodeURIComponent);
 		// HEAD runs the GET route (Node sends the headers without the body), like every framework
 		const routeMethod = method === 'HEAD' ? 'GET' : method;
 

@@ -4,6 +4,7 @@ import { WidgetBlockRenderer } from './WidgetBlockRenderer';
 import { FormBlockRenderer } from './FormBlockRenderer';
 import { TableBlockRenderer } from './TableBlockRenderer';
 import { TabsBlockRenderer } from './TabsBlockRenderer';
+import { TextBlockRenderer } from './TextBlockRenderer';
 
 export interface BlockRendererProps {
 	block: any; // SerializedBlock
@@ -28,6 +29,13 @@ export function BlockRenderer({ block, blockData, apiBaseUrl }: BlockRendererPro
 		case 'tabs':
 			content = <TabsBlockRenderer block={block} blockData={blockData} apiBaseUrl={apiBaseUrl} />;
 			break;
+		case 'text':
+			// (its title stands in its box)
+			return (
+				<div className="mb-6">
+					<TextBlockRenderer block={block} />
+				</div>
+			);
 		default: {
 			const CustomBlockComponent = blocks[block.type];
 			if (CustomBlockComponent) {

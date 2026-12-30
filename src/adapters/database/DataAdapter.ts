@@ -1,4 +1,5 @@
 import { QueryParams, QueryResult, RelationQueryParams } from '../../resource/types';
+import type { PopulateOption } from '../../tablebuilder/types';
 
 /**
  * Options of the adapter's reads by id.
@@ -11,6 +12,8 @@ export interface AdapterReadOptions {
 	scope?: Record<string | symbol, any>;
 	/** Read the stored row again even when the request's identity map holds it. */
 	refresh?: boolean;
+	/** `findById`: the relations to load, each with the fields a list would show of it. */
+	populate?: PopulateOption[];
 }
 
 /**
@@ -77,6 +80,32 @@ export abstract class DataAdapter {
 	 */
 	relationKeyNames(_path: string): string[] | undefined {
 		return undefined;
+	}
+
+	/**
+	 * The key of a record as loaded: what the panel sends back to `findById`, `update` and
+	 * `delete`. Undefined when the record holds none.
+	 */
+	recordKey(record: any): unknown {
+		return record?.[this.getPrimaryKeyName()] ?? record?.id ?? record?._id;
+	}
+
+	/**
+	 * Submitted values (text, from a form) as the columns hold them: `""` in a number's field is
+	 * `null`, or left out of a new record when it has a default; `"7"` is `7`. A value that cannot
+	 * be converted stays: hooks may still change it, and the write refuses it.
+	 */
+	toColumnValues(data: Record<string, any>, _operation: 'create' | 'update'): Record<string, any> {
+		return data;
+	}
+
+	/**
+	 * A failed write as the client should get it (a `ValidationError` with the field's name, an
+	 * `HttpError`), or the error itself, which is answered with a 500. `saved` is what `create` or
+	 * `update` was given; without it a handler of the app wrote, and the error may be about anything.
+	 */
+	explainError(error: unknown, _operation: 'save' | 'delete', _saved?: Record<string, any>): unknown {
+		return error;
 	}
 
 	/** Whether several properties make up the primary key: `getPrimaryKeyName()` is only the first then. */

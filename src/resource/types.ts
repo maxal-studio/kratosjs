@@ -35,6 +35,8 @@ export interface ValidationErrorInit {
 	messageKey?: string;
 	/** Interpolation params for `messageKey` (e.g. `{ label, param }`). */
 	params?: Record<string, unknown>;
+	/** The error behind it (the database's), for the app's own logs. */
+	cause?: unknown;
 }
 
 /**
@@ -54,6 +56,7 @@ export class ValidationError extends Error {
 	constructor(init: string | ValidationErrorInit, field?: string, rule?: string) {
 		const opts: ValidationErrorInit = typeof init === 'string' ? { message: init, field, rule } : init;
 		super(opts.message);
+		if (opts.cause !== undefined) (this as { cause?: unknown }).cause = opts.cause;
 		this.name = 'ValidationError';
 		this.field = opts.field;
 		this.rule = opts.rule;

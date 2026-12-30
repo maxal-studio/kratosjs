@@ -398,3 +398,62 @@ describe('filters panel', () => {
 		expect(sent('/list')).toHaveLength(1);
 	});
 });
+
+describe('the key of a row', () => {
+	const actions = [{ type: 'action', name: 'close', label: 'Close', hasHandler: true, color: 'danger' }];
+
+	it('sends the key the server gave, also when it is 0', async () => {
+		serve([
+			{
+				match: '/list',
+				body: {
+					data: [{ id: 'shown', __key: 0, name: 'Zero' }],
+					pagination: { page: 1, limit: 2, total: 1, pages: 1 },
+				},
+			},
+			{ match: '/actions', body: { success: true } },
+		]);
+		render(<Providers>{table({ actions })}</Providers>);
+		await userEvent.click(await screen.findByRole('button', { name: 'Row actions' }));
+		const item = await screen.findByRole('menuitem', { name: 'Close' });
+		expect(item).toHaveClass('text-danger-text');
+		await userEvent.click(item);
+		await waitFor(() => expect(sent('/actions')[0]?.body).toMatchObject({ data: { recordIds: [0] } }));
+	});
+
+	it('a row without one is shown, and nothing can be done with it', async () => {
+		serve([
+			{
+				match: '/list',
+				body: { data: [{ name: 'Nobody' }], pagination: { page: 1, limit: 2, total: 1, pages: 1 } },
+			},
+		]);
+		render(<Providers>{table({ actions })}</Providers>);
+		await screen.findByText('Nobody');
+		expect(screen.queryByRole('button', { name: 'Row actions' })).toBeNull();
+		expect(screen.queryByRole('spinbutton')).toBeNull();
+		expect(screen.queryByRole('checkbox', { name: /Nobody/ })).toBeNull();
+	});
+
+	it("a header action has its color, and the button of an action's form its text", async () => {
+		serve();
+		const form = { type: 'form', components: [{ type: 'text-input', name: 'why', label: 'Why' }] };
+		const headerActions = [
+			{
+				type: 'action',
+				name: 'wipe',
+				label: 'Wipe',
+				submitLabel: 'Wipe now',
+				hasHandler: true,
+				color: 'warning',
+				form,
+			},
+		];
+		render(<Providers>{table({ headerActions })}</Providers>);
+		const button = await screen.findByRole('button', { name: 'Wipe' });
+		expect(button).toHaveClass('text-warning-text');
+		expect(button).not.toHaveClass('text-fg');
+		await userEvent.click(button);
+		expect(await screen.findByRole('button', { name: 'Wipe now' })).toBeInTheDocument();
+	});
+});

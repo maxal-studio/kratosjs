@@ -234,6 +234,7 @@ export type MiddlewareScope = 'all' | 'panel' | 'routes';
 /** A resource's builders made during one request. */
 interface ResourceBuilds {
 	form?: FormBuilder;
+	view?: FormBuilder;
 	table?: TableBuilder;
 	widgets?: Map<string, Widget>;
 }
@@ -3007,6 +3008,22 @@ export class Panel {
 		applyFormConfiguration(form);
 		if (builds) builds.form = form;
 		return form;
+	}
+
+	/** What a record's page shows: the resource's `view()`, else its form, else its table's columns. */
+	recordPageOf(registered: RegisteredResource): 'view' | 'form' | 'columns' {
+		if (registered.resourceClass.view) return 'view';
+		return this.resourceForm(registered).toJSON().components?.length ? 'form' : 'columns';
+	}
+
+	/** The resource's `view()`, built once per request like {@link resourceForm}. */
+	resourceView(registered: RegisteredResource): FormBuilder | undefined {
+		const builds = this.requestBuilds(registered);
+		if (builds?.view) return builds.view;
+		const view = registered.resourceClass.view?.();
+		if (view) applyFormConfiguration(view);
+		if (builds) builds.view = view;
+		return view;
 	}
 
 	/**

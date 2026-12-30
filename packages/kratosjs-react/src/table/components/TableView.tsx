@@ -60,7 +60,7 @@ export function TableView({ query, embedded = false }: TableViewProps) {
 
 	return (
 		<div className={cn(!embedded && 'overflow-hidden rounded-xl border border-border bg-surface')}>
-			<div className="w-full overflow-x-auto">
+			<div className="@container w-full overflow-x-auto">
 				{error && !isLoading && (
 					<div className="p-4">
 						<LoadError message={error} onRetry={() => onRetry?.()} />
@@ -86,33 +86,35 @@ export function TableView({ query, embedded = false }: TableViewProps) {
 						) : data.length === 0 && error ? null : data.length === 0 ? (
 							<tr>
 								<td colSpan={colSpan}>
-									{needsSearch ? (
-										<EmptyState
-											title={translate('core:table.needs_search')}
-											description={translate('core:table.needs_search_hint')}
-										/>
-									) : (
-										<EmptyState
-											title={translate('core:table.no_records')}
-											description={translate(
-												query.isFiltered
-													? 'core:table.no_records_hint'
-													: 'core:table.nothing_yet',
-											)}
-										/>
-									)}
+									{/* In the middle of what is seen of a wide table */}
+									<div className="sticky left-0 w-[100cqw]">
+										{needsSearch ? (
+											<EmptyState
+												title={translate('core:table.needs_search')}
+												description={translate('core:table.needs_search_hint')}
+											/>
+										) : (
+											<EmptyState
+												title={translate('core:table.no_records')}
+												description={translate(
+													query.isFiltered
+														? 'core:table.no_records_hint'
+														: 'core:table.nothing_yet',
+												)}
+											/>
+										)}
+									</div>
 								</td>
 							</tr>
 						) : (
 							data.map((row, rowIndex) => {
-								const rowId = rowKeyOf(row) || rowIndex;
+								const rowId = rowKeyOf(row);
 								return (
 									<TableRow
-										key={rowId}
+										key={rowId ?? `row ${rowIndex}`}
 										schema={rowSchema}
 										row={row}
 										rowIndex={rowIndex}
-										totalRows={data.length}
 										rowId={rowId}
 										visibleColumns={visibleColumns}
 										isSelected={selectedRows.has(rowId)}

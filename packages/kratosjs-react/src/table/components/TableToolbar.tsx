@@ -7,6 +7,7 @@ import { ColumnTogglePopup } from '../../components/table/ColumnTogglePopup';
 import { Icon } from '../../components/utils/Icon';
 import { FiltersPanel } from './FiltersPanel';
 import { TableQueryApi } from '../hooks/useTableQuery';
+import { actionTextClass } from '../../utils/actionColor';
 import { cn } from '../../utils/classNames';
 import { TableToolbarButton, TableToolbarIconButton } from './TableToolbarButton';
 import { translate } from '../../i18n/activeLocale';
@@ -91,6 +92,7 @@ export function TableToolbar({
 					<TableToolbarButton
 						key={action.name}
 						disabled={action.disabled === true}
+						textClass={actionTextClass(action.color)}
 						onClick={() => action.disabled !== true && onHeaderAction?.(action.name)}
 						icon={action.icon ? <Icon name={action.icon} size={16} /> : undefined}>
 						{action.label || action.name}

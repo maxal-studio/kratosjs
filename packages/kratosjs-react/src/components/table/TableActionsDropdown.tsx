@@ -3,33 +3,40 @@ import { createPortal } from 'react-dom';
 import { SerializedTable } from '@maxal_studio/kratosjs';
 import { Icon } from '../utils/Icon';
 import { cn } from '../../utils/classNames';
+import { actionTextClass } from '../../utils/actionColor';
 import { layerRootOf } from '../../utils/layerRoot';
 import { useEscape } from '../../hooks/useEscape';
 import { translate } from '../../i18n/activeLocale';
 import { actionsForRecord, statesOfRow } from '../../table/actionState';
+
+const GAP = 4;
+const MARGIN = 8;
+const ITEM_HEIGHT = 36;
+
+/** Below the button when the menu fits there, else on the side with more room; never taller than that side. */
+function placeAt(button: HTMLElement, itemCount: number): React.CSSProperties {
+	const rect = button.getBoundingClientRect();
+	const above = rect.top - GAP - MARGIN;
+	const below = window.innerHeight - rect.bottom - GAP - MARGIN;
+	const opensDown = below >= itemCount * ITEM_HEIGHT + 2 * MARGIN || below >= above;
+	return {
+		right: window.innerWidth - rect.right,
+		...(opensDown ? { top: rect.bottom + GAP } : { bottom: window.innerHeight - rect.top + GAP }),
+		maxHeight: opensDown ? below : above,
+	};
+}
 
 interface TableActionsDropdownProps {
 	schema: SerializedTable;
 	rowId: any;
 	/** The row: its `__actions` hide or disable conditional actions for it */
 	row?: any;
-	rowIndex: number;
-	totalRows: number;
 	isOpen: boolean;
 	onToggle: () => void;
 	onAction: (actionName: string, rowId: any) => void;
 }
 
-export function TableActionsDropdown({
-	schema,
-	rowId,
-	row,
-	rowIndex,
-	totalRows,
-	isOpen,
-	onToggle,
-	onAction,
-}: TableActionsDropdownProps) {
+export function TableActionsDropdown({ schema, rowId, row, isOpen, onToggle, onAction }: TableActionsDropdownProps) {
 	// Actions a server-side condition hides for this row are left out, disabled ones greyed
 	const actions = actionsForRecord(schema.actions, statesOfRow(row));
 
@@ -37,18 +44,12 @@ export function TableActionsDropdown({
 	const menuRef = useRef<HTMLDivElement>(null);
 	const menuId = useId();
 	const [place, setPlace] = useState<React.CSSProperties | null>(null);
-	const opensUpward = rowIndex >= totalRows - 3;
 	const isShown = isOpen && actions.length > 0;
 
 	useLayoutEffect(() => {
 		if (!isShown || !buttonRef.current) return setPlace(null);
-		const rect = buttonRef.current.getBoundingClientRect();
-		setPlace({
-			top: opensUpward ? rect.top - 4 : rect.bottom + 4,
-			right: window.innerWidth - rect.right,
-			transform: opensUpward ? 'translateY(-100%)' : 'none',
-		});
-	}, [isShown, opensUpward]);
+		setPlace(placeAt(buttonRef.current, actions.length));
+	}, [isShown, actions.length]);
 
 	const items = () => [...(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [])];
 
@@ -113,7 +114,7 @@ export function TableActionsDropdown({
 							aria-label={translate('core:table.row_actions')}
 							tabIndex={-1}
 							onKeyDown={onKeyDown}
-							className="fixed z-[61] w-48 overflow-hidden rounded-xl border border-border bg-raised py-1 shadow-soft-lg focus:outline-none"
+							className="fixed z-[61] w-48 overflow-y-auto overscroll-contain rounded-xl border border-border bg-raised py-1 shadow-soft-lg focus:outline-none"
 							style={place}>
 							{actions.map(action => (
 								<button
@@ -132,7 +133,7 @@ export function TableActionsDropdown({
 										'flex w-full items-center gap-2 px-4 py-2 text-left text-sm transition-colors',
 										'focus-visible:outline-none focus-visible:bg-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
 										action.disabled ? 'cursor-not-allowed opacity-50' : 'hover:bg-hover/70',
-										action.color || 'text-fg',
+										actionTextClass(action.color),
 									)}>
 									{action.icon && <Icon name={action.icon} size={16} />}
 									<span>{action.label || action.name}</span>

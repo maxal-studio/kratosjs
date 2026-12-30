@@ -434,6 +434,8 @@ export type { RequestContext } from './RequestContext';
 export { getRequestContext } from './RequestContextStorage';
 export { Block } from './blocks/Block';
 export { WidgetBlock } from './blocks/WidgetBlock';
+export { TextBlock } from './blocks/TextBlock';
+export type { SerializedTextBlock, TextBlockTone } from './blocks/TextBlock';
 export { FormBlock } from './blocks/FormBlock';
 export { TableBlock } from './blocks/TableBlock';
 export { TabsBlock } from './blocks/TabsBlock';

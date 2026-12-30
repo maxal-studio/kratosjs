@@ -1,6 +1,21 @@
 import { TableBuilder } from '../tablebuilder';
 import { FormBuilder } from '../formbuilder';
-import { storedKeyOf } from '../panel/rowKey';
+import type { DataAdapter } from '../adapters/database/DataAdapter';
+import { recordKeyOf } from '../panel/rowKey';
+import { readPath } from './readPath';
+
+/** The rows with the value of each dotted column in them, for the formatters and media URLs. */
+function withDottedValues(rows: any[], tableBuilder: TableBuilder): any[] {
+	const names = tableBuilder
+		.getColumns()
+		.map(column => column.getName())
+		.filter(name => name.includes('.'));
+	if (names.length === 0) return rows;
+	return rows.map(row => {
+		const values = names.filter(name => row[name] === undefined).map(name => [name, readPath(row, name)]);
+		return { ...row, ...Object.fromEntries(values.filter(([, value]) => value !== undefined)) };
+	});
+}
 
 /**
  * Apply column formatters to records, column by column (a column sees the values the
@@ -9,19 +24,20 @@ import { storedKeyOf } from '../panel/rowKey';
  * returns is keyed by the stored key, or by `id` as the columns before it left it.
  * @param records - Array of records to format
  * @param tableBuilder - TableBuilder instance with column formatters
- * @param primaryKey - Name of the records' primary key property
+ * @param adapter - Knows the records' stored keys
  * @param skip - Columns whose own formatter does not run (masked fields: the mask is shown as it is)
  * @returns Formatted records array
  */
 export async function applyColumnFormatters(
 	records: any[],
 	tableBuilder: TableBuilder,
-	primaryKey = 'id',
+	adapter?: DataAdapter,
 	skip?: ReadonlySet<string>,
 ): Promise<any[]> {
 	if (!records || records.length === 0) {
 		return records;
 	}
+	records = withDottedValues(records, tableBuilder);
 
 	const columnsWithFormatters = tableBuilder
 		.getColumns()
@@ -38,7 +54,7 @@ export async function applyColumnFormatters(
 			const values = await batch(formatted);
 			if (values instanceof Map) {
 				formatted.forEach((row, index) => {
-					const stored = storedKeyOf(records[index], primaryKey);
+					const stored = recordKeyOf(adapter, records[index]);
 					const shown = row.id ?? row._id;
 					const key = [stored, String(stored), shown, String(shown)].find(k => values.has(k));
 					row[columnName] = values.get(key);

@@ -10,6 +10,7 @@ import { fetchSchema } from '../api/schemaCache';
 import { SerializedForm } from '@maxal_studio/kratosjs';
 import { ModalState } from '../contexts/ResourceModalContext';
 import { useTableRefresh } from '../contexts/TableRefreshContext';
+import { recordPath } from '../utils/modalUrl';
 
 interface ResourceModalRendererProps {
 	modal: ModalState;
@@ -90,7 +91,7 @@ const ResourceModalRendererComponent = ({ modal, apiBaseUrl, onClose, onCloseAll
 				isOpen={true}
 				onClose={onClose}
 				recordId={modal.recordId!}
-				formSchema={formSchema}
+				formSchema={formSchema.view ? { ...formSchema, ...formSchema.view } : formSchema}
 				apiBaseUrl={apiBaseUrl}
 				resourceSlug={modal.resource}
 				resourceName={resourceName}
@@ -115,7 +116,7 @@ const ResourceModalRendererComponent = ({ modal, apiBaseUrl, onClose, onCloseAll
 				onSuccess={handleSuccess}
 				depth={modal.depth}
 				onCloseAll={onCloseAll}
-				copyUrlPath={`/${modal.resource}/${modal.recordId}/edit`}
+				copyUrlPath={`${recordPath(modal.resource, modal.recordId)}/edit`}
 			/>
 		);
 	}

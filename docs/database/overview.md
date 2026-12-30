@@ -96,6 +96,11 @@ well (`defaultRaw: 'gen_random_uuid()'` on PostgreSQL; `defaultRaw: '(UUID())'` 
 matches, so each schema diff would alter the column again; what `kratosjs new --id uuid`
 writes), or pass the id yourself on native inserts.
 
+### Primary keys
+
+A primary key can have any name and type, also several properties (`primary: true` on each). The panel then puts the parts into
+one text, `red~ann`, and takes it back in its addresses, `ids`, actions and relations. `~` and `!` inside a part are written `!t` and `!!`.
+
 ### Defining relations
 
 Relations are declared with the `kind` (`m:1`, `1:m`, `m:n`, `1:1`) and `entity` options. As of MikroORM 7, the relation target must be a class or `EntitySchema` reference — pass it as a function (`() => Target`); plain string entity names are no longer supported.

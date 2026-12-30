@@ -7,7 +7,7 @@ import { handleError } from '../../http/errors';
 import { t } from '../../i18n/serverT';
 import { checkOperationAccess } from '../access';
 import { fieldsShownTo, filterRecordFor } from '../recordAccess';
-import { primaryKeyOf, storedKeyOf } from '../rowKey';
+import { recordKeyOf } from '../rowKey';
 import { optionsContextOf } from '../perRequestOptions';
 import { SchemaValidator } from '../../validators/SchemaValidator';
 import { getPanelResource } from './utils';
@@ -71,7 +71,7 @@ export class RevealController {
 
 			// The audit is written first: when it fails, nothing is shown
 			// (with the record's own key: the database accepts other spellings of an id, `01` for 1)
-			const key = storedKeyOf(stored, primaryKeyOf(registered.adapter)) ?? id;
+			const key = recordKeyOf(registered.adapter, stored) ?? id;
 			await resource.runOnReveal(field, stored, String(key), formData);
 			reply.json({ value: record[name] ?? null, expiresIn: reveal.ttlSeconds });
 		} catch (error) {

@@ -288,3 +288,8 @@ it('Back closes a record of another resource and stays on the page it was opened
 	await back();
 	expect(address()).toBe('/elsewhere');
 });
+
+it.each(['a/b c', '100%', 'red~ann'])('opens the record whose key is %s from its address', async key => {
+	open(`/orders/${encodeURIComponent(key)}`);
+	await waitFor(() => expect(drawers()).toMatchObject([{ mode: 'view', recordId: key }]));
+});

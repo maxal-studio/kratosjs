@@ -7,6 +7,8 @@ export interface ActionFormModalProps {
 	onClose: () => void;
 	actionName: string;
 	actionLabel?: string;
+	/** The text of the form's button (default: the action's label) */
+	submitLabel?: string;
 	formSchema: SerializedForm;
 	recordIds: string[];
 	isBulk?: boolean;
@@ -34,6 +36,7 @@ export function ActionFormModal(props: ActionFormModalProps) {
 			recordIds={props.recordIds}
 			actionName={props.actionName}
 			actionLabel={props.actionLabel}
+			submitLabel={props.submitLabel ?? props.actionLabel}
 			isBulk={props.isBulk}
 			requiresConfirmation={props.requiresConfirmation}
 			modalDescription={props.modalDescription}

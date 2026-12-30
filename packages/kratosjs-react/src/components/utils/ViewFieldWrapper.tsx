@@ -17,8 +17,12 @@ export function ViewFieldWrapper({ label, children, className }: ViewFieldWrappe
 		<div className={cn('@container pb-2', className)}>
 			<div className="grid grid-cols-1 gap-x-4 gap-y-0.5 @sm:grid-cols-3">
 				{label && <div className="min-w-0 break-words font-medium text-fg-secondary">{label}:</div>}
-				<div className={cn('min-w-0 text-fg', label ? '@sm:col-span-2' : '@sm:col-span-3')}>
-					{children || <span className="text-fg-secondary">-</span>}
+				<div
+					className={cn(
+						'min-w-0 [overflow-wrap:anywhere] text-fg',
+						label ? '@sm:col-span-2' : '@sm:col-span-3',
+					)}>
+					{children || children === 0 ? children : <span className="text-fg-secondary">-</span>}
 				</div>
 			</div>
 		</div>

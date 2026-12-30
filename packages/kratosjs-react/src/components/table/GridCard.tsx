@@ -15,7 +15,6 @@ interface GridCardProps {
 	schema: SerializedTable;
 	row: any;
 	rowIndex: number;
-	totalRows: number;
 	rowId: any;
 	visibleColumns: any[];
 	isSelected: boolean;
@@ -37,7 +36,6 @@ export function GridCard({
 	schema,
 	row,
 	rowIndex,
-	totalRows,
 	rowId,
 	visibleColumns,
 	isSelected,
@@ -62,7 +60,7 @@ export function GridCard({
 				hasChanges ? 'border-accent/40 ring-1 ring-accent/20' : 'border-border',
 			)}>
 			<div className="flex items-center justify-between border-b border-border/60 bg-muted px-3 py-2.5">
-				{schema.bulkActions && schema.bulkActions.length > 0 && (
+				{rowId !== undefined && schema.bulkActions && schema.bulkActions.length > 0 && (
 					<div className="flex items-center">
 						<Checkbox
 							aria-label={translate('core:table.select_row', { row: rowName })}
@@ -72,14 +70,12 @@ export function GridCard({
 					</div>
 				)}
 
-				{schema.actions && schema.actions.length > 0 && (
+				{rowId !== undefined && schema.actions && schema.actions.length > 0 && (
 					<div className="ml-auto">
 						<TableActionsDropdown
 							schema={schema}
 							rowId={rowId}
 							row={row}
-							rowIndex={rowIndex}
-							totalRows={totalRows}
 							isOpen={openActionsRowId === rowId}
 							onToggle={() => onToggleActions(rowId)}
 							onAction={onRowAction}
@@ -88,77 +84,65 @@ export function GridCard({
 				)}
 			</div>
 
-			<>
-				<style>
-					{`
-						.grid-card-body-${rowId} {
-							grid-template-columns: repeat(1, minmax(0, 1fr));
-						}
-						@media (min-width: 768px) {
-							.grid-card-body-${rowId} {
-								grid-template-columns: repeat(${schema.gridColumns || 2}, minmax(0, 1fr));
-							}
-						}
-					`}
-				</style>
-				<div className={`grid gap-4 p-4 grid-card-body-${rowId}`}>
-					{visibleColumns.map(column => {
-						const ColumnComponent = columnRegistry[column.type];
+			<div
+				className="grid grid-cols-1 gap-4 p-4 md:grid-cols-[repeat(var(--card-columns),minmax(0,1fr))]"
+				style={{ '--card-columns': schema.gridColumns || 2 } as React.CSSProperties}>
+				{visibleColumns.map(column => {
+					const ColumnComponent = columnRegistry[column.type];
 
-						if (!ColumnComponent) {
-							return (
-								<div key={column.name} className="text-sm">
-									<div className="mb-1 text-[11px] font-medium uppercase tracking-wider text-fg-muted">
-										{column.label || column.name}
-									</div>
-									<div className="text-fg-secondary">
-										{translate('core:state.unknown_column', { type: column.type })}
-									</div>
-								</div>
-							);
-						}
-
-						const isEditable = isEditableColumn(column);
-						const isFullWidth = column.gridSpanFull === true;
-
+					if (!ColumnComponent) {
 						return (
-							<div key={column.name} className={cn('min-w-0 text-sm', isFullWidth && 'col-span-full')}>
-								{!isFullWidth && (
-									<div className="mb-1 text-[11px] font-medium uppercase tracking-wider text-fg-muted">
-										{column.label || column.name}
-									</div>
-								)}
-								{/* `block`: a text cell cuts itself off only as a block */}
-								<div className="break-words text-fg [&>.truncate]:block">
-									{column.masked && isMask(row[column.name]) ? (
-										<MaskedValue
-											mask={row[column.name]}
-											field={column.name}
-											label={column.label}
-											masked={column.masked}
-											recordId={rowId}
-										/>
-									) : isEditable && !cellsAreEditable ? (
-										<ReadOnlyCell column={column} value={row[column.name]} />
-									) : (
-										<ColumnComponent
-											column={column}
-											record={row}
-											rowIndex={rowIndex}
-											rowName={rowName}
-											onCellChange={
-												isEditable
-													? (value: any) => onCellChange(rowId, column.name, value)
-													: undefined
-											}
-										/>
-									)}
+							<div key={column.name} className="text-sm">
+								<div className="mb-1 text-[11px] font-medium uppercase tracking-wider text-fg-muted">
+									{column.label || column.name}
+								</div>
+								<div className="text-fg-secondary">
+									{translate('core:state.unknown_column', { type: column.type })}
 								</div>
 							</div>
 						);
-					})}
-				</div>
-			</>
+					}
+
+					const isEditable = isEditableColumn(column);
+					const isFullWidth = column.gridSpanFull === true;
+
+					return (
+						<div key={column.name} className={cn('min-w-0 text-sm', isFullWidth && 'col-span-full')}>
+							{!isFullWidth && (
+								<div className="mb-1 text-[11px] font-medium uppercase tracking-wider text-fg-muted">
+									{column.label || column.name}
+								</div>
+							)}
+							{/* `block`: a text cell cuts itself off only as a block */}
+							<div className="break-words text-fg [&>.truncate]:block">
+								{column.masked && isMask(row[column.name]) ? (
+									<MaskedValue
+										mask={row[column.name]}
+										field={column.name}
+										label={column.label}
+										masked={column.masked}
+										recordId={rowId ?? ''}
+									/>
+								) : isEditable && (!cellsAreEditable || rowId === undefined) ? (
+									<ReadOnlyCell column={column} value={row[column.name]} />
+								) : (
+									<ColumnComponent
+										column={column}
+										record={row}
+										rowIndex={rowIndex}
+										rowName={rowName}
+										onCellChange={
+											isEditable
+												? (value: any) => onCellChange(rowId, column.name, value)
+												: undefined
+										}
+									/>
+								)}
+							</div>
+						</div>
+					);
+				})}
+			</div>
 
 			{hasChanges && (
 				<div className="flex items-center justify-end gap-2 border-t border-border/60 bg-muted px-3 py-2.5">

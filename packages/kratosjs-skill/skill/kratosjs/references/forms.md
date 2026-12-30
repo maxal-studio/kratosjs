@@ -84,6 +84,10 @@ TextInput.make('reason').visible(when.all(when.field('status').in(['rejected', '
 
 `when.field(name)`: `.eq/.ne(v)`, `.in/.notIn([...])`, `.filled()`, `.blank()`, `.gt/.gte/.lt/.lte(v)` (dot paths read nested values); `when.operation('create' | 'edit' | 'view', ...)`, `when.recordExists()` (edit or view), `when.all/any(...)`, `when.not(c)`. Form values only: no user or role (decide per user on the server). Not for `.readOnly()` or table columns.
 
+A select nobody chose in shows `.placeholder(text)` (or "Select...") and sends an empty value, saved as `''` in a text column and as `null` in any other (relation, number, enum); `.required()` refuses it. Before 5.6 a native select without a placeholder showed and sent its first option: always set one there.
+
+Empty number, date and relation inputs are saved as `null` (or the column's default on create), text of digits as a number; what the column can't hold, a value taken in a unique column and a missing related record answer 400 with the field (5.6+). No need to convert in `beforeCreate`/`beforeUpdate`.
+
 Select and radio options may be per request: `.options(async ({ user, em }) => ({ value: label }))` (an `async` function) is resolved on the server in the schema endpoints and before validation; the value must be one of that request's options (none resolved → no value accepted).
 
 ## Custom fields

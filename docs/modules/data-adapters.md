@@ -15,6 +15,8 @@ before they get here, in `src/panel/listQuery.ts` (`sanitizeListQuery`). See `co
 
 - `src/adapters/database/DataAdapter.ts`: abstract contract (8 abstract methods plus `getPrimaryKeyName()`, which defaults to `'id'`, and `hasCompositeKey()`, `false`).
 - `src/adapters/database/MikroOrmAdapter.ts`: the MikroORM implementation (~1340 lines).
+- `src/adapters/database/columnValues.ts`: `toColumnValue` makes a form value what its column holds (`''` → null or the default, `'7'` → 7, a relation's key text → its key), in embedded objects and nested rows too, or throws a `ValidationError`. An empty required value is left out on create, so the entity's own `beforeCreate` can fill it. `explainWriteError` turns unique, foreign-key and conversion errors of the driver into 400/409 (the driver's error stays as `cause`); an error that names another entity's table is left alone.
+- `src/adapters/database/recordKeys.ts`: a composite key as one text (`joinKeyParts`/`splitKeyParts`: `~` between, `!!` and `!t` inside). A key property that is itself a relation to a composite key counts with all its parts (`keyPartsOf`).
 - `src/adapters/database/index.ts`: re-exports both.
 - `src/orm/idProps.ts`: primary-key property definitions per driver kind.
 - `src/orm/primaryKey.ts`: `primaryKeyWhere(em, entity, id)` builds a `{ pk: value }` lookup with type coercion.
@@ -27,7 +29,10 @@ before they get here, in `src/panel/listQuery.ts` (`sanitizeListQuery`). See `co
   `create(data)`, `findById(id)` (returns `null` when not found), `findByIds(ids)`, `update(id, data)`,
   `delete(ids) → { deleted }`, `list(params: QueryParams) → QueryResult`,
   `buildFiltersQuery(params) → where`, `listRelated(params: RelationQueryParams)`,
-  `globalSearch(query, fields, limit=5)`, plus `getPrimaryKeyName()` and `hasCompositeKey()`.
+  `globalSearch(query, fields, limit=5)`, plus `getPrimaryKeyName()` and `hasCompositeKey()`; with defaults since 5.6: `recordKey(record)`,
+  `toColumnValues(data, operation)`, `explainError(error, 'save' | 'delete', saved?)` (`saved`: what the adapter itself wrote; without it
+  an app's handler did, and only an error that names this entity's table is explained). Tests: `test/columnValues.test.ts` (with
+  `TEST_POSTGRES_URL`/`TEST_MYSQL_URL` on those too), `test/rowKey.test.ts`.
 - `MikroOrmAdapter` (`index.ts:16`): `new MikroOrmAdapter(orm, entity, searchableFields = [])`
   (`MikroOrmAdapter.ts:61`). Extra methods: `getEm()`, `getOrm()`, `getEntityName()`, `setSearchableFields(fields)`.
 - `idProps(driver: 'mongo' | 'sql')` (`index.ts:7`, `idProps.ts:22`). Mongo gives `_id: ObjectId` (primary) and `id: string` (serializedPrimaryKey). SQL gives `id: number` (autoincrement).

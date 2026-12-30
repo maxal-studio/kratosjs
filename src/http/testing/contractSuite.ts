@@ -472,6 +472,18 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			expect(await ip('198.51.100.9, 203.0.113.7')).toBe('203.0.113.7');
 		});
 
+		itOwned('takes a long key, and one with reserved characters, as a path parameter', async () => {
+			for (const id of ['k'.repeat(1000), 'a/b c?d#e%f', '1~é!']) {
+				const res = await fetch(`${baseUrl}/echo/users/${encodeURIComponent(id)}`, {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: '{}',
+				});
+				expect(res.status).toBe(200);
+				expect((await res.json()).params).toEqual({ resource: 'users', id });
+			}
+		});
+
 		it('maps request fields: params, query, body, headers, cookies, ip, protocol, host', async () => {
 			const res = await fetch(`${baseUrl}/echo/users/42?filter=active&tag=a&tag=b`, {
 				method: 'POST',
@@ -1251,6 +1263,7 @@ export function runHttpAdapterContractSuite(config: HttpContractSuiteConfig): vo
 			expect(JSON.parse(settings![1])).toEqual({
 				apiBasePath: '/kratosjs/api',
 				panelPath: '/',
+				title: 'Suite </title><script>alert("x")</script> & Co',
 				i18n: {},
 			});
 			expect(html).toContain(

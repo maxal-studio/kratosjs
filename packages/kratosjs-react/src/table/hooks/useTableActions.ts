@@ -5,6 +5,7 @@ import { QueryParams, TableApiClient } from '../../api/tableApi';
 import { executeAction, executeBulkAction } from '../../api/actionsApi';
 import { downloadExport } from '../../api/exportApi';
 import { rowKeyOf } from '../rowKey';
+import { isDangerColor } from '../../utils/actionColor';
 import { handleRedirect } from '../../utils/redirectHandler';
 import { useConfirm } from '../../components/ui/ConfirmDialog';
 import { useToast } from '../../components/ui/Toast';
@@ -14,6 +15,7 @@ import { translate } from '../../i18n/activeLocale';
 export interface ActionFormModalState {
 	actionName: string;
 	actionLabel?: string;
+	submitLabel?: string;
 	recordIds: string[];
 	formSchema: SerializedForm;
 	isBulk?: boolean;
@@ -56,9 +58,6 @@ export interface UseTableActionsOptions {
 	onEditClick?: (rowId: any) => void;
 	onViewClick?: (rowId: any) => void;
 }
-
-/** Whether an action's colour (Tailwind classes, or a name) says it destroys something. */
-const isDangerColor = (color: unknown) => typeof color === 'string' && /danger|\bred\b/.test(color);
 
 /**
  * Row selection plus the row/bulk action pipeline: view/edit modal routing,
@@ -108,7 +107,7 @@ export function useTableActions(options: UseTableActionsOptions): TableActionsAp
 	};
 
 	const handleSelectAll = () => {
-		const ids = data.map(rowKeyOf);
+		const ids = data.map(rowKeyOf).filter(id => id !== undefined);
 		setSelectedRows(prev => (ids.every(id => prev.has(id)) ? new Set() : new Set(ids)));
 	};
 
@@ -220,6 +219,7 @@ export function useTableActions(options: UseTableActionsOptions): TableActionsAp
 				setActionFormModal({
 					actionName,
 					actionLabel: actionConfig.label,
+					submitLabel: actionConfig.submitLabel,
 					recordIds: [rowId],
 					formSchema: actionConfig.form,
 					isBulk: false,
@@ -299,6 +299,7 @@ export function useTableActions(options: UseTableActionsOptions): TableActionsAp
 				setActionFormModal({
 					actionName,
 					actionLabel: actionConfig.label,
+					submitLabel: actionConfig.submitLabel,
 					recordIds: selectedIds,
 					formSchema: actionConfig.form,
 					isBulk: true,
@@ -370,6 +371,7 @@ export function useTableActions(options: UseTableActionsOptions): TableActionsAp
 				setActionFormModal({
 					actionName,
 					actionLabel: actionConfig.label,
+					submitLabel: actionConfig.submitLabel,
 					recordIds: [],
 					formSchema: actionConfig.form,
 					isBulk: true,

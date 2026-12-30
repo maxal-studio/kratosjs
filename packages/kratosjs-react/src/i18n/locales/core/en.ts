@@ -31,7 +31,7 @@ const en = {
 	'common.search': 'Search records…',
 
 	// Panel shell.
-	'panel.loading': 'Loading KratosJs Panel...',
+	'panel.loading': 'Loading {title}...',
 	'panel.connection_error': 'Connection Error',
 	'panel.empty': 'No resources or pages available in this panel',
 	'panel.sign_out': 'Sign out',

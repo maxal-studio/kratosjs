@@ -1,6 +1,15 @@
 import { SerializedTable } from '../tablebuilder/types';
 import { ValidationError } from '../resource/types';
 import { formatValidationMessage } from '../validation/messages';
+import { readPath } from '../utils/readPath';
+
+/** The columns of a table that a user's version of it (the panel's `tableSchemaFilter`) does not show. */
+export function hiddenColumns(table: SerializedTable, visible: SerializedTable): string[] {
+	const shown = new Set((visible?.columns ?? []).filter(column => !column?.hidden).map(column => column.name));
+	return (table?.columns ?? [])
+		.filter(column => column?.name && !column.hidden && !shown.has(column.name))
+		.map(column => column.name);
+}
 
 /**
  * Validates data against table schemas
@@ -23,6 +32,10 @@ export class TableValidator {
 			for (const field of allAllowedFields) {
 				if (record[field] !== undefined) {
 					filtered[field] = record[field];
+				} else if (field.includes('.')) {
+					// `author.name` of a row no formatter has seen
+					const value = readPath(record, field);
+					if (value !== undefined) filtered[field] = value;
 				}
 			}
 

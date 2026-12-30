@@ -30,6 +30,8 @@ import {
 import type { ClientFilter, ErrorResponse, ServerOptions } from '@maxal_studio/kratosjs';
 import { FastifyReplyDriver, toKratosRequest } from './driver.js';
 
+const MAX_PARAM_LENGTH = 2000;
+
 /**
  * The served file's path relative to `root`, without the `.br`/`.gz` of a precompressed
  * sibling (@fastify/static passes the sibling's path to `setHeaders`).
@@ -106,7 +108,13 @@ export class FastifyAdapter extends KratosHttpAdapter {
 		// Created here so getFastifyApp(panel) is usable before start(). Panel routes
 		// set their own per-route bodyLimit, so the instance default only affects the
 		// app's own routes.
-		this.app = options.app ?? fastify(options.bodyLimit ? { bodyLimit: parseByteSize(options.bodyLimit) } : {});
+		// Fastify answers 414 to a path parameter over 100 characters: a record's key can be longer.
+		this.app =
+			options.app ??
+			fastify({
+				routerOptions: { maxParamLength: MAX_PARAM_LENGTH },
+				...(options.bodyLimit ? { bodyLimit: parseByteSize(options.bodyLimit) } : {}),
+			});
 	}
 
 	private serverOptions?: ServerOptions;

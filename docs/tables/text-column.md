@@ -14,6 +14,13 @@ import { TextColumn } from '@maxal_studio/kratosjs';
 TextColumn.make('name');
 ```
 
+`true` and `false` are shown as "Yes" and "No" in the user's language, and an empty value as an empty cell. For other words
+use `.formatStateUsing(value => (value ? 'Paid' : 'Open'))`; to change the value in the list use a
+[toggle](./toggle-column.md).
+
+A dotted name reads a [populated relation](./overview.md#relations): `TextColumn.make('author.name')` with
+`.populate([{ path: 'author', select: 'name' }])`.
+
 ## Sorting
 
 ```typescript

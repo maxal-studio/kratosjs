@@ -98,6 +98,7 @@ static hooks() {
 | Method        | Returns                         | Reference                 |
 | ------------- | ------------------------------- | ------------------------- |
 | `form()`      | `FormBuilder`                   | `references/forms.md`     |
+| `view()`      | `FormBuilder` (5.6+, optional)  | the record page, below    |
 | `table()`     | `TableBuilder`                  | `references/tables.md`    |
 | `relations()` | `RelationConfig[]`              | `references/relations.md` |
 | `widgets()`   | `Widget[]`                      | `references/widgets.md`   |
@@ -112,11 +113,15 @@ View, edit, delete, and the create header button are rendered automatically for 
 export class LogResource extends BaseResource {
 	static canCreate = false;
 	static canEdit = false;
-	static canDelete = false; // records remain viewable
+	static canDelete = false; // "View" stays: see the record page below
 }
 ```
 
 `table().actions([...])` / `.bulkActions([...])` / `.headerActions([...])` are only for your **custom** actions.
+
+## The record page ("View")
+
+It shows the fields of `static view()` (5.6+: a `FormBuilder` that is only shown, never sent), else the fields of `form()`, else (5.6+: a resource whose form is empty) the columns of `table()` with their formatters, links and masks. A `readOnly` resource needs no form for it. What a filter hook or a permission takes away in the form or table is not in the answer either. Before 5.6 a resource without a form shows "No fields to display" there: give it a `form()`.
 
 ## Accessing the panel / EM inside a resource
 

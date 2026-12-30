@@ -204,8 +204,8 @@ describe('the stored key of a formatted row', () => {
 		expect(body.countries.results[0]).toMatchObject({ _id: 'al', title: 'Albania' });
 	});
 
-	it('a row whose `id` is untouched, or whose key has two parts, carries none', async () => {
-		expect((await post('/memberships/list')).body.data).toEqual([{ title: 'Lead' }]);
+	it('a row whose key has two parts carries both', async () => {
+		expect((await post('/memberships/list')).body.data).toEqual([{ title: 'Lead', __key: 'red~ann' }]);
 	});
 
 	it('a Map of a later column may use the stored key or the shown id', async () => {

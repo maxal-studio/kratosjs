@@ -81,6 +81,8 @@ SelectFilter.make('tags')
 SelectFilter.make('role').label('Role');
 ```
 
+Without `label()` a filter is called like the column of the same name, else by its name in words (`reviewState`: "Review state").
+
 ## TernaryFilter
 
 TernaryFilter provides three states: true, false, and all (null).

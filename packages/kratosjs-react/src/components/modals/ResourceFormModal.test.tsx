@@ -4,6 +4,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { ResourceFormModal } from './ResourceFormModal';
+import { ActionFormModal } from '../ActionFormModal';
 import { ResourceModalProvider } from '../../contexts/ResourceModalContext';
 import { PanelMetadataProvider } from '../../contexts/PanelMetadataContext';
 import { FieldRegistryProvider } from '../../contexts/FieldRegistryContext';
@@ -75,6 +76,36 @@ describe('ResourceFormModal', () => {
 
 		const createRequest = requests.find(r => r.method === 'POST' && r.url.endsWith('/users'));
 		expect(createRequest?.body).toMatchObject({ name: 'New' });
+	});
+
+	it.each([
+		[{}, 'Close payouts'],
+		[{ submitLabel: 'Close now' }, 'Close now'],
+	])("an action's form is sent by a button that says what it does", (props, name) => {
+		render(
+			<MemoryRouter>
+				<ResourceModalProvider>
+					<PanelMetadataProvider resources={[]} pages={[]}>
+						<FieldRegistryProvider>
+							<ConfirmProvider>
+								<ActionFormModal
+									isOpen
+									onClose={() => {}}
+									actionName="close"
+									actionLabel="Close payouts"
+									formSchema={formSchema}
+									recordIds={['1']}
+									resourceSlug="users"
+									apiBaseUrl={API}
+									{...props}
+								/>
+							</ConfirmProvider>
+						</FieldRegistryProvider>
+					</PanelMetadataProvider>
+				</ResourceModalProvider>
+			</MemoryRouter>,
+		);
+		expect(screen.getByRole('button', { name })).toHaveAttribute('type', 'submit');
 	});
 
 	it('asks before a changed form closes, and closes it at once when the change is undone', async () => {

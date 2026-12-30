@@ -10,6 +10,7 @@ import { PillButton } from '../components/ui/PillButton';
 import { fromList } from '../navigation/leaveDrawers';
 import { addressOf, forgetList, listIdOf, openListAt, rememberList } from '../navigation/listAddress';
 import { translate } from '../i18n/activeLocale';
+import { keyInPath, recordPath } from '../utils/modalUrl';
 
 export interface ResourceListPageProps {
 	apiBaseUrl: string;
@@ -89,7 +90,7 @@ export function ResourceListPage({ apiBaseUrl, resourceSlug, resourceName, plura
 		// Check for edit route: /resourceSlug/:id/edit
 		if (nextPart && thirdPart === 'edit') {
 			if (canEdit) {
-				openModal(resourceSlug, 'edit', nextPart);
+				openModal(resourceSlug, 'edit', keyInPath(nextPart));
 			}
 		} else if (nextPart === 'create') {
 			// Check for create route: /resourceSlug/create
@@ -99,7 +100,7 @@ export function ResourceListPage({ apiBaseUrl, resourceSlug, resourceName, plura
 		} else if (nextPart && nextPart !== 'create' && nextPart !== 'edit') {
 			// It's an ID for view: /resourceSlug/:id
 			if (canView) {
-				openModal(resourceSlug, 'view', nextPart);
+				openModal(resourceSlug, 'view', keyInPath(nextPart));
 			}
 		} else {
 			// Just the resource slug, no modals in URL: /resourceSlug
@@ -149,11 +150,11 @@ export function ResourceListPage({ apiBaseUrl, resourceSlug, resourceName, plura
 	};
 
 	const handleViewClick = (rowId: any) => {
-		open(rowId);
+		navigate(recordPath(resourceSlug, rowId), fromList());
 	};
 
 	const handleEditClick = (rowId: any) => {
-		open(`${rowId}/edit`);
+		navigate(`${recordPath(resourceSlug, rowId)}/edit`, fromList());
 	};
 
 	// Guard against rendering a schema that belongs to a previous resource

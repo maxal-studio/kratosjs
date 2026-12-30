@@ -216,3 +216,11 @@ A widget block on a page is left out for a user who cannot read the resource tha
 ## 23. (5.0) OAuth: set `redirectUri` in production; only Google confirms
 
 Without `redirectUri` the callback URL comes from the request's `Host` header; a production `start()` warns for each such method. For step-up (`requireFreshAuth()`), `oauth.google()` is a confirm method (a re-login with `prompt=login&max_age=0`, checked by the ID token's `auth_time`); `oauth.github()` is not, so a GitHub-only user without `emailCode()` gets `enrolment_required`. A custom `ConfirmMethod` whose `verify` throws counts as a failed attempt.
+
+## Keys of rows (list API)
+
+Use `row.__key ?? row.id` as the id to send back: `__key` is there when `id` has a formatter, or the primary key has another name or several properties (5.6+: one text such as `red~ann`; before, give such an entity an `id` of its own). Encode it in addresses. Rows go through the scope and filters, `dataFilter`, `onRead`, the actions' `visible`/`disabled`, masks, then formatters: a formatter never changes which actions a row offers.
+
+## `configureUsing` is global for the process
+
+`TableBuilder`, `FormBuilder`, `Column`, `Action` and `Field.configureUsing(cb)` run for every panel in the process, each time a table or form is built, after `table()`/`form()`: container first, then its parts. Register once at start. `Field` reaches the forms of actions and `FormBlock`s from 5.6.

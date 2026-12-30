@@ -112,6 +112,8 @@ export function productActionHandlers(resource: ActionResource): Record<string, 
 }
 ```
 
+`.color(...)` (5.6+) takes `'danger' | 'warning' | 'success' | 'primary' | 'gray'`, readable in both themes, or CSS classes with a dark half (`'text-purple-700 dark:text-purple-300'`). Before 5.6 only classes work: a word leaves the text black on the dark theme. The button of an action's form has the action's label; `.submitLabel('Close now')` (5.6+) changes it.
+
 Wire into the resource:
 
 ```ts

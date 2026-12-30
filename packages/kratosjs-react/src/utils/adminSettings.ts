@@ -10,6 +10,8 @@ export interface AdminSettings {
 	apiBasePath: string;
 	/** Where the admin UI is mounted (`/` at the domain root) */
 	panelPath: string;
+	/** The panel's name, if it has one */
+	title?: string;
 	/** The server-side i18n config: locales and every app/plugin catalog */
 	i18n: ClientI18nConfig;
 }
@@ -47,6 +49,7 @@ export function readAdminSettings(): AdminSettings {
 	return {
 		apiBasePath: text(fromElement.apiBasePath, '/api'),
 		panelPath: text(fromElement.panelPath, '/'),
+		...(typeof fromElement.title === 'string' && fromElement.title ? { title: fromElement.title } : {}),
 		i18n: i18n && typeof i18n === 'object' ? i18n : {},
 	};
 }

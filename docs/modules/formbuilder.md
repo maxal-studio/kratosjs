@@ -80,7 +80,7 @@ FormBuilder `columns = 1` (not emitted when 1, `FormBuilder.ts:62-65`). Section 
 1. `TextInput.email/numeric/url/password/tel(cond)` evaluate `cond` immediately at build time (`TextInput.ts:21-62`), unlike `CanBeValidated.email(cond)` which keeps the condition.
 1. `Section` emits `collapsed: true` by default even when not collapsible (`Section.ts:15`, `:138-141`).
 1. `Field.configureUsing(cb)` is applied to **every** node, including layout components (`applyGlobalConfiguration.ts:53` casts `component as Field`): a callback calling `field.required()` will throw on a `Section`. Guard with `instanceof Field`. Callbacks are process-global and never cleared by `Panel`; two panels in one process share them.
-1. Action forms (`Action.form(builder)`) are serialized at definition time (`src/tablebuilder/table/actions/Action.ts:85-88`), so `Field.configureUsing` does **not** reach action-form fields.
+1. Forms outside a resource (`Action.form(builder)`, `FormBlock.make(form)`) are configured by `configureFormOnce` and serialized when they are sent (5.6), so `Field.configureUsing` reaches them.
 1. `Repeater` with `formatStateUsing` is skipped: array-scope containers only recurse (`dataFormatters.ts:64-73`).
 1. `getValidationRules()`, `isHidden()`, `isDisabled()`, `isReadOnly()` getters are not used by the framework (serialization reads the private `_fields`); `getValidationRules()` would call condition functions with no args.
 1. Non-`hidden`/`disabled` component flags that are function-valued (`multiple`, `native`, `collapsible`) are resolved once per request with no context — there is no per-form-state version.

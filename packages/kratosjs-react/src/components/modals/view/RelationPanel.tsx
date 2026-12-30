@@ -74,7 +74,7 @@ export function RelationPanel({
 				isResource={true}
 				key={`${relation.name}-${refreshKey}`}
 				schema={shownSchema}
-				apiUrl={`${apiBaseUrl}/${parentResourceSlug}/${parentRecordId}/relations/${relation.name}`}
+				apiUrl={`${apiBaseUrl}/${parentResourceSlug}/${encodeURIComponent(parentRecordId)}/relations/${relation.name}`}
 				apiBaseUrl={apiBaseUrl}
 				relatedResourceSlug={relation.resourceSlug}
 				relatedResourceApiUrl={relatedApiUrl}

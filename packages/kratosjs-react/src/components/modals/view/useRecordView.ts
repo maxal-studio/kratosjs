@@ -47,7 +47,7 @@ export function useRecordView(
 	const prevModalStackRef = useRef(modalStack);
 
 	const fetchRecord = async () => {
-		const result = await getRecord(apiBaseUrl!, resourceSlug, recordId, { actions: true });
+		const result = await getRecord(apiBaseUrl!, resourceSlug, recordId, { view: true });
 		setRecordData(result.data);
 		setRecordTitle(result.metadata?.recordTitle);
 		setActionStates(result.metadata?.actions);
@@ -106,7 +106,7 @@ export function useRecordView(
 			setError(null);
 			const relationsLoaded = loadRelations(isCurrent);
 			try {
-				const record = await getRecord(apiBaseUrl!, resourceSlug, recordId, { actions: true });
+				const record = await getRecord(apiBaseUrl!, resourceSlug, recordId, { view: true });
 				if (!isCurrent()) return;
 				setRecordData(record.data);
 				setRecordTitle(record.metadata?.recordTitle);

@@ -9,7 +9,7 @@ import { checkOperationAccess, getFilteredCapabilitiesBySlug } from '../access';
 import type { RegisteredResource } from '../types';
 import { getPanelResource } from './utils';
 import { applyUserFormSchema, filterRecordFor } from '../recordAccess';
-import { primaryKeyOf, ROW_KEY, rowKeysFor } from '../rowKey';
+import { ROW_KEY, rowKeysFor } from '../rowKey';
 import {
 	listedFields,
 	listSearch,
@@ -210,7 +210,6 @@ export class RelationController {
 			const links = await rowLinksFor(this.panel, relatedResource, visibleSchema, result.data, req.authUser);
 
 			// The stored keys, when the rows' `id` will not hold them (a formatted `id`)
-			const primaryKey = primaryKeyOf(relatedResource.adapter);
 			const rowKeys = rowKeysFor(result.data, this.panel.resourceTable(relatedResource), relatedResource.adapter);
 
 			// From here on the answer is built: masked fields hold their mask
@@ -223,7 +222,7 @@ export class RelationController {
 				result.data = await applyColumnFormatters(
 					result.data,
 					tableBuilder,
-					primaryKey,
+					relatedResource.adapter,
 					masking.rowNamesOf(relatedResource),
 				);
 
@@ -234,7 +233,7 @@ export class RelationController {
 			}
 
 			// Only the related table's columns leave
-			result.data = relatedResourceInstance.tableColumns(result.data);
+			result.data = relatedResourceInstance.tableColumns(result.data, visibleSchema);
 			if (actionStates || rowKeys || links) {
 				result.data = result.data.map((row: any, index: number) => ({
 					...row,

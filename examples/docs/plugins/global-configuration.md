@@ -18,7 +18,12 @@ Each builder family exposes a static `configureUsing(callback)`:
 
 Callbacks are registered once (typically in a plugin's `register()`), then applied to a resource's builders **after the resource has defined them and before serialization**. Because they run last, a callback sees the resource's fully-built schema and can _inject into_ collections (columns, actions) or override per-resource settings — exactly what "apply X to every resource" needs.
 
-> Callbacks are global and stack in registration order. They run on every request (schemas are built per request), so keep them cheap and side-effect free.
+The order for a table is: the table, then its columns, then its row, bulk and header actions, then the fields in those actions'
+forms. For a form: the form, then its fields, containers (`Section`, `Group`, `Tabs`) included. `Field.configureUsing` reaches the forms of
+resources, their `view()`, the dialogs of actions and the `FormBlock`s of pages (the last two since 5.6).
+
+> Callbacks are global for the process, so they apply to every panel in it, and they stack in registration order. Register them
+> once, when the app starts. They run on every request (schemas are built per request), so keep them cheap and side-effect free.
 
 ## Examples
 
@@ -62,6 +67,14 @@ Field.configureUsing(field => {
 	if (field.getName() === 'email') {
 		field.required();
 	}
+});
+```
+
+### Give every choice a placeholder
+
+```ts
+Field.configureUsing(field => {
+	if (field instanceof SelectInput) field.placeholder('Choose…');
 });
 ```
 

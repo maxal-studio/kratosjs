@@ -30,16 +30,7 @@ describe('per-record action state in the table', () => {
 	it('the row menu hides and disables actions as the row says', async () => {
 		const onAction = vi.fn();
 		render(
-			<TableActionsDropdown
-				schema={schema}
-				rowId={1}
-				row={row}
-				rowIndex={0}
-				totalRows={10}
-				isOpen
-				onToggle={() => {}}
-				onAction={onAction}
-			/>,
+			<TableActionsDropdown schema={schema} rowId={1} row={row} isOpen onToggle={() => {}} onAction={onAction} />,
 		);
 		expect(screen.queryByText('Approve')).toBeNull();
 		const reopen = screen.getByText('Reopen').closest('button')!;
@@ -48,6 +39,35 @@ describe('per-record action state in the table', () => {
 		expect(onAction).not.toHaveBeenCalled();
 		await userEvent.click(screen.getByText('Note'));
 		expect(onAction).toHaveBeenCalledWith('note', 1);
+	});
+
+	it.each([
+		['downwards when it fits, also in the last row', 200, 3, { top: '236px', maxHeight: '524px' }],
+		['upwards at the foot of the window', 700, 3, { bottom: '72px', maxHeight: '688px' }],
+		[
+			'on the side with more room, and scrolls there, when it is long',
+			200,
+			40,
+			{ top: '236px', maxHeight: '524px' },
+		],
+	])('the row menu opens %s', (_, top, count, place) => {
+		vi.stubGlobal('innerHeight', 768);
+		const rect = { top, bottom: top + 32, right: 900 } as DOMRect;
+		const measured = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(rect);
+		const actions = Array.from({ length: count }, (_, i) => ({ type: 'action', name: `a${i}`, label: `A${i}` }));
+		render(
+			<TableActionsDropdown
+				schema={{ columns: [], actions } as any}
+				rowId={1}
+				isOpen
+				onToggle={() => {}}
+				onAction={() => {}}
+			/>,
+		);
+		expect(screen.getByRole('menu')).toHaveStyle(place);
+		expect(screen.getByRole('menu')).toHaveClass('overflow-y-auto');
+		measured.mockRestore();
+		vi.unstubAllGlobals();
 	});
 
 	it('a row without state shows every action', () => {

@@ -32,6 +32,13 @@ describe('readAdminSettings', () => {
 		expect(getPanelBasePath()).toBe('/admin');
 	});
 
+	it("has the panel's name only when the server sends one", () => {
+		setSettings('{"title":"Shop"}');
+		expect(readAdminSettings().title).toBe('Shop');
+		setSettings('{"title":7}');
+		expect(readAdminSettings()).not.toHaveProperty('title');
+	});
+
 	it('round-trips values the server escaped for the HTML', () => {
 		setSettings('{"apiBasePath":"/api","panelPath":"/","i18n":{"x":"\\u003c/script\\u003e \\u0026"}}');
 		expect(readAdminSettings().i18n).toEqual({ x: '</script> &' });

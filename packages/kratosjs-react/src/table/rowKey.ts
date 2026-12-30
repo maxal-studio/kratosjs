@@ -5,10 +5,11 @@ import { translate } from '../i18n/activeLocale';
 /**
  * The stored key of a list row: what its buttons, inline edits and selection send back. The
  * server adds `__key` when the row's `id` does not hold it (a formatter on the `id` column, or
- * a primary key of another name).
+ * a primary key of another name or of several parts). Undefined for a row without one: it can be
+ * shown, but nothing can be done with it.
  */
 export function rowKeyOf(row: any): any {
-	return row?.__key ?? (row?.id || row?._id);
+	return [row?.__key, row?.id, row?._id].find(value => value !== undefined && value !== null && value !== '');
 }
 
 /** What a row is called for screen readers: its first plain text cell, else its number. */

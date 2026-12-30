@@ -1,6 +1,6 @@
 # plugin-permissions — `@maxal_studio/kratosjs-plugin-permissions`
 
-Repo: `/Users/dajanvulaj/Sites/kratosjs-plugin-permissions` (its own git repo, a sibling of this one). Version 5.2.1 (published 2026-12-29). Paths are relative to that repo unless prefixed "core".
+Repo: `/Users/dajanvulaj/Sites/kratosjs-plugin-permissions` (its own git repo, a sibling of this one). Version 5.2.2 (unreleased; npm has 5.2.1). A list follows the role's columns, the record page its fields (form and `view()`). Paths are relative to that repo unless prefixed "core".
 
 ## Purpose
 

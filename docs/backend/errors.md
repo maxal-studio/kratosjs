@@ -55,6 +55,8 @@ Errors the framework raises itself use these codes:
 | --------------------- | ------ | -------------------------------------------------------- |
 | `not_found`           | 404    | a path no route, static file or admin page matches       |
 | `resource_not_found`  | 404    | `/:resource/…` with an unknown resource                  |
+| `validation_failed`   | 400    | a value a rule refuses, or one its column can't hold     |
+| `record_in_use`       | 409    | deleting a record that others still point to             |
 | `payload_too_large`   | 413    | a body over the route's limit                            |
 | `invalid_json`        | 400    | a body that is not valid JSON                            |
 | `missing_credentials` | 401    | a large-body route asked without a token or cookie       |
@@ -64,6 +66,15 @@ Errors the framework raises itself use these codes:
 | `challenge_locked`    | 429    | too many wrong answers on one sign-in step (sign in)     |
 | `challenge_expired`   | 401    | an expired or unknown sign-in step token                 |
 | `auth_not_configured` | 401    | `{ auth: 'required' }` on a panel without `panel.auth()` |
+
+### Values the database refuses
+
+After the rules have passed, each value is made what its column holds: `""` in a number, date or relation becomes `null` (or the
+column's default when a record is created), and `"7"` becomes a number. What can't be made to fit answers `400 validation_failed` with
+the `field`: text in a number, a date that does not exist, a value already taken in a unique column, a related record that is gone. This holds for
+the rows of a `Repeater` too. The driver's own message is never sent.
+
+A database error in your own hook or handler that is not about the record being saved stays a `500`, and is logged.
 
 ## Your own error shape
 

@@ -218,3 +218,42 @@ describe('SelectField with a relationship', () => {
 		expect(outer).toHaveValue('');
 	});
 });
+
+describe('SelectField that nothing was chosen in', () => {
+	it('sends no value, and says so, without a placeholder of its own', async () => {
+		render(
+			<Form>
+				<SelectField type="select" name="s" label="Letter" options={options} />
+			</Form>,
+		);
+		const select = screen.getByRole('combobox', { name: 'Letter' });
+		expect(select).toHaveDisplayValue('Select...');
+		await userEvent.click(screen.getByRole('button', { name: 'Submit' }));
+		expect(onSubmit).toHaveBeenCalledWith({ s: '' });
+
+		await userEvent.selectOptions(select, 'Beta');
+		await userEvent.click(screen.getByRole('button', { name: 'Submit' }));
+		expect(onSubmit).toHaveBeenLastCalledWith({ s: 'b' });
+	});
+
+	it('does not pass a required rule', async () => {
+		render(
+			<Form>
+				<SelectField type="select" name="s" label="Letter" options={options} validation={required} />
+			</Form>,
+		);
+		await userEvent.click(screen.getByRole('button', { name: 'Submit' }));
+		await waitFor(() => expect(screen.getByRole('combobox', { name: 'Letter' })).toBeInvalid());
+		expect(onSubmit).not.toHaveBeenCalled();
+	});
+
+	it('keeps an option of its own for the empty value', () => {
+		render(
+			<Form defaults={{ s: '' }}>
+				<SelectField type="select" name="s" label="Letter" options={{ '': 'Any', ...options }} />
+			</Form>,
+		);
+		expect(screen.getAllByRole('option')).toHaveLength(4);
+		expect(screen.getByRole('combobox')).toHaveDisplayValue('Any');
+	});
+});

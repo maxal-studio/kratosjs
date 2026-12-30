@@ -37,14 +37,15 @@ Write errors from the adapter or a handler pass through `writeError`: a database
 
 Overridable methods and their defaults:
 
-| method        | default                           | line   |
-| ------------- | --------------------------------- | ------ |
-| `form()`      | `FormBuilder.make().schema([])`   | `:154` |
-| `table()`     | `TableBuilder.make().columns([])` | `:162` |
-| `actions()`   | `{}` (name → `ActionHandler`)     | `:172` |
-| `relations()` | `[]` (`RelationConfig[]`)         | `:182` |
-| `widgets()`   | `[]`                              | `:192` |
-| `hooks()`     | `{}` (`ResourceHooks`)            | `:202` |
+| method        | default                                                           | line              |
+| ------------- | ----------------------------------------------------------------- | ----------------- |
+| `form()`      | `FormBuilder.make().schema([])`                                   | `:154`            |
+| `view()`      | not defined (5.6: the record page's fields; `Panel.resourceView`) | `BaseResource.ts` |
+| `table()`     | `TableBuilder.make().columns([])`                                 | `:162`            |
+| `actions()`   | `{}` (name → `ActionHandler`)                                     | `:172`            |
+| `relations()` | `[]` (`RelationConfig[]`)                                         | `:182`            |
+| `widgets()`   | `[]`                                                              | `:192`            |
+| `hooks()`     | `{}` (`ResourceHooks`)                                            | `:202`            |
 
 Helpers: `getPanel()`/`setPanel()` (`:209-219`), `getContext()` (AsyncLocalStorage, `:229`), `getLabel()`/`getPluralLabel()` (`:250-264`), `getCan*()` (`:308-334`), `getSearchableFields()` (`:342`), `hasForm()`/`hasTable()`/`hasActions()`/`hasRelations()`, `getRelations()` (`:390`), `computeRecordTitle(record)` (`:429`), `getGloballySearchableAttributes()` (`:454`), `getRecordFeaturedImage(record)` (`:463`).
 
@@ -66,7 +67,7 @@ Hook names (`resource/types.ts:301-321`) are all arrays of `(ctx: HookContext) =
 | `listRelated`               | `beforeList` → `beforeListRelated` → parent id/relation re-applied → `adapter.listRelated` (scoped) → `afterList` → `afterListRelated` (Gamnoid #45)                                                                                                                                                                                                                       | `listRelated`          |
 | `delete`                    | `assertWritable` → with a `scope` hook: `adapter.findByIds(ids, { scope })`, any id out of it → 404 → `beforeDelete` (ids only) → `handlers.delete` (in a transaction) or `adapter.delete` → `output.records = result.deleted` → `afterDelete`                                                                                                                             | `delete`               |
 
-The resource methods return **stored rows** (Gamnoid #32). The controllers cut answers with `resource.formFields(record)` (form fields + `id`/`_id`) and `resource.tableColumns(rows)` (`TableValidator.filterColumns`); code calling the methods directly must do the same before sending.
+The resource methods return **stored rows** (Gamnoid #32). The controllers cut answers with `resource.formFields(record)` (form fields + `id`/`_id`) and `resource.tableColumns(rows, visible?)` (`TableValidator.filterColumns`; `visible`: the schema after `tableSchemaFilter`, whose removed columns are cut from the row, `extraFields` and the loaded relations); code calling the methods directly must do the same before sending.
 
 `scope` (`ScopeHandler[]`, Gamnoid #40) is the one row-scoping channel and is not part of `runOperation` either: `resource.resolveScope(operation)` runs every handler with `{ operation: 'list'|'listRelated'|'findById'|'update'|'delete', resourceClass, user, request, ip, context, em }` and ANDs the where objects they return (`undefined` = none; a non-object or an `undefined` value inside throws: `assertScope`; `{}` makes the whole scope `{}` = nothing, never `$and: [{}]`, which MikroORM reads as everything). It is applied in `findById`/`findManyById` (once per call, also on the one-query path through `adapter.findByIds(ids, { scope })`), `list`, `prepareList`, `listRelated`, and the record loads of `update`/`delete`. Every panel read goes through these, so it reaches list + count, view, action/bulk-delete/export-selected loads, export of the list, relation lists and their parent, global search, relation select options and load-by-ids (`/list` with `filters.id`), and the widgets' `listParams`. It does not reach app code that queries `em` itself.
 

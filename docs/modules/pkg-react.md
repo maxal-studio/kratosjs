@@ -127,6 +127,7 @@ No tokens in JS: the session is an HttpOnly cookie, every request is sent with
 - **Cell links** (`components/columns/DeeplinkWrapper.tsx`): real `href`; id from `record.__links[column]`, or the row itself when an app's endpoint sent it; ctrl/cmd/shift-click is left to the browser.
 - **Read-only cells** (`components/columns/ReadOnlyCell.tsx`): `cellsAreEditable` of the table context (= `canEdit`).
 - **Badges** (`hooks/usePanelMetadata.ts`): asked again on focus (after 60 s) and every `badgesEvery` s while visible, with `X-KratosJs-Background: 1` (does not extend the session's idle time, `AuthService`).
+- Action colours: `utils/actionColor.ts` maps the words of `Action.color()` to text tokens and passes classes through; use `actionTextClass()` wherever an action is drawn (contrast of each word: `styles.contrast.test.ts`). Record addresses: `recordPath()`/`keyInPath()` in `utils/modalUrl.ts`, never a template string (keys may hold `/`, `?`, `%`).
 - Tests: `pages/ResourceListPage.test.tsx` (router, history, StrictMode), `table/listAddress.test.ts`, `components/columns/DeeplinkWrapper.test.tsx`, `components/modals/view/RelationPanel.test.tsx`.
 
 ## Config (options + defaults)

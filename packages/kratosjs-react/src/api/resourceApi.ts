@@ -24,17 +24,17 @@ function toEnvelope<T = any>(result: any): RecordEnvelope<T> {
 }
 
 /**
- * GET /:slug/:id. With `{ actions: true }` (the record view) the answer's `metadata.actions`
- * carries the visible/disabled state of the conditional row actions for the record.
+ * GET /:slug/:id: the form's fields. With `{ view: true }` (the record view) what its page shows, and
+ * in `metadata.actions` the visible/disabled state of the conditional row actions for the record.
  */
 export async function getRecord(
 	apiBaseUrl: string,
 	slug: string,
 	id: string | number,
-	options: { actions?: boolean } = {},
+	options: { view?: boolean } = {},
 ): Promise<RecordEnvelope> {
-	const query = options.actions ? '?actions=1' : '';
-	return toEnvelope(await apiGet(`${apiBaseUrl}/${slug}/${id}${query}`, apiBaseUrl));
+	const query = options.view ? '?view=1&actions=1' : '';
+	return toEnvelope(await apiGet(`${apiBaseUrl}/${slug}/${encodeURIComponent(id)}${query}`, apiBaseUrl));
 }
 
 /** POST /:slug */
@@ -49,7 +49,7 @@ export async function updateRecord(
 	id: string | number,
 	payload: any,
 ): Promise<RecordEnvelope> {
-	return toEnvelope(await apiPost(`${apiBaseUrl}/${slug}/update/${id}`, payload, apiBaseUrl));
+	return toEnvelope(await apiPost(`${apiBaseUrl}/${slug}/update/${encodeURIComponent(id)}`, payload, apiBaseUrl));
 }
 
 /**
@@ -112,6 +112,10 @@ export async function createRelationRecord(
 	payload: any,
 ): Promise<RecordEnvelope> {
 	return toEnvelope(
-		await apiPost(`${apiBaseUrl}/${parentSlug}/${parentId}/relations/${relationName}`, payload, apiBaseUrl),
+		await apiPost(
+			`${apiBaseUrl}/${parentSlug}/${encodeURIComponent(parentId)}/relations/${relationName}`,
+			payload,
+			apiBaseUrl,
+		),
 	);
 }

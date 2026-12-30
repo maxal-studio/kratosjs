@@ -15,6 +15,16 @@ const Country = new EntitySchema<any>({
 	} as any,
 });
 
+/** Required, and unique under a name that `Country` has too. */
+const Audit = new EntitySchema<any>({
+	name: 'Audit',
+	properties: {
+		_id: { type: 'string', primary: true },
+		name: { type: 'string', unique: true },
+		age: { type: 'number' },
+	} as any,
+});
+
 let mongod: MongoMemoryServer;
 let orm: MikroORM;
 
@@ -24,7 +34,7 @@ beforeAll(async () => {
 		driver: MongoDriver,
 		clientUrl: mongod.getUri(),
 		dbName: 'kratosjs-test',
-		entities: [Author, Post, Country],
+		entities: [Author, Post, Country, Audit],
 		allowGlobalContext: true,
 		ensureIndexes: false,
 	});
@@ -55,5 +65,28 @@ describe('MikroOrmAdapter (MongoDB) with a string _id', () => {
 		expect((await adapter.findById('al'))?.name).toBe('Albania');
 		expect((await adapter.findByIds(['it', 'al', 'xx'])).map((r: any) => r.name)).toEqual(['Italy', 'Albania']);
 		expect(await adapter.findById('al', { scope: { name: 'Italy' } })).toBeNull();
+	});
+});
+
+// Gamnoid #68: a refused value answers with its field on MongoDB too
+describe('MikroOrmAdapter (MongoDB) refuses a value', () => {
+	const failure = async (write: Promise<unknown>) => write.then(() => undefined).catch(error => error);
+
+	it('a required number left empty', async () => {
+		const audits = new MikroOrmAdapter(orm, Audit);
+		const data = { _id: 'a', name: 'n', age: '' };
+		const error = await failure(audits.create(data));
+		expect(audits.explainError(error, 'save', data)).toMatchObject({ field: 'age', rule: 'required' });
+		orm.em.clear();
+	});
+
+	it("a taken value, and not that of another collection's record", async () => {
+		await orm.em.getCollection('audit').createIndex({ name: 1 }, { unique: true });
+		const audits = new MikroOrmAdapter(orm, Audit);
+		await audits.create({ _id: 'b', name: 'same', age: '1' });
+		const error = await failure(audits.create({ _id: 'c', name: 'same', age: '1' }));
+		orm.em.clear();
+		expect(audits.explainError(error, 'save')).toMatchObject({ field: 'name', rule: 'unique', cause: error });
+		expect(new MikroOrmAdapter(orm, Country).explainError(error, 'save')).toBe(error);
 	});
 });

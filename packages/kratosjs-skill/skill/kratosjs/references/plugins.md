@@ -129,3 +129,5 @@ Custom **fields**, **columns**, **widgets**, **blocks**, and SSR view **pages** 
 **Auto-discovery contract** (both halves required): export the manifest from a `./client` export AND declare `"kratosjs": { "client": "<pkg>/client" }` in the plugin's package.json. The CLI writes both; a plugin missing the field loads on the server while its components are silently never registered. Plugin clients are bundled into the app's admin and SSR builds by Vite — never imported by Node directly — so they may ship bundler-targeted ESM.
 
 For the full plugin authoring guide (routes, resource plugins, hooks plugins, custom validation rules, custom components), see the framework's plugin documentation.
+
+Permissions: a list follows the role's **columns**, the record page ("View") its **fields** (form and `view()`; the columns when a resource has neither). To hide a value take both away.

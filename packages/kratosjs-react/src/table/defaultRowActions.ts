@@ -36,7 +36,7 @@ export function buildRowActions(
 			name: 'delete',
 			label: translate('core:common.delete'),
 			icon: 'Trash2',
-			color: 'text-red-600',
+			color: 'danger',
 		});
 	}
 	return result;

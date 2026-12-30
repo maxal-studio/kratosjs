@@ -213,6 +213,13 @@ export abstract class BaseResource {
 	}
 
 	/**
+	 * What a record's page ("View") shows, when it is not what the form edits: fields and layout
+	 * as in a form, read-only. Without it the page shows the form; without a form, the table's
+	 * columns, with the rights, masks and formatters they have in the list.
+	 */
+	static view?(): FormBuilder;
+
+	/**
 	 * Define the table schema for listing operations
 	 * Override this method in your resource class
 	 */

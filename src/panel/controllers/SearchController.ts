@@ -5,21 +5,14 @@ import { checkOperationAccess } from '../access';
 import type { RegisteredResource } from '../types';
 import { getLogger } from '../../http/logger';
 import { isHttpError } from '../../http/HttpError';
-import { TableValidator } from '../../validators/TableValidator';
+import { hiddenColumns } from '../../validators/TableValidator';
+import { withoutFields } from '../recordAccess';
 import { searchModesOf } from '../listQuery';
-import { primaryKeyOf, storedKeyOf } from '../rowKey';
+import { recordKeyOf } from '../rowKey';
 
 /** An `onRead` refusal, kept apart from the errors that only leave a resource out. */
 class ReadRefused {
 	constructor(readonly error: unknown) {}
-}
-
-/** A copy of the row without these fields (a row with none of them is returned as is). */
-function withoutFields(row: any, fields: string[]): any {
-	if (!row || typeof row !== 'object' || !fields.some(field => field in row)) return row;
-	const copy = { ...row };
-	for (const field of fields) delete copy[field];
-	return copy;
 }
 
 /** Shortest query searched. */
@@ -106,9 +99,6 @@ export class SearchController {
 			}
 			const tableColumnNames = (tableSchema.columns ?? []).map((col: any) => col.name);
 			// Columns of the table this user may not see: never in a title or featured image
-			const hiddenColumns = ((fullTable.columns ?? []) as any[])
-				.map(col => col?.name)
-				.filter((name): name is string => typeof name === 'string' && !tableColumnNames.includes(name));
 			// Only fields the user's table shows may be searched, and no masked ones
 			const { masking } = this.panel;
 			const shown = ResourceClass.getGloballySearchableAttributes().filter(field =>
@@ -140,8 +130,7 @@ export class SearchController {
 			if (visible.length === 0) return null;
 
 			// Full rows for the title and featured image (one query)
-			const primaryKey = primaryKeyOf(registered.adapter);
-			const idOf = (r: any) => String(storedKeyOf(r, primaryKey) ?? '');
+			const idOf = (r: any) => String(recordKeyOf(registered.adapter, r) ?? '');
 			const fullRows = await registered.adapter.findByIds(visible.map(idOf).filter(Boolean));
 			// (from here on the answer is built: masked fields hold their mask)
 			const fullById = new Map(masking.rows(registered, fullRows).map((r: any) => [idOf(r), r]));
@@ -156,16 +145,17 @@ export class SearchController {
 							formSchema,
 							'form',
 						),
-						hiddenColumns,
+						hiddenColumns(fullTable, tableSchema),
 					);
 					const title = ResourceClass.computeRecordTitle?.(full);
 					const featuredImage = ResourceClass.getRecordFeaturedImage?.(full);
-					const [transformedRecord] = TableValidator.filterColumns(tableSchema, [
-						await this.panel.media.transformFieldsToUrls(record, tableSchema, 'table'),
-					]);
+					const [transformedRecord] = resourceInstance.tableColumns(
+						[await this.panel.media.transformFieldsToUrls(record, tableSchema, 'table')],
+						tableSchema,
+					);
 					return {
-						_id: storedKeyOf(record, primaryKey),
-						title: title || storedKeyOf(record, primaryKey),
+						_id: recordKeyOf(registered.adapter, record),
+						title: title || recordKeyOf(registered.adapter, record),
 						featuredImage,
 						record: transformedRecord,
 					};

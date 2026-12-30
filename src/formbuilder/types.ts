@@ -1,5 +1,7 @@
 // Core type definitions for the form builder system
 
+import type { SerializedColumn } from '../tablebuilder/types';
+
 // Utility types
 
 export type Constructor<T = object> = new (...args: any[]) => T;
@@ -109,6 +111,10 @@ export interface SerializedForm {
 	components: SerializedComponent[];
 	columns?: number | Record<string, number>;
 	actions?: any[]; // Actions from table schema (for ViewModal)
+	/** What a record's page shows, when the resource has a `view()` */
+	view?: SerializedForm;
+	/** What a record's page shows of a resource with neither a form nor a `view()` */
+	viewColumns?: SerializedColumn[];
 	canCreate?: boolean;
 	canEdit?: boolean;
 	canDelete?: boolean;

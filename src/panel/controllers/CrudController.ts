@@ -12,11 +12,17 @@ import {
 	handleError,
 } from '../../utils/panelHelpers';
 import { checkOperationAccess } from '../access';
-import { TableValidator } from '../../validators/TableValidator';
 import { getPanelResource } from './utils';
-import { applyUserFormSchema, authorizeRecordIds, filterRecordFor } from '../recordAccess';
+import {
+	applyUserFormSchema,
+	authorizeRecordIds,
+	fieldsHiddenFrom,
+	filterRecordFor,
+	recordColumns,
+	withoutFields,
+} from '../recordAccess';
 import { SchemaValidator } from '../../validators/SchemaValidator';
-import { primaryKeyOf, ROW_KEY, rowKeysFor } from '../rowKey';
+import { ROW_KEY, rowKeysFor } from '../rowKey';
 import {
 	listedFields,
 	listSearch,
@@ -42,6 +48,9 @@ import { refreshBadges } from '../badgeRefresh';
 import { ROW_LINKS_KEY, rowLinksFor } from '../cellLinks';
 import { actionBuilderFor, optionsContextOf } from '../perRequestOptions';
 import { resolveFormOptions } from '../../formbuilder/perRequestOptions';
+
+/** Whether a query flag is set (`?view=1`). */
+const isAsked = (value: unknown): boolean => value === '1' || value === 'true';
 
 /**
  * CRUD + custom action endpoints for resources:
@@ -142,8 +151,13 @@ export class CrudController {
 
 			// Get authenticated user
 			const authUser = req.authUser;
-			await applyUserFormSchema(this.panel, registered, resourceInstance, authUser);
-			let result = await resourceInstance.findById(req.params.id);
+			// `?view=1`: what the record's page shows. Without it, the form's fields (to edit them)
+			const shown = isAsked(req.query?.view) ? this.panel.recordPageOf(registered) : 'form';
+			const view = shown === 'view' ? this.panel.resourceView(registered) : undefined;
+			await applyUserFormSchema(this.panel, registered, resourceInstance, authUser, view);
+			// The columns read the relations a list loads
+			const { populate } = shown === 'columns' ? resourceInstance.getTableSchema() : {};
+			let result = await resourceInstance.findById(req.params.id, { populate });
 
 			if (!result) {
 				sendError(reply, new NotFoundError(t('core:record.not_found')));
@@ -170,7 +184,7 @@ export class CrudController {
 
 			// `?actions=1` (the record view): the visible/disabled state of the row actions
 			// that have conditions (asked for, since it builds the table)
-			const wantsActions = req.query?.actions === '1' || req.query?.actions === 'true';
+			const wantsActions = isAsked(req.query?.actions);
 			const tableBuilder = wantsActions ? this.panel.resourceTable(registered) : undefined;
 			const [actionStates] =
 				tableBuilder && hasConditionalRecordActions(tableBuilder)
@@ -184,26 +198,39 @@ export class CrudController {
 						)) ?? [])
 					: [];
 
+			const columns =
+				shown === 'columns'
+					? recordColumns(await this.visibleTable(registered, resourceInstance, authUser))
+					: undefined;
+			const links = columns && (await rowLinksFor(this.panel, registered, columns, [result], authUser));
+
 			// From here on the answer is built: masked fields hold their mask
 			result = this.panel.masking.row(registered, result);
 
-			// Apply field formatters if any fields have formatters
-			const formBuilder = this.panel.resourceForm(registered);
-			result = await applyFieldFormatters(result, formBuilder, this.panel.masking.rowNamesOf(registered));
+			// Apply the formatters of the fields, or of the columns
+			const maskedNames = this.panel.masking.rowNamesOf(registered);
+			if (columns) {
+				const table = this.panel.resourceTable(registered);
+				[result] = await applyColumnFormatters([result], table, registered.adapter, maskedNames);
+			} else {
+				result = await applyFieldFormatters(result, view ?? this.panel.resourceForm(registered), maskedNames);
+			}
 
 			// Transform media fields to URLs for the frontend
-			const transformedResult = await this.panel.media.transformFieldsToUrls(
-				result,
-				resourceInstance.getFormSchema(),
-				'form',
-			);
+			const transformedResult = await (columns
+				? this.panel.media.transformFieldsToUrls(result, resourceInstance.getTableSchema(), 'table')
+				: this.panel.media.transformFieldsToUrls(result, resourceInstance.getFormSchema(), 'form'));
 
-			// Compute record title (from the stored row)
-			const recordTitle = registered.resourceClass.computeRecordTitle?.(transformedResult);
+			// The record's title, from the row without what this user sees nowhere
+			const unseen = await fieldsHiddenFrom(this.panel, registered, authUser);
+			const recordTitle = registered.resourceClass.computeRecordTitle?.(withoutFields(transformedResult, unseen));
 
-			// Wrap response in data/metadata structure: only the form's fields leave
+			// Wrap response in data/metadata structure: only the fields (or columns) this user sees leave
+			const data = columns
+				? resourceInstance.tableColumns([transformedResult], columns)[0]
+				: resourceInstance.formFields(transformedResult);
 			reply.json({
-				data: resourceInstance.formFields(transformedResult),
+				data: links ? { ...data, [ROW_LINKS_KEY]: links[0] } : data,
 				metadata: {
 					...(recordTitle ? { recordTitle } : {}),
 					...(actionStates ? { actions: actionStates } : {}),
@@ -284,7 +311,6 @@ export class CrudController {
 			const links = await rowLinksFor(this.panel, registered, filteredTableSchema, result.data ?? [], authUser);
 
 			// The stored keys, when the rows' `id` will not hold them (a formatted `id`)
-			const primaryKey = primaryKeyOf(registered.adapter);
 			const rowKeys = rowKeysFor(result.data ?? [], tableBuilder, registered.adapter);
 
 			// From here on the answer is built: masked fields hold their mask
@@ -295,7 +321,7 @@ export class CrudController {
 				result.data = await applyColumnFormatters(
 					result.data,
 					tableBuilder,
-					primaryKey,
+					registered.adapter,
 					this.panel.masking.rowNamesOf(registered),
 				);
 			}
@@ -308,7 +334,7 @@ export class CrudController {
 			}
 
 			// Only the table's columns leave (hooks, dataFilter and formatters saw the rows as loaded)
-			result.data = resourceInstance.tableColumns(result.data ?? []);
+			result.data = resourceInstance.tableColumns(result.data ?? [], filteredTableSchema);
 			if (actionStates || rowKeys || links) {
 				result.data = result.data.map((row: any, index: number) => ({
 					...row,
@@ -439,7 +465,7 @@ export class CrudController {
 			filters: query.filters,
 			queryBuilders: Object.keys(finalQueryBuilders).length > 0 ? finalQueryBuilders : undefined,
 			populate: tableSchema.populate,
-			// Only what the answer keeps (TableValidator.filterColumns: columns, extraFields, key)
+			// Only what the answer keeps (Resource.tableColumns: columns, extraFields, key)
 			// and what the formatters read (needs())
 			select: listedFields(tableSchema, this.panel.resourceTable(registered)),
 			// No count query for tables that page without totals
@@ -614,7 +640,7 @@ export class CrudController {
 				rows = await applyColumnFormatters(
 					rows,
 					tableBuilder,
-					primaryKeyOf(registered.adapter),
+					registered.adapter,
 					this.panel.masking.rowNamesOf(registered),
 				);
 				rows = await Promise.all(
@@ -623,7 +649,7 @@ export class CrudController {
 			}
 
 			// Only the visible columns leave (formatters above may read other fields)
-			rows = TableValidator.filterColumns(visibleSchema, rows);
+			rows = resourceInstance.tableColumns(rows, visibleSchema);
 
 			const { content, contentType, filename } = exporter(rows, visibleSchema.columns, {
 				resourceSlug: registered.resourceClass.getSlug(),

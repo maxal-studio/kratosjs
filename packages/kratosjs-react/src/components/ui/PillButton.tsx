@@ -6,8 +6,7 @@ const focusClass = 'focus-visible:outline-none focus-visible:ring-2 focus-visibl
 export type PillButtonVariant = 'default' | 'primary' | 'danger' | 'ghost';
 
 const VARIANT_CLASSES: Record<PillButtonVariant, string> = {
-	default:
-		'border border-border bg-input/60 text-fg hover:bg-hover/70 disabled:cursor-not-allowed disabled:opacity-60',
+	default: 'border border-border bg-input/60 hover:bg-hover/70 disabled:cursor-not-allowed disabled:opacity-60',
 	primary: 'border border-transparent bg-accent text-accent-fg hover:bg-accent-hover shadow-soft-sm',
 	danger: 'border border-transparent bg-danger text-danger-fg hover:bg-danger-hover shadow-soft-sm',
 	ghost: 'border border-transparent bg-transparent text-fg-secondary hover:bg-hover/70 hover:text-fg',
@@ -16,9 +15,19 @@ const VARIANT_CLASSES: Record<PillButtonVariant, string> = {
 export interface PillButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
 	variant?: PillButtonVariant;
 	icon?: React.ReactNode;
+	/** Classes of the text's colour, in place of the default variant's own */
+	textClass?: string;
 }
 
-export function PillButton({ variant = 'default', icon, className, children, type, ...rest }: PillButtonProps) {
+export function PillButton({
+	variant = 'default',
+	icon,
+	textClass = 'text-fg',
+	className,
+	children,
+	type,
+	...rest
+}: PillButtonProps) {
 	return (
 		<button
 			type={type ?? 'button'}
@@ -26,6 +35,7 @@ export function PillButton({ variant = 'default', icon, className, children, typ
 				'inline-flex h-9 touch-manipulation items-center justify-center gap-1.5 rounded-full px-3 text-sm font-medium transition-colors',
 				focusClass,
 				VARIANT_CLASSES[variant],
+				variant === 'default' && textClass,
 				className,
 			)}
 			{...rest}>
@@ -55,6 +65,7 @@ export function PillIconButton({
 				'inline-flex h-9 w-9 shrink-0 touch-manipulation items-center justify-center rounded-full text-sm transition-colors',
 				focusClass,
 				active ? 'border border-border bg-raised text-fg shadow-soft-sm' : VARIANT_CLASSES[variant],
+				!active && variant === 'default' && !/(^|\s)text-fg/.test(className ?? '') && 'text-fg',
 				className,
 			)}
 			{...rest}>

@@ -7,6 +7,9 @@ import { ForbiddenError } from '../../http/HttpError';
 import { t } from '../../i18n/serverT';
 import { withFollowableLinks } from '../cellLinks';
 import { enrichFormSchemaRelationships } from '../enrichFormSchema';
+import type { SerializedForm } from '../../formbuilder/types';
+import type { SerializedTable } from '../../tablebuilder/types';
+import { recordColumns } from '../recordAccess';
 import { getPanelResource } from './utils';
 import { actionsNamed, applyHeaderActionStates, inlineActionHandler, withoutWritingActions } from '../actionState';
 import { optionsContextOf, resolveActionForm, resolveTableOptions } from '../perRequestOptions';
@@ -58,14 +61,15 @@ export class SchemaController {
 		}
 
 		// Apply table schema filter hook if registered (to filter actions consistently)
+		let userTable = tableSchema;
 		if (this.panel.hooks.tableSchemaFilter) {
-			const filteredTableSchema = await this.panel.hooks.tableSchemaFilter(
+			userTable = await this.panel.hooks.tableSchemaFilter(
 				tableSchema,
 				resource.resourceClass.getSlug(),
 				req.authUser,
 			);
 			// Update form schema actions with filtered actions
-			schema.actions = filteredTableSchema.actions;
+			schema.actions = userTable.actions;
 		}
 
 		// Apply form schema filter hook if registered
@@ -98,11 +102,50 @@ export class SchemaController {
 		// Which fields are masked, and which of them this user may reveal
 		schema = await this.panel.masking.describe(resource, schema, optionsContext);
 
+		// What the record's page shows, when it is not this form
+		const shown = this.panel.recordPageOf(resource);
+		if (shown === 'view') {
+			schema = { ...schema, view: await this.viewSchema(resource, req) };
+		} else if (shown === 'columns') {
+			const linked = await withFollowableLinks(this.panel, recordColumns(userTable), req.authUser);
+			const { columns } = await this.panel.masking.describe(resource, linked, optionsContext);
+			schema = { ...schema, viewColumns: columns };
+		}
+
 		reply.json({
 			resource: resource.resourceClass.getSlug(),
 			schema,
 			...capabilities,
 		});
+	}
+
+	/** Whether a record's page has anything to show this user: columns, fields or relations. */
+	private async hasRecordPage(
+		resource: RegisteredResource,
+		userTable: SerializedTable,
+		req: KratosRequest,
+	): Promise<boolean> {
+		if (resource.resourceClass.relations().length > 0) return true;
+		const shown = this.panel.recordPageOf(resource);
+		if (shown === 'columns') return recordColumns(userTable).columns.length > 0;
+		// (a form's fields are looked at only when the table is empty too: filtering it costs time)
+		if (userTable.columns?.length) return true;
+		const schema =
+			shown === 'view' ? await this.viewSchema(resource, req) : this.panel.resourceForm(resource).toJSON();
+		return schema.components.length > 0;
+	}
+
+	/** The resource's `view()` for this user: filtered, with options and masks, like its form. */
+	private async viewSchema(resource: RegisteredResource, req: KratosRequest): Promise<SerializedForm> {
+		const builder = this.panel.resourceView(resource)!;
+		const optionsContext = optionsContextOf(req);
+		let schema = builder.toJSON();
+		if (this.panel.hooks.formSchemaFilter) {
+			schema = await this.panel.hooks.formSchemaFilter(schema, resource.resourceClass.getSlug(), req.authUser);
+		}
+		schema = enrichFormSchemaRelationships(this.panel, resource.resourceClass, schema);
+		schema = (await resolveFormOptions(builder, schema, optionsContext)) ?? schema;
+		return this.panel.masking.describe(resource, schema, optionsContext);
 	}
 
 	/**
@@ -157,6 +200,9 @@ export class SchemaController {
 
 		// Get filtered capabilities (includes plugin permissions)
 		const capabilities = await getFilteredCapabilities(this.panel, resource, req.authUser);
+
+		// No "View" where a record's page would be empty
+		if (capabilities.canView && !(await this.hasRecordPage(resource, schema, req))) capabilities.canView = false;
 
 		// Actions that write are not offered to a user who cannot edit
 		if (!capabilities.canEdit) schema = withoutWritingActions(schema);

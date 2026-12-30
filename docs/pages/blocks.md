@@ -173,6 +173,33 @@ TabsBlock.make()
 - **`tab(label, blocks, icon?)`**: Add a tab with label, array of blocks, and optional icon
 - **`defaultTab(index)`**: Set the default active tab (0-based index)
 
+## TextBlock
+
+Text on a page: a note, a warning, a thing to do, with a link to where it is done.
+
+```typescript
+import { TextBlock } from '@maxal_studio/kratosjs';
+
+TextBlock.make('Three reviews wait for an answer.')
+	.title('Reviews')
+	.tone('warning')
+	.link('Open the reviews', '/reviews');
+```
+
+- **`TextBlock.make(text?)`**: plain text. Line breaks are kept; HTML is shown as it is written
+- **`tone(tone)`**: `'neutral'` (default), `'info'`, `'success'`, `'warning'` or `'danger'`: its colour and icon
+- **`icon(name)`**: another Lucide icon
+- **`link(label, url)`**: a path of the panel (`/reviews`, `/page/reports`) or an `http(s)://` address, which opens in a new tab
+
+`blocks()` runs for each request, so a list of things to do is made from what is there now:
+
+```typescript
+static async blocks() {
+	const waiting = await this.getPanel().getEm().count(Review, { state: 'open' });
+	return waiting ? [TextBlock.make(`${waiting} reviews wait.`).tone('warning').link('Open', '/reviews')] : [];
+}
+```
+
 ## Custom Blocks
 
 Beyond the built-in block types you can render your own page block — **no plugin required**. You define a backend `Block` class and register a React component on `mountAdminPanel({ blocks: { ... } })`.

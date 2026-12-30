@@ -67,7 +67,7 @@ describe('admin index.html placeholders', () => {
 			// Settings travel as JSON data, not an inline script (a strict CSP allows no inline scripts)
 			expect(html).toContain(
 				'<script type="application/json" id="kratos-settings">' +
-					'{"apiBasePath":"/kratosjs/api","panelPath":"/admin","i18n":{"locales":["en"]}}</script>',
+					'{"apiBasePath":"/kratosjs/api","panelPath":"/admin","title":"Shop admin","i18n":{"locales":["en"]}}</script>',
 			);
 			expect(html).not.toContain('window.__');
 			expect(html).not.toContain('__VALAJS_');

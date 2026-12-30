@@ -44,6 +44,7 @@ Import from `@maxal_studio/kratosjs`:
 | `TableBlock.forResource(slug)` | A resource's own table (its schema, rows and row actions); `.recordIds([...])` limits it.                                                                                                                                                                                     |
 | `FormBlock.make(...)`          | Embed a form.                                                                                                                                                                                                                                                                 |
 | `TabsBlock.make(...)`          | Group blocks into tabs.                                                                                                                                                                                                                                                       |
+| `TextBlock.make(text)`         | 5.6+: plain text with `.title()`, `.tone('neutral'\|'info'\|'success'\|'warning'\|'danger')`, `.icon()`, `.link(label, '/path' or https URL)`. For notes and things to do, instead of a number widget.                                                                        |
 
 Block layout methods: `.columns(n)` (12-column grid width), `.title(text)`, `.subtitle(text)`.
 

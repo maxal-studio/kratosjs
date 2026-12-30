@@ -18,6 +18,24 @@ SelectInput.make('role').options({
 });
 ```
 
+## Nothing chosen
+
+A select without a value shows its placeholder, "Select..." unless you set one. It then sends an empty value, saved as
+empty text in a text column and as `null` (or the column's default) in any other. `required()` refuses it, so nobody saves a choice they did not make:
+
+```typescript
+SelectInput.make('reason')
+	.options({ fraud: 'Fraud', duplicate: 'Duplicate' })
+	.placeholder('Choose a reason')
+	.required();
+```
+
+Give a choice that has a usual answer a `default()`.
+
+::: tip Changed in 5.6
+Before, a native select without a placeholder showed its first option, and sent it although nobody had chosen it.
+:::
+
 ## Options per request
 
 Give `options()` an `async` function to compute the options on the server for each request

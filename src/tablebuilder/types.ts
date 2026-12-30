@@ -288,6 +288,8 @@ export interface SerializedAction {
 	requiresConfirmation?: boolean;
 	modalHeading?: string;
 	modalDescription?: string;
+	/** The text of the form's button (default: the action's label) */
+	submitLabel?: string;
 	form?: SerializedForm;
 	[key: string]: unknown;
 }

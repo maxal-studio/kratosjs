@@ -27,9 +27,11 @@ export function TextColumnComponent({ column, record, rowIndex }: ColumnProps) {
 	}
 
 	// Format value (pass entire record for formatStateUsing function)
-	const formattedValue = formatValue(value, column, record);
+	const formatted = formatValue(value, column, record);
+	const formattedValue =
+		typeof formatted === 'boolean' ? translate(formatted ? 'core:common.yes' : 'core:common.no') : formatted;
 
-	if (!formattedValue) {
+	if (formattedValue === null || formattedValue === undefined || formattedValue === '') {
 		return <></>;
 	}
 

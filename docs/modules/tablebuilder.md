@@ -92,7 +92,7 @@ Search text is split on whitespace; **every term must match at least one `contai
 9. `Column`'s outermost `evaluate` (from `CanBeDisabled`, `Column.ts:211-217`) returns `false` for functions; only mixins that call the function themselves (`HasLabel`, `HasColor`, `CanBeSortable`, `CanBeSearchable`, `CanBeToggled`) support `fn` values. `sortable(fn)` is serialized as `sortable: true` whatever it returns, because `toJSON` tests the raw field (`Column.ts:171`).
 10. `Column.make()` does `new Column(name)` (`Column.ts:225-229`), not `new this`: a plugin subclass must override `make`, or it gets a plain `Column`.
 11. Row/bulk action records go through `dataFilter('action')` (5.0; it was `'update'`); header actions must still send `data: {}` (missing `data` → 400). The success reply has no `success` field — success is the 200 status.
-12. `Action.form(builder)` serializes immediately (`Action.ts:85-88`), so `Field.configureUsing` never reaches action-form fields, and labels must already be resolved.
+12. `Action.form(builder)` keeps the builder; `getForm()`/`toJSON()` serialize it (5.6), so `Field.configureUsing` reaches it (`configureFormOnce`, once per builder: it may be a constant of the app). `Action.color()` takes words, mapped by the client (`utils/actionColor.ts`), or classes. `TableBuilder.toJSON()` gives a filter without a label its column's, else its name in words.
 13. Filter values are not restricted to a `SelectFilter`'s options, and `DateFilter`'s `to` end-of-day uses server-local `setHours` (`MikroOrmAdapter.ts:333-334`).
 
 ## Tests

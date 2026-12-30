@@ -497,6 +497,7 @@ export function SelectField(props: FieldProps) {
 	const effectiveOptions = hasRelationship ? relationshipOptions : props.options || {};
 
 	// If native or not multiple and not creatable and not relationship, use native select
+	const isEmpty = currentValue === undefined || currentValue === null || currentValue === '';
 	if (isNative || (!isMultiple && !isCreatable && !hasRelationship)) {
 		return (
 			<div className="mb-4">
@@ -527,8 +528,9 @@ export function SelectField(props: FieldProps) {
 						locked && 'opacity-60 cursor-not-allowed',
 						isMultiple && 'min-h-[120px]',
 					)}>
-					{props.placeholder && !isMultiple && props.selectablePlaceholder !== false && (
-						<option value="">{props.placeholder}</option>
+					{/* Without an empty line the browser shows, and sends, the first option nobody chose */}
+					{!isMultiple && !('' in effectiveOptions) && (props.selectablePlaceholder !== false || isEmpty) && (
+						<option value="">{props.placeholder || translate('core:select.placeholder')}</option>
 					)}
 
 					{effectiveOptions &&

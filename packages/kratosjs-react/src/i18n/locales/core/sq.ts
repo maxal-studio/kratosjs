@@ -35,6 +35,11 @@ const sq = {
 	'validation.max_items': 'Fusha "{label}" duhet të ketë jo më shumë se {param} elemente',
 	'validation.items_not_addable': 'Në fushën "{label}" nuk mund të shtohen elemente',
 	'validation.items_not_deletable': 'Nga fusha "{label}" nuk mund të hiqen elemente',
+	'validation.unique': 'Vlera e fushës "{label}" është e zënë',
+	'validation.gone': 'Fusha "{label}" tregon te një regjistrim që nuk ekziston',
+	'validation.gone_record': 'Një regjistrim te i cili tregon ky nuk ekziston',
+	'validation.duplicate': 'Ekziston tashmë një regjistrim me këto vlera',
+	'validation.refused': 'Një vlerë nuk mund të ruhet: është tepër e gjatë, tepër e madhe ose e një lloji tjetër',
 	'validation.invalid_option': 'Fusha "{label}" ka një opsion të pavlefshëm',
 
 	'common.save': 'Ruaj',
@@ -53,7 +58,7 @@ const sq = {
 	'common.loading': 'Duke ngarkuar',
 	'common.search': 'Kërko regjistrime…',
 
-	'panel.loading': 'Duke ngarkuar panelin KratosJs...',
+	'panel.loading': 'Duke ngarkuar {title}...',
 	'panel.connection_error': 'Gabim lidhjeje',
 	'panel.empty': 'Nuk ka burime ose faqe në këtë panel',
 	'panel.sign_out': 'Dil',

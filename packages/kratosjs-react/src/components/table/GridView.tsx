@@ -124,7 +124,7 @@ export function GridView({
 			{loadError}
 			<div className={cn(gridClasses, embedded && 'p-4')}>
 				{data.map((row, rowIndex) => {
-					const rowId = rowKeyOf(row) || rowIndex;
+					const rowId = rowKeyOf(row);
 					const hasChanges = changedRows.has(rowId);
 					const isSelected = selectedRows.has(rowId);
 
@@ -135,11 +135,10 @@ export function GridView({
 
 					return (
 						<GridCard
-							key={rowId}
+							key={rowId ?? `row ${rowIndex}`}
 							schema={filteredSchema}
 							row={row}
 							rowIndex={rowIndex}
-							totalRows={data.length}
 							rowId={rowId}
 							visibleColumns={visibleColumns}
 							isSelected={isSelected}

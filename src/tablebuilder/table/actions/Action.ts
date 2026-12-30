@@ -45,8 +45,8 @@ export class Action {
 	protected _modalDescription?: string;
 	protected _actionCallback?: ActionCallback;
 	protected _handler?: ActionHandler;
-	protected _form?: SerializedForm;
 	protected _formBuilder?: FormBuilder;
+	protected _submitLabel?: string;
 	protected _export?: string;
 	protected _visible?: ActionCondition;
 	protected _disabled?: ActionCondition;
@@ -78,7 +78,8 @@ export class Action {
 	}
 
 	/**
-	 * Set action color
+	 * Colour of the action's text: `danger`, `warning`, `success`, `primary` or `gray`, readable in
+	 * the light and the dark theme. CSS classes work too (`text-red-700 dark:text-red-400`).
 	 */
 	color(color: string): this {
 		this._color = color;
@@ -116,8 +117,20 @@ export class Action {
 	 */
 	form(formBuilder: FormBuilder): this {
 		this._formBuilder = formBuilder;
-		this._form = formBuilder.toJSON();
 		return this;
+	}
+
+	/**
+	 * Text of the button that sends the action's form. Default: the action's label.
+	 * @example Action.make('close').label('Close payouts…').submitLabel('Close now')
+	 */
+	submitLabel(label: string): this {
+		this._submitLabel = label;
+		return this;
+	}
+
+	getSubmitLabel(): string | undefined {
+		return this._submitLabel;
 	}
 
 	/**
@@ -277,7 +290,7 @@ export class Action {
 	}
 
 	getForm(): SerializedForm | undefined {
-		return this._form;
+		return this._formBuilder?.toJSON();
 	}
 
 	/** The action's form builder (to resolve per-request select options). */
@@ -295,7 +308,8 @@ export class Action {
 			requiresConfirmation: this.getRequiresConfirmation(),
 			modalHeading: this._modalHeading,
 			modalDescription: this._modalDescription,
-			form: this._form,
+			form: this.getForm(),
+			...(this._submitLabel ? { submitLabel: this._submitLabel } : {}),
 			...(this._export ? { export: this._export } : {}),
 			...(this._writes ? { writes: true } : {}),
 			...(this._freshAuth

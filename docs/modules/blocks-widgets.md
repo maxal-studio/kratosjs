@@ -15,6 +15,7 @@ Both are pure builders: `toJSON()` → JSON consumed by `packages/kratosjs-react
 - `src/blocks/FormBlock.ts` → `FormBlock.make(formBuilder)` (keeps the builder); `name()`, `onSubmit(handler)` (Gamnoid #5), `submitUrl()/saveUrl()`, `dataUrl()`, `initialData()`.
 - `src/blocks/TableBlock.ts` → `TableBlock.make(tableBuilder)`; `dataUrl()`; `TableBlock.forResource(slug)` + `recordIds(ids, key = 'id')`.
 - `src/blocks/TabsBlock.ts` → `TabsBlock.make().tab(label, blocks[], icon?)`, `defaultTab(index)`.
+- `src/blocks/TextBlock.ts` → `TextBlock.make(text?)` (5.6): `tone()`, `icon()`, `link(label, url)` (a panel path or http(s); anything else throws). Client: `TextBlockRenderer.tsx`, which draws its own title.
 - `src/widgets/Widget.ts` → abstract `Widget<TData>`: `label`, `icon`, `color(string | (value, { name, user }) => string)`, `resolveColor(value, ctx)`, `getName`, abstract `execute(em, entity)`, `toJSON`.
 - `src/widgets/StatsWidget.ts` → number widget: `format`, `currency`, `precision`, `prefix`, `suffix`, `render(fn)`.
 - `src/widgets/ChartWidget.ts` → `{label,value}[]` widget: `type('line'|'bar'|'pie')`, `showLegend()`, `render(fn)`.
@@ -25,7 +26,7 @@ Both are pure builders: `toJSON()` → JSON consumed by `packages/kratosjs-react
 
 - `Widget`, `StatsWidget`, `ChartWidget`; types `SerializedWidget`, `SerializedStatsWidget`, `SerializedChartWidget`, `ChartDataPoint = { label: string; value: number }`.
 - `Page`, `SerializedPage`, `getRequestContext`.
-- `Block`, `WidgetBlock`, `FormBlock`, `TableBlock`, `TabsBlock`; types `SerializedBlock`, `SerializedWidgetBlock`, `SerializedFormBlock`, `SerializedTableBlock`, `SerializedTabsBlock`, `SerializedTab`.
+- `Block`, `WidgetBlock`, `FormBlock`, `TableBlock`, `TabsBlock`, `TextBlock`; types `SerializedBlock`, `SerializedWidgetBlock`, `SerializedFormBlock`, `SerializedTableBlock`, `SerializedTabsBlock`, `SerializedTab`.
 - Signatures:
     - `Widget.color(color: WidgetColor<TData>): this` — a string, or `(value, { name, user }) => string | undefined` resolved on the server with the data (Gamnoid #10). Types `WidgetColor`, `WidgetColorContext`.
     - `FormBlock.name(name)`, `FormBlock.onSubmit(async ({ data, user, em, request }) => ({ message?, redirect?, blocks? }) | void)`; types `FormBlockSubmitContext`, `FormBlockSubmitResult`, `FormBlockSubmitHandler`. `toJSON()` throws when `onSubmit` is set without a `name`.

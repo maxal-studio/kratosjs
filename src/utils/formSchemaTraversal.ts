@@ -74,3 +74,12 @@ export function collectFieldNames(component: SerializedComponent, acc: string[])
 		collectFieldNames(child, acc);
 	}
 }
+
+/** The label of a form's field, when it is a text of its own. */
+export function fieldLabel(schema: SerializedForm, name: string): string | undefined {
+	let label: unknown;
+	traverseFormComponents(schema, component => {
+		if (component.name === name && isValueComponent(component)) label ??= component.label;
+	});
+	return typeof label === 'string' && label ? label : undefined;
+}

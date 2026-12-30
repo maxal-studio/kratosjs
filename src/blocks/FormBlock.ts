@@ -1,5 +1,6 @@
 import { Block, SerializedBlock } from './Block';
 import { FormBuilder, SerializedForm } from '../formbuilder';
+import { configureFormOnce } from '../panel/applyGlobalConfiguration';
 import type { EntityManager } from '@mikro-orm/core';
 import type { AuthUser } from '../auth/types';
 import type { KratosRequest } from '../http/types';
@@ -103,7 +104,9 @@ export class FormBlock extends Block {
 
 	/** The serialized form */
 	getForm(): SerializedForm {
-		return this._form;
+		if (!this._formBuilder) return this._form;
+		configureFormOnce(this._formBuilder);
+		return this._formBuilder.toJSON();
 	}
 
 	/** The form builder (to resolve per-request select options) */
@@ -159,7 +162,7 @@ export class FormBlock extends Block {
 		}
 		return {
 			type: 'form',
-			form: this._form,
+			form: this.getForm(),
 			...(this._name !== undefined && { name: this._name }),
 			...(this._onSubmit && { handlesSubmit: true }),
 			submitUrl: this._submitUrl,

@@ -2,6 +2,7 @@ import React from 'react';
 import { SerializedTable } from '@maxal_studio/kratosjs';
 import { Icon } from '../utils/Icon';
 import { cn } from '../../utils/classNames';
+import { actionTextClass } from '../../utils/actionColor';
 import { translate } from '../../i18n/activeLocale';
 import { actionsForSelection } from '../../table/actionState';
 
@@ -53,9 +54,8 @@ export function TableBulkActions({
 						className={cn(
 							'inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-medium transition-colors',
 							action.disabled && 'cursor-not-allowed opacity-50',
-							action.color
-								? `${action.color} hover:opacity-90`
-								: 'text-fg-secondary hover:bg-hover/70 hover:text-fg',
+							'hover:bg-hover/70',
+							action.color ? actionTextClass(action.color) : 'text-fg-secondary hover:text-fg',
 						)}>
 						{action.icon && <Icon name={action.icon} size={16} />}
 						{action.label || action.name}

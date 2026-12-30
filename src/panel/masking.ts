@@ -722,10 +722,11 @@ export class PanelMasking {
 			}
 		};
 		const form = built(() => registered.resourceClass.form().toJSON());
+		const view = built(() => registered.resourceClass.view?.().toJSON());
 		const table: any = built(() => registered.resourceClass.table().toJSON());
 		const names = this.rowNamesOf(registered);
 		const relations = this.nestedProperties(this.metaOf(registered));
-		for (const component of (form?.components ?? []) as SerializedComponent[]) {
+		for (const component of [...(form?.components ?? []), ...(view?.components ?? [])] as SerializedComponent[]) {
 			const own: string[] = [];
 			collectFieldNames(component, own);
 			traverseComponent(component, node => {

@@ -25,6 +25,8 @@ export interface ResourceFormModalProps {
 	recordIds?: string[];
 	actionName?: string;
 	actionLabel?: string;
+	/** The text of the submit button */
+	submitLabel?: string;
 	isBulk?: boolean;
 	requiresConfirmation?: boolean;
 	modalDescription?: string;
@@ -56,6 +58,7 @@ export function ResourceFormModal({
 	recordIds,
 	actionName,
 	actionLabel,
+	submitLabel,
 	isBulk,
 	requiresConfirmation,
 	modalDescription,
@@ -129,6 +132,7 @@ export function ResourceFormModal({
 					<FormRenderer
 						schema={formSchema}
 						onSubmit={form.submitForm}
+						submitLabel={submitLabel}
 						defaultValues={mode === 'edit' ? form.recordData : undefined}
 						apiBaseUrl={apiBaseUrl}
 						resource={resourceSlug}

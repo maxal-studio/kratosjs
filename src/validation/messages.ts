@@ -49,6 +49,11 @@ export const defaultValidationMessages: Record<string, string> = {
 	'validation.max_items': 'Field "{label}" must have at most {param} items',
 	'validation.items_not_addable': 'No items can be added to field "{label}"',
 	'validation.items_not_deletable': 'No items can be removed from field "{label}"',
+	'validation.unique': 'Field "{label}" is already taken',
+	'validation.gone': 'Field "{label}" points to a record that does not exist',
+	'validation.refused': 'A value does not fit where it is saved: too long, too large, or of another kind',
+	'validation.gone_record': 'A record this one points to does not exist',
+	'validation.duplicate': 'A record with these values already exists',
 	'validation.masked': 'Field "{label}" holds a masked value (••), not a real one',
 };
 

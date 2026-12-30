@@ -279,8 +279,12 @@ of these fields is a computed property (`persist: false`, a formula or an embedd
 `queryBuilder()` narrows the list for everyone, whatever tab or filter is chosen:
 
 ```typescript
-table.queryBuilder([{ field: 'archived', operator: 'eq', value: false }]);
+import { equalsRule, TableBuilder } from '@maxal_studio/kratosjs';
+
+TableBuilder.make().queryBuilder([equalsRule('archived', false, 'boolean')]);
 ```
+
+The rules are built with the [same helpers as a tab's](./tabs.md).
 
 The server adds the rules, so they can't be removed in the browser. They hold in the resource's list, in an export and, since
 5.6, where the table is shown as a [relation](/resources/relations). To keep records from a user altogether, use the

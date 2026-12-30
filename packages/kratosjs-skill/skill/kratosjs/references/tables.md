@@ -39,6 +39,7 @@ static table() {
 - `.color(color)` — colored swatch/value.
 - `.sortable(cond?)` / `.searchable(cond?)` — enable sorting / per-column search.
 - `.deeplink({ resource, id | idField | tab, edit? })` or `.deeplink({ page })` — make the cell link to a record, list or page (see below).
+- `TextColumn` shows booleans as Yes/No (5.6+; before, `false` was an empty cell). A dotted name reads a populated relation (5.6+): `TextColumn.make('author.name')` with `.populate([{ path: 'author', select: 'name' }])`.
 - `TextColumn` extras: `.limit(n)`, `.limitedListExpandable()`, `.weight(...)`, `.lineClamp(n)`, `.rowIndex()`.
 
 ## Deeplinks
