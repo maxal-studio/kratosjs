@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.6.1 (unreleased)
+## 5.6.1 (2027-01-01)
 
 No action needed. **Update if some of your users may not see everything**: the first fix concerns 5.6.0 and older versions.
 
