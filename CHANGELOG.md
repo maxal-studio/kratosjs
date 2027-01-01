@@ -1,6 +1,18 @@
 # Changelog
 
-## 5.6.0 (unreleased)
+## 5.6.1 (unreleased)
+
+No action needed. **Update if some of your users may not see everything**: the first fix concerns 5.6.0 and older versions.
+
+### Fixed
+
+- **Security: the list of a relation sent fields that a `dataFilter` hook had taken out of the rows**, which is how the permissions plugin
+  hides them. The resource's own list was right. It concerns what is not a column of the related table: `extraFields()` and the relations
+  that `populate()` loads, and a value that a hook of your own blanks. The titles of global search leave such fields out now too.
+- **A table with `grouping()` answered 500 on PostgreSQL.** It works there as on SQLite, MySQL and MongoDB.
+- The table schema no longer names the metrics of a grouped table whose columns are hidden from the user.
+
+## 5.6.0 (2027-01-01)
 
 **Update if some of your users may not see everything**: the first two fixes close ways around the rights of a role, which are in 5.5.0 and
 older too. Nothing in your code has to change for them, but look at the third fix if a relation of yours has a `localKey` other than the id.

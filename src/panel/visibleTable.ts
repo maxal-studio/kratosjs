@@ -159,7 +159,7 @@ export async function visibleTable(
 		),
 	].filter((name): name is string => typeof name === 'string');
 	const sorted = (visible.columns ?? []).some((column: any) => column?.sortable && column.sortColumn);
-	if (asked.length === 0 && !sorted) return visible;
+	if (asked.length === 0 && !sorted && !visible.grouping) return visible;
 
 	const ofColumns = hiddenFields(panel, registered, table, visible);
 	// (the form is looked at only for a field that no column tells about: filtering it costs time)
@@ -180,6 +180,13 @@ export async function visibleTable(
 	};
 
 	const next = { ...visible };
+	if (visible.grouping) {
+		// (the table is still grouped as the app wrote it; this only tells no names)
+		const metrics = (visible.grouping.metrics ?? []).filter((metric: any) =>
+			[metric.name, metric.field, metric.numerator, metric.denominator].every(name => !hidden(name)),
+		);
+		next.grouping = { ...visible.grouping, metrics };
+	}
 	next.columns = (visible.columns ?? []).map((column: any) =>
 		column?.sortable && column.sortColumn && ofColumns.has(column.sortColumn)
 			? { ...column, sortable: false }

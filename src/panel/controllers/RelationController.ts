@@ -179,7 +179,7 @@ export class RelationController {
 				grouping: tableSchema.grouping,
 			});
 
-			// Same row filter as the related resource's own list
+			// The same filter of rows and their fields as in the related resource's own list
 			if (this.panel.hooks.dataFilter && result.data.length > 0) {
 				const visible = await this.panel.hooks.dataFilter(
 					result.data,
@@ -188,10 +188,9 @@ export class RelationController {
 					req.authUser,
 				);
 				// The total stays the stored count, marked approximate (as for the list)
-				if (visible.length < result.data.length) {
-					result.data = visible;
-					result.totalIsApproximate = true;
-				}
+				if (visible.length < result.data.length) result.totalIsApproximate = true;
+				// (the hook may also keep every row and take fields out of them)
+				result.data = visible;
 			}
 
 			// The related rows were read for this user and are about to be sent (metering, audit)

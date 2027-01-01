@@ -202,7 +202,7 @@ The relation routes make the same checks as the resource routes:
 
 - listing related rows needs **view** access to the parent resource and to the related
   resource, and the parent record must pass your `dataFilter` hook (else `403`); the rows go
-  through `dataFilter` like the related resource's own list;
+  through `dataFilter` like the related resource's own list (rows it removes, and fields it takes out of them);
 - creating a related row needs view access to the parent (and the parent record) and
   **create** access to the related resource. The server sets the foreign key itself, after
   validating the related form: it takes the parent's `localKey` value, with its type (a

@@ -131,7 +131,11 @@ export class SearchController {
 
 			// Full rows for the title and featured image (one query)
 			const idOf = (r: any) => String(recordKeyOf(registered.adapter, r) ?? '');
-			const fullRows = await registered.adapter.findByIds(visible.map(idOf).filter(Boolean));
+			let fullRows = await registered.adapter.findByIds(visible.map(idOf).filter(Boolean));
+			// (the hook takes the fields this user may not see out of them too)
+			if (this.panel.hooks.dataFilter && fullRows.length > 0) {
+				fullRows = await this.panel.hooks.dataFilter(fullRows, slug, 'list', req.authUser);
+			}
 			// (from here on the answer is built: masked fields hold their mask)
 			const fullById = new Map(masking.rows(registered, fullRows).map((r: any) => [idOf(r), r]));
 			visible = masking.rows(registered, visible);

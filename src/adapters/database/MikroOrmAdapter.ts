@@ -6,6 +6,7 @@ import { NotFoundError } from '../../http/HttpError';
 import { QueryParams, QueryResult, RelationQueryParams, QueryBuilderRule, SearchMode } from '../../resource/types';
 import type {
 	CountMetric,
+	MetricDefinition,
 	SumMetric,
 	AvgMetric,
 	MinMetric,
@@ -1356,63 +1357,35 @@ export class MikroOrmAdapter extends DataAdapter {
 		const em = this.em as any; // SqlEntityManager
 		const qb = em.createQueryBuilder(this.entity, 'e');
 
-		const selects: any[] = [];
-
-		for (const field of grouping.by) {
-			selects.push(raw(`\`e\`.\`${this.columnName(field)}\` as \`${field}\``));
-		}
-
-		for (const metric of grouping.metrics) {
+		// (each database has its own quotes: PostgreSQL refuses backticks)
+		const [open, close] = em.getPlatform().quoteIdentifier('');
+		const quote = (name: string) => open + name.split(close).join(close + close) + close;
+		const column = (field: string) => `${quote('e')}.${quote(this.columnName(field))}`;
+		const metricSql = (metric: MetricDefinition): string | undefined => {
 			switch (metric.op) {
-				case 'count': {
-					const m = metric as CountMetric;
-					if (m.field && m.notNull) {
-						selects.push(raw(`count(\`e\`.\`${this.columnName(m.field)}\`) as \`${metric.name}\``));
-					} else {
-						selects.push(raw(`count(*) as \`${metric.name}\``));
-					}
-					break;
-				}
-				case 'sum': {
-					const m = metric as SumMetric;
-					selects.push(raw(`sum(\`e\`.\`${this.columnName(m.field)}\`) as \`${metric.name}\``));
-					break;
-				}
-				case 'avg': {
-					const m = metric as AvgMetric;
-					selects.push(raw(`avg(\`e\`.\`${this.columnName(m.field)}\`) as \`${metric.name}\``));
-					break;
-				}
-				case 'min': {
-					const m = metric as MinMetric;
-					selects.push(raw(`min(\`e\`.\`${this.columnName(m.field)}\`) as \`${metric.name}\``));
-					break;
-				}
-				case 'max': {
-					const m = metric as MaxMetric;
-					selects.push(raw(`max(\`e\`.\`${this.columnName(m.field)}\`) as \`${metric.name}\``));
-					break;
-				}
+				case 'count':
+					return metric.field && metric.notNull ? `count(${column(metric.field)})` : 'count(*)';
+				case 'sum':
+				case 'avg':
+				case 'min':
+				case 'max':
+					return `${metric.op}(${column(metric.field)})`;
 				// SQL has no positional first/last aggregates - min/max are the closest equivalents
-				case 'first': {
-					const m = metric as FirstMetric;
-					selects.push(raw(`min(\`e\`.\`${this.columnName(m.field)}\`) as \`${metric.name}\``));
-					break;
-				}
-				case 'last': {
-					const m = metric as LastMetric;
-					selects.push(raw(`max(\`e\`.\`${this.columnName(m.field)}\`) as \`${metric.name}\``));
-					break;
-				}
-				case 'countDistinct': {
-					const m = metric as CountDistinctMetric;
-					selects.push(raw(`count(distinct \`e\`.\`${this.columnName(m.field)}\`) as \`${metric.name}\``));
-					break;
-				}
+				case 'first':
+					return `min(${column(metric.field)})`;
+				case 'last':
+					return `max(${column(metric.field)})`;
+				case 'countDistinct':
+					return `count(distinct ${column(metric.field)})`;
 				case 'ratio':
-					// Computed in post-processing
-					break;
+					return undefined; // (computed in post-processing)
 			}
+		};
+
+		const selects = grouping.by.map(field => raw(`${column(field)} as ${quote(field)}`));
+		for (const metric of grouping.metrics) {
+			const sql = metricSql(metric);
+			if (sql) selects.push(raw(`${sql} as ${quote(metric.name)}`));
 		}
 
 		qb.select(selects);

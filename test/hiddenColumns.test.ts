@@ -198,6 +198,18 @@ const resources = [
 				],
 			}) as any;
 	},
+	columnsOnly('grouped', () =>
+		TableBuilder.make()
+			.grouping({
+				by: ['name'],
+				metrics: [
+					{ name: 'total', op: 'sum', field: 'salary' },
+					{ name: 'people', op: 'count' },
+					{ name: 'each', op: 'ratio', numerator: 'total', denominator: 'people' },
+				],
+			})
+			.columns(['name', 'total', 'people', 'each'].map(name => TextColumn.make(name))),
+	),
 	resource('searched', () =>
 		TableBuilder.make()
 			.columns([TextColumn.make('name'), TextColumn.make('nick').searchable(), TextColumn.make('teamId')])
@@ -484,4 +496,16 @@ describe('a resource whose records show the columns', () => {
 	it('a hook may still do its own search', async () => {
 		expect(await list('page', { search: 'own search' })).toEqual(['Bob']);
 	});
+});
+
+it('the metrics of a grouped table are named only to those who see their columns', async () => {
+	const metrics = async () =>
+		(await call('/grouped/schema/table')).body.schema.grouping.metrics.map((metric: any) => metric.name);
+	const first = async () => (await call('/grouped/list', {})).body.data[0];
+	expect(await metrics()).toEqual(['total', 'people', 'each']);
+	expect(await first()).toMatchObject({ name: 'Ann', total: 900, people: 1, each: 900 });
+	hidden = ['total'];
+	expect(await metrics()).toEqual(['people']);
+	expect(await first()).toMatchObject({ name: 'Ann', people: 1, each: 900 });
+	expect(await first()).not.toHaveProperty('total');
 });

@@ -373,7 +373,7 @@ Pagination counts **groups**, not individual records:
 
 3. **Actions**: Row actions work on group rows, not individual records. Consider whether edit/delete actions make sense for grouped views.
 
-4. **Database Support**: Grouping works with both MongoDB and SQL databases via the MikroORM adapter.
+4. **Database Support**: Grouping works with MongoDB, PostgreSQL (since 5.6.1), MySQL and SQLite via the MikroORM adapter. SQL databases have no first or last value of a group: there `first` is the smallest value and `last` the largest, and PostgreSQL can't compare booleans or uuids this way.
 
 ## Performance Tips
 

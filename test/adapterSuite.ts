@@ -642,6 +642,22 @@ export function runAdapterSuite(getCtx: () => SuiteContext): void {
 			expect(draftGroup.viewsPerPost).toBe(25);
 		});
 
+		it('computes first and last, and counts the values that are set', async () => {
+			const result = await postAdapter.list({
+				grouping: {
+					by: ['published'],
+					metrics: [
+						{ name: 'firstTitle', op: 'first', field: 'title' },
+						{ name: 'lastTitle', op: 'last', field: 'title' },
+						{ name: 'with"Date', op: 'count', field: 'publishedAt', notNull: true },
+					],
+				},
+			});
+			const published = result.data.find((row: any) => !!row.published);
+			expect([published.firstTitle, published.lastTitle].every(title => typeof title === 'string')).toBe(true);
+			expect(typeof published['with"Date']).toBe('number');
+		});
+
 		it('applies filters before grouping', async () => {
 			const result = await postAdapter.list({
 				filters: { published: true },

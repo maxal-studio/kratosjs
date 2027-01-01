@@ -202,12 +202,10 @@ pagination of groups happen in memory** after every group has been loaded (`:106
    The two helpers disagree. Also `Number('')` is `0`, so an empty id string looks up pk 0.
 4. **Search on a formula / non-persisted property still uses MikroORM `$like`/`$ilike`** without `ESCAPE`: on
    SQLite a term with `%` or `_` matches nothing there. Columns (own or through relations) use `searchFragment`.
-   No PostgreSQL/MySQL server runs in the tests: the fragments are unit-tested (`test/searchModes.test.ts`); the 5.0
-   review ran the adapter's search against MySQL 9.6 (`%`, `_`, `!`, `\`, quotes, a relation path) and checked the
-   PostgreSQL 17 `ilike … escape '!'` semantics by hand.
-5. **The grouped SQL path hard-codes backtick identifiers** in `raw()` (`:1114-1161`), and `metric.name` and
-   `grouping.by` are interpolated unescaped. Backticks look incompatible with PostgreSQL, and no Postgres test exists.
-   Never build `grouping` from request data.
+   The fragments are unit-tested (`test/searchModes.test.ts`), and the adapter suite runs on real servers (below).
+5. **The grouped SQL path writes its own SQL** in `raw()` (`aggregateGroupsSql`), with names quoted by the platform
+   (backticks failed on PostgreSQL until 5.6.1). `first`/`last` are `min`/`max`, which PostgreSQL does not have for
+   booleans and uuids. Never build `grouping` from request data.
 6. **Dates are interpreted in server local time.** Range `to`, date `equals` and `before`/`after` call
    `setHours(...)` (`:334, 475, 654, 666`), while `new Date('YYYY-MM-DD')` parses as UTC midnight. On a server that
    is not on UTC, the day boundaries shift.
@@ -233,7 +231,8 @@ pagination of groups happen in memory** after every group has been loaded (`:106
   globallySearchable), `test/failClosedFilters.test.ts`, `test/scopeChannel.test.ts`, `test/findManyErrors.test.ts`.
 - `test/adapterSuite.ts`: the shared suite (create, find, update, delete, list, filters, search, query builder,
   grouping, `buildFiltersQuery`, `listRelated`), run by
-  `npx vitest run test/MikroOrmAdapter.sqlite.test.ts` and `npx vitest run test/MikroOrmAdapter.mongo.test.ts`.
+  `npx vitest run test/MikroOrmAdapter.sqlite.test.ts` and `npx vitest run test/MikroOrmAdapter.mongo.test.ts`,
+  and on PostgreSQL and MySQL by `test/MikroOrmAdapter.servers.test.ts` (with `TEST_POSTGRES_URL`/`TEST_MYSQL_URL`).
 - `npx vitest run test/findManyIds.test.ts`, `test/perfRelationFilters.test.ts`, `test/perfListProjection.test.ts`,
   `test/perfTableWidgets.test.ts`, `test/relationSearchAccess.test.ts`.
 - `npx vitest run test/primaryKeyWhere.test.ts`, `test/sqlSchema.test.ts`, `test/authUserPrimaryKey.test.ts`.
